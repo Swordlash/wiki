@@ -24,15 +24,15 @@ import Halogen.VDom.DOM.Monad (MemDOM, runMemDOM)
 import Halogen.VDom.DOM.Monad.Native qualified as N
 import Protolude hiding (find)
 import Test.Harness.MemDom
-import Test.Hspec
+import Test.Hspec hiding (pending)
 import Wiki.Api.Plugins (PluginChoice (..), PluginId (..), PluginState (..), Plugins (..), noPlugins)
-import Wiki.App.Backend (MonadWiki (..), Session, session)
+import Wiki.App.Backend (MonadWiki (..), Session, WikiError (..), session)
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki, switchUser)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Route (Route (..), route)
 import Wiki.App.Route qualified as R
-import Wiki.App.View.Common (Context (..))
+import Wiki.App.View.Common (Context (..), pageRouteOf)
 import Wiki.App.View.NewPage qualified as NewPage
 import Wiki.App.View.Page qualified as Page
 import Wiki.Core.Id (UserId (..))
@@ -47,6 +47,10 @@ slugs = mapMaybe (rightToMaybe . mkSlug)
 
 orPanic :: (Show e) => Either e a -> a
 orPanic = either (panic . show) identity
+
+-- | Let every wait held go, until none is held.
+drain :: HeldWaits -> IO ()
+drain waits = pending waits >>= \ws -> unless (null ws) (traverse_ release ws >> drain waits)
 
 -- | The team's space of the demo, with a calendar "Days" under its home
 -- page holding two days, a page whose title is no date and a template
@@ -130,6 +134,12 @@ spec = describe "the calendar, a plugin's kind of page" $ do
         setInput view (newPage w offForWiki') {NewPage.pages = ps}
         settle view
         kindsOffered view `shouldReturn` ["Document", "Presentation"]
+        -- Before this session's read of the plugins answers, or when it
+        -- failed, the context holds the defaults: no plugin's kind yet.
+        let unread = newPage w noPlugins
+        setInput view unread {NewPage.context = unread.context {pluginsRead = False}, NewPage.pages = ps}
+        settle view
+        kindsOffered view `shouldReturn` ["Document", "Presentation"]
 
     it "makes a calendar, and a document when the plugin goes off while a calendar is chosen" $ withWiki $ \w -> do
       ps <- pagesOf w w.team
@@ -156,6 +166,40 @@ spec = describe "the calendar, a plugin's kind of page" $ do
       again <- runMemDOM (run w.wiki (getPage w.team.id (slugs ["month"])))
       (\p -> p.kind) <$> again `shouldBe` Right calendarKind
 
+    -- Codex's first round on #401: the fetch of a space's template waits,
+    -- and the plugin went off meanwhile; the create went on with the
+    -- calendar's kind.
+    it "makes no page of a kind whose plugin went off while its template was fetched, or off and on again, and makes it with the plugin on" $ withWiki $ \w -> do
+      _ <- runMemDOM . run w.wiki $ do
+        t <- orPanic <$> createPageOf calendarKind w.team.id Nothing "Calendar template" "A calendar's text."
+        orPanic <$> setPageTemplate t.id True
+      ps <- pagesOf w w.team
+      let create title knowns = withHeldWaits $ \waits -> withView (run w.wiki) NewPage.component (newPage w noPlugins) {NewPage.pages = ps} $ \view -> do
+            drain waits
+            typeInto view ".new-page-title" title
+            kinds <- findAll view ".new-page-kind-choice input"
+            maybe (expectationFailure "no third kind offered") clickNode (atMay kinds 2)
+            starts <- findAll view ".new-page-choice"
+            traverse (fmap T.strip . textContent) starts >>= (`shouldSatisfy` \ts -> map (T.takeWhile (/= ' ')) ts == ["Blank", "Calendar"])
+            inputs <- findAll view ".new-page-choice input"
+            maybe (expectationFailure "no space template offered") clickNode (atMay inputs 1)
+            click view ".new-page-form button[type=submit]"
+            -- The template's fetch, held.
+            length <$> pending waits `shouldReturn` 1
+            for_ knowns $ \known -> setInput view (newPage w known) {NewPage.pages = ps}
+            drain waits
+          made title = runMemDOM (run w.wiki (getPage w.team.id (slugs [title])))
+      create "Off meanwhile" [offForMe]
+      ((\p -> p.kind) <$>) <$> made "off-meanwhile" `shouldReturn` Left NotFound
+      -- Off, then on again, before the fetch answers: the form was made a
+      -- blank document, and the submission it dropped stays dropped.
+      create "Off and on" [offForMe, noPlugins]
+      ((\p -> p.kind) <$>) <$> made "off-and-on" `shouldReturn` Left NotFound
+      -- The same with the plugin still on: the page is made, a calendar,
+      -- from the template.
+      create "On still" [noPlugins]
+      ((\p -> (p.kind, p.body)) <$>) <$> made "on-still" >>= (`shouldSatisfy` \case Right (k, b) -> k == calendarKind && T.isInfixOf "A calendar's text." b; _ -> False)
+
   describe "the page view" $ do
     it "shows a calendar's text, then its days newest first, and opens a day" $ withWiki $ \w -> do
       ps <- pagesOf w w.team
@@ -174,31 +218,31 @@ spec = describe "the calendar, a plugin's kind of page" $ do
         settle view
       readIORef w.went `shouldReturn` [R.Page (slugs ["team"]) (slugs ["days", "2026-11-27"])]
 
-    it "shows the month's element empty, and the days in an open list until the month is drawn" $ withWiki $ \w -> do
+    it "shows the month's element empty, and the days in an open list, as the server renders the page" $ withWiki $ \w -> do
       ps <- pagesOf w w.team
       withView (run w.wiki) Page.component (pageInput w w.admin noPlugins w.team ps ["days"]) $ \view -> do
         settle view
         -- The month's element is empty, for the island to fill; the list
-        -- is open, as on the page the server rendered.
+        -- is open. The month, once drawn, folds the list in the browser
+        -- ("Test.Browser.Contents"), with a call that does nothing here.
         textOf view ".calendar-month" `shouldReturn` ""
-        allDays <- find view ".calendar-all-days" >>= maybe (panic "no list of the days") pure
-        N.attribute "open" allDays `shouldReturn` Just ""
+        find view ".calendar-all-days" >>= traverse (N.attribute "open") >>= (`shouldBe` Just (Just ""))
         textOf view ".calendar-all-days summary" `shouldReturn` "All days (2)"
-        -- The month is drawn: the list folds.
-        month view >>= N.dispatch "wiki-island-drawn" (object ["detail" .= ("" :: Text)])
-        settle view
-        N.attribute "open" allDays `shouldReturn` Nothing
-        isJust <$> find view ".calendar-month-failed" `shouldReturn` False
         listedDays view `shouldReturn` ["Friday, 27 November 2026", "Wednesday, 25 November 2026"]
 
-    it "keeps the list open, and says so, when the month's library cannot be loaded" $ withWiki $ \w -> do
+    it "says the month could not be shown when its library cannot be loaded, until it is drawn after all" $ withWiki $ \w -> do
       ps <- pagesOf w w.team
       withView (run w.wiki) Page.component (pageInput w w.admin noPlugins w.team ps ["days"]) $ \view -> do
         settle view
+        isJust <$> find view ".calendar-month-failed" `shouldReturn` False
         month view >>= N.dispatch "wiki-island-drawn" (object ["detail" .= ("Failed to fetch dynamically imported module" :: Text)])
         settle view
         textOf view ".calendar-month-failed" `shouldReturn` "The month could not be shown."
         find view ".calendar-all-days" >>= traverse (N.attribute "open") >>= (`shouldBe` Just (Just ""))
+        -- Asked again (the days changed), the library loaded this time.
+        month view >>= N.dispatch "wiki-island-drawn" (object ["detail" .= ("" :: Text)])
+        settle view
+        isJust <$> find view ".calendar-month-failed" `shouldReturn` False
 
     it "opens the page of a day whose number was clicked in the month, the first of its date, and nothing for a date without one" $ withWiki $ \w -> do
       -- A second page of the 27th, after the first in the space's order.
@@ -214,6 +258,22 @@ spec = describe "the calendar, a plugin's kind of page" $ do
         month view >>= N.dispatch "wiki-calendar-day" (object ["detail" .= ("2026-11-27" :: Text)])
         settle view
       readIORef w.went `shouldReturn` [R.Page (slugs ["team"]) (slugs ["days", "2026-11-27"])]
+
+    it "links each day to its page's address in a calendar under a page under the home page" $ withWiki $ \w -> do
+      (year, day) <- runMemDOM . run w.wiki $ do
+        year <- orPanic <$> createPage w.team.id Nothing "Year" ""
+        nested <- orPanic <$> createPageOf calendarKind w.team.id (Just year.id) "Days" ""
+        day <- orPanic <$> createPage w.team.id (Just nested.id) "2026-11-27" ""
+        pure (year, day)
+      ps <- pagesOf w w.team
+      withView (run w.wiki) Page.component (pageInput w w.admin noPlugins w.team ps ["year", "days"]) $ \view -> do
+        settle view
+        listedDays view `shouldReturn` ["Friday, 27 November 2026"]
+        click view ".calendar-day a"
+        settle view
+      -- The address every other part of the wiki gives the day.
+      readIORef w.went `shouldReturn` [pageRouteOf w.spaces w.team ps day.id]
+      pageRouteOf w.spaces w.team ps day.id `shouldBe` R.Page (slugs ["team"]) ([year.slug] <> slugs ["days", "2026-11-27"])
 
     it "shows a calendar as a document while the plugin is off, for the reader or for the wiki" $ withWiki $ \w -> do
       ps <- pagesOf w w.team

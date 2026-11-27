@@ -14,10 +14,18 @@ import { Calendar } from "fullcalendar";
 import dayGridPlugin from "fullcalendar/daygrid";
 import classicTheme from "fullcalendar/themes/classic";
 
-// A day of FullCalendar's as the wiki writes a date: 2026-11-27.
-// FullCalendar gives a cell's day as the local midnight that starts it.
-const isoDay = (date) =>
-  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+// The day of a cell of the month, as the wiki writes a date: 2026-11-27.
+// The month runs in UTC (`timeZone` below), so FullCalendar's date of a
+// cell is the UTC midnight of its civil day, and this is the identifier
+// FullCalendar writes in the cell's data-date. The reader's time zone
+// plays no part: a civil date that zone skipped (Pacific/Apia's 30
+// December 2011) is still a cell of its own.
+const isoDay = (date) => date.toISOString().slice(0, 10);
+
+// The reader's wall clock now, as the month's UTC clock reads it: the
+// same year, day and hour, so that the month marks the reader's today.
+const wallClock = (now) =>
+  new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), now.getMinutes(), now.getSeconds()));
 
 // Whether a click is one the page follows itself, in this tab: the main
 // button, no modifier key, and nothing that prevented it already. Any
@@ -28,51 +36,95 @@ const isoDay = (date) =>
 const plainLeftClick = (event) =>
   event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && !event.defaultPrevented;
 
+// The number of a day, as the cell shows it: 27.
+const numberOf = (day) => String(Number(day.slice(8, 10)));
+
 // The link of a day that has a page: its number, pointing at `address`, the
-// day's page. A plain click is the application's: its default is
-// prevented, and `host` is told the day with a `wiki-calendar-day` event.
-const dayLink = (host, day, address, number) => {
+// day's page, and named for screen readers with the whole date (`name`,
+// "Friday, 27 November 2026"). A plain click is the application's: its
+// default is prevented, and `host` is told the day with a
+// `wiki-calendar-day` event.
+const dayLink = (host, day, address, name) => {
   const link = document.createElement("a");
   link.className = "calendar-day-link";
   link.href = address;
   link.dataset.date = day;
-  link.textContent = number;
+  link.textContent = numberOf(day);
+  link.setAttribute("aria-label", name);
   link.addEventListener("click", (event) => {
     if (!plainLeftClick(event)) return;
     event.preventDefault();
     host.dispatchEvent(new CustomEvent("wiki-calendar-day", { detail: day }));
   });
-  // FullCalendar hides a day's number from screen readers, which read the
-  // whole date from a hidden text beside it instead. A link must not be
-  // hidden from them while it takes the focus: once FullCalendar has put
-  // it in the number's place, in the same render, the place is shown to
-  // them again. FullCalendar does not write that attribute again while the
-  // cell stays.
-  queueMicrotask(() => {
-    if (link.parentElement?.getAttribute("aria-hidden") === "true") link.parentElement.removeAttribute("aria-hidden");
-  });
   return link;
 };
 
+// The number of a day without a page, as FullCalendar would show it.
+const dayNumber = (day) => {
+  const number = document.createElement("span");
+  number.textContent = numberOf(day);
+  return number;
+};
+
+// One date for screen readers in each cell. FullCalendar writes a cell's
+// whole date as a text only they read, beside the number, which it hides
+// from them. A day's link is read instead, named with the date: in a cell
+// with a link, FullCalendar's text is hidden and the number's place is
+// shown; in a cell without one, FullCalendar's way is put back, since a
+// cell keeps its elements when its link comes or goes. FullCalendar does
+// not write these attributes again while the cell stays. Called once
+// FullCalendar has put `node` in the number's place, in the same render.
+const oneDateRead = (node, linked) => {
+  const place = node.parentElement;
+  if (!place) return;
+  const beside = [...(place.parentElement?.children ?? [])].filter((other) => other !== place);
+  if (linked) {
+    place.removeAttribute("aria-hidden");
+    for (const other of beside) other.setAttribute("aria-hidden", "true");
+  } else {
+    place.setAttribute("aria-hidden", "true");
+    for (const other of beside) other.removeAttribute("aria-hidden");
+  }
+};
+
 // Put a month in `host`, in an element of its own, with the days in `days`
-// (pairs of a date, 2026-11-27, and the address of its page) marked. The
-// month opens on today's. What is returned changes the days marked
+// marked: triples of a date (2026-11-27), the address of its page, and its
+// name in words. `now` gives the time now, which the month reads for
+// today's day and opens on. What is returned changes the days marked
 // (`days(list)`) and takes the month out (`destroy()`).
-export const mount = (host, days) => {
-  let pages = new Map(days);
+export const mount = (host, days, now) => {
+  const byDay = (list) => new Map(list.map(([day, address, name]) => [day, { address, name }]));
+  let pages = byDay(days);
+  // The date of the day's link that had the focus when the days changed:
+  // the cells are drawn again, with new links, and the focus goes to the
+  // new link of that date, if it has one.
+  let refocus = null;
   const place = document.createElement("div");
   place.className = "calendar-month-place";
   host.replaceChildren(place);
-  // The number of a day that has a page, made again each time the days
-  // change: a new function is a changed option, and FullCalendar draws the
-  // cells again with it, reading `pages` as it is then.
+  // The number of each day, a link when the day has a page, made again
+  // each time the days change: a new function is a changed option, and
+  // FullCalendar draws the cells again with it, reading `pages` as it is
+  // then.
   const topContent = () => (info) => {
+    if (info.inPopover) return true;
     const day = isoDay(info.date);
-    return pages.has(day) && !info.inPopover ? { domNodes: [dayLink(host, day, pages.get(day), info.dayNumberText)] } : true;
+    const page = pages.get(day);
+    const node = page ? dayLink(host, day, page.address, page.name) : dayNumber(day);
+    queueMicrotask(() => {
+      oneDateRead(node, Boolean(page));
+      if (page && refocus === day && node.isConnected) {
+        refocus = null;
+        node.focus({ preventScroll: true });
+      }
+    });
+    return { domNodes: [node] };
   };
   const calendar = new Calendar(place, {
     plugins: [dayGridPlugin, classicTheme],
     initialView: "dayGridMonth",
+    timeZone: "UTC",
+    now: () => wallClock(now()),
     firstDay: 1,
     locale: "en-GB",
     headerToolbar: { start: "title", end: "today prev,next" },
@@ -83,7 +135,9 @@ export const mount = (host, days) => {
   calendar.render();
   return {
     days: (list) => {
-      pages = new Map(list);
+      const focused = document.activeElement;
+      refocus = place.contains(focused) && focused.classList.contains("calendar-day-link") ? focused.dataset.date : null;
+      pages = byDay(list);
       calendar.setOption("dayCellTopContent", topContent());
     },
     destroy: () => {

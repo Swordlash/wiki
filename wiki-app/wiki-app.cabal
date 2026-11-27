@@ -387,6 +387,7 @@ test-suite wiki-app-test
         Test.Blog
         Test.CalendarDom
         Test.CalendarMachine
+        Test.CalendarEntriesDom
         Test.DayPageDom
         Test.CommentsDom
         Test.LivePreviewDom

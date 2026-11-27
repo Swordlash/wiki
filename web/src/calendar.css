@@ -58,3 +58,38 @@
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+
+/* An entry of a day (web/src/calendar.js), a link to the day's page: drawn
+   as text, with no colour behind it (the event's colours are set there),
+   as a day's page draws its list. A highlighted entry is bold, a done task
+   struck through and muted, and a missed task red (the palette's red, as
+   on the day's page; in forced colours, where the red is lost, a wavy
+   underline). */
+.calendar-month .calendar-entry:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.calendar-month .calendar-entry:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.calendar-month .calendar-entry-highlight {
+  font-weight: 600;
+}
+
+.calendar-entry-box,
+.calendar-entry-time {
+  margin-right: 0.25em;
+}
+
+.calendar-month .calendar-entry-done .calendar-entry-label {
+  text-decoration: line-through;
+}
+
+@media (forced-colors: active) {
+  .calendar-month .calendar-entry-missed .calendar-entry-label {
+    text-decoration: underline wavy;
+    text-underline-offset: 0.3em;
+  }
+}

@@ -180,6 +180,7 @@ import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Live (Feed (..), Heard)
 import Wiki.App.Live qualified as Live
 import Wiki.App.Plugin (Child (..), KindInput (..), KindView (..), Manifest (..), PluginId, linkTo)
+import Wiki.App.Plugin.Host (childRead)
 import Wiki.App.Plugin.Registry (Contributed (..), contributed, optionsFor, plugins, pluginsOn)
 import Wiki.App.Route (Against (..), Route (..), pageRoute)
 import Wiki.App.Route qualified as Route
@@ -327,7 +328,8 @@ data State = State
   -- and those not answered yet ("Wiki.App.View.Body"'s 'Body.Owners').
   , present :: Maybe LocalTime
   -- ^ The present time in the reader's time zone, as the view last read
-  -- it from the input's clock ('readClock'), on a day's page. 'Nothing' in
+  -- it from the input's clock ('readClock'), on a day's page and on a
+  -- page a plugin's surface of its kind shows. 'Nothing' in
   -- the initial state, so that the first render marks no task missed, and
   -- always where the input has no clock.
   }
@@ -477,7 +479,7 @@ component =
                 <> [viewerOf place page | deck]
                 <> [textAndPanel st place rendered text page contents]
                 <> [ticksBar st]
-                <> kindViewOf input page
+                <> kindViewOf input st.present page
                 <> Reading.attachmentList page.attachments addresses
                 <> [commentsOf st place text page CommentsView.Below | commentsHere input]
           place = placeOf input page addresses (threadsOf st).people
@@ -650,25 +652,30 @@ component =
     -- a calendar's days. Nothing on a version of the page, since the
     -- pages under it are those of now, and nothing for a kind no plugin
     -- that is on brings: the page is then a document.
-    kindViewOf :: Input -> Page -> [H.ComponentHTML Action Slots m]
-    kindViewOf input page =
-      [ HH.slot_ "kindView" owner.id k.surface KindInput {page, under, options = optionsFor owner.id input.context.plugins, mayEdit = mayEdit input.context page.space}
+    kindViewOf :: Input -> Maybe LocalTime -> Page -> [H.ComponentHTML Action Slots m]
+    kindViewOf input present page =
+      [ HH.slot_ "kindView" owner.id k.surface KindInput {page, under, options = optionsFor owner.id input.context.plugins, mayEdit = mayEdit input.context page.space, reader = input.context.sessionNumber, now = present}
       | isNothing input.version
       , Just (owner, k) <- [find (\(_, v) -> v.kind == page.kind) (contributed (pluginsOn input.context) (plugins @m)).pageKinds]
       ]
       where
-        -- The pages under it, each with the link to its address. The
-        -- space's pages are indexed by id once a render, and only for a
-        -- page a plugin shows (the view keeps nothing derived from its
-        -- input between renders): a calendar has a page a day, and a
-        -- search of the list for each day and each page above it took
-        -- seconds a render for years of days.
+        -- The pages under it, each with the link to its address and the
+        -- read of its text at that address. The space's pages are indexed
+        -- by id once a render, and only for a page a plugin shows (the
+        -- view keeps nothing derived from its input between renders): a
+        -- calendar has a page a day, and a search of the list for each day
+        -- and each page above it took seconds a render for years of days.
         index = Map.fromList [(p.id, p) | p <- input.pages]
         spacePath = spacePathOf input.context.spaces input.space.id
         under =
-          [ Child {page = c, link = linkTo input.context.router (maybe Route.Unknown (pageRoute spacePath) (pagePath input.space (`Map.lookup` index) c.id))}
+          [ Child
+              { page = c
+              , link = linkTo input.context.router (maybe Route.Unknown (pageRoute spacePath) path)
+              , readText = maybe (pure (Left (errorMessage NotFound))) (\at -> childRead input.space.id at c.id) path
+              }
           | c <- input.pages
           , c.parent == Just page.id
+          , let path = pagePath input.space (`Map.lookup` index) c.id
           ]
 
     -- A presentation's viewer, above the page shown as a document (WP5.97
@@ -839,8 +846,8 @@ component =
       Initialize -> do
         subscribeFeed
         -- The reader's clock, after the first render: then once a minute,
-        -- so that a day's page left open marks a task once its hour has
-        -- passed. Nothing waits for the ticker. No clock, no ticker: the
+        -- so that a day's page or a calendar left open marks a task once
+        -- its hour has passed. Nothing waits for the ticker. No clock, no ticker: the
         -- server's prerender has none.
         readClock
         clocked <- gets (\st -> isJust st.input.clock)
@@ -1332,12 +1339,13 @@ component =
       when (before /= after) $ H.liftEffect (guardUnload after)
 
     -- The present time, read from the input's clock, if it has one, while
-    -- a day's page is shown. On any other page nothing is read or written,
-    -- so the view renders no more often than without a clock. A read of
-    -- the browser's clock does not wait.
+    -- a day's page is shown, or a page a plugin's surface of its kind
+    -- shows (a calendar, which marks its missed tasks too). On any other
+    -- page nothing is read or written, so the view renders no more often
+    -- than without a clock. A read of the browser's clock does not wait.
     readClock :: H.HalogenM State Action Slots ViewOutput m ()
     readClock =
-      gets (\st -> guard (isJust (dayShown st)) *> st.input.clock)
+      gets (\st -> guard (isJust (dayShown st) || kindShown st) *> st.input.clock)
         >>= traverse_
           ( \clock -> do
               now <- H.sync (liftIO clock)
@@ -1638,13 +1646,26 @@ dayShown st = pageOf st.loaded >>= \page -> dayOfTitle page.title
 
 -- | Whether a later time can change what the page shown marks: it is a
 -- day's page, and its date is today or later by the time last read (or
--- no time was read yet). The ticker reads the clock only then: on a page
--- of a past date every task not done is missed already.
+-- no time was read yet), or it is a page a plugin's surface of its kind
+-- shows ('kindShown'), whose surface is given the time and may mark
+-- something by it (a calendar's missed tasks, over many days). The ticker
+-- reads the clock only then: on a page of a past date every task not done
+-- is missed already.
 canChange :: State -> Bool
 canChange st = case (dayShown st, st.present) of
   (Just day, Just now) -> day >= localDay now
   (Just _, Nothing) -> True
-  (Nothing, _) -> False
+  (Nothing, _) -> kindShown st
+
+-- | Whether the page shown is one a plugin's surface of its kind shows
+-- after its text ('Wiki.App.Plugin.KindView'): the page as it is now, not
+-- a version of it, of a kind a plugin that is on for the reader brings.
+-- What the page view shows decides this, not what the plugins' surfaces
+-- read, so the plugins here are those of any monad.
+kindShown :: State -> Bool
+kindShown st = case pageOf st.loaded of
+  Just page -> isNothing st.input.version && page.kind `elem` [k.kind | (_, k) <- (contributed (pluginsOn st.input.context) (plugins @IO)).pageKinds]
+  Nothing -> False
 
 -- | What the page's day's lists mark missed tasks against
 -- ('Md.missedAt'): the date of the day's page shown and the present time,

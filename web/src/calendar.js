@@ -3,7 +3,9 @@
 // Wiki.App.Plugin.Calendar) holds by ref and never looks inside. The month
 // is read-only: FullCalendar's interaction plugin is not bundled, so
 // nothing in it can be dragged or selected. The number of a day that has a
-// page is a link to the day's page.
+// page is a link to the day's page, and so is each of its entries, which
+// the page reads from the days' pages and tells the month (`entries`): in
+// the month view, the highlighted ones only.
 //
 // web/bundle.sh bundles this file, with FullCalendar, into
 // islands/calendar.js, and web/src/calendar.css into islands/calendar.css,
@@ -87,12 +89,51 @@ const oneDateRead = (node, linked) => {
   }
 };
 
+// The name the page gives a view of FullCalendar's, in the range the month
+// tells it (Wiki.App.Plugin.Calendar.Island's shownRange).
+const viewNames = { dayGridMonth: "month" };
+
+// Whether the month shows an entry in a view: in the month view, only a
+// highlighted one.
+const shownIn = (viewType, entry) => viewType !== "dayGridMonth" || entry.highlight;
+
+// What the month draws inside an entry: its task box, as a sign (with what
+// it means for a screen reader: done, missed or to do), its time, and its
+// label. FullCalendar's own colours of an event are not used: an entry is
+// drawn as text (`eventOf`, and the stylesheet), bold where it is
+// highlighted, struck through where it is a done task and red where it is
+// a missed one.
+const entryContent = (arg) => {
+  const { task, missed } = arg.event.extendedProps;
+  const nodes = [];
+  const span = (className, text) => {
+    const node = document.createElement("span");
+    node.className = className;
+    node.textContent = text;
+    nodes.push(node);
+    return node;
+  };
+  if (task === true || task === false) {
+    span("calendar-entry-box", task ? "\u2611" : "\u2610").setAttribute("aria-hidden", "true");
+    span("visually-hidden", task ? "Done: " : missed ? "Missed: " : "To do: ");
+  }
+  if (arg.timeText) span("calendar-entry-time", arg.timeText);
+  span("calendar-entry-label", arg.event.title);
+  return { domNodes: nodes };
+};
+
 // Put a month in `host`, in an element of its own, with the days in `days`
 // marked: triples of a date (2026-11-27), the address of its page, and its
-// name in words. `now` gives the time now, which the month reads for
-// today's day and opens on. What is returned changes the days marked
-// (`days(list)`) and takes the month out (`destroy()`).
-export const mount = (host, days, now) => {
+// name in words; and with the entries in `entries` (objects of a date, a
+// start and an end, "09:30" or null, a label, whether it is highlighted,
+// its task box, null, false or true, and whether it is a missed task).
+// `now` gives the time now, which the month reads for today's day and opens
+// on. The month tells `host` the range it shows, when it is drawn and each
+// time the reader pages (`wiki-calendar-range`), and says in `host`'s
+// `data-entries` how many entries it was last told, once it has drawn
+// them. What is returned changes the days marked (`days(list)`), changes
+// the entries (`entries(list)`), and takes the month out (`destroy()`).
+export const mount = (host, days, now, entries = []) => {
   const byDay = (list) => new Map(list.map(([day, address, name]) => [day, { address, name }]));
   let pages = byDay(days);
   // The date of the day's link that had the focus when the days changed:
@@ -131,18 +172,74 @@ export const mount = (host, days, now) => {
     buttons: { today: { text: "Today" } },
     height: "auto",
     dayCellTopContent: topContent(),
+    eventDisplay: "block",
+    eventTimeFormat: { hour: "2-digit", minute: "2-digit", hour12: false },
+    eventContent: entryContent,
+    // A plain click on an entry, a link to its day's page, is the
+    // application's, as a click on the day's number is; any other is the
+    // browser's.
+    eventClick: (info) => {
+      if (!plainLeftClick(info.jsEvent)) return;
+      info.jsEvent.preventDefault();
+      host.dispatchEvent(new CustomEvent("wiki-calendar-day", { detail: info.event.extendedProps.date }));
+    },
+    datesSet: (info) => {
+      const name = viewNames[info.view.type];
+      if (name) host.dispatchEvent(new CustomEvent("wiki-calendar-range", { detail: `${name} ${isoDay(info.start)} ${isoDay(info.end)}` }));
+    },
   });
+  // The entries as FullCalendar's events: those the view shows, each a
+  // link to its day's page. The month runs in UTC, so a time written
+  // without an offset is drawn as written. They are given again when the
+  // days change, since an entry's link is its day's.
+  let told = entries;
+  let source = null;
+  const eventOf = (entry) => ({
+    title: entry.label,
+    start: entry.start ? `${entry.date}T${entry.start}:00` : entry.date,
+    end: entry.end ? `${entry.date}T${entry.end}:00` : undefined,
+    allDay: !entry.start,
+    url: pages.get(entry.date)?.address,
+    // Drawn as text: no colour behind it, and the text's colour the page's,
+    // the palette's red for a missed task, muted for a done one.
+    color: "transparent",
+    contrastColor: entry.missed ? "var(--c-red)" : entry.task === true ? "var(--muted)" : "var(--text)",
+    className: [
+      "calendar-entry",
+      entry.highlight && "calendar-entry-highlight",
+      entry.task === true && "calendar-entry-done",
+      entry.missed && "calendar-entry-missed",
+    ]
+      .filter(Boolean)
+      .join(" "),
+    extendedProps: { date: entry.date, task: entry.task, missed: entry.missed },
+  });
+  const drawEntries = () => {
+    const viewType = calendar.view.type;
+    calendar.batchRendering(() => {
+      source?.remove();
+      source = calendar.addEventSource(told.filter((entry) => shownIn(viewType, entry)).map(eventOf));
+    });
+    host.dataset.entries = String(told.length);
+  };
   calendar.render();
+  drawEntries();
   return {
     days: (list) => {
       const focused = document.activeElement;
       refocus = place.contains(focused) && focused.classList.contains("calendar-day-link") ? focused.dataset.date : null;
       pages = byDay(list);
       calendar.setOption("dayCellTopContent", topContent());
+      drawEntries();
+    },
+    entries: (list) => {
+      told = list;
+      drawEntries();
     },
     destroy: () => {
       calendar.destroy();
       place.remove();
+      delete host.dataset.entries;
     },
   };
 };

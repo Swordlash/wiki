@@ -1,0 +1,270 @@
+-- | The entries in a calendar's month ("Wiki.App.Plugin.Calendar"), on the
+-- in-memory DOM ("Test.Harness.MemDom"): the real surface, given an island
+-- that keeps what the surface tells it (natively the browser's does
+-- nothing), and days whose reads are held in a gate until the test
+-- answers them with a text of its own. The surface reads nothing before
+-- the month tells its range; then the days of the range, four at a time,
+-- in the order of their dates; an answer reaches the island as entries,
+-- with the tasks missed at the present time of the input; a failed read is
+-- said under the month, and "Try again" reads it again; another reader
+-- empties what the month shows, and an answer for the reader before is
+-- dropped; a click on an entry opens its day. And the page view reads the
+-- clock once a minute while a calendar is shown.
+--
+-- The rules over every order of answers and changes are the machine's
+-- properties ("Test.CalendarMachine").
+module Test.CalendarEntriesDom (spec) where
+
+import Data.Aeson (object, (.=))
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
+import Data.Time (LocalTime (..), NominalDiffTime, TimeOfDay (..), addLocalTime, fromGregorian)
+import Halogen.Router (Router)
+import Halogen.Router qualified as Router
+import Halogen.Subscription qualified as HS
+import Halogen.VDom.DOM.Monad (MemDOM, runMemDOM)
+import Halogen.VDom.DOM.Monad.Native qualified as N
+import Protolude hiding (find)
+import Test.Harness.MemDom
+import Test.Hspec hiding (pending)
+import Wiki.App.Backend (MonadWiki (..), Session, session)
+import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
+import Wiki.App.Backend.Mem.State (MemState (..))
+import Wiki.App.Demo (demoNow, demoState)
+import Wiki.App.Plugin (Child (..), KindInput (..), PageText (..), linkTo)
+import Wiki.App.Plugin.Calendar (Island (..), surfaceWith)
+import Wiki.App.Plugin.Calendar.Island (Marked (..))
+import Wiki.App.Plugin.Calendar.Machine (Entry (..))
+import Wiki.App.Route (Route (..), route)
+import Wiki.App.View.Common (pageRouteOf)
+import Wiki.App.View.Page qualified as Page
+import Wiki.Core.Id (PageId, UserId (..))
+import Wiki.Core.Markdown.Day (EntryTime (..))
+import Wiki.Core.Page (PageSummary (..))
+import Wiki.Core.Page qualified as P
+import Wiki.Core.PageKind (calendarKind)
+import Wiki.Core.Slug (Slug, mkSlug)
+import Wiki.Core.Space (Space (..))
+
+slugs :: [Text] -> [Slug]
+slugs = mapMaybe (rightToMaybe . mkSlug)
+
+orPanic :: (Show e) => Either e a -> a
+orPanic = either (panic . show) identity
+
+-- | 'Told' is what the surface told the island, in order.
+data Told = Days [Marked] | Entries [Entry]
+
+-- | An island that keeps what it is told.
+keeping :: IORef [Told] -> Island
+keeping told =
+  Island
+    { showDays = \_ ms -> modifyIORef' told (<> [Days ms])
+    , showDayEntries = \_ es -> modifyIORef' told (<> [Entries es])
+    , dropDays = \_ -> pass
+    , foldDays = \_ -> pass
+    }
+
+-- | The entries the island was told last, if it was told any.
+lastEntries :: IORef [Told] -> IO (Maybe [Entry])
+lastEntries told = lastMay . mapMaybe (\case Entries es -> Just es; Days _ -> Nothing) <$> readIORef told
+
+-- | The demo's team space, with a calendar "Week" holding six days, from
+-- 20 to 25 November 2026; the surface's input for it, for a reader, with
+-- the reads of its days held in a gate; and where the router went.
+data Wiki = Wiki
+  { wiki :: IORef MemState
+  , router :: Router Route
+  , went :: IORef [Route]
+  , spaces :: [Space]
+  , team :: Space
+  , calendarPage :: P.Page
+  , admin :: Session
+  }
+
+run :: IORef MemState -> MemWiki MemDOM a -> MemDOM a
+run = runMemWiki
+
+withWiki :: (Wiki -> IO a) -> IO a
+withWiki body = do
+  wiki <- newMemWiki ((demoState demoNow) {current = Just (UserId "user-admin")})
+  router <- runMemDOM (run wiki (Router.newRouter "/" Unknown route))
+  went <- newIORef []
+  _ <- HS.subscribe (Router.changes router) (\r -> modifyIORef' went (<> [r]))
+  (admin, spaces, team, calendarPage) <- runMemDOM . run wiki $ do
+    admin <- session
+    spaces <- listSpaces
+    team <- orPanic <$> getSpace (slugs ["team"])
+    week <- orPanic <$> createPageOf calendarKind team.id Nothing "Week" ""
+    for_ [20 .. 25 :: Int] $ \d -> orPanic <$> createPage team.id (Just week.id) ("2026-11-" <> show d) "A day."
+    pure (admin, spaces, team, week)
+  outcome <- body Wiki {wiki, router, went, spaces, team, calendarPage, admin}
+  Router.stop router
+  pure outcome
+
+-- | The surface's input, for this reader's session and present time, the
+-- read of each day held in the gate.
+inputOf :: Wiki -> Gate PageId (Either Text PageText) -> Int -> Maybe LocalTime -> IO (KindInput (MemWiki MemDOM))
+inputOf w gate who time = do
+  ps <- orPanic <$> runMemDOM (run w.wiki (listPages w.team.id))
+  pure
+    KindInput
+      { page = w.calendarPage
+      , under = [Child {page = c, link = linkTo w.router (pageRouteOf w.spaces w.team ps c.id), readText = liftIO (hold gate c.id)} | c <- ps, c.parent == Just w.calendarPage.id]
+      , options = Nothing
+      , mayEdit = True
+      , reader = who
+      , now = time
+      }
+
+-- | The pages of the calendar's days, by date: 20 November is "2026-11-20".
+dayPages :: Wiki -> IO [(Text, PageSummary)]
+dayPages w = do
+  ps <- orPanic <$> runMemDOM (run w.wiki (listPages w.team.id))
+  pure [(c.title, c) | c <- ps, c.parent == Just w.calendarPage.id]
+
+-- | The text of a day's page, as the read answers it.
+textOf' :: PageSummary -> Text -> Either Text PageText
+textOf' c body = Right PageText {id = c.id, title = c.title, body, updatedAt = c.updatedAt}
+
+-- | The dates of the days whose reads the gate holds, in order.
+heldDates :: [(Text, PageSummary)] -> [Held PageId r] -> [Text]
+heldDates ds hs = [t | h <- hs, (t, c) <- ds, c.id == h.asked]
+
+-- | The month's range, as the island tells it when it draws November.
+november :: Text
+november = "month 2026-10-26 2026-12-07"
+
+-- | Noon of 27 November 2026, the input's present time.
+noon :: LocalTime
+noon = LocalTime (fromGregorian 2026 11 27) (TimeOfDay 12 0 0)
+
+-- | A day's list: a highlighted entry at nine, a plain one, a highlighted
+-- task done, and a highlighted task to do at ten, which is missed by noon
+-- of a later day.
+dayText :: Text
+dayText = "{.day}\n- ! 09:00 Standup\n- Lunch\n- [x] ! Pay the invoice\n- [ ] ! 10:00 Call the bank\n"
+
+spec :: Spec
+spec = describe "the entries in a calendar's month" $ do
+  it "reads the days of the range the month shows, four at a time, and tells the month their entries" $ withWiki $ \w -> do
+    gate <- newGate
+    told <- newIORef []
+    ds <- dayPages w
+    input <- inputOf w gate 0 (Just noon)
+    withView (run w.wiki) (surfaceWith (keeping told)) input $ \view -> do
+      settleHolding view (holds gate)
+      -- Before the month tells its range, nothing is read.
+      held gate >>= (`shouldBe` []) . map (\h -> h.number)
+      lastEntries told >>= (`shouldBe` Nothing) . fmap length
+      month view >>= N.dispatch "wiki-calendar-range" (object ["detail" .= november])
+      settleHolding view (holds gate)
+      heldNow <- held gate
+      -- Forked together, the reads reach the gate in any order.
+      sort (heldDates ds heldNow) `shouldBe` ["2026-11-20", "2026-11-21", "2026-11-22", "2026-11-23"]
+      -- The 20th answers: its entries reach the month, the task to do
+      -- missed by noon of the 27th; and the fifth day is read.
+      for_ (find' "2026-11-20" ds heldNow) $ \(h, c) -> answer gate h (textOf' c dayText)
+      settleHolding view (holds gate)
+      lastEntries told
+        `shouldReturn` Just
+          [ Entry {date = fromGregorian 2026 11 20, time = At (TimeOfDay 9 0 0), label = "Standup", highlight = True, task = Nothing, missed = False}
+          , Entry {date = fromGregorian 2026 11 20, time = AllDay, label = "Lunch", highlight = False, task = Nothing, missed = False}
+          , Entry {date = fromGregorian 2026 11 20, time = AllDay, label = "Pay the invoice", highlight = True, task = Just True, missed = False}
+          , Entry {date = fromGregorian 2026 11 20, time = At (TimeOfDay 10 0 0), label = "Call the bank", highlight = True, task = Just False, missed = True}
+          ]
+      held gate >>= (`shouldBe` ["2026-11-21", "2026-11-22", "2026-11-23", "2026-11-24"]) . sort . heldDates ds
+
+  it "says how many days' entries could not be read, and reads them again on \"Try again\"" $ withWiki $ \w -> do
+    gate <- newGate
+    told <- newIORef []
+    ds <- dayPages w
+    input <- inputOf w gate 0 (Just noon)
+    withView (run w.wiki) (surfaceWith (keeping told)) input $ \view -> do
+      settleHolding view (holds gate)
+      month view >>= N.dispatch "wiki-calendar-range" (object ["detail" .= ("day 2026-11-22 2026-11-23" :: Text)])
+      settleHolding view (holds gate)
+      isJust <$> find view ".calendar-entries-failed" `shouldReturn` False
+      heldNow <- held gate
+      heldDates ds heldNow `shouldBe` ["2026-11-22"]
+      traverse_ (\h -> answer gate h (Left "The server could not be reached.")) heldNow
+      settleHolding view (holds gate)
+      textOf view ".calendar-entries-failed p" `shouldReturn` "The entries of 1 day could not be read."
+      -- Failed, the day is not read again by itself.
+      length <$> held gate `shouldReturn` 0
+      click view ".calendar-entries-failed button"
+      settleHolding view (holds gate)
+      again <- held gate
+      heldDates ds again `shouldBe` ["2026-11-22"]
+      isJust <$> find view ".calendar-entries-failed" `shouldReturn` False
+      for_ (find' "2026-11-22" ds again) $ \(h, c) -> answer gate h (textOf' c dayText)
+      settleHolding view (holds gate)
+      fmap length <$> lastEntries told `shouldReturn` Just 4
+
+  it "empties what the month shows for another reader, and drops an answer for the reader before" $ withWiki $ \w -> do
+    gate <- newGate
+    told <- newIORef []
+    ds <- dayPages w
+    input <- inputOf w gate 0 (Just noon)
+    withView (run w.wiki) (surfaceWith (keeping told)) input $ \view -> do
+      settleHolding view (holds gate)
+      month view >>= N.dispatch "wiki-calendar-range" (object ["detail" .= november])
+      settleHolding view (holds gate)
+      heldNow <- held gate
+      for_ (find' "2026-11-20" ds heldNow) $ \(h, c) -> answer gate h (textOf' c dayText)
+      settleHolding view (holds gate)
+      fmap length <$> lastEntries told `shouldReturn` Just 4
+      -- Another reader's session: the entries go, and the days are read
+      -- again for them.
+      setInput view =<< inputOf w gate 1 (Just noon)
+      settleHolding view (holds gate)
+      lastEntries told `shouldReturn` Just []
+      -- The reads of the reader before answer now: dropped.
+      older <- held gate
+      for_ [(h, c) | h <- take 3 older, (_, c) <- ds, c.id == h.asked, h.number <= 5] $ \(h, c) -> answer gate h (textOf' c dayText)
+      settleHolding view (holds gate)
+      lastEntries told `shouldReturn` Just []
+      -- The check can fail: an answer for this reader's read is taken.
+      later <- held gate
+      for_ (find' "2026-11-20" ds [h | h <- later, h.number > 5]) $ \(h, c) -> answer gate h (textOf' c dayText)
+      settleHolding view (holds gate)
+      fmap length <$> lastEntries told `shouldReturn` Just 4
+
+  it "opens the day of an entry clicked in the month" $ withWiki $ \w -> do
+    gate <- newGate
+    told <- newIORef []
+    input <- inputOf w gate 0 (Just noon)
+    withView (run w.wiki) (surfaceWith (keeping told)) input $ \view -> do
+      settleHolding view (holds gate)
+      -- The island tells a click on an entry as a click on its day's
+      -- number: the day's date.
+      month view >>= N.dispatch "wiki-calendar-day" (object ["detail" .= ("2026-11-21" :: Text)])
+      settleHolding view (holds gate)
+    ds <- dayPages w
+    ps <- orPanic <$> runMemDOM (run w.wiki (listPages w.team.id))
+    readIORef w.went `shouldReturn` [pageRouteOf w.spaces w.team ps c.id | (t, c) <- ds, t == "2026-11-21"]
+
+  it "reads the clock once a minute while a calendar is shown in the page view" $
+    withTestClock $ \clock -> withWiki $ \w -> do
+      reads' <- newIORef (0 :: Int)
+      let counted = modifyIORef' reads' (+ 1) >> ((`addLocalTime` noon) <$> now clock)
+      ps <- orPanic <$> runMemDOM (run w.wiki (listPages w.team.id))
+      let pageInput = Page.Input {context = viewContextAs w.router w.admin w.spaces 0, space = w.team, pages = ps, path = slugs ["week"], version = Nothing, feed = Nothing, clock = Just counted}
+      withView (run w.wiki) Page.component pageInput $ \view -> do
+        settle view
+        isJust <$> find view ".calendar-month" `shouldReturn` True
+        readIORef reads' `shouldReturn` 1
+        advance clock (minutes 3)
+        settle view
+        readIORef reads' `shouldReturn` 4
+        -- A day's page of a past date reads the clock once, when it is
+        -- fetched, and not on the ticker.
+        setInput view pageInput {Page.path = slugs ["week", "2026-11-20"]}
+        settle view
+        advance clock (minutes 3)
+        settle view
+        readIORef reads' `shouldReturn` 5
+  where
+    month view = find view ".calendar-month" >>= maybe (panic "no element for the month") pure
+    find' date ds hs = [(h, c) | h <- hs, (t, c) <- ds, t == date, c.id == h.asked]
+    minutes :: NominalDiffTime -> NominalDiffTime
+    minutes = (* 60)

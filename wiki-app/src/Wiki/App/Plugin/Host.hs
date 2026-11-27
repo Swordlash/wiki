@@ -5,6 +5,7 @@
 module Wiki.App.Plugin.Host
   ( capabilities
   , documentOf
+  , childRead
   )
 where
 
@@ -13,15 +14,17 @@ import Protolude
 import Web.DOM.Internal.Types (Element)
 import Wiki.App.Assistant (MonadAssistant (..), closeKeyOwner, openKeyOwner)
 import Wiki.App.Assistant.Sync (MonadVault, Owned, owned)
-import Wiki.App.Backend (Session (..))
+import Wiki.App.Backend (MonadLoad (..), MonadWiki (..), Session (..))
 import Wiki.App.Editor.Browser (currentText, focusText, proposeEdit, trackedChanges)
-import Wiki.App.Plugin (Capabilities (..), Document (..), Local (..), Manifest (..), SecretField (..), Secrets (..), Unavailable (..), linkTo)
+import Wiki.App.Plugin (Capabilities (..), Document (..), Local (..), Manifest (..), PageText (..), SecretField (..), Secrets (..), Unavailable (..), linkTo)
 import Wiki.App.Plugin.Capability.Assistant (AssistantCapabilities (..), Models (..))
 import Wiki.App.Plugin.Host.Secrets (loadLocal, putSecret, readSecretsHere, refreshSecrets, removeSecret, saveLocal)
 import Wiki.App.Route (Route (UserSettings), SettingsSection (AssistantSection, SecuritySection))
-import Wiki.App.View.Common (Context (..))
+import Wiki.App.View.Common (Context (..), errorMessage)
 import Wiki.App.View.SecretField qualified as SecretField
-import Wiki.Core.Id (UserId)
+import Wiki.Core.Id (PageId, SpaceId, UserId)
+import Wiki.Core.Page (Page (..))
+import Wiki.Core.Slug (Slug)
 import Wiki.Core.User (User (..))
 
 -- | The capabilities of one plugin, by its manifest, in a view with this
@@ -91,3 +94,20 @@ documentOf host =
     , propose = proposeEdit host
     , tracked = trackedChanges host
     }
+
+-- | The read of a page under the page a kind's surface shows
+-- ("Wiki.App.Plugin"'s 'Wiki.App.Plugin.Child'): the page at this path of
+-- its space, as the page view reads a page ('getPage'), decrypted in this
+-- browser in an encrypted space. A page found at the path that is not the
+-- one with this id (the page moved, and another took its place since the
+-- list was read) is refused. What the backend cannot reach is an answer
+-- too ('attempt'), so that the read always answers. A read records nothing
+-- on the server.
+childRead :: (MonadLoad m) => SpaceId -> [Slug] -> PageId -> m (Either Text PageText)
+childRead space path pid =
+  attempt (getPage space path) <&> \case
+    Right (Right p)
+      | p.id == pid -> Right PageText {id = p.id, title = p.title, body = p.body, updatedAt = p.updatedAt}
+      | otherwise -> Left "Another page is at this page's address now."
+    Right (Left e) -> Left (errorMessage e)
+    Left e -> Left (errorMessage e)

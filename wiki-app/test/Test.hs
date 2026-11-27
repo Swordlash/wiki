@@ -13,6 +13,7 @@ import Test.Bell qualified as Bell
 import Test.BellDom qualified as BellDom
 import Test.Blog qualified as Blog
 import Test.CalendarDom qualified as CalendarDom
+import Test.CalendarEntriesDom qualified as CalendarEntriesDom
 import Test.CalendarMachine qualified as CalendarMachine
 import Test.CommentsDom qualified as CommentsDom
 import Test.Complete qualified as Complete
@@ -96,6 +97,7 @@ main = do
       CommentsDom.spec
       CalendarDom.spec
       CalendarMachine.spec
+      CalendarEntriesDom.spec
       DayPageDom.spec
       DeckDom.spec
       EditorDom.spec

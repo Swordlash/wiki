@@ -56,6 +56,11 @@ module Wiki.App.Plugin
   , KindView (..)
   , KindInput (..)
   , Child (..)
+  , PageText (..)
+  , KindData (..)
+  , ChildData (..)
+  , kindData
+  , childData
 
     -- * Options
   , Options (..)
@@ -97,6 +102,7 @@ where
 import DOM.HTML.Indexed qualified as I
 import Data.Aeson (Value)
 import Data.Row (HasType)
+import Data.Time (LocalTime, UTCTime)
 import Halogen qualified as H
 import Halogen.HTML qualified as HH
 import Halogen.HTML.Properties qualified as HP
@@ -111,7 +117,7 @@ import Wiki.App.Route (Route)
 import Wiki.App.View.Common (attr)
 import Wiki.Core.Assistant.Edit (Change, Decision, Edit, Refusal, Replacement)
 import Wiki.Core.Assistant.Prompt (Span)
-import Wiki.Core.Id (UserId)
+import Wiki.Core.Id (PageId, UserId)
 import Wiki.Core.Markdown.Problems (IslandPlace, Problem)
 import Wiki.Core.Markdown.Render (IslandKey)
 import Wiki.Core.Page (Page, PageSummary)
@@ -286,40 +292,103 @@ data Face = Logo Text (Maybe Text) | ChatGlyph | Letter Text
 -- kind, and a page of the kind is shown as a document. The kind must be
 -- one of "Wiki.Core.PageKind"'s @knownKinds@, which the backends take.
 --
--- The surface draws from its input alone: it asks no backend, and reads
--- no clock, so that the page the server renders ahead of the program is
--- the page the program shows. What a library draws in the browser, in an
--- element the surface holds by ref (the calendar's month), comes after
--- that first render, and the element is empty in it. It is not shown on
--- an old version of the page: what the input holds is of the page as it
--- is now.
+-- The surface's first render draws from its input alone, so that the page
+-- the server renders ahead of the program is the page the program shows.
+-- After it, the surface may read the pages under its page ('Child''s
+-- @readText@): the calendar reads its days' pages once the month is drawn in
+-- the browser. It reads no clock: the present time comes in its input. What
+-- a library draws in the browser, in an element the surface holds by ref
+-- (the calendar's month), comes after that first render, and the element
+-- is empty in it. It is not shown on an old version of the page: what the
+-- input holds is of the page as it is now.
 data KindView m = KindView
   { kind :: PageKind
   , label :: Text
   , hint :: Text
-  , surface :: H.Component (Const Void) KindInput Void m
+  , surface :: H.Component (Const Void) (KindInput m) Void m
   }
 
 -- | 'KindInput' is what the page view gives a 'KindView''s surface each
 -- time it renders: the page, the pages directly under it in the space's
 -- order ('Child'), the plugin's options for the reader ('AgentInput''s
--- @options@), and whether the reader may edit the page's space.
-data KindInput = KindInput
+-- @options@), whether the reader may edit the page's space, the reader's
+-- session (the shell's number of it: the same user signed out and in again
+-- is another session), and the present time in the reader's time zone, as
+-- the page view last read it ('Nothing' in its first render, and in the
+-- page the server renders ahead of the program).
+--
+-- Two inputs are equal when their data are ('kindData'): the reads of the
+-- pages under the page are not compared.
+data KindInput m = KindInput
   { page :: Page
-  , under :: [Child]
+  , under :: [Child m]
   , options :: Maybe Value
   , mayEdit :: Bool
+  , reader :: Int
+  , now :: Maybe LocalTime
+  }
+
+instance Eq (KindInput m) where
+  a == b = kindData a == kindData b
+
+-- | 'KindData' is a 'KindInput' without the reads of its pages: what two
+-- inputs are compared by, and what a surface keeps of its input to tell a
+-- change.
+data KindData = KindData
+  { page :: Page
+  , under :: [ChildData]
+  , options :: Maybe Value
+  , mayEdit :: Bool
+  , reader :: Int
+  , now :: Maybe LocalTime
   }
   deriving stock (Eq)
 
+-- | The data of an input. Its pattern names every field by its place, so
+-- that a field added to 'KindInput' does not compile until it is either
+-- compared here or said not to be.
+kindData :: KindInput m -> KindData
+kindData (KindInput page under options mayEdit session time) = KindData {page, under = map childData under, options, mayEdit, reader = session, now = time}
+
 -- | 'Child' is a page directly under the page shown, as the space's list
 -- of pages holds it (in an encrypted space, with its title decrypted in
--- this browser), and the link that opens it.
-data Child = Child
+-- this browser), the link that opens it, and a read of its text.
+--
+-- 'readText' reads the page as the page view reads a page: its text, decrypted
+-- in this browser in an encrypted space, or what to tell the reader when
+-- it cannot be read. It reads the page at the place it has in the list the
+-- input was made from; a page found there that is another one is refused.
+-- It waits: call it in 'H.async'. A read records nothing on the server.
+data Child m = Child
+  { page :: PageSummary
+  , link :: Link
+  , readText :: m (Either Text PageText)
+  }
+
+instance Eq (Child m) where
+  a == b = childData a == childData b
+
+-- | 'ChildData' is a 'Child' without its read.
+data ChildData = ChildData
   { page :: PageSummary
   , link :: Link
   }
   deriving stock (Eq)
+
+-- | The data of a page under the page shown, by the places of its fields,
+-- as 'kindData'.
+childData :: Child m -> ChildData
+childData (Child page target _read) = ChildData {page, link = target}
+
+-- | 'PageText' is a page as 'Child''s @readText@ gives it: its id, its title,
+-- its text and the time of its latest version.
+data PageText = PageText
+  { id :: PageId
+  , title :: Text
+  , body :: Text
+  , updatedAt :: UTCTime
+  }
+  deriving stock (Eq, Show)
 
 --------------------------------------------------------------------------------
 -- Options

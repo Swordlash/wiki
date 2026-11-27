@@ -589,7 +589,7 @@ calendarInput router wiki = runMemWiki wiki $ do
         , link = Plugin.linkTo router (Page (slugs ["team"]) (slugs ["days"] <> [c.slug]))
         , readText = pure (bimap show (\p -> PageText {id = p.id, title = p.title, body = p.body, updatedAt = p.updatedAt}) read')
         }
-  pure KindInput {page = shown, under, options = Nothing, mayEdit = True, reader = 0, now = Nothing}
+  pure KindInput {page = shown, under, options = Nothing, mayEdit = True, reader = 0, clock = Nothing}
 
 -- | A day as the wiki writes a date: 2026-11-27.
 iso :: Day -> Text

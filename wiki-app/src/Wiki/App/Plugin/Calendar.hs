@@ -29,7 +29,9 @@
 -- and when, and what the month is told, are the machine's
 -- ("Wiki.App.Plugin.Calendar.Machine"), which the surface runs. A task is
 -- drawn with its box, a done one struck through and a missed one red, by
--- the present time the page view gives. A click on an entry opens its
+-- the reader's clock the page view gives, which the surface reads when
+-- its entries change and once more at the moment a task shown turns
+-- missed, never on a timer of its own. A click on an entry opens its
 -- day's page, as a click on the day's number does. When some days' entries
 -- could not be read, a line under the month says how many, with "Try
 -- again".
@@ -123,16 +125,15 @@ marked :: [Child m] -> [Marked]
 marked under = [Marked {day = d, address = linkAddress c.link, name = dayName d} | (d, c) <- firstOfDates under]
 
 -- | What the machine is told of the surface's input, made from the
--- input's data, without the reads: the reader's session, the calendar's
--- page, the first page of each date with the time of its latest version as
--- the list gives it, and the present time.
+-- input's data, without the reads and the clock: the reader's session,
+-- the calendar's page, and the first page of each date with the time of
+-- its latest version as the list gives it.
 machineInput :: KindData -> M.Input
 machineInput given =
   M.Input
     { reader = given.reader
     , calendar = given.page.id
     , days = Map.fromList [(d, M.Listed {page = c.page.id, version = M.Version c.page.updatedAt}) | (d, c) <- firstOfDates given.under]
-    , present = given.now
     }
 
 -- | 'Island' is what the surface asks of the month's island: show the
@@ -260,6 +261,9 @@ surfaceWith island =
       Initialize -> do
         st <- get
         H.getRef st.host >>= traverse_ (\el -> H.sync (liftIO (island.showDays el st.marks)) >> modify (\s -> s {shown = Just el}))
+        -- The time, read once as the surface starts, so that the first
+        -- entries drawn are marked by it.
+        tellTime
       -- The page view gives its input at each of its renders: taken, and
       -- the list drawn again, only when its data changed, since a calendar
       -- of years of days is a long list. A change of the pages under the
@@ -274,6 +278,7 @@ surfaceWith island =
           put st {input, marks}
           when (marks /= st.marks) $
             for_ st.shown (\el -> H.sync (liftIO (island.showDays el marks)))
+          tellTime
           happen (M.Inputs (machineInput (kindData input)))
       -- Drawn, the month folds the list, unless the reader has the focus
       -- in it: the check and the fold are one call of the browser's, made
@@ -283,7 +288,7 @@ surfaceWith island =
         modify (\st -> st {month = Drawn})
         gets (\st -> st.allDays) >>= H.getRef >>= traverse_ (H.sync . liftIO . island.foldDays)
       MonthDrawn (Just _) -> modify (\st -> st {month = Failed})
-      RangeShown range -> happen (M.Ranged range)
+      RangeShown range -> tellTime >> happen (M.Ranged range)
       TryAgain -> happen M.Retry
       DayClicked d -> gets (\st -> dayLink st.input.under d) >>= traverse_ openLink
       Followed l click -> followLink l click
@@ -292,12 +297,22 @@ surfaceWith island =
     happen :: M.Event -> H.HalogenM (State m) (Action m) Empty Void m ()
     happen = Machine.happen machineSpec
 
+    -- Tell the machine the time, read from the reader's clock in place,
+    -- where there is one: before a change of the input or the range, so
+    -- that the entries drawn after it are marked by the time as it is.
+    tellTime :: H.HalogenM (State m) (Action m) Empty Void m ()
+    tellTime = gets (\st -> st.input.clock) >>= traverse_ (\clock -> H.sync (liftIO clock) >>= happen . M.Clock Nothing)
+
     -- The machine's step runs in one change of the state, and its effects
     -- are carried out in their order, none waiting: a read is an ask,
     -- whose work, forked ('Machine.run', in 'H.async'), reads the day's
-    -- page found in the input of this step and parses it, and whose answer
-    -- is stepped when it comes; the entries are told to the month in
-    -- place, through 'H.sync'.
+    -- page found in the input of this step, parses it and reads the clock,
+    -- and whose answer is stepped when it comes; the entries are told to
+    -- the month in place, through 'H.sync'. A wake is a pause
+    -- ('Machine.delay', which the test's clock drives and a wait for a
+    -- quiet program does not wait for: a wake may be hours away), under
+    -- the key '()', which 'M.StopWake' cancels; then the clock is read in
+    -- a fork, and its time stepped.
     machineSpec :: Machine.Spec () (State m) (Action m) Empty Void m M.Event M.Effect M.Model
     machineSpec = Machine.Spec {Machine.step = M.step, Machine.carry = carry, Machine.get = \st -> st.machine, Machine.set = \machine st -> st {machine}}
 
@@ -305,10 +320,20 @@ surfaceWith island =
     carry = \case
       M.ReadDay ticket page ->
         Machine.AskWith
-          (gets (\st -> find (\c -> c.page.id == page) st.input.under))
-          (Machine.run . readEntries)
-          (M.Answered ticket . either (const (Left "The day's page could not be read.")) identity)
+          (gets (\st -> (find (\c -> c.page.id == page) st.input.under, st.input.clock)))
+          (\(child, clock) -> Machine.run ((,) <$> readEntries child <*> liftIO (sequence clock)))
+          ( \case
+              Right (entries, time) -> M.Answered ticket entries time
+              Left _ -> M.Answered ticket (Left "The day's page could not be read.") Nothing
+          )
       M.Draw entries -> Machine.Now $ gets (\st -> st.shown) >>= traverse_ (\el -> Sync.sync (liftIO (island.showDayEntries el entries)))
+      M.WakeAt ticket _ pause -> Machine.AskUnder () (Machine.delay pause) (const (M.Woke ticket))
+      M.StopWake -> Machine.Cancel ()
+      M.ReadClock ticket ->
+        Machine.AskWith
+          (gets (\st -> st.input.clock))
+          (Machine.run . liftIO . sequence)
+          (either (const M.Unclocked) (maybe M.Unclocked (M.Clock (Just ticket))))
 
 -- | What the line under the month says when the entries of some days in
 -- the range shown could not be read.

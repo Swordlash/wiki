@@ -23,7 +23,8 @@ title: A calendar's month shows its highlighted entries
   shows on the 26th "09:00 Standup", "Pay the invoice" struck through,
   and, from the 27th on, "10:00 Call the bank" in red; "Lunch" is not
   highlighted and is not shown in the month. Tick "Call the bank" on the
-  day's page, come back, and the month shows it done. This works in an
+  day's page, come back, and the month shows it done. A calendar left
+  open turns a task red when its hour passes. This works in an
   encrypted space too: the days' pages are read and decrypted in your
   browser.
 

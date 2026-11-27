@@ -296,7 +296,8 @@ data Face = Logo Text (Maybe Text) | ChatGlyph | Letter Text
 -- the server renders ahead of the program is the page the program shows.
 -- After it, the surface may read the pages under its page ('Child''s
 -- @readText@): the calendar reads its days' pages once the month is drawn in
--- the browser. It reads no clock: the present time comes in its input. What
+-- the browser. It reads the reader's clock its input gives, when it needs
+-- the time, and has none in that first render's page. What
 -- a library draws in the browser, in an element the surface holds by ref
 -- (the calendar's month), comes after that first render, and the element
 -- is empty in it. It is not shown on an old version of the page: what the
@@ -313,34 +314,35 @@ data KindView m = KindView
 -- order ('Child'), the plugin's options for the reader ('AgentInput''s
 -- @options@), whether the reader may edit the page's space, the reader's
 -- session (the shell's number of it: the same user signed out and in again
--- is another session), and the present time in the reader's time zone, as
--- the page view last read it ('Nothing' in its first render, and in the
--- page the server renders ahead of the program).
+-- is another session), and the reader's clock: a read of the present time
+-- in the reader's time zone ('Nothing' where there is no reader: in the
+-- page the server renders ahead of the program, and natively). A read of
+-- the clock does not wait.
 --
 -- Two inputs are equal when their data are ('kindData'): the reads of the
--- pages under the page are not compared.
+-- pages under the page and the clock are not compared, so an input changes
+-- only when its data do.
 data KindInput m = KindInput
   { page :: Page
   , under :: [Child m]
   , options :: Maybe Value
   , mayEdit :: Bool
   , reader :: Int
-  , now :: Maybe LocalTime
+  , clock :: Maybe (IO LocalTime)
   }
 
 instance Eq (KindInput m) where
   a == b = kindData a == kindData b
 
--- | 'KindData' is a 'KindInput' without the reads of its pages: what two
--- inputs are compared by, and what a surface keeps of its input to tell a
--- change.
+-- | 'KindData' is a 'KindInput' without the reads of its pages and the
+-- clock: what two inputs are compared by, and what a surface keeps of its
+-- input to tell a change.
 data KindData = KindData
   { page :: Page
   , under :: [ChildData]
   , options :: Maybe Value
   , mayEdit :: Bool
   , reader :: Int
-  , now :: Maybe LocalTime
   }
   deriving stock (Eq)
 
@@ -348,7 +350,7 @@ data KindData = KindData
 -- that a field added to 'KindInput' does not compile until it is either
 -- compared here or said not to be.
 kindData :: KindInput m -> KindData
-kindData (KindInput page under options mayEdit session time) = KindData {page, under = map childData under, options, mayEdit, reader = session, now = time}
+kindData (KindInput page under options mayEdit session _clock) = KindData {page, under = map childData under, options, mayEdit, reader = session}
 
 -- | 'Child' is a page directly under the page shown, as the space's list
 -- of pages holds it (in an encrypted space, with its title decrypted in

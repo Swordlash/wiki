@@ -41,6 +41,21 @@
 --   they change, with the tasks missed at the present time
 --   ('Wiki.Core.Markdown.Day.missed'). The month itself shows those of the
 --   range it shows, and in the month view the highlighted ones only.
+-- * The present time is the one last read from the reader's clock. The
+--   surface reads it when it starts, and before it tells a change of its
+--   input or of the range ('Clock'); a read's answer brings the time read
+--   with it ('Answered'). So every step that changes the entries drawn
+--   knows the time as it is then, and nothing is read on a timer.
+-- * A missed task can also appear with time alone, when its hour passes.
+--   For that one moment, the earliest at which a task of the range shown
+--   turns missed ('nextMissed'), the machine keeps one wake out
+--   ('WakeAt'): a pause, after which the time is read again and the marks
+--   drawn by it. A pause is at most 'longestPause'; a wake that ends
+--   before its moment reads the time, and is made again for the rest. Each time the entries or the time change, the wake is
+--   made again if that moment changed, and the one out before is stopped
+--   ('StopWake'); its late answer, matched by its 'Ticket', is dropped.
+--   When no task can turn missed (all done, all missed already, or none),
+--   no wake is out.
 module Wiki.App.Plugin.Calendar.Machine
   ( -- * The model
     Model (..)
@@ -53,8 +68,10 @@ module Wiki.App.Plugin.Calendar.Machine
   , Asked (..)
   , Entry (..)
   , Ticket (..)
+  , Wake (..)
   , initial
   , outAtOnce
+  , longestPause
   , inRange
   , failedInRange
 
@@ -66,17 +83,21 @@ module Wiki.App.Plugin.Calendar.Machine
     -- * A day's page read
   , entriesOf
   , longestDay
+
+    -- * When a task turns missed
+  , nextMissed
+  , shownEntries
   )
 where
 
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as T
-import Data.Time (Day, LocalTime, UTCTime)
+import Data.Time (Day, LocalTime (..), NominalDiffTime, UTCTime, addDays, addLocalTime, diffLocalTime, midnight)
 import Protolude hiding (Read)
 import Wiki.Core.Id (PageId)
 import Wiki.Core.Markdown.Ast (parseMarkdown)
-import Wiki.Core.Markdown.Day (DayEntry (..), EntryTime, missed, pageDayEntries)
+import Wiki.Core.Markdown.Day (DayEntry (..), EntryTime (..), missed, pageDayEntries)
 
 -- | 'Version' is the version of a page a read was asked for: the time of
 -- the page's latest version, as the list of the space's pages gives it.
@@ -87,8 +108,8 @@ import Wiki.Core.Markdown.Day (DayEntry (..), EntryTime, missed, pageDayEntries)
 newtype Version = Version UTCTime
   deriving stock (Eq, Show)
 
--- | 'Ticket' is the number of one read: its answer comes back with it. No
--- two reads of one surface get the same ticket.
+-- | 'Ticket' is the number of one read or one wake: its answer comes back
+-- with it. No two reads or wakes of one surface get the same ticket.
 newtype Ticket = Ticket Int
   deriving stock (Eq, Ord, Show)
 
@@ -115,16 +136,13 @@ data Listed = Listed
   deriving stock (Eq, Show)
 
 -- | 'Input' is what the surface tells the machine of its input: the
--- reader's session (the shell's number of it), the calendar's page, its
--- days (for each date, the first page under the calendar titled with it,
--- the page a click on the date opens), and the present time in the
--- reader's time zone, which the page view reads once a minute ('Nothing'
--- before it first reads it).
+-- reader's session (the shell's number of it), the calendar's page, and
+-- its days (for each date, the first page under the calendar titled with
+-- it, the page a click on the date opens).
 data Input = Input
   { reader :: Int
   , calendar :: PageId
   , days :: Map Day Listed
-  , present :: Maybe LocalTime
   }
   deriving stock (Eq, Show)
 
@@ -156,10 +174,18 @@ data Entry = Entry
   }
   deriving stock (Eq, Show)
 
+-- | 'Wake' is the wake out: its ticket, and the moment it is for.
+data Wake = Wake
+  { ticket :: Ticket
+  , at :: LocalTime
+  }
+  deriving stock (Eq, Show)
+
 -- | 'Model' is what the machine knows: the input; the range the month
 -- shows, once it has told one; what was read, by page; the reads out, by
--- ticket; the next read's ticket; and the entries the month was last told
--- to draw.
+-- ticket; the next ticket; the entries the month was last told to draw;
+-- the present time last read ('Nothing' before the first read, and
+-- always where there is no clock); and the wake out, if one is.
 data Model = Model
   { input :: Input
   , range :: Maybe Range
@@ -167,13 +193,15 @@ data Model = Model
   , out :: Map Ticket Asked
   , next :: Ticket
   , drawn :: [Entry]
+  , present :: Maybe LocalTime
+  , wake :: Maybe Wake
   }
   deriving stock (Eq, Show)
 
 -- | The model of a surface that has read nothing, and whose month has not
 -- been drawn.
 initial :: Input -> Model
-initial input = Model {input, range = Nothing, reads = mempty, out = mempty, next = Ticket 0, drawn = []}
+initial input = Model {input, range = Nothing, reads = mempty, out = mempty, next = Ticket 0, drawn = [], present = Nothing, wake = Nothing}
 
 -- | How many reads are out at most. A month shows six weeks, so up to 42
 -- days with a page; one read at a time would wait for 42 answers in turn.
@@ -181,6 +209,14 @@ initial input = Model {input, range = Nothing, reads = mempty, out = mempty, nex
 -- quickly from leaving many reads behind.
 outAtOnce :: Int
 outAtOnce = 4
+
+-- | The longest pause of a wake, in seconds: twelve hours. A wake for a
+-- later moment ends early, reads the time, and is made again for the rest.
+-- A browser's timer keeps at most about 24 days, and one asked for longer
+-- ends at once; and a computer asleep stops the timers, so a long pause
+-- would end late.
+longestPause :: NominalDiffTime
+longestPause = 12 * 3600
 
 data Event
   = -- | The surface's input, as it is now. Told at every render; one equal
@@ -190,10 +226,20 @@ data Event
     -- reader pages or changes the view.
     Ranged Range
   | -- | The answer of the read with this ticket: the page's entries, or why
-    -- they could not be read.
-    Answered Ticket (Either Text [DayEntry])
+    -- they could not be read, and the time read once they were ('Nothing'
+    -- where there is no clock).
+    Answered Ticket (Either Text [DayEntry]) (Maybe LocalTime)
   | -- | The reader asked to try the failed reads again.
     Retry
+  | -- | The time, read from the reader's clock: when the surface starts
+    -- ('Nothing'), before it tells a change of its input or its range
+    -- ('Nothing'), or after the wake with this ticket.
+    Clock (Maybe Ticket) LocalTime
+  | -- | The pause of the wake with this ticket is over.
+    Woke Ticket
+  | -- | The clock could not be read after a wake. A wake is made only
+    -- where there is a clock, so it does not happen; nothing changes.
+    Unclocked
   deriving stock (Eq, Show)
 
 data Effect
@@ -203,6 +249,15 @@ data Effect
   | -- | Tell the month to draw these entries, in the place of those it
     -- drew.
     Draw [Entry]
+  | -- | Wake under this ticket for this moment: after a pause of this
+    -- long, from the present time last read to the moment, or
+    -- 'longestPause' if that is shorter, its answer is 'Woke'.
+    WakeAt Ticket LocalTime NominalDiffTime
+  | -- | Stop the wake out: its answer never comes.
+    StopWake
+  | -- | Read the reader's clock for the wake with this ticket: the answer
+    -- is 'Clock' with the ticket.
+    ReadClock Ticket
   deriving stock (Eq, Show)
 
 step :: Event -> Model -> (Model, [Effect])
@@ -220,10 +275,10 @@ step event model = case event of
   Ranged range
     | Just range == model.range -> (model, [])
     | otherwise -> settle model {range = Just range}
-  Answered ticket answer -> case Map.lookup ticket model.out of
+  Answered ticket answer time -> case Map.lookup ticket model.out of
     Nothing -> (model, [])
     Just asked ->
-      let freed = model {out = Map.delete ticket model.out}
+      let freed = model {out = Map.delete ticket model.out, present = time <|> model.present}
        in settle $
             if listedVersion freed.input asked.page == Just asked.version
               then freed {reads = Map.insert asked.page Read {version = asked.version, entries = answer} freed.reads}
@@ -231,14 +286,75 @@ step event model = case event of
   Retry ->
     let failed = Set.fromList [l.page | (_, l) <- failedListed model]
      in settle model {reads = Map.withoutKeys model.reads failed}
+  Clock which time -> case which of
+    Nothing -> settle model {present = Just time}
+    -- The time read after the wake out: the wake is over.
+    Just ticket
+      | ((\w -> w.ticket) <$> model.wake) == Just ticket -> settle model {present = Just time, wake = Nothing}
+      | otherwise -> (model, [])
+  -- The wake's pause is over: the time is read again. A wake stopped since
+  -- reads nothing.
+  Woke ticket
+    | ((\w -> w.ticket) <$> model.wake) == Just ticket -> (model, [ReadClock ticket])
+    | otherwise -> (model, [])
+  Unclocked -> (model, [])
 
--- | The model after a step, with the reads it sends and the entries it
--- tells the month, when they changed.
+-- | The model after a step, with the reads it sends, the entries it tells
+-- the month when they changed, and the wake for the next moment a task of
+-- the range shown turns missed, when that moment changed.
 settle :: Model -> (Model, [Effect])
 settle model =
   let (filled, sent) = fill model
       entries = drawnOf filled
-   in (filled {drawn = entries}, [Draw entries | entries /= model.drawn] <> sent)
+      (woken, wakes) = rewake filled {drawn = entries}
+   in (woken, [Draw entries | entries /= model.drawn] <> sent <> wakes)
+
+-- | The wake for the next moment a task of the range shown turns missed,
+-- by the present time last read: made when that moment differs from the
+-- one of the wake out, which is stopped; none when no task can turn
+-- missed, or no time was read.
+rewake :: Model -> (Model, [Effect])
+rewake model = case (model.present, model.present >>= \now -> nextMissed now (shownEntries model)) of
+  (Just now, Just at)
+    | ((\w -> w.at) <$> model.wake) == Just at -> (model, [])
+    | otherwise ->
+        let Ticket n = model.next
+         in ( model {next = Ticket (n + 1), wake = Just Wake {ticket = model.next, at}}
+            , [StopWake | isJust model.wake] <> [WakeAt model.next at (min longestPause (diffLocalTime at now))]
+            )
+  _ -> (model {wake = Nothing}, [StopWake | isJust model.wake])
+
+-- | The entries of the days in the range shown whose pages were read, with
+-- their dates: those whose marks the month shows.
+shownEntries :: Model -> [(Day, DayEntry)]
+shownEntries model =
+  [ (d, e)
+  | Just range <- [model.range]
+  , (d, l) <- Map.toAscList model.input.days
+  , inRange range d
+  , Just r <- [Map.lookup l.page model.reads]
+  , Right es <- [r.entries]
+  , e <- es
+  ]
+
+-- | The earliest moment after @now@ at which one of these entries turns
+-- missed ('Wiki.Core.Markdown.Day.missed'), if one can: a task not done
+-- and not missed yet. A task at a time is missed from the moment after
+-- that time, so it turns missed a second after it; a task for the whole
+-- day at the midnight that ends its day.
+--
+-- The day's page (#402) brings the same function to
+-- "Wiki.Core.Markdown.Day", which settles what happens at the moment
+-- itself; this one is to be replaced by it.
+nextMissed :: LocalTime -> [(Day, DayEntry)] -> Maybe LocalTime
+nextMissed now entries = minimumMay [at | (d, e) <- entries, not (missed d now e), Just at <- [turns d e], at > now]
+  where
+    turns d e = case e.task of
+      Just False -> Just $ case e.time of
+        AllDay -> LocalTime (addDays 1 d) midnight
+        At start -> addLocalTime 1 (LocalTime d start)
+        Span _ end -> addLocalTime 1 (LocalTime d end)
+      _ -> Nothing
 
 -- | Send the reads wanted, in the order of the days, while fewer than
 -- 'outAtOnce' are out: of each day in the range shown whose page is not
@@ -271,7 +387,7 @@ listedVersion input page = head [l.version | l <- Map.elems input.days, l.page =
 -- one answers.
 drawnOf :: Model -> [Entry]
 drawnOf model =
-  [ Entry {date = d, time = e.time, label = e.label, highlight = e.highlight, task = e.task, missed = maybe False (\now -> missed d now e) model.input.present}
+  [ Entry {date = d, time = e.time, label = e.label, highlight = e.highlight, task = e.task, missed = maybe False (\now -> missed d now e) model.present}
   | (d, l) <- Map.toAscList model.input.days
   , Just r <- [Map.lookup l.page model.reads]
   , Right es <- [r.entries]

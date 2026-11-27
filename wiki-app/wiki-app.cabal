@@ -118,6 +118,7 @@ library
       Wiki.App.Plugin.Assistant.Settings
       Wiki.App.Plugin.Calendar
       Wiki.App.Plugin.Calendar.Island
+      Wiki.App.Plugin.Calendar.Machine
       Wiki.App.Plugin.Capability.Assistant
       Wiki.App.Plugin.Errors
       Wiki.App.Plugin.External
@@ -385,6 +386,7 @@ test-suite wiki-app-test
         Test.Backend.Persist
         Test.Blog
         Test.CalendarDom
+        Test.CalendarMachine
         Test.DayPageDom
         Test.CommentsDom
         Test.LivePreviewDom

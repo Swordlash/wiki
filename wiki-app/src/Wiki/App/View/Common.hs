@@ -152,6 +152,11 @@ data Context = Context
   -- ^ Why the reader's last write of each plugin's options was refused,
   -- for the plugin's surfaces ('Wiki.App.Plugin.Registry.refusalFor');
   -- "Wiki.App.View.Plugins.Machine"'s @optionsRefused@.
+  , optionsWriting :: Set PluginId
+  -- ^ The plugins whose options for the reader are being written: the
+  -- write is out, or waits its turn behind another write of the plugins'.
+  -- A plugin's surface shows its change as under way meanwhile;
+  -- "Wiki.App.View.Plugins.Machine"'s @writingOptions@.
   , pluginsRead :: Bool
   -- ^ Whether 'plugins' and 'external' are what this session's read
   -- answered, and not the defaults held until it does, or when it failed

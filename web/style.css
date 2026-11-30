@@ -2302,6 +2302,29 @@ pre.numbered > code {
   color: var(--muted);
 }
 
+/* "Subscribe" or "Unsubscribe", in a row of its own above the month, at
+   the right, as tall as the button whatever it says. The line at its
+   left says why the last change was not made; its place is there, empty,
+   otherwise. So a change of either moves nothing of the month. */
+.calendar-subscription {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.calendar-subscription-problem {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--danger);
+}
+
+.calendar-subscribe[aria-busy="true"] {
+  cursor: progress;
+  opacity: 0.6;
+}
+
 .attachment-meta {
   margin-left: 0.6rem;
   font-size: 0.85rem;

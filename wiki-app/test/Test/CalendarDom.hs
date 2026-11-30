@@ -26,15 +26,17 @@ import Protolude hiding (find)
 import Test.Harness.MemDom
 import Test.Hspec hiding (pending)
 import Wiki.Api.Plugins (PluginChoice (..), PluginId (..), PluginState (..), Plugins (..), noPlugins)
-import Wiki.App.Backend (MonadWiki (..), Session, WikiError (..), session)
+import Wiki.App.Backend (MonadWiki (..), Session, WikiError (..), anonymousIn, session)
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki, switchUser)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
+import Wiki.App.Plugin.Calendar.Options (tooMany)
 import Wiki.App.Route (Route (..), route)
 import Wiki.App.Route qualified as R
-import Wiki.App.View.Common (Context (..), pageRouteOf)
+import Wiki.App.View.Common (Context (..), ViewOutput (..), pageRouteOf)
 import Wiki.App.View.NewPage qualified as NewPage
 import Wiki.App.View.Page qualified as Page
+import Wiki.Core.Access (Access (..))
 import Wiki.Core.Id (UserId (..))
 import Wiki.Core.Page (PageSummary)
 import Wiki.Core.Page qualified as P
@@ -358,3 +360,83 @@ spec = describe "the calendar, a plugin's kind of page" $ do
       withView (run w.wiki) Page.component (pageInput w rita noPlugins w.projects ps ["plans"]) $ \view -> do
         settle view
         textOf view ".calendar-empty" `shouldReturn` "No days yet."
+
+  describe "Subscribe" $ do
+    let withOptions o = noPlugins {mine = Map.fromList [(PluginId "calendar", PluginChoice {state = PluginDefault, options = o})]}
+        other = object ["theme" .= ("dark" :: Text)]
+        entryOf w = object ["page" .= w.days.id, "space" .= w.team.id]
+        -- The options the page view told the shell to write, in order.
+        told view = (\os -> [(p, o) | PluginOptions p o <- os]) <$> outputs view
+        button view = textOf view ".calendar-subscribe"
+        busy view = find view ".calendar-subscribe" >>= maybe (pure Nothing) (fmap (\as -> head [v | ((_, k), v) <- as, k == "aria-busy"]) . N.attributeList)
+        -- The page view's input for the calendar "Days", for the
+        -- administrator, with the plugins and the context changed.
+        given w known f ps = let i = pageInput w w.admin known w.team ps ["days"] in i {Page.context = f i.context}
+    it "tells the options with the calendar added and every other key kept, and its name follows the options the shell holds" $ withWiki $ \w -> do
+      ps <- pagesOf w w.team
+      let subscribed = object ["theme" .= ("dark" :: Text), "subscriptions" .= [entryOf w]]
+      withView (run w.wiki) Page.component (given w (withOptions (Just other)) identity ps) $ \view -> do
+        settle view
+        button view `shouldReturn` "Subscribe"
+        busy view `shouldReturn` Nothing
+        click view ".calendar-subscribe"
+        settle view
+        told view `shouldReturn` [(PluginId "calendar", Just subscribed)]
+        -- The click changes no name: the options the input holds do. Until
+        -- they change, the button is busy, and takes no second click.
+        button view `shouldReturn` "Subscribe"
+        busy view `shouldReturn` Just "true"
+        click view ".calendar-subscribe"
+        settle view
+        length <$> told view `shouldReturn` 1
+        -- The shell holds the options chosen while their write is out.
+        setInput view (given w (withOptions (Just subscribed)) (\c -> c {optionsWriting = Set.singleton (PluginId "calendar")}) ps)
+        settle view
+        button view `shouldReturn` "Unsubscribe"
+        busy view `shouldReturn` Just "true"
+        click view ".calendar-subscribe"
+        settle view
+        length <$> told view `shouldReturn` 1
+        -- Written: the button takes a click again, which takes the
+        -- calendar out and gives the options back as they were.
+        setInput view (given w (withOptions (Just subscribed)) identity ps)
+        settle view
+        busy view `shouldReturn` Nothing
+        click view ".calendar-subscribe"
+        settle view
+        told view `shouldReturn` [(PluginId "calendar", Just subscribed), (PluginId "calendar", Just other)]
+
+    it "names the button Unsubscribe for a calendar subscribed to, and clears options left empty" $ withWiki $ \w -> do
+      ps <- pagesOf w w.team
+      withView (run w.wiki) Page.component (given w (withOptions (Just (object ["subscriptions" .= [entryOf w]]))) identity ps) $ \view -> do
+        settle view
+        button view `shouldReturn` "Unsubscribe"
+        click view ".calendar-subscribe"
+        settle view
+        told view `shouldReturn` [(PluginId "calendar", Nothing)]
+
+    it "shows no button to someone not signed in" $ withWiki $ \w -> do
+      ps <- pagesOf w w.team
+      withView (run w.wiki) Page.component (pageInput w (anonymousIn Open) noPlugins w.team ps ["days"]) $ \view -> do
+        settle view
+        listedDays view `shouldReturn` ["Friday, 27 November 2026", "Wednesday, 25 November 2026"]
+        isJust <$> find view ".calendar-subscribe" `shouldReturn` False
+
+    it "says why the last write was refused beside the button, which shows the options the shell holds" $ withWiki $ \w -> do
+      ps <- pagesOf w w.team
+      withView (run w.wiki) Page.component (given w (withOptions (Just other)) (\c -> c {optionsRefused = Map.singleton (PluginId "calendar") (Invalid "A plugin's options are at most 16 kB.")}) ps) $ \view -> do
+        settle view
+        button view `shouldReturn` "Subscribe"
+        textOf view ".calendar-subscription-problem" `shouldReturn` "A plugin's options are at most 16 kB."
+        busy view `shouldReturn` Nothing
+
+    it "tells nothing for a fifty-first subscription, and says why" $ withWiki $ \w -> do
+      ps <- pagesOf w w.team
+      let fifty = object ["subscriptions" .= [object ["page" .= ("elsewhere-" <> show i :: Text), "space" .= w.team.id] | i <- [1 :: Int .. 50]]]
+      withView (run w.wiki) Page.component (given w (withOptions (Just fifty)) identity ps) $ \view -> do
+        settle view
+        textOf view ".calendar-subscription-problem" `shouldReturn` ""
+        click view ".calendar-subscribe"
+        settle view
+        told view `shouldReturn` []
+        textOf view ".calendar-subscription-problem" `shouldReturn` tooMany

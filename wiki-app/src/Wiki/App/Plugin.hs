@@ -55,6 +55,7 @@ module Wiki.App.Plugin
     -- * A kind of page
   , KindView (..)
   , KindInput (..)
+  , OptionsChange (..)
   , Child (..)
   , PageText (..)
   , ReaderClock (..)
@@ -304,17 +305,32 @@ data Face = Logo Text (Maybe Text) | ChatGlyph | Letter Text
 -- (the calendar's month), comes after that first render, and the element
 -- is empty in it. It is not shown on an old version of the page: what the
 -- input holds is of the page as it is now.
+--
+-- The surface changes the plugin's options for the reader by telling the
+-- host ('OptionsChange'), as an agent does ('SetOptions'): the calendar's
+-- "Subscribe".
 data KindView m = KindView
   { kind :: PageKind
   , label :: Text
   , hint :: Text
-  , surface :: H.Component (Const Void) (KindInput m) Void m
+  , surface :: H.Component (Const Void) (KindInput m) OptionsChange m
   }
+
+-- | 'OptionsChange' is what a kind's surface tells the host: the plugin's
+-- options for the reader as they are to be kept from now on ('Nothing'
+-- clears them). The host writes them through the same path as an agent's
+-- and the settings' ('SetOptions', 'SaveOptions'): one write of the
+-- plugin's options out at a time, the options last chosen given back to
+-- the surface while it is out ('KindInput''s @options@ and @writingOptions@).
+newtype OptionsChange = ChangeOptions (Maybe Value)
+  deriving stock (Eq, Show)
 
 -- | 'KindInput' is what the page view gives a 'KindView''s surface each
 -- time it renders: the page, the pages directly under it in the space's
--- order ('Child'), the plugin's options for the reader ('AgentInput''s
--- @options@), whether the reader may edit the page's space, the reader's
+-- order ('Child'), who is signed in, the plugin's options for the reader
+-- and why their last write was refused ('AgentInput''s @options@ and
+-- @refused@), whether a write of those options is out or waits its turn,
+-- whether the reader may edit the page's space, the reader's
 -- session (the shell's number of it: the same user signed out and in again
 -- is another session), and the reader's clock ("Wiki.App.Browser"'s
 -- 'ReaderClock': the present time in the reader's time zone, and how long
@@ -328,7 +344,13 @@ data KindView m = KindView
 data KindInput m = KindInput
   { page :: Page
   , under :: [Child m]
+  , user :: Maybe UserId
   , options :: Maybe Value
+  , refused :: Maybe Text
+  , writingOptions :: Bool
+  -- ^ Whether a write of the plugin's options for the reader is out, or
+  -- waits for another write of the plugins' to answer. While it is,
+  -- 'options' are the ones last chosen.
   , mayEdit :: Bool
   , reader :: Int
   , clock :: Maybe ReaderClock
@@ -343,7 +365,10 @@ instance Eq (KindInput m) where
 data KindData = KindData
   { page :: Page
   , under :: [ChildData]
+  , user :: Maybe UserId
   , options :: Maybe Value
+  , refused :: Maybe Text
+  , writingOptions :: Bool
   , mayEdit :: Bool
   , reader :: Int
   }
@@ -353,7 +378,7 @@ data KindData = KindData
 -- that a field added to 'KindInput' does not compile until it is either
 -- compared here or said not to be.
 kindData :: KindInput m -> KindData
-kindData (KindInput page under options mayEdit session _clock) = KindData {page, under = map childData under, options, mayEdit, reader = session}
+kindData (KindInput page under user options refused writingOptions mayEdit session _clock) = KindData {page, under = map childData under, user, options, refused, writingOptions, mayEdit, reader = session}
 
 -- | 'Child' is a page directly under the page shown, as the space's list
 -- of pages holds it (in an encrypted space, with its title decrypted in

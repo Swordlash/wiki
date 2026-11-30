@@ -36,7 +36,7 @@ import Wiki.App.Backend.Mem (newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Islands (MonadIslands)
-import Wiki.App.Plugin (Child (..), KindInput (..), KindView (..), PageText (..), Plugin (..))
+import Wiki.App.Plugin (Child (..), KindInput (..), KindView (..), OptionsChange, PageText (..), Plugin (..))
 import Wiki.App.Plugin qualified as Plugin
 import Wiki.App.Plugin.Calendar (calendar)
 import Wiki.App.Route (Route (..))
@@ -721,7 +721,7 @@ computed selector property = fromJSText <$> unsafeIOToPageM (js_computed_style (
 -- ('calendarSurface'): its input from now on.
 data SurfaceQuery m a = SetInput (KindInput m) a
 
-type SurfaceSlots = ("surface" .== H.Slot (Const Void) Void ())
+type SurfaceSlots = ("surface" .== H.Slot (Const Void) OptionsChange ())
 
 -- | The calendar's surface on its own, with an input the test changes
 -- ('SetInput'): a change of the pages under the calendar without the page
@@ -757,7 +757,7 @@ calendarInput router wiki = runMemWiki wiki $ do
         , link = Plugin.linkTo router (Page (slugs ["team"]) (slugs ["days"] <> [c.slug]))
         , readText = pure (bimap show (\p -> PageText {id = p.id, title = p.title, body = p.body, updatedAt = p.updatedAt}) read')
         }
-  pure KindInput {page = shown, under, options = Nothing, mayEdit = True, reader = 0, clock = Nothing}
+  pure KindInput {page = shown, under, user = Nothing, options = Nothing, refused = Nothing, writingOptions = False, mayEdit = True, reader = 0, clock = Nothing}
 
 -- | A day as the wiki writes a date: 2026-11-27.
 iso :: Day -> Text

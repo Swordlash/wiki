@@ -7,12 +7,8 @@
 @import "fullcalendar/themes/classic/theme.css";
 
 /* The classic theme's palette, in place of its palette.css. Today's cell
-   takes a quiet tint of the accent, not the theme's yellow. The list of a
-   day's whole-day entries opened from "+3 more" in the weeks is put at
-   the end of the page, outside the month: it has the palette and the
-   entries' styles too (`popoverClass` in web/src/calendar.js). */
-.calendar-month,
-.calendar-popover {
+   takes a quiet tint of the accent, not the theme's yellow. */
+.calendar-month {
   --fc-classic-button: var(--surface);
   --fc-classic-button-border: var(--border);
   --fc-classic-button-strong: var(--border);
@@ -69,11 +65,11 @@
    struck through and muted, and a missed task red (the palette's red, as
    on the day's page; in forced colours, where the red is lost, a wavy
    underline). */
-:is(.calendar-month, .calendar-popover) .calendar-entry:hover {
+.calendar-month .calendar-entry:hover {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
-:is(.calendar-month, .calendar-popover) .calendar-entry:focus-visible {
+.calendar-month .calendar-entry:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -82,17 +78,17 @@
    box, the time and the label are items of FullCalendar's row, which would
    not shrink below their text; they wrap onto more lines instead, and a
    word longer than the cell is broken. */
-:is(.calendar-month, .calendar-popover) .calendar-entry > * {
+.calendar-month .calendar-entry > * {
   flex-wrap: wrap;
   min-width: 0;
 }
 
-:is(.calendar-month, .calendar-popover) .calendar-entry span {
+.calendar-month .calendar-entry span {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-:is(.calendar-month, .calendar-popover) .calendar-entry-highlight {
+.calendar-month .calendar-entry-highlight {
   font-weight: 600;
 }
 
@@ -101,12 +97,12 @@
   margin-right: 0.25em;
 }
 
-:is(.calendar-month, .calendar-popover) .calendar-entry-done .calendar-entry-label {
+.calendar-month .calendar-entry-done .calendar-entry-label {
   text-decoration: line-through;
 }
 
 @media (forced-colors: active) {
-  :is(.calendar-month, .calendar-popover) .calendar-entry-missed .calendar-entry-label {
+  .calendar-month .calendar-entry-missed .calendar-entry-label {
     text-decoration: underline wavy;
     text-underline-offset: 0.3em;
   }
@@ -124,6 +120,41 @@
   border-radius: 0;
   font-size: 0.85em;
   white-space: nowrap;
+}
+
+/* The row of whole days in the weeks and the day: at most about a quarter
+   of the calendar's 600 px, and it scrolls by itself beyond that, so that
+   the hours always keep the rest, however many entries a day has and
+   however long their labels. FullCalendar's markup has no class of its
+   own for the row: it is the row directly in the grid's group of rows
+   that has a header ("All day"); the rows of the hours, which have one
+   too, are inside their own scroller. FullCalendar's row is a flex row of
+   one line, whose parts would stop at the row's visible height; allowed
+   to wrap, its one line is as tall as the tallest part, so the header,
+   the line after it, the days' borders and today's tint run to the last
+   entry. The days' box may shrink, so that nothing wraps. The header
+   scrolls with the cells, so their columns stay those of the hours. */
+.calendar-month [role="rowgroup"] > [role="row"]:has(> [role="rowheader"]) {
+  flex-wrap: wrap;
+  max-height: 145px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.calendar-month [role="rowgroup"] > [role="row"]:has(> [role="rowheader"]) > :nth-child(3) {
+  min-width: 0;
+}
+
+/* Where scrollbars take room (a desktop's), FullCalendar ends the row with
+   a gutter as wide as the hours' scrollbar, after the cells, so that their
+   columns line up. The row's own scrollbar takes that place instead: the
+   room is kept for it ('scrollbar-gutter') whether the row scrolls or not,
+   and FullCalendar's gutter, the row's fourth element, is not drawn.
+   Overlay scrollbars (a phone's, a Mac's) take no room and keep none.
+   Headless Chromium hides its scrollbars but still keeps their room, so
+   there the row's days are a scrollbar narrower than the hours'. */
+.calendar-month [role="rowgroup"] > [role="row"]:has(> [role="rowheader"]) > :nth-child(4) {
+  display: none;
 }
 
 /* A block of the hours is as tall as its time, so its text stays on one

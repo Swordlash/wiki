@@ -75,6 +75,7 @@ $( browserJS
      , ("js_calendar_fail_heldPromise", "wiki_test_calendar_fail_held", Safe, [t|IO (Promise ())|])
      , ("js_calendar_days_twicePromise", "wiki_test_calendar_days_twice", Safe, [t|JSText -> JSText -> IO (Promise ())|])
      , ("js_calendar_entry_at", "wiki_test_calendar_entry_at", Safe, [t|JSText -> IO JSText|])
+     , ("js_calendar_hours_height", "wiki_test_calendar_hours_height", Safe, [t|IO Int|])
      ]
  )
 
@@ -551,11 +552,12 @@ spec m = do
     -- clock is the browser's, later than that week whenever the suite
     -- runs: the task to do of the 23rd is missed.
     let today = fromGregorian 2026 11 27
-        (monday, tuesday) = (fromGregorian 2026 11 23, fromGregorian 2026 11 24)
+        (monday, tuesday, wednesday) = (fromGregorian 2026 11 23, fromGregorian 2026 11 24, fromGregorian 2026 11 25)
         key d n = iso d <> ":" <> show (n :: Int)
     unsafeIOToPageM (js_calendar_today (toJSText (iso today)))
-    (ui, _) <- startWritten m (writeDays [(monday, mondayText), (tuesday, tuesdayText), (today, fridayText)]) (Just "user-admin") (Page (slugs ["team"]) (slugs ["days"]))
-    let labels = sort <$> (findAll ui ".calendar-month .calendar-entry .calendar-entry-label" >>= traverse textContent)
+    (ui, _) <- startWritten m (writeDays [(monday, mondayText), (tuesday, tuesdayText), (wednesday, wednesdayText), (today, fridayText)]) (Just "user-admin") (Page (slugs ["team"]) (slugs ["days"]))
+    -- The labels drawn, but Wednesday's twenty entries of the whole day.
+    let labels = sort . filter (not . T.isPrefixOf "Whole day") <$> (findAll ui ".calendar-month .calendar-entry .calendar-entry-label" >>= traverse textContent)
         drawnAt k = fromJSText <$> unsafeIOToPageM (js_calendar_entry_at (toJSText k))
         -- A view's button: focused and clicked, as a reader's click does.
         -- The island says when it has drawn the new range's entries, and
@@ -575,8 +577,11 @@ spec m = do
     find ui ".calendar-month" >>= (`getAttribute` "data-view") >>= (`shouldBe` Just "month")
     labels `shouldReturn` ["Birthday", "Standup"]
     -- The week: every entry of its days. One at a time at its hour, one of
-    -- the whole day in the row above the hours.
-    switchTo "week" "Week" 7
+    -- the whole day in the row above the hours. Wednesday's twenty entries
+    -- of the whole day leave the hours most of the height: the row above
+    -- them scrolls by itself.
+    switchTo "week" "Week" 27
+    unsafeIOToPageM js_calendar_hours_height >>= (`shouldSatisfy` (> 300))
     labels `shouldReturn` ["Birthday", "Call the bank", "Last minute", "Late call", "Lunch", "Run", "Standup"]
     drawnAt (key monday 0) `shouldReturn` (iso monday <> " 09:00 true")
     drawnAt (key monday 1) `shouldReturn` (iso monday <> " all-day true")
@@ -593,7 +598,7 @@ spec m = do
     computed ".calendar-month .calendar-entry-missed .calendar-entry-label" "color" `shouldReturn` "rgb(180, 34, 40)"
     -- A day's header is a link to its page when it has one, and plain
     -- text when it has none.
-    length <$> findAll ui (".calendar-month [data-date='" <> iso (fromGregorian 2026 11 25) <> "'] a") `shouldReturn` 0
+    length <$> findAll ui (".calendar-month [data-date='" <> iso (fromGregorian 2026 11 26) <> "'] a") `shouldReturn` 0
     unsafeIOToPageM (js_calendar_click (toJSText (".calendar-day-head[data-date='" <> iso monday <> "']")) False) `shouldReturn` True
     waitQuiet
     (find ui ".page-view h1" >>= textContent) `shouldReturn` iso monday
@@ -702,6 +707,10 @@ otherText = "{.day}\n- 08:00 Run\n- ! 09:00-10:00 Review\n- !\n"
 -- day, a task to do at ten, and one at half past eleven at night.
 mondayText :: Text
 mondayText = "{.day}\n- ! 09:00 Standup\n- Lunch\n- [ ] 10:00 Call the bank\n- 23:30 Late call\n"
+
+-- | The entries of a Wednesday: twenty of the whole day.
+wednesdayText :: Text
+wednesdayText = "{.day}\n" <> T.concat ["- Whole day " <> show n <> "\n" | n <- [1 .. 20 :: Int]]
 
 -- | The entry of a Tuesday: one at a minute before midnight.
 tuesdayText :: Text

@@ -240,3 +240,12 @@ function wiki_test_calendar_entries_outside() {
   }
   return outside;
 }
+
+// The height of the hours in the calendar's weeks or day, in pixels: of
+// FullCalendar's scroller of the hours, the box that scrolls in the time
+// grid other than the row of whole days. 0 when there is none.
+function wiki_test_calendar_hours_height() {
+  const row = document.querySelector('.calendar-month [role="rowgroup"] > [role="row"]:has(> [role="rowheader"])');
+  const hours = [...document.querySelectorAll(".calendar-month [role=table] div")].find((d) => d !== row && getComputedStyle(d).overflowY === "auto");
+  return hours ? Math.round(hours.getBoundingClientRect().height) : 0;
+}

@@ -146,7 +146,9 @@ const pointStart = (viewType, date, start) => {
 // with a title, its name ('nameOf'), which shows its whole time and label
 // on hover; and without its time, when its block holds one line of text:
 // an entry at a time alone, or a span shorter than an hour (half an hour
-// is one row of the hours, one line). Its place on the hours says the time,
+// is one row of the hours, one line), unless the block is drawn from
+// another time than the entry's ('pointStart'). Its place on the hours says
+// the time,
 // and the label, which tells entries apart, gets the line. A screen reader
 // still hears the time. A longer span keeps its time on a line of its own.
 // The day has room for the time; the month draws no blocks.
@@ -155,7 +157,9 @@ const minutesOf = (clock) => {
   const [hours, minutes] = clock.split(":").map(Number);
   return hours * 60 + minutes;
 };
-const timeHiddenIn = (viewType, entry) => inWeek(viewType, entry) && (!entry.end || minutesOf(entry.end) - minutesOf(entry.start) < 60);
+const timeHiddenIn = (viewType, entry) =>
+  inWeek(viewType, entry) &&
+  (entry.end ? minutesOf(entry.end) - minutesOf(entry.start) < 60 : pointStart(viewType, entry.date, entry.start) === `${entry.date}T${entry.start}:00`);
 
 // An entry's name, as a screen reader reads its link: what its box means,
 // its time and its label ("To do: 14:00 Dentist"). The title of an entry
@@ -332,10 +336,29 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
     queueMicrotask(() => node.parentElement && oneDateRead(node.parentElement, Boolean(page)));
     return { domNodes: [node] };
   };
+  // The date a view opens on when the reader leaves the month for it, from
+  // the month shown: today when it is in that month, else the month's
+  // first day, or for the week of five days its first weekday, so that
+  // the view shows a day of that month. FullCalendar's own choice is the
+  // month's first day: a month beginning on a Sunday would open the five
+  // days of the week before, of the month before. Leaving a week or a day
+  // for the month, FullCalendar opens the month of the date the view was
+  // opened or paged to, a date of the days shown.
+  const openingDate = (viewType) => {
+    const view = calendar.view;
+    if (view.type !== "dayGridMonth" || viewType === "dayGridMonth") return undefined;
+    const clock = wallClock(now());
+    const today = new Date(Date.UTC(clock.getUTCFullYear(), clock.getUTCMonth(), clock.getUTCDate()));
+    if (view.currentStart <= today && today < view.currentEnd) return today;
+    const day = new Date(view.currentStart);
+    while (viewType === "timeGridWorkWeek" && (day.getUTCDay() === 0 || day.getUTCDay() === 6)) day.setUTCDate(day.getUTCDate() + 1);
+    return day;
+  };
   // The view a view's button shows, and the button's text and class. The
   // class names the button for the stylesheet, which hides the weeks'
-  // buttons where the calendar is too narrow for them (calendar.css).
-  const viewButton = (text, name) => ({ text, class: `calendar-view-${name}` });
+  // buttons where the calendar is too narrow for them (calendar.css). A
+  // click opens the view on its date ('openingDate').
+  const viewButton = (text, name, viewType) => ({ text, class: `calendar-view-${name}`, click: () => calendar.changeView(viewType, openingDate(viewType)) });
   const calendar = new Calendar(place, {
     plugins: [dayGridPlugin, timeGridPlugin, classicTheme],
     initialView: "dayGridMonth",
@@ -346,28 +369,24 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
     headerToolbar: { start: "title", end: "dayGridMonth,timeGridWorkWeek,timeGridWeek,timeGridDay today prev,next" },
     buttons: {
       today: { text: "Today" },
-      dayGridMonth: viewButton("Month", "month"),
-      timeGridWorkWeek: viewButton("5 days", "work-week"),
-      timeGridWeek: viewButton("Week", "week"),
-      timeGridDay: viewButton("Day", "day"),
+      dayGridMonth: viewButton("Month", "month", "dayGridMonth"),
+      timeGridWorkWeek: viewButton("5 days", "work-week", "timeGridWorkWeek"),
+      timeGridWeek: viewButton("Week", "week", "timeGridWeek"),
+      timeGridDay: viewButton("Day", "day", "timeGridDay"),
     },
     // The month as tall as its weeks; the weeks and the day a window of
     // about twelve hours, which scrolls through the day.
-    // In the weeks and the day, the row of whole days holds six rows a day
-    // at most: five entries and a link to the rest ("+3 more"), a day's
-    // ordinary list of tasks without a time. A row is 20 px, so the row
-    // takes 140 px and the hours keep about 430 of the 600. Two entries at
-    // one time are drawn side by side, not over each other: an entry has no
-    // colour behind it. The entries of a day follow their time, and then
-    // their order on the day's page (`place`), not their titles.
+    // In the weeks and the day, two entries at one time are drawn side by
+    // side, not over each other: an entry has no colour behind it. The row
+    // of whole days is bounded by the stylesheet, and scrolls. The entries
+    // of a day follow their time, and then their order on the day's page
+    // (`place`), not their titles.
     views: {
       dayGridMonth: { height: "auto" },
-      timeGrid: { dayMaxEventRows: 6 },
       timeGridWorkWeek: { type: "timeGrid", duration: { weeks: 1 }, weekends: false },
     },
     slotEventOverlap: false,
     eventOrder: "start,place",
-    popoverClass: "calendar-popover",
     contentHeight: 600,
     // The weeks and the day: the hours of a 24-hour clock, the entries of
     // the whole day in a row above them, the line of the present time (by

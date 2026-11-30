@@ -426,7 +426,10 @@ data World = World
   , owed :: Int
   -- ^ How many reads the model owes: one for each load of the session,
   -- and one for each answer of a write or a save of this session, which
-  -- says one part of what is on only.
+  -- says one part of what is on only. A write of options that succeeded
+  -- owes none: its answer is the plugin's choice as the server keeps it
+  -- after the write, and a read after it could be answered by the service
+  -- worker's copy from before the write ('wroteOptions').
   , paid :: Int
   -- ^ The most reads owed when a read whose answer came was sent.
   , chosen :: [(Int, Write)]
@@ -640,7 +643,7 @@ playing w = \case
                     w'
                       { seen = [tag | ours] <> w'.seen
                       , optionsTold = if ours then either (\e -> Map.insert p e) (const (Map.delete p)) r w'.optionsTold else w'.optionsTold
-                      , owed = if ours then w'.owed + 1 else w'.owed
+                      , owed = if ours && isLeft r then w'.owed + 1 else w'.owed
                       , -- The answer to these options came: from now on
                         -- the plugin is given what the model holds.
                         givenOptions = if ours && Map.lookup p w'.givenOptions == Just o' then Map.delete p w'.givenOptions else w'.givenOptions
@@ -1238,13 +1241,13 @@ machine = do
           (\e m -> case e of OptionsWritten _ p (Left err) -> first (\m' -> m' {refused = Map.insert p err m'.refused}) (step e m); _ -> step e m)
           [SetOptions 0 (Just Null), Handle, Deliver 0]
           "a refusal that is no write of its state's"
-      it "a read after a write of options: its answer taken with no read after it" $
+      it "a read after a refused write of options: the refusal taken with no read after it" $
         fails
           ( \e m -> case (e, step e m) of
               (OptionsWritten {}, (m', [Load _])) -> (m' {flight = Nothing}, [])
               (_, r) -> r
           )
-          [SetOptions 0 (Just (Number 1)), Handle, Deliver 0]
+          [SetOptions 0 (Just Null), Handle, Deliver 0]
           "no read was sent after"
       it "a read in two requests: the second never sent" $
         fails

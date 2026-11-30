@@ -2594,10 +2594,12 @@ setPluginOptionsIfNoneIn p options st = do
 
 -- | The signed-in user's options for a plugin as they are now, with their
 -- tag, as the server's @pluginOptionsRead@ answers them
--- (@GET api\/v1\/account\/plugins\/\<id>\/options@). Nobody signed in is
--- 'Forbidden'.
+-- (@GET api\/v1\/account\/plugins\/\<id>\/options@). An id that is not
+-- of the form of one is 'Invalid', with the rule, as the route refuses it
+-- before anything else; nobody signed in is 'Forbidden'.
 pluginOptionsReadIn :: PluginId -> MemState -> Either WikiError PluginOptionsRead
 pluginOptionsReadIn p st = do
+  void (first Invalid (parsePluginId p.text))
   u <- signedIn st
   let choice = Map.lookup p (Map.findWithDefault mempty u st.pluginChoices)
       options = choice >>= \c -> c.options

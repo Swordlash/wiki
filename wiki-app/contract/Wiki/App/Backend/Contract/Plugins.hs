@@ -119,6 +119,12 @@ options = describe "a plugin's options" $ do
     -- Cleared over the tag read.
     run editor (setPluginOptionsIfMatch assistant seen.tag Nothing) `shouldReturn` Right (chose PluginDefault Nothing)
 
+  it "are not read for an id that is not of the form of one, signed in or not" $ \(Fixture run) -> do
+    for_ [editor, Anonymous] $ \who ->
+      run who (pluginOptionsRead (PluginId "Calendar")) >>= \case
+        Left (Invalid _) -> pass
+        other -> expectationFailure ("expected Invalid, got " <> show other)
+
   it "are edited on the options read, the edit made again when they changed between, and not for another account" $ \(Fixture run) -> do
     me <- (\o -> o.user) <$> (run editor (pluginOptionsRead errors) >>= ok)
     let adding k = \o -> Right (Just (toJSON (k : maybe [] (\v -> case v of Array a -> [x | String x <- toList a]; _ -> []) o)))

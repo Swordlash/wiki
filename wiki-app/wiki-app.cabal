@@ -125,6 +125,7 @@ library
       Wiki.App.Plugin.Calendar.Options
       Wiki.App.Plugin.Calendar.Rows
       Wiki.App.Plugin.Calendar.Settings
+      Wiki.App.Plugin.Calendar.Settings.Machine
       Wiki.App.Plugin.Capability.Assistant
       Wiki.App.Plugin.Errors
       Wiki.App.Plugin.External
@@ -394,6 +395,7 @@ test-suite wiki-app-test
         Test.Blog
         Test.CalendarBriefDom
         Test.CalendarSettingsDom
+        Test.CalendarSettingsMachine
         Test.CalendarBriefMachine
         Test.CalendarDom
         Test.CalendarMachine

@@ -19,6 +19,7 @@ import Test.CalendarEntriesDom qualified as CalendarEntriesDom
 import Test.CalendarMachine qualified as CalendarMachine
 import Test.CalendarOptions qualified as CalendarOptions
 import Test.CalendarSettingsDom qualified as CalendarSettingsDom
+import Test.CalendarSettingsMachine qualified as CalendarSettingsMachine
 import Test.CommentsDom qualified as CommentsDom
 import Test.Complete qualified as Complete
 import Test.DayPageDom qualified as DayPageDom
@@ -102,6 +103,7 @@ main = do
       CommentsDom.spec
       CalendarBriefDom.spec
       CalendarSettingsDom.spec
+      CalendarSettingsMachine.spec
       CalendarBriefMachine.spec
       CalendarDom.spec
       CalendarMachine.spec

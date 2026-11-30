@@ -78,6 +78,7 @@ $( browserJS
      , ("js_calendar_hours_height", "wiki_test_calendar_hours_height", Safe, [t|IO Int|])
      , ("js_calendar_redraw", "wiki_test_calendar_redraw", Safe, [t|IO ()|])
      , ("js_calendar_row_view", "wiki_test_calendar_row_view", Safe, [t|IO JSText|])
+     , ("js_calendar_label_box", "wiki_test_calendar_label_box", Safe, [t|JSText -> IO JSText|])
      ]
  )
 
@@ -582,7 +583,7 @@ spec m = do
     -- the whole day in the row above the hours. Wednesday's twenty entries
     -- of the whole day leave the hours most of the height: the row above
     -- them scrolls by itself.
-    switchTo "week" "Week" 27
+    switchTo "week" "Week" 28
     unsafeIOToPageM js_calendar_hours_height >>= (`shouldSatisfy` (> 300))
     -- The row of whole days scrolled to Wednesday's last entry, which has
     -- the focus, keeps its scroll and the focus in its view when the
@@ -591,10 +592,10 @@ spec m = do
     scrolled <- fromJSText <$> unsafeIOToPageM js_calendar_row_view
     scrolled `shouldSatisfy` (\v -> v /= "0 true" && "true" `T.isSuffixOf` v)
     unsafeIOToPageM js_calendar_redraw
-    untilAttribute ".calendar-month" "data-entries" (Just "27")
+    untilAttribute ".calendar-month" "data-entries" (Just "28")
     (fromJSText <$> unsafeIOToPageM js_calendar_row_view) `shouldReturn` scrolled
     (fromJSText <$> unsafeIOToPageM js_calendar_focused_entry) `shouldReturn` key wednesday 19
-    labels `shouldReturn` ["Birthday", "Call the bank", "Last minute", "Late call", "Lunch", "Run", "Standup"]
+    labels `shouldReturn` ["Birthday", "Call the bank", "Last minute", "Late call", "Lunch", "Read the meeting notes", "Run", "Standup"]
     drawnAt (key monday 0) `shouldReturn` (iso monday <> " 09:00 true")
     drawnAt (key monday 1) `shouldReturn` (iso monday <> " all-day true")
     -- Late entries: one block each, inside its own day's column. The one
@@ -620,8 +621,11 @@ spec m = do
     waitQuiet
     untilAttribute ".calendar-month" "data-entries" (Just "2")
     find ui ".calendar-month" >>= (`getAttribute` "data-view") >>= (`shouldBe` Just "month")
-    switchTo "day" "Day" 2
-    labels `shouldReturn` ["Birthday", "Run"]
+    switchTo "day" "Day" 3
+    labels `shouldReturn` ["Birthday", "Read the meeting notes", "Run"]
+    -- A task of 45 minutes, a block of one line: its box, its time and its
+    -- label, which is inside the block and not empty.
+    unsafeIOToPageM (js_calendar_label_box (toJSText (key today 2))) >>= (`shouldSatisfy` (\(w, h, inside) -> w > 0 && h > 0 && inside)) . parseBox . fromJSText
     drawnAt (key today 0) `shouldReturn` (iso today <> " 08:00 true")
     -- Back in the month, the highlights only.
     switchTo "month" "Month" 2
@@ -726,6 +730,14 @@ otherText = "{.day}\n- 08:00 Run\n- ! 09:00-10:00 Review\n- !\n"
 mondayText :: Text
 mondayText = "{.day}\n- ! 09:00 Standup\n- Lunch\n- [ ] 10:00 Call the bank\n- 23:30 Late call\n"
 
+-- | What @wiki_test_calendar_label_box@ says of a label: the width and the
+-- height of its part inside its block, and whether it lies inside the
+-- block.
+parseBox :: Text -> (Double, Double, Bool)
+parseBox t = case T.words t of
+  [w, h, inside] -> (fromMaybe 0 (readMaybe (T.unpack w)), fromMaybe 0 (readMaybe (T.unpack h)), inside == "true")
+  _ -> (0, 0, False)
+
 -- | The entries of a Wednesday: twenty of the whole day.
 wednesdayText :: Text
 wednesdayText = "{.day}\n" <> T.concat ["- Whole day " <> show n <> "\n" | n <- [1 .. 20 :: Int]]
@@ -734,10 +746,10 @@ wednesdayText = "{.day}\n" <> T.concat ["- Whole day " <> show n <> "\n" | n <- 
 tuesdayText :: Text
 tuesdayText = "{.day}\n- 23:59 Last minute\n"
 
--- | The entries of a Friday: one at eight, and a highlighted one of the
--- whole day.
+-- | The entries of a Friday: one at eight, a highlighted one of the whole
+-- day, and a task done, of 45 minutes.
 fridayText :: Text
-fridayText = "{.day}\n- 08:00 Run\n- ! Birthday\n"
+fridayText = "{.day}\n- 08:00 Run\n- ! Birthday\n- [x] 11:00-11:45 Read the meeting notes\n"
 
 -- | How the style sheet draws the first element a selector finds: the
 -- computed value of a property.

@@ -268,3 +268,18 @@ function wiki_test_calendar_row_view() {
   const at = document.activeElement.getBoundingClientRect();
   return `${Math.round(row.scrollTop)} ${at.top >= box.top - 1 && at.bottom <= box.bottom + 1}`;
 }
+
+// The label of a timed entry, found by its date and place ("2026-11-27:2"),
+// against its block: the width and the height of the label's part inside
+// the block, and whether the label lies inside it, as "120 20 true".
+function wiki_test_calendar_label_box(key) {
+  const block = document.querySelector(`.calendar-month .calendar-entry[data-entry="${key}"]`);
+  const label = block?.querySelector(".calendar-entry-label");
+  if (!label) return "";
+  const b = block.getBoundingClientRect();
+  const l = label.getBoundingClientRect();
+  const width = Math.max(0, Math.min(l.right, b.right) - Math.max(l.left, b.left));
+  const height = Math.max(0, Math.min(l.bottom, b.bottom) - Math.max(l.top, b.top));
+  const inside = l.left >= b.left - 0.5 && l.right <= b.right + 0.5 && l.top >= b.top - 0.5 && l.bottom <= b.bottom + 0.5;
+  return `${Math.round(width)} ${Math.round(height)} ${inside}`;
+}

@@ -201,7 +201,7 @@ const nameOf = (event) => {
 // highlighted, struck through where it is a done task and red where it is
 // a missed one.
 const entryContent = (arg) => {
-  const { task, missed, start, end, timeHidden } = arg.event.extendedProps;
+  const { task, missed, start, end, timeHidden, block } = arg.event.extendedProps;
   const nodes = [];
   const span = (className, text) => {
     const node = document.createElement("span");
@@ -224,7 +224,19 @@ const entryContent = (arg) => {
   label.dataset.entry = arg.event.extendedProps.key;
   label.dataset.date = arg.event.extendedProps.date;
   label.dataset.time = time;
-  return { domNodes: nodes };
+  if (!block) return { domNodes: nodes };
+  // A block of the hours is one element of the wiki's, laid out by the
+  // stylesheet, not by FullCalendar, which stacks what it is given: a
+  // block shorter than an hour on one line, the label taking the room
+  // left; a longer one with the box and the time on a line, the label
+  // under them.
+  const body = document.createElement("span");
+  body.className = `calendar-entry-body calendar-entry-${block}`;
+  const line = document.createElement("span");
+  line.className = "calendar-entry-line";
+  line.append(...nodes.slice(0, -1));
+  body.append(line, label);
+  return { domNodes: [body] };
 };
 
 // The entries as the month is told them. A tab opened before pull request
@@ -532,6 +544,9 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
       start: entry.start,
       end: entry.end,
       timeHidden: timeHiddenIn(viewType, entry),
+      // How a block of the hours is laid out ('entryContent'): on one line
+      // when it is shorter than an hour, else on two.
+      block: viewType !== "dayGridMonth" && entry.start ? (drawnTimes(viewType, entry).length < 60 ? "short" : "tall") : null,
       titled: inWeek(viewType, entry),
     },
   });

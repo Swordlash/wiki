@@ -20,6 +20,7 @@
 //   wikiIslands.opaque(): Promise<module>
 //   wikiIslands.hpke(): Promise<module>
 //   wikiIslands.showCalendar(host, days): Promise<void>
+//   wikiIslands.calendarEntries(host, entries)
 //   wikiIslands.dropCalendar(host)
 //   wikiIslands.calendarHooks: { load, module, freshModule, importModule, now }, for the browser suite
 //
@@ -476,14 +477,14 @@ const showCalendar = (host, days) => {
     kept.month?.days(list);
     return Promise.resolve();
   }
-  const wanted = { list, month: null };
+  const wanted = { list, entries: [], month: null };
   host.wikiCalendar = wanted;
   const stillWanted = () => host.isConnected && host.wikiCalendar === wanted;
   return calendarHooks
     .load()
     .then((calendar) => {
       if (!stillWanted()) return;
-      wanted.month = calendar.mount(host, wanted.list, () => calendarHooks.now());
+      wanted.month = calendar.mount(host, wanted.list, () => calendarHooks.now(), wanted.entries);
       drawn(host, null);
     })
     .catch((error) => {
@@ -492,6 +493,18 @@ const showCalendar = (host, days) => {
       console.error("The calendar's month could not be shown:", error);
       drawn(host, error);
     });
+};
+
+// The entries of a calendar's days in the month in `host`: a JSON array
+// of objects (date, start, end, label, highlight, task, missed), in the
+// place of those it had. Kept on the element with the days while the
+// month loads, and drawn once it is in; nothing for an element no month
+// was asked into.
+const calendarEntries = (host, entries) => {
+  const kept = host.wikiCalendar;
+  if (!kept) return;
+  kept.entries = JSON.parse(String(entries));
+  kept.month?.entries(kept.entries);
 };
 
 // Take the month out of `host`, or forget that one was wanted there while
@@ -776,6 +789,7 @@ globalThis.wikiIslands = Object.freeze({
   opaque: loadOpaque,
   hpke: loadHpke,
   showCalendar,
+  calendarEntries,
   dropCalendar,
   calendarHooks,
 });

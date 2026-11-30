@@ -35,22 +35,24 @@ import Wiki.App.Backend.Mem (newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Islands (MonadIslands)
-import Wiki.App.Plugin (Child (..), KindInput (..), KindView (..), Plugin (..))
+import Wiki.App.Plugin (Child (..), KindInput (..), KindView (..), PageText (..), Plugin (..))
 import Wiki.App.Plugin qualified as Plugin
 import Wiki.App.Plugin.Calendar (calendar)
 import Wiki.App.Route (Route (..))
 import Wiki.Core.Id (UserId (..))
-import Wiki.Core.Page (Page (body, id, kind, space, template), PageSummary (parent, slug))
+import Wiki.Core.Page (Page (body, id, kind, space, template, title, updatedAt), PageSummary (id, parent, slug, title, updatedAt))
 import Wiki.Core.PageKind qualified as Kind
 import Wiki.Core.Space (Space (id))
 
 -- Where things are in the window (test/jsbits/test-layout.js); a
--- calendar's month held and read (test/jsbits/test-calendar.js); and the
--- browser's Back (test/jsbits/test-live.js). One splice for the module:
+-- calendar's month held and read (test/jsbits/test-calendar.js); the
+-- browser's Back (test/jsbits/test-live.js); and how the style sheet draws
+-- an element (test/jsbits/test-style.js). One splice for the module:
 -- on wasm each splice declares the same loader.
 $( browserJS
-     ["jsbits/test-layout.js", "jsbits/test-calendar.js", "jsbits/test-live.js"]
+     ["jsbits/test-layout.js", "jsbits/test-calendar.js", "jsbits/test-live.js", "jsbits/test-style.js"]
      [ ("js_scroll_toPromise", "wiki_test_scroll_to", Safe, [t|Int -> IO (Promise ())|])
+     , ("js_computed_style", "wiki_test_computed_style", Safe, [t|JSText -> JSText -> IO JSText|])
      , ("js_scroll_into_viewPromise", "wiki_test_scroll_into_view", Safe, [t|JSText -> IO (Promise ())|])
      , ("js_box", "wiki_test_box", Safe, [t|JSText -> IO JSText|])
      , ("js_calendar_hold", "wiki_test_calendar_hold", Safe, [t|IO ()|])
@@ -66,6 +68,8 @@ $( browserJS
      , ("js_calendar_fail_first", "wiki_test_calendar_fail_first", Safe, [t|IO ()|])
      , ("js_calendar_unfail", "wiki_test_calendar_unfail", Safe, [t|IO JSText|])
      , ("js_calendar_focused_date", "wiki_test_calendar_focused_date", Safe, [t|IO JSText|])
+     , ("js_calendar_focused_entry", "wiki_test_calendar_focused_entry", Safe, [t|IO JSText|])
+     , ("js_calendar_entries_outside", "wiki_test_calendar_entries_outside", Safe, [t|IO Int|])
      , ("js_calendar_narrowPromise", "wiki_test_calendar_narrow", Safe, [t|JSText -> Int -> Int -> IO (Promise Bool)|])
      , ("js_calendar_fail_heldPromise", "wiki_test_calendar_fail_held", Safe, [t|IO (Promise ())|])
      , ("js_calendar_days_twicePromise", "wiki_test_calendar_days_twice", Safe, [t|JSText -> JSText -> IO (Promise ())|])
@@ -395,7 +399,7 @@ spec m = do
 
   it "keeps the focus on a day's link in the month when the days change, and when the month narrows" $ runPage $ do
     let linkOf d = ".calendar-day-link[data-date='" <> iso d <> "']"
-        (d12, d20, d27) = (fromGregorian 2026 11 12, fromGregorian 2026 11 20, fromGregorian 2026 11 27)
+        (d12, d13, d20, d27) = (fromGregorian 2026 11 12, fromGregorian 2026 11 13, fromGregorian 2026 11 20, fromGregorian 2026 11 27)
     unsafeIOToPageM (js_calendar_today (toJSText (iso d27)))
     wiki <- unsafeIOToPageM (newMemWiki ((demoState demoNow) {current = Just (UserId "user-admin")}))
     router <- unsafeIOToPageM testRouter
@@ -407,10 +411,15 @@ spec m = do
     (fromJSText <$> unsafeIOToPageM js_calendar_focused_date) `shouldReturn` iso d27
     -- A day is added under the calendar, as in another tab: the month is
     -- told its new days, and draws its cells again.
-    unsafeIOToPageM . runMemWiki wiki $ either (panic . show) (const ()) <$> createPage before.page.space (Just before.page.id) (iso d20) "A day."
+    unsafeIOToPageM . runMemWiki wiki $ either (panic . show) (const ()) <$> createPage before.page.space (Just before.page.id) (iso d20) "{.day}\n- ! 10:00 Review\n"
     after <- unsafeIOToPageM (calendarInput router wiki)
     void (query ui (H.mkTell (SetInput after)))
     untilFound (linkOf d20)
+    (fromJSText <$> unsafeIOToPageM js_calendar_focused_date) `shouldReturn` iso d27
+    -- The new day's page is read, and its entry drawn, as the island says:
+    -- the month is drawn again, and the focus stays on the 27th's link.
+    untilAttribute ".calendar-month" "data-entries" (Just "1")
+    length <$> findAll ui ".calendar-month .calendar-entry" `shouldReturn` 1
     (fromJSText <$> unsafeIOToPageM js_calendar_focused_date) `shouldReturn` iso d27
     -- The month made narrower, as a narrower window makes it: FullCalendar
     -- draws the cells again, with a new link of the 27th, which keeps the
@@ -422,6 +431,35 @@ spec m = do
     let datesJSON ds = toJSText ("[" <> T.intercalate "," ["\"" <> iso d <> "\"" | d <- ds] <> "]")
     unsafeIOToPageM (js_calendar_days_twice (datesJSON [d27]) (datesJSON [d12, d27]))
     (fromJSText <$> unsafeIOToPageM js_calendar_focused_date) `shouldReturn` iso d27
+    -- An entry holds the focus when another day's entries arrive: the
+    -- month makes every entry's element anew, and the focus goes to the
+    -- same entry, the 20th's first.
+    find ui ".calendar-month .calendar-entry" >>= focus
+    (fromJSText <$> unsafeIOToPageM js_calendar_focused_entry) `shouldReturn` (iso d20 <> ":0")
+    unsafeIOToPageM . runMemWiki wiki $ either (panic . show) (const ()) <$> createPage before.page.space (Just before.page.id) (iso d13) "{.day}\n- ! 08:00 Early\n"
+    later <- unsafeIOToPageM (calendarInput router wiki)
+    void (query ui (H.mkTell (SetInput later)))
+    untilAttribute ".calendar-month" "data-entries" (Just "2")
+    length <$> findAll ui ".calendar-month .calendar-entry" `shouldReturn` 2
+    (fromJSText <$> unsafeIOToPageM js_calendar_focused_entry) `shouldReturn` (iso d20 <> ":0")
+    -- An item put before the focused entry on its day's page: the entry is
+    -- second on its day now, and keeps the focus, found by its time and
+    -- label, not by its place.
+    let rewrite d text = unsafeIOToPageM . runMemWiki wiki $ do
+          listed <- either (panic . show) identity <$> listPages before.page.space
+          for_ [c | c <- listed, c.parent == Just before.page.id, c.title == iso d] $ \c ->
+            either (panic . show) (const ()) <$> savePage c.id c.updatedAt c.title text
+        tell' = unsafeIOToPageM (calendarInput router wiki) >>= \i -> void (query ui (H.mkTell (SetInput i)))
+    rewrite d20 "{.day}\n- ! 09:00 First\n- ! 10:00 Review\n"
+    tell'
+    untilAttribute ".calendar-month" "data-entries" (Just "3")
+    (fromJSText <$> unsafeIOToPageM js_calendar_focused_entry) `shouldReturn` (iso d20 <> ":1")
+    -- The focused entry taken out of its day's page: the focus goes to the
+    -- day's link.
+    rewrite d20 "{.day}\n- ! 09:00 First\n"
+    tell'
+    untilAttribute ".calendar-month" "data-entries" (Just "2")
+    (fromJSText <$> unsafeIOToPageM js_calendar_focused_date) `shouldReturn` iso d20
     unsafeIOToPageM (js_calendar_today (toJSText ""))
 
   it "keeps the focus in the list of days when the month's load fails late, and says it failed" $ runPage $ do
@@ -452,6 +490,58 @@ spec m = do
     unsafeIOToPageM js_calendar_months `shouldReturn` 1
     find ui ".calendar-all-days" >>= (`getAttribute` "open") >>= (`shouldBe` Just "")
     (fromJSText <$> unsafeIOToPageM js_calendar_focused) `shouldReturn` dayWords day
+
+  it "shows the highlighted entries of the days in the month, a done task struck through and a missed one red, and a task ticked on its day's page done" $ runPage $ do
+    -- The month's today is fixed at noon of 27 November 2026. The page
+    -- view's clock is the browser's, which is later than the 15th
+    -- whenever the suite runs: the task to do of that day is missed.
+    let today = fromGregorian 2026 11 27
+        past = fromGregorian 2026 11 15
+        other = fromGregorian 2026 11 20
+    unsafeIOToPageM (js_calendar_today (toJSText (iso today)))
+    (ui, wiki) <- startWritten m (writeDays [(past, pastText), (other, otherText)]) (Just "user-admin") (Page (slugs ["team"]) (slugs ["days"]))
+    -- The month is drawn, then the island says it has drawn the seven
+    -- entries it was told, of which the month view shows the highlighted
+    -- five. Read once.
+    untilAttribute ".calendar-all-days" "open" Nothing
+    untilAttribute ".calendar-month" "data-entries" (Just "7")
+    -- In each day, the entries for the whole day first, then by their
+    -- time. A highlighted entry without text is named "Entry", as a day's
+    -- page names it.
+    (findAll ui ".calendar-month .calendar-entry .calendar-entry-label" >>= traverse textContent) `shouldReturn` ["Pay the invoice", "Standup", "Call the bank", "Entry", "Review"]
+    -- A span shows both its ends; a start alone, one time.
+    (findAll ui ".calendar-month .calendar-entry .calendar-entry-time" >>= traverse textContent) `shouldReturn` ["09:00", "10:00", "09:00\x2013\&10:00"]
+    -- Each a link to its day's page, as the day's number is.
+    dayHref <- find ui (".calendar-day-link[data-date='" <> iso past <> "']") >>= (`getAttribute` "href")
+    (findAll ui (".calendar-month .calendar-entry[data-entry^='" <> iso past <> "']") >>= traverse (`getAttribute` "href")) `shouldReturn` replicate 3 dayHref
+    -- Bold, a done task struck through, a missed task red; a highlighted
+    -- entry that is no task neither struck through nor red.
+    computed ".calendar-month .calendar-entry-highlight .calendar-entry-label" "font-weight" `shouldReturn` "600"
+    computed ".calendar-month .calendar-entry-done .calendar-entry-label" "text-decoration-line" `shouldReturn` "line-through"
+    computed ".calendar-month .calendar-entry:not(.calendar-entry-done) .calendar-entry-label" "text-decoration-line" `shouldReturn` "none"
+    computed ".calendar-month .calendar-entry-missed .calendar-entry-label" "color" `shouldReturn` "rgb(180, 34, 40)"
+    length <$> findAll ui ".calendar-month .calendar-entry-missed" `shouldReturn` 1
+    -- The missed task opens its day's page, where it is ticked and saved.
+    find ui ".calendar-month .calendar-entry-missed" >>= click
+    waitQuiet
+    (find ui ".page-view h1" >>= textContent) `shouldReturn` iso past
+    find ui ".page-body input[data-task='1']" >>= click
+    find ui ".page-ticks-save" >>= click
+    waitQuiet
+    (\p -> p.body) <$> readPage wiki ["team"] ["days", iso past] `shouldReturn` T.replace "- [ ] ! 10:00" "- [x] ! 10:00" pastText
+    -- Back on the calendar, the month is drawn again, and its entries
+    -- read again: the task is done, and no task is missed.
+    unsafeIOToPageM js_history_back_heard
+    waitQuiet
+    untilAttribute ".calendar-month" "data-entries" (Just "7")
+    length <$> findAll ui ".calendar-month .calendar-entry-missed" `shouldReturn` 0
+    (findAll ui ".calendar-month .calendar-entry-done .calendar-entry-label" >>= traverse textContent) `shouldReturn` ["Pay the invoice", "Call the bank"]
+    -- The month as narrow as a phone shows it (390 px): each entry, its
+    -- box, time and label, stays inside its day's cell. The wait is for
+    -- FullCalendar to draw the cells again at that width.
+    unsafeIOToPageM (js_calendar_narrow (toJSText (".calendar-day-link[data-date='" <> iso past <> "']")) 390 watchdogMs) `shouldReturn` True
+    unsafeIOToPageM js_calendar_entries_outside `shouldReturn` 0
+    unsafeIOToPageM (js_calendar_today (toJSText ""))
 
   it "makes a page a presentation, which is offered to be presented, and a document again" $ runPage $ do
     (ui, wiki) <- startWith m (Just "user-admin") (Page (slugs ["docs"]) (slugs ["markdown-guide", "diagrams"]))
@@ -522,16 +612,39 @@ writeCalendar ds wiki = runMemWiki wiki $ do
   made <- either (panic . show) identity <$> createPageOf Kind.calendarKind team.id Nothing "Days" ""
   for_ ds $ \d -> either (panic . show) (const ()) <$> createPage team.id (Just made.id) (iso d) "A day."
 
+-- | A calendar "Days" in the team's space, with a page under it for each
+-- of these days, with its text.
+writeDays :: [(Day, Text)] -> IORef MemState -> IO ()
+writeDays ds wiki = runMemWiki wiki $ do
+  team <- either (panic . show) identity <$> getSpace (slugs ["team"])
+  made <- either (panic . show) identity <$> createPageOf Kind.calendarKind team.id Nothing "Days" ""
+  for_ ds $ \(d, text) -> either (panic . show) (const ()) <$> createPage team.id (Just made.id) (iso d) text
+
+-- | A day's list of four entries: a highlighted one at nine, a plain one,
+-- a highlighted task done, and a highlighted task to do at ten.
+pastText :: Text
+pastText = "{.day}\n- ! 09:00 Standup\n- Lunch\n- [x] ! Pay the invoice\n- [ ] ! 10:00 Call the bank\n"
+
+-- | A day's list of three entries: a plain one, a highlighted span and a
+-- highlighted entry without text.
+otherText :: Text
+otherText = "{.day}\n- 08:00 Run\n- ! 09:00-10:00 Review\n- !\n"
+
+-- | How the style sheet draws the first element a selector finds: the
+-- computed value of a property.
+computed :: Text -> Text -> PageM s Text
+computed selector property = fromJSText <$> unsafeIOToPageM (js_computed_style (toJSText selector) (toJSText property))
+
 -- | What the test tells the calendar's surface on its own
 -- ('calendarSurface'): its input from now on.
-data SurfaceQuery a = SetInput KindInput a
+data SurfaceQuery m a = SetInput (KindInput m) a
 
 type SurfaceSlots = ("surface" .== H.Slot (Const Void) Void ())
 
 -- | The calendar's surface on its own, with an input the test changes
 -- ('SetInput'): a change of the pages under the calendar without the page
 -- view around it, as a day added in another tab brings one.
-calendarSurface :: forall m. (MonadUUID m, MonadIO m) => H.Component SurfaceQuery KindInput Void m
+calendarSurface :: forall m. (Typeable m, MonadUUID m, MonadIO m) => H.Component (SurfaceQuery m) (KindInput m) Void m
 calendarSurface = case (calendar :: Plugin m).pageKind of
   Nothing -> panic "the calendar brings no kind of page"
   Just kindView ->
@@ -542,23 +655,27 @@ calendarSurface = case (calendar :: Plugin m).pageKind of
         , eval = H.mkEval H.defaultEval {H.handleQuery = handleQuery}
         }
   where
-    handleQuery :: SurfaceQuery a -> H.HalogenM KindInput Void SurfaceSlots Void m (Maybe a)
+    handleQuery :: SurfaceQuery m a -> H.HalogenM (KindInput m) Void SurfaceSlots Void m (Maybe a)
     handleQuery (SetInput input next) = put input $> Just next
 
 -- | The surface's input for the calendar "Days" of the team's space, as the
--- page view gives it: the calendar, and the pages under it with links.
-calendarInput :: Router Route -> IORef MemState -> IO KindInput
+-- page view gives it: the calendar, and the pages under it with links, each
+-- read when the input is made (its read gives that text whenever it is
+-- called).
+calendarInput :: (Applicative m) => Router Route -> IORef MemState -> IO (KindInput m)
 calendarInput router wiki = runMemWiki wiki $ do
   team <- either (panic . show) identity <$> getSpace (slugs ["team"])
   shown <- either (panic . show) identity <$> getPage team.id (slugs ["days"])
   listed <- either (panic . show) identity <$> listPages team.id
-  pure
-    KindInput
-      { page = shown
-      , under = [Child {page = c, link = Plugin.linkTo router (Page (slugs ["team"]) (slugs ["days"] <> [c.slug]))} | c <- listed, c.parent == Just shown.id]
-      , options = Nothing
-      , mayEdit = True
-      }
+  under <- for [c | c <- listed, c.parent == Just shown.id] $ \c -> do
+    read' <- getPage team.id (slugs ["days"] <> [c.slug])
+    pure
+      Child
+        { page = c
+        , link = Plugin.linkTo router (Page (slugs ["team"]) (slugs ["days"] <> [c.slug]))
+        , readText = pure (bimap show (\p -> PageText {id = p.id, title = p.title, body = p.body, updatedAt = p.updatedAt}) read')
+        }
+  pure KindInput {page = shown, under, options = Nothing, mayEdit = True, reader = 0, clock = Nothing}
 
 -- | A day as the wiki writes a date: 2026-11-27.
 iso :: Day -> Text

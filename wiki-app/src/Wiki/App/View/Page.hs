@@ -186,6 +186,7 @@ import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Live (Feed (..), Heard)
 import Wiki.App.Live qualified as Live
 import Wiki.App.Plugin (Child (..), KindInput (..), KindView (..), Manifest (..), PluginId, linkTo)
+import Wiki.App.Plugin.Host (childRead)
 import Wiki.App.Plugin.Registry (Contributed (..), contributed, optionsFor, plugins, pluginsOn)
 import Wiki.App.Route (Against (..), Route (..), pageRoute)
 import Wiki.App.Route qualified as Route
@@ -664,26 +665,33 @@ component =
     -- ('Wiki.App.Plugin.KindView'), when that plugin is on for the reader:
     -- a calendar's days. Nothing on a version of the page, since the
     -- pages under it are those of now, and nothing for a kind no plugin
-    -- that is on brings: the page is then a document.
+    -- that is on brings: the page is then a document. The surface is
+    -- given the reader's clock to read when it needs the time; the view
+    -- reads none for it.
     kindViewOf :: Input -> Page -> [H.ComponentHTML Action Slots m]
     kindViewOf input page =
-      [ HH.slot_ "kindView" owner.id k.surface KindInput {page, under, options = optionsFor owner.id input.context.plugins, mayEdit = mayEdit input.context page.space}
+      [ HH.slot_ "kindView" owner.id k.surface KindInput {page, under, options = optionsFor owner.id input.context.plugins, mayEdit = mayEdit input.context page.space, reader = input.context.sessionNumber, clock = input.clock}
       | isNothing input.version
       , Just (owner, k) <- [find (\(_, v) -> v.kind == page.kind) (contributed (pluginsOn input.context) (plugins @m)).pageKinds]
       ]
       where
-        -- The pages under it, each with the link to its address. The
-        -- space's pages are indexed by id once a render, and only for a
-        -- page a plugin shows (the view keeps nothing derived from its
-        -- input between renders): a calendar has a page a day, and a
-        -- search of the list for each day and each page above it took
-        -- seconds a render for years of days.
+        -- The pages under it, each with the link to its address and the
+        -- read of its text at that address. The space's pages are indexed
+        -- by id once a render, and only for a page a plugin shows (the
+        -- view keeps nothing derived from its input between renders): a
+        -- calendar has a page a day, and a search of the list for each day
+        -- and each page above it took seconds a render for years of days.
         index = Map.fromList [(p.id, p) | p <- input.pages]
         spacePath = spacePathOf input.context.spaces input.space.id
         under =
-          [ Child {page = c, link = linkTo input.context.router (maybe Route.Unknown (pageRoute spacePath) (pagePath input.space (`Map.lookup` index) c.id))}
+          [ Child
+              { page = c
+              , link = linkTo input.context.router (maybe Route.Unknown (pageRoute spacePath) path)
+              , readText = maybe (pure (Left (errorMessage NotFound))) (\at -> childRead input.space.id at c.id) path
+              }
           | c <- input.pages
           , c.parent == Just page.id
+          , let path = pagePath input.space (`Map.lookup` index) c.id
           ]
 
     -- A presentation's viewer, above the page shown as a document (WP5.97

@@ -57,6 +57,8 @@ import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as T
+import Data.Time (fromGregorian)
+import Data.Time.Format.ISO8601 (iso8601Show)
 import GHC.Clock (getMonotonicTime)
 import GHC.Conc (ThreadStatus (..), threadStatus)
 import Halogen.JSBits (Inert (..), JSText, Safety (..), browserJS, fromJSText, inBrowser, toJSText)
@@ -66,6 +68,7 @@ import Protolude hiding (find, wait)
 import System.Timeout (timeout)
 import Test.Browser.Http (Asked (..), answerWith, answersTaken, asked, holdAt, holdingEnv, offline, release, said, serveDemo, serverStartsWith, startHolding, startServer, startServerOver, startServerThrough, tellServer)
 import Test.Browser.Mount (clickButton, signOut)
+import Test.Browser.Outside (untilAttribute)
 import Test.Browser.Text (editorText)
 import Test.Hspec.Halogen
 import Web.Storage.IndexedDB (MonadIndexedDB)
@@ -114,8 +117,9 @@ import Wiki.Core.User (Login (..), Standing (..), User (..))
 import Wiki.Core.Version (Author (..), Version (..), VersionInfo (..), VersionsQuery (..))
 
 $( browserJS
-     ["jsbits/test-encrypted.js", "jsbits/test-slides.js"]
+     ["jsbits/test-encrypted.js", "jsbits/test-slides.js", "jsbits/test-calendar.js"]
      [ ("js_start", "wiki_test_encrypted_start", Safe, [t|JSText -> JSText -> IO ()|])
+     , ("js_calendar_today", "wiki_test_calendar_today", Safe, [t|JSText -> IO ()|])
      , ("js_as", "wiki_test_encrypted_as", Safe, [t|JSText -> IO ()|])
      , ("js_key_pairPromise", "wiki_test_encrypted_key_pair", Safe, [t|JSText -> IO (Promise ())|])
      , ("js_forget_devicePromise", "wiki_test_encrypted_forget_device", Safe, [t|JSText -> IO (Promise ())|])
@@ -251,6 +255,27 @@ spec m = readsOnce Quiet $ do
     (traverse textContent =<< findAll ui ".calendar-day") `shouldReturn` ["Friday, 27 November 2026", "Wednesday, 25 November 2026"]
     stored <- unsafeIOToPageM (fromJSText <$> js_stored)
     filter (`T.isInfixOf` stored) ["Launch days", "About 2026", "day by day"] `shouldBe` []
+
+  it "draws the highlighted entries of a calendar's days in an encrypted space, read and decrypted in the browser" $ runPage $ do
+    env <- encryptedSpace "user-admin"
+    void (ok =<< run env (encryptSpace secret.id))
+    -- The month opens on a fixed today (its hook of the time now, at noon
+    -- of the day), and the days are the first three of that month.
+    let today = fromGregorian 2026 11 27
+        dated = zip [fromGregorian 2026 11 d | d <- [1, 2, 3]] ["Kick-off", "Review", "Launch"]
+    unsafeIOToPageM (js_calendar_today (toJSText (toS (iso8601Show today))))
+    days <- ok =<< run env (createPageOf Kind.calendarKind secret.id Nothing "Launch days" "")
+    for_ dated $ \(d, label) -> void (ok =<< run env (createPage secret.id (Just days.id) (toS (iso8601Show d)) ("{.day}\n- ! " <> label <> "\n- Notes of the day\n")))
+    serveDemo
+    answerWith "GET" "api/v1/session" 200 =<< sessionOf "user-admin"
+    ui <- startServer m (R.Page [secretSlug] [days.slug])
+    -- The island says it has drawn the six entries it was told; the month
+    -- view shows the three highlighted. Read once.
+    untilAttribute ".calendar-month" "data-entries" (Just "6")
+    (findAll ui ".calendar-month .calendar-entry .calendar-entry-label" >>= traverse textContent) `shouldReturn` map snd dated
+    stored <- unsafeIOToPageM (fromJSText <$> js_stored)
+    filter (`T.isInfixOf` stored) ["Kick-off", "Launch days", "Notes of the day"] `shouldBe` []
+    unsafeIOToPageM (js_calendar_today (toJSText ""))
 
   it "gives a second member the key through a pending grant, when a member opens the space" $ runPage $ do
     env <- encryptedSpace "user-admin"

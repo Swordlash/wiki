@@ -6,33 +6,43 @@
 -- calendar's page is shown). The bindings here only forward to the
 -- page's islands (@jsbits/calendar.js@).
 --
--- The island tells the element two things, in events: that the month is
--- drawn, or that its library could not be loaded (@wiki-island-drawn@, as
--- a diagram's element is told; 'drawnProblem'), and that the reader
--- clicked the number of a day that has a page, a link, with a plain click
+-- The island is told the days that have a page ('showMonth') and the
+-- entries of the days read ('showEntries'), and tells the element three
+-- things, in events: that the month is drawn, or that its library could
+-- not be loaded (@wiki-island-drawn@, as a diagram's element is told;
+-- 'drawnProblem'); the range of days the month shows, when it is drawn
+-- and each time the reader pages (@wiki-calendar-range@; 'shownRange');
+-- and that the reader clicked the number of a day that has a page, or one
+-- of its entries, a link to its page, with a plain click
 -- (@wiki-calendar-day@; 'clickedDay'). The island decides which clicks
 -- are plain as the application's own links do: the main button and no
 -- modifier key. It prevents the default of those only, and leaves any
 -- other click to the browser, which opens the address in a new tab or
 -- window.
 --
+-- Once it has drawn entries it was told, the month's element says how
+-- many it was told, in its @data-entries@ attribute: what the browser
+-- suite waits for before it reads the entries drawn.
+--
 -- Natively there is no browser: 'showMonth' and 'dropMonth' do nothing,
 -- and a native test dispatches the events itself, made from JSON.
 module Wiki.App.Plugin.Calendar.Island
   ( showMonth
+  , showEntries
   , dropMonth
   , foldList
   , Marked (..)
   , drawnProblem
   , clickedDay
+  , shownRange
   )
 where
 
-import Data.Aeson (encode)
+import Data.Aeson (Value, encode, object, (.=))
 import Data.ByteString.Lazy qualified as BSL
 import Data.Foreign (foreignToString, readProp)
 import Data.Text qualified as T
-import Data.Time (Day)
+import Data.Time (Day, TimeOfDay, defaultTimeLocale, formatTime)
 import Data.Time.Format.ISO8601 (iso8601ParseM, iso8601Show)
 import Halogen.JSBits (JSText, Safety (..), browserJS, inBrowser, isNull, jsValText, toJSText)
 import Protolude
@@ -41,10 +51,13 @@ import Protolude
 import Web.DOM.Internal.Types (Element (..))
 import Web.Event.CustomEvent (CustomEvent (..))
 import Web.Event.Event (Event (..))
+import Wiki.App.Plugin.Calendar.Machine (Entry (..), Range (..), View (..))
+import Wiki.Core.Markdown.Day (EntryTime (..))
 
 $( browserJS
      ["jsbits/calendar.js"]
      [ ("js_show", "wiki_calendar_show", Safe, [t|Element -> JSText -> IO ()|])
+     , ("js_entries", "wiki_calendar_entries", Safe, [t|Element -> JSText -> IO ()|])
      , ("js_drop", "wiki_calendar_drop", Safe, [t|Element -> IO ()|])
      , ("js_fold", "wiki_calendar_fold", Safe, [t|Element -> IO ()|])
      ]
@@ -58,6 +71,39 @@ $( browserJS
 -- once: call it in @H.sync@.
 showMonth :: (MonadIO m) => Element -> [Marked] -> m ()
 showMonth host days = liftIO (js_show host (toJSText (decodeUtf8 (BSL.toStrict (encode [(iso8601Show m.day, m.address, m.name) | m <- days])))))
+
+-- | Tell the month these entries, in the place of those it was told: a
+-- JSON array of objects, each with its date (2026-11-27), its place among
+-- its day's entries (which with the date names it from one drawing to the
+-- next, so that one that has the focus keeps it), its start and
+-- end ("09:30", or null), its label, whether it is highlighted, its task
+-- box (null, false for to do, true for done), and whether it is a missed
+-- task. The month draws those of the days it shows, and in the month view
+-- the highlighted ones only. Before the month is drawn they are kept for
+-- it. It returns at once: call it in @H.sync@.
+showEntries :: (MonadIO m) => Element -> [Entry] -> m ()
+showEntries host entries = liftIO (js_entries host (toJSText (decodeUtf8 (BSL.toStrict (encode (map entryJson entries))))))
+
+-- | An entry as the month is told it ('showEntries').
+entryJson :: Entry -> Value
+entryJson e =
+  object
+    [ "date" .= iso8601Show e.date
+    , "place" .= e.place
+    , "start" .= (clock <$> start)
+    , "end" .= (clock <$> end)
+    , "label" .= e.label
+    , "highlight" .= e.highlight
+    , "task" .= e.task
+    , "missed" .= e.missed
+    ]
+  where
+    (start, end) = case e.time of
+      AllDay -> (Nothing, Nothing)
+      At s -> (Just s, Nothing)
+      Span s t -> (Just s, Just t)
+    clock :: TimeOfDay -> Text
+    clock = toS . formatTime defaultTimeLocale "%H:%M"
 
 -- | 'Marked' is a day the month marks as having a page: its date, the
 -- address of its page ('Wiki.App.Plugin.linkAddress'), and its name in
@@ -90,6 +136,24 @@ drawnProblem event = let message = detailText event in if T.null message then No
 -- reader clicked.
 clickedDay :: Event -> Maybe Day
 clickedDay = iso8601ParseM . toS . detailText
+
+-- | The range a @wiki-calendar-range@ event names: the view's name
+-- ("month", "work-week", "week" or "day"), the first day shown and the day
+-- after the last, separated by spaces: @month 2026-10-26 2026-12-07@.
+shownRange :: Event -> Maybe Range
+shownRange event = case T.words (detailText event) of
+  [name, first', after] -> do
+    view <- case name of
+      "month" -> Just Month
+      "work-week" -> Just WorkWeek
+      "week" -> Just Week
+      "day" -> Just OneDay
+      _ -> Nothing
+    start <- iso8601ParseM (toS first')
+    end <- iso8601ParseM (toS after)
+    guard (start < end)
+    Just Range {view, start, end}
+  _ -> Nothing
 
 -- | The text an event of the island's carries as its detail; empty when it
 -- carries none. Natively the event is made from JSON by a test, and its

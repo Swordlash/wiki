@@ -687,7 +687,7 @@ component =
           [ Child
               { page = c
               , link = linkTo input.context.router (maybe Route.Unknown (pageRoute spacePath) path)
-              , readText = \source -> maybe (pure (Left (errorMessage NotFound))) (\at -> childRead input.space.id at c.id source) path
+              , readText = maybe (pure (Left (errorMessage NotFound))) (\at -> childRead input.space.id at c.id) path
               }
           | c <- input.pages
           , c.parent == Just page.id

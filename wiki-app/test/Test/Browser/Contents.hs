@@ -69,6 +69,7 @@ $( browserJS
      , ("js_calendar_unfail", "wiki_test_calendar_unfail", Safe, [t|IO JSText|])
      , ("js_calendar_focused_date", "wiki_test_calendar_focused_date", Safe, [t|IO JSText|])
      , ("js_calendar_focused_entry", "wiki_test_calendar_focused_entry", Safe, [t|IO JSText|])
+     , ("js_calendar_entries_outside", "wiki_test_calendar_entries_outside", Safe, [t|IO Int|])
      , ("js_calendar_narrowPromise", "wiki_test_calendar_narrow", Safe, [t|JSText -> Int -> Int -> IO (Promise Bool)|])
      , ("js_calendar_fail_heldPromise", "wiki_test_calendar_fail_held", Safe, [t|IO (Promise ())|])
      , ("js_calendar_days_twicePromise", "wiki_test_calendar_days_twice", Safe, [t|JSText -> JSText -> IO (Promise ())|])
@@ -535,6 +536,11 @@ spec m = do
     untilAttribute ".calendar-month" "data-entries" (Just "7")
     length <$> findAll ui ".calendar-month .calendar-entry-missed" `shouldReturn` 0
     (findAll ui ".calendar-month .calendar-entry-done .calendar-entry-label" >>= traverse textContent) `shouldReturn` ["Pay the invoice", "Call the bank"]
+    -- The month as narrow as a phone shows it (390 px): each entry, its
+    -- box, time and label, stays inside its day's cell. The wait is for
+    -- FullCalendar to draw the cells again at that width.
+    unsafeIOToPageM (js_calendar_narrow (toJSText (".calendar-day-link[data-date='" <> iso past <> "']")) 390 watchdogMs) `shouldReturn` True
+    unsafeIOToPageM js_calendar_entries_outside `shouldReturn` 0
     unsafeIOToPageM (js_calendar_today (toJSText ""))
 
   it "makes a page a presentation, which is offered to be presented, and a document again" $ runPage $ do
@@ -667,7 +673,7 @@ calendarInput router wiki = runMemWiki wiki $ do
       Child
         { page = c
         , link = Plugin.linkTo router (Page (slugs ["team"]) (slugs ["days"] <> [c.slug]))
-        , readText = \_ -> pure (bimap show (\p -> PageText {id = p.id, title = p.title, body = p.body, updatedAt = p.updatedAt}) read')
+        , readText = pure (bimap show (\p -> PageText {id = p.id, title = p.title, body = p.body, updatedAt = p.updatedAt}) read')
         }
   pure KindInput {page = shown, under, options = Nothing, mayEdit = True, reader = 0, clock = Nothing}
 

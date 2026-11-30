@@ -70,7 +70,7 @@ import Halogen.TH (hh)
 import Protolude hiding (State)
 import Web.DOM.Internal.Types (Element)
 import Web.Event.Event (EventType (..))
-import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindView (..), Link, LinkClick, Manifest (..), PageText (..), Plugin (..), PluginId, ReadFrom (..), ReaderClock (..), attr, builtin, followLink, kindData, linkAddress, linkProps, openLink)
+import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindView (..), Link, LinkClick, Manifest (..), PageText (..), Plugin (..), PluginId, ReaderClock (..), attr, builtin, followLink, kindData, linkAddress, linkProps, openLink)
 import Wiki.App.Plugin.Calendar.Island (Marked (..), clickedDay, drawnProblem, dropMonth, foldList, showEntries, showMonth, shownRange)
 import Wiki.App.Plugin.Calendar.Machine qualified as M
 import Wiki.Core.Markdown.Day (DayEntry, dayOfTitle)
@@ -328,10 +328,10 @@ surfaceWith island =
 
     carry :: M.Effect -> Machine.Carry () (State m) (Action m) Empty Void m M.Event
     carry = \case
-      M.ReadDay ticket page day afresh ->
+      M.ReadDay ticket page day ->
         Machine.AskWith
           (gets (\st -> (find (\c -> c.page.id == page) st.input.under, st.input.clock)))
-          (\(child, clock) -> Machine.run ((,) <$> readEntries (if afresh then TheServer else AnyCopy) day child <*> liftIO (traverse (\c -> c.readNow) clock)))
+          (\(child, clock) -> Machine.run ((,) <$> readEntries day child <*> liftIO (traverse (\c -> c.readNow) clock)))
           ( \case
               Right (entries, time) -> M.Answered ticket entries time
               Left _ -> M.Answered ticket (Left "The day's page could not be read.") Nothing
@@ -380,10 +380,10 @@ failedText = \case
 -- ('M.entriesOfDay': none when the page's title names that date no more),
 -- and evaluated before they are given back, so that the parse is done in
 -- the read's fork, not in the step that takes the answer or in a render.
-readEntries :: (MonadIO m) => ReadFrom -> Day -> Maybe (Child m) -> m (Either Text [DayEntry])
-readEntries source day = \case
+readEntries :: (MonadIO m) => Day -> Maybe (Child m) -> m (Either Text [DayEntry])
+readEntries day = \case
   Nothing -> pure (Left "The day's page is no longer under the calendar.")
-  Just c -> c.readText source >>= \answer -> liftIO (evaluate (forced (answer >>= \p -> M.entriesOfDay day p.title p.body)))
+  Just c -> c.readText >>= \answer -> liftIO (evaluate (forced (answer >>= \p -> M.entriesOfDay day p.title p.body)))
   where
     -- An entry is strict in its fields, so an entry evaluated is
     -- evaluated whole.

@@ -114,7 +114,7 @@ inputOf w gate who time = do
   pure
     KindInput
       { page = w.calendarPage
-      , under = [Child {page = c, link = linkTo w.router (pageRouteOf w.spaces w.team ps c.id), readText = \_ -> liftIO (hold gate c.id)} | c <- ps, c.parent == Just w.calendarPage.id]
+      , under = [Child {page = c, link = linkTo w.router (pageRouteOf w.spaces w.team ps c.id), readText = liftIO (hold gate c.id)} | c <- ps, c.parent == Just w.calendarPage.id]
       , options = Nothing
       , mayEdit = True
       , reader = who

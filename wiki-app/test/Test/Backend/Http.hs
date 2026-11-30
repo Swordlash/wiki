@@ -65,7 +65,7 @@ import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Backend.Notifications (MonadNotifications (..))
 import Wiki.App.Backend.Stars (MonadStars (..))
 import Wiki.App.Demo (demoNow, demoState)
-import Wiki.App.Plugin (PageText (..), ReadFrom (..))
+import Wiki.App.Plugin (PageText (..))
 import Wiki.App.Plugin.Host (childRead)
 import Wiki.App.Security (MonadSecurity (..))
 import Wiki.App.Vault (changeOwnPassword)
@@ -75,7 +75,7 @@ import Wiki.Core.Backlink (Backlink (..))
 import Wiki.Core.Draft (Draft (..))
 import Wiki.Core.Id (AttachmentId (..), BlobId (..), CommentId (..), CommentThreadId (..), NotificationId (..), PageId (..), SpaceId (..), UserId (..))
 import Wiki.Core.Notification (Notification (..), PageLocation (..))
-import Wiki.Core.Page (Page (..), summaryOf)
+import Wiki.Core.Page (Page (..), savedAs, summaryOf)
 import Wiki.Core.Page qualified as P (Page (..))
 import Wiki.Core.Path (parsePath, pathOf)
 import Wiki.Core.Search (SearchHit, SearchQuery (..), searchQuery)
@@ -534,22 +534,24 @@ caching = describe "what it keeps" $ do
     runHttpWiki env (atOnce (getPage hello.space (slugs "hello-world"))) `shouldReturn` Just (Right hello)
     length <$> readIORef asked `shouldReturn` 2
 
-  -- Codex's second round on #404: a calendar's day read again after it
-  -- failed was answered with the refusal the first route keeps.
-  it "answers a kind's read of a page under it from the server when the read must ask it, past the refusal the first route keeps" $ do
+  -- Codex's rounds 2 and 3 on #404: a calendar's day was answered from
+  -- what the first route keeps, a refusal or an older version of the page.
+  it "answers a kind's read of a page under it from the server, past what the first route keeps" $ do
     reads' <- newIORef (0 :: Int)
-    let respond r
+    let older = savedAs hello.updatedAt hello.title "Version 1." hello
+        respond r
           | "/pages/at/" `T.isInfixOf` requestUrl r = atomicModifyIORef' reads' (\n -> (n + 1, n)) <&> \n -> if n == 0 then status 404 "{\"error\":\"NotFound\"}" else ok hello
           | otherwise = pure (ok (Map.elems demo.spaces))
-    env <- newHttpEnv (Transport respond)
-    let readOf source = runHttpWiki env (childRead hello.space (slugs "hello-world") hello.id source)
-    readOf AnyCopy >>= (`shouldSatisfy` isLeft)
-    -- Taken from what the first route keeps, the read is the refusal
-    -- again, and the server is not asked: what "Try again" got before.
-    readOf AnyCopy >>= (`shouldSatisfy` isLeft)
-    readIORef reads' `shouldReturn` 1
-    -- A read from the server asks it, and has the page.
-    fmap (\p -> p.body) <$> readOf TheServer `shouldReturn` Right hello.body
+    -- The first route keeps version 1 of the page, as the page the server
+    -- rendered carries it.
+    env <- newHttpEnvWith (Transport respond) (withPageAt hello.space (slugs "hello-world") (Right older) emptyCache)
+    runHttpWiki env (atOnce (getPage hello.space (slugs "hello-world"))) `shouldReturn` Just (Right older)
+    let readOf = runHttpWiki env (childRead hello.space (slugs "hello-world") hello.id)
+    -- The read asks the server, and has what it says: a refusal first,
+    -- then the page as it is now, where the kept copy would have answered
+    -- version 1 both times without asking.
+    readOf >>= (`shouldSatisfy` isLeft)
+    fmap (\p -> p.body) <$> readOf `shouldReturn` Right hello.body
     readIORef reads' `shouldReturn` 2
 
   it "caches page content until the route changes, and fetches it on every read after that" $ do

@@ -16,7 +16,7 @@ import Wiki.App.Assistant (MonadAssistant (..), closeKeyOwner, openKeyOwner)
 import Wiki.App.Assistant.Sync (MonadVault, Owned, owned)
 import Wiki.App.Backend (MonadLoad (..), MonadWiki (..), Session (..))
 import Wiki.App.Editor.Browser (currentText, focusText, proposeEdit, trackedChanges)
-import Wiki.App.Plugin (Capabilities (..), Document (..), Local (..), Manifest (..), PageText (..), ReadFrom (..), SecretField (..), Secrets (..), Unavailable (..), linkTo)
+import Wiki.App.Plugin (Capabilities (..), Document (..), Local (..), Manifest (..), PageText (..), SecretField (..), Secrets (..), Unavailable (..), linkTo)
 import Wiki.App.Plugin.Capability.Assistant (AssistantCapabilities (..), Models (..))
 import Wiki.App.Plugin.Host.Secrets (loadLocal, putSecret, readSecretsHere, refreshSecrets, removeSecret, saveLocal)
 import Wiki.App.Route (Route (UserSettings), SettingsSection (AssistantSection, SecuritySection))
@@ -104,15 +104,23 @@ documentOf host =
 -- too ('attempt'), so that the read always answers. A read records nothing
 -- on the server.
 --
--- A read from the server ('TheServer') first tells the backend that the
--- page the tab started at is no longer what it shows alone ('endPreload'):
--- the HTTP backend keeps page content, refusals too, only until then, and
--- reads it from the server from then on, as the live preview does when its
--- page's attachments change. The tab's first render is long over by the
--- time a read is tried again.
-childRead :: (MonadLoad m) => SpaceId -> [Slug] -> PageId -> ReadFrom -> m (Either Text PageText)
-childRead space path pid source = do
-  when (source == TheServer) endPreload
+-- The read always asks the server. On the route the page started at, the
+-- HTTP backend answers page content from what it read before, refusals
+-- and older versions of a page included, so that the program's first
+-- render matches the page the server rendered; a read of a day's page
+-- needs the page as it is now, not a copy (one kept from a failed read,
+-- or of a version the list read since has passed). So the read first ends
+-- that keeping ('endPreload'), as the live preview does when its page's
+-- attachments change. That is safe: a kind's surface reads its pages only
+-- after its first render, once the browser has drawn what it shows (the
+-- calendar, once its month tells its range), when the page the server
+-- rendered has long been taken over; ending the keeping again is cheap
+-- (it drops the page content kept, which there is no more of, and tells
+-- no view), and from then on the tab reads page content from the server,
+-- as it does after any first move to another address.
+childRead :: (MonadLoad m) => SpaceId -> [Slug] -> PageId -> m (Either Text PageText)
+childRead space path pid = do
+  endPreload
   attempt (getPage space path) <&> \case
     Right (Right p)
       | p.id == pid -> Right PageText {id = p.id, title = p.title, body = p.body, updatedAt = p.updatedAt}

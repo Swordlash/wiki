@@ -526,8 +526,8 @@ startData (StartInput user session options refused writingOptions settingsRead p
 -- boxes of tasks (@[ ]@, @[x]@) on a page directly under a page of its own
 -- kind, for a reader who may edit that page. It names the version of the
 -- page the ticks were made on (its 'PageText''s @updatedAt@) and the
--- ticks, by each task's index among the page's tasks
--- ("Wiki.Core.Markdown.Tasks"). The host reads the page again; when it was
+-- clicks, in the order they were made, each a task's index among the
+-- page's tasks ("Wiki.Core.Markdown.Tasks") and the state given it. The host reads the page again; when it was
 -- saved since that version, nothing is written and the answer is
 -- 'Changed', with the page as it is now. Otherwise the host ticks the
 -- tasks as the page view ticks them, the tasks under and above a task
@@ -542,7 +542,7 @@ startData (StartInput user session options refused writingOptions settingsRead p
 data OwnPages m = OwnPages
   { list :: [(PageId, Maybe SpaceId)] -> m (Map PageId (Either Unreached OwnPage))
   , readPage :: PageRef -> m (Either Text PageText)
-  , setTasks :: PageRef -> UTCTime -> Map Int Bool -> m (Either TaskRefusal PageText)
+  , setTasks :: PageRef -> UTCTime -> [(Int, Bool)] -> m (Either TaskRefusal PageText)
   , link :: PageRef -> Link
   , permanent :: PageId -> Link
   }

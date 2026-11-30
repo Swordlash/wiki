@@ -177,14 +177,14 @@ spec = describe "the start page's Today" $ do
         (o, todayRef) <- todayOf w
         o.mayEdit `shouldBe` True
         -- The tasks: Call the bank (0), Coffee (1), Shop (2).
-        saved <- setIn w todayRef w.today.updatedAt (Map.fromList [(2, True), (1, False)])
+        saved <- setIn w todayRef w.today.updatedAt [(2, True), (1, False)]
         (\x -> x.body) <$> saved `shouldBe` Right "{.day}\n- 15:00 Review\n- ! Plan the week\n- [ ] ! 09:00 Call the bank\n- [ ] 08:00 Coffee\n- [x] 18:00 Shop\n"
         bodyOf w w.today.id `shouldReturn` ((\x -> x.body) <$> rightToMaybe saved)
         ((\x -> x.updatedAt) <$> saved) `shouldSatisfy` either (const False) (> w.today.updatedAt)
       it "writes nothing on a version saved since, and answers the page as it is now" $ withWiki $ \w -> do
         (_, todayRef) <- todayOf w
         let older = addUTCTime (-60) w.today.updatedAt
-        refused <- setIn w todayRef older (Map.fromList [(2, True)])
+        refused <- setIn w todayRef older [(2, True)]
         case refused of
           Left (Changed (Just now')) -> now'.body `shouldBe` w.today.body
           other -> expectationFailure ("not changed: " <> show other)
@@ -198,9 +198,9 @@ spec = describe "the start page's Today" $ do
         under <- maybe (panic "no page under the day") pure (head [x | x <- teamPages, x.parent == Just w.today.id])
         _ <- runMemDOM (run w.wiki (orPanic <$> savePage under.id under.updatedAt under.title "{.day}\n- [ ] Under a day\n"))
         underNow <- runMemDOM (run w.wiki (orPanic <$> getPage w.team.id (todayRef.path <> [under.slug])))
-        underAnswer <- setIn w PageRef {space = w.team.id, path = todayRef.path <> [under.slug], page = under.id, route = todayRef.route} underNow.updatedAt (Map.fromList [(0, True)])
-        notesAnswer <- setIn w PageRef {space = w.team.id, path = [w.notes.slug], page = w.notes.id, route = todayRef.route} w.notes.updatedAt (Map.fromList [(0, True)])
-        calendarAnswer <- setIn w o.ref o.page.updatedAt (Map.fromList [(0, True)])
+        underAnswer <- setIn w PageRef {space = w.team.id, path = todayRef.path <> [under.slug], page = under.id, route = todayRef.route} underNow.updatedAt [(0, True)]
+        notesAnswer <- setIn w PageRef {space = w.team.id, path = [w.notes.slug], page = w.notes.id, route = todayRef.route} w.notes.updatedAt [(0, True)]
+        calendarAnswer <- setIn w o.ref o.page.updatedAt [(0, True)]
         for_ [underAnswer, notesAnswer, calendarAnswer] (`shouldBe` Left (NotSaved notUnderKind))
         bodyOf w under.id `shouldReturn` Just "{.day}\n- [ ] Under a day\n"
       it "saves nothing for a reader who may not edit the calendar's days, as the save refuses them" $ withWiki $ \w -> do
@@ -215,13 +215,13 @@ spec = describe "the start page's Today" $ do
           Just (Right o) -> pure (snd (fromMaybe (panic "no day") (head o.under)))
           _ -> panic "not listed"
         _ <- runMemDOM (run w.wiki (switchUser (Just (UserId "user-reader"))))
-        refused <- setIn w dayRef day.updatedAt (Map.fromList [(0, True)])
+        refused <- setIn w dayRef day.updatedAt [(0, True)]
         refused `shouldSatisfy` \case Left (NotSaved why) -> why /= notUnderKind; _ -> False
         bodyOf w day.id `shouldReturn` Just day.body
         -- The same ticks, by the administrator, are saved: the reader was
         -- refused for their rights.
         _ <- runMemDOM (run w.wiki (switchUser (Just (UserId "user-admin"))))
-        saved <- setIn w dayRef day.updatedAt (Map.fromList [(0, True)])
+        saved <- setIn w dayRef day.updatedAt [(0, True)]
         (\x -> x.body) <$> saved `shouldBe` Right "{.day}\n- [x] Read the plan\n"
 
   describe "the section" $ do

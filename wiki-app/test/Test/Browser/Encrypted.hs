@@ -289,7 +289,7 @@ spec m = readsOnce Quiet $ do
     days <- ok =<< run env (createPageOf Kind.calendarKind secret.id Nothing "Launch days" "")
     day <- ok =<< run env (createPage secret.id (Just days.id) "2026-11-27" "{.day}\n- [ ] Ship the release\n- Lunch\n")
     let ref = PageRef {space = secret.id, path = [days.slug, day.slug], page = day.id, route = R.Page [secretSlug] [days.slug, day.slug]}
-    saved <- run env (ownSetTasks Kind.calendarKind ref day.updatedAt (Map.fromList [(0, True)]))
+    saved <- run env (ownSetTasks Kind.calendarKind ref day.updatedAt [(0, True)])
     (\p -> p.body) <$> saved `shouldBe` Right "{.day}\n- [x] Ship the release\n- Lunch\n"
     readBack <- ok =<< run env (getPage secret.id [days.slug, day.slug])
     readBack.body `shouldBe` "{.day}\n- [x] Ship the release\n- Lunch\n"

@@ -19,7 +19,7 @@ import Test.Hspec
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
 import Wiki.App.Plugin.Calendar.Brief.Machine
-import Wiki.App.Plugin.Calendar.Machine (Version (..), Wake (..), outAtOnce)
+import Wiki.App.Plugin.Calendar.Machine (Ticket (..), Version (..), Wake (..), outAtOnce)
 import Wiki.Core.Id (PageId (..), SpaceId (..))
 import Wiki.Core.Markdown.Day (DayEntry (..), EntryTime (..), missed)
 
@@ -131,12 +131,18 @@ data World = World
   -- ^ How many writes were answered that the page changed, without it.
   , waitedBehind :: Int
   -- ^ How many ticks waited behind a write out.
+  , retried :: Map PageId Ticket
+  -- ^ The days whose failed reads "Try again" put back, each with the
+  -- first ticket a list asked after it can have: they are read only once
+  -- such a list answered.
+  , retriedWhileListing :: Bool
+  -- ^ Whether "Try again" came while a list was out.
   }
 
 start :: Map PageId Kept -> World
 start server =
   let input = Input {reader = 0, settled = False, calendars = [(c, Just (SpaceId "s")) | c <- calendarIds]}
-      w = World {model = initial input, server, now = LocalTime day0 (TimeOfDay 8 0 0), asks = [], faults = [], saves = 2, stepper = step, written = 0, failedWrites = 0, changedAway = 0, waitedBehind = 0}
+      w = World {model = initial input, server, now = LocalTime day0 (TimeOfDay 8 0 0), asks = [], faults = [], saves = 2, stepper = step, written = 0, failedWrites = 0, changedAway = 0, waitedBehind = 0, retried = mempty, retriedWhileListing = False}
    in stepWith (Clock Nothing w.now) w
 
 -- | The machine stepped, its effects kept or done, and its rules checked.
@@ -147,13 +153,19 @@ stepWith e w =
       asksNow = [x | x <- w.asks <> effects, isAsk x]
       stopped = StopWake `elem` effects
       asks' = if stopped then [x | x <- asksNow, not (isWake x)] <> [x | x@(WakeAt {}) <- effects] else asksNow
-      w' = w {model = m, asks = asks'}
+      retried' = case e of
+        Retry -> Map.union w.retried (Map.fromSet (const previous.next) (Map.keysSet (Map.filter (isLeft . (\r -> r.entries)) previous.reads)))
+        Lists t _ -> Map.filter (> t) w.retried
+        Inputs i _ | i.reader /= previous.input.reader -> mempty
+        _ -> w.retried
+      w' = w {model = m, asks = asks', retried = retried', retriedWhileListing = w.retriedWhileListing || (e == Retry && isJust previous.listing)}
+      held = [p | ReadDay _ p _ <- effects, Map.member p retried']
       counted = case e of
         Wrote _ (NotSaved _) _ -> w' {failedWrites = w'.failedWrites + 1}
         Wrote _ (ChangedTo Nothing) _ -> w' {changedAway = w'.changedAway + 1}
         Tick {} | isJust previous.writing, m.waiting /= previous.waiting -> w' {waitedBehind = w'.waitedBehind + 1}
         _ -> w'
-   in counted {faults = w.faults <> rules w.server e previous m effects}
+   in counted {faults = w.faults <> rules w.server e previous m effects <> ["a day put back by Try again read before a list asked after it answered" | not (null held)]}
   where
     isAsk = \case
       StopWake -> False
@@ -183,6 +195,15 @@ rules server e previous m effects =
     <> [ "a write on another base than the text its ticks were made on"
        | SetTasks _ page _ base _ <- effects
        , baseOf page m /= Just base
+       ]
+    <> [ "a write's answer moved a listing made since"
+       | Wrote t _ _ <- [e]
+       , Just writing' <- [previous.writing]
+       , writing'.ticket == t
+       , let listedOf x = head [l.version | Right c <- Map.elems x.lists, l <- Map.elems c.days, l.page == writing'.page]
+       , Just before' <- [listedOf previous]
+       , before' /= Version writing'.base
+       , listedOf m /= Just before'
        ]
     <> [ "ticks waiting on a base the page's text read no longer has"
        | (page, waiting') <- Map.toList m.waiting
@@ -216,6 +237,14 @@ rules server e previous m effects =
        , not (Map.null m.waiting) || any (\x -> x.wanted) m.writing
        ]
     <> ["more than one wake asked in a step" | length [() | WakeAt {} <- effects] > 1]
+    -- Today's pages first: no day before is read while one of today's is
+    -- out or not read at its version.
+    <> [ "a day before today read while one of today's is out or owed"
+       | Just t <- [localDay <$> m.present]
+       , any (\d -> d < t) [d | ReadDay _ _ d <- effects]
+       , any (\a -> a.date == t) (Map.elems m.out)
+           || any (\c -> maybe False (\l -> ((\r -> r.version) <$> Map.lookup l.page m.reads) /= Just l.version) (Map.lookup t c.days)) [c | (p, _) <- m.input.calendars, Just (Right c) <- [Map.lookup p m.lists]]
+       ]
     -- A new day, from whatever brought the time, lists the calendars again.
     <> [ "a new day and no list asked or waiting"
        | Just before' <- [previous.present]
@@ -353,7 +382,7 @@ play w = \case
                         | versionTime v /= base -> (if even v then ChangedTo Nothing else ChangedTo (Just (dayRead kept)), w1)
                         | not editable -> (NotSaved "You may not edit this page.", w1)
                         | otherwise ->
-                            let es' = [(e {task = maybe e.task (\k -> Map.lookup k ticks <|> e.task) n} :: DayEntry) | (e, n) <- indexed es]
+                            let es' = [(e {task = maybe e.task (\k -> head [want | (at, want) <- reverse ticks, at == k] <|> e.task) n} :: DayEntry) | (e, n) <- indexed es]
                                 saved = (w1.saves, es')
                              in (Saved (dayRead saved), w1 {server = Map.insert c (KeptDays editable (Map.insert d saved ds)) w1.server, saves = w1.saves + 1, written = w1.written + 1})
                       Nothing -> (ChangedTo Nothing, w1)
@@ -485,6 +514,7 @@ spec = describe "Wiki.App.Plugin.Calendar.Brief.Machine" $ do
               . cover 1 (w.changedAway > 0) "a write answered that its page changed, without it"
               . cover 5 (w.waitedBehind > 0) "a tick waiting behind a write"
               . cover 1 (any (\(_, said) -> said == "The page changed; tick again.") (Map.toList quietWorld.model.notes) || "The page changed; tick again." `elem` Map.elems w.model.notes) "ticks dropped for a changed page"
+              . cover 5 w.retriedWhileListing "Try again while a list is out"
               $ counterexample (toS (unlines w.faults))
               $ (w.faults === [])
                 .&&. counterexample "shown once quiet" (actual quietWorld.model === expected quietWorld)
@@ -494,12 +524,18 @@ spec = describe "Wiki.App.Plugin.Calendar.Brief.Machine" $ do
     let w = foldl' play (start (Map.fromList [(c, KeptDays True (Map.singleton day0 (1, []))) | c <- calendarIds])) []
     w.asks `shouldSatisfy` all (\case List {} -> False; ReadDay {} -> False; _ -> True)
 
-  it "lists once, then reads today's pages first and the days before newest first, four at a time" $ do
+  it "lists once, then reads today's pages, and the days before newest first, four at a time, once today's are read" $ do
     let days c = KeptDays True (Map.fromList [(addDays (negate b) day0, (1, [])) | b <- [0 .. 3], c /= PageId "cal-3" || b == 0])
         w = play (start (Map.fromList [(c, days c) | c <- calendarIds])) Settle
+        reads' x = [(page, d) | ReadDay _ page d <- x.asks]
+        back b c = (pageOf (PageId c) (addDays (negate b) day0), addDays (negate b) day0)
     [() | List {} <- w.asks] `shouldBe` [()]
     let listed = play w (Answer 0 True)
-    [(page, d) | ReadDay _ page d <- listed.asks] `shouldBe` [(pageOf c day0, day0) | c <- calendarIds] <> [(pageOf (PageId "cal-1") (addDays (-1) day0), addDays (-1) day0)]
+    reads' listed `shouldBe` [(pageOf c day0, day0) | c <- calendarIds]
+    -- One of today's still out: no day before is read.
+    let twoRead = play (play listed (Answer 0 True)) (Answer 0 True)
+    reads' twoRead `shouldBe` [(pageOf (PageId "cal-3") day0, day0)]
+    reads' (play twoRead (Answer 0 True)) `shouldBe` [back 1 "cal-1", back 1 "cal-2", back 2 "cal-1", back 2 "cal-2"]
 
   it "keeps a failed read until the reader tries again, and then reads it once" $ do
     let w0 = play (play (start (Map.fromList [(PageId "cal-1", KeptDays True (Map.singleton day0 (1, [])))])) Settle) (Answer 0 True)
@@ -525,15 +561,35 @@ spec = describe "Wiki.App.Plugin.Calendar.Brief.Machine" $ do
         writes w = [(page, ticks) | SetTasks _ page _ _ ticks <- w.asks]
     it "sends one write at a time; two clicks on its page meanwhile go together after it, on the version it saved" $ do
       let w1 = play (readAll (start server)) (Click 0)
-      writes w1 `shouldBe` [(page1, Map.fromList [(0, True)])]
+      writes w1 `shouldBe` [(page1, [(0, True)])]
       let w2 = foldl' play w1 [Click 1, Click 1, Click 1]
-      writes w2 `shouldBe` [(page1, Map.fromList [(0, True)])]
+      writes w2 `shouldBe` [(page1, [(0, True)])]
       let w3 = play w2 (Answer 0 True)
-      writes w3 `shouldBe` [(page1, Map.fromList [(1, True)])]
+      -- The three clicks, in the order made.
+      writes w3 `shouldBe` [(page1, [(1, True), (1, False), (1, True)])]
       [base | SetTasks _ _ _ base _ <- w3.asks] `shouldBe` [versionTime 2]
       let w4 = play w3 (Answer 0 True)
       [l.entry.task | l <- (shown w4.model).today] `shouldBe` [Just True, Just True, Just False]
       w4.faults `shouldBe` []
+    it "says to tick again when the page changed and the host could not read it, ticks waiting or not" $ do
+      -- Version 2 of the page, saved elsewhere: the host answers that it
+      -- changed, without it.
+      let w1 = foldl' play (readAll (start server)) [Click 0, Edit 0 0 [task 0 "a", task 1 "b"], Answer 0 True]
+      Map.toList w1.model.notes `shouldBe` [(page1, "The page changed; tick again.")]
+      w1.faults `shouldBe` []
+    it "keeps the entries read when the read after a failed write fails too" $ do
+      let w1 = foldl' play (readAll (start server)) [Click 0, Answer 0 False]
+      [() | ReadDay {} <- w1.asks] `shouldBe` [()]
+      let w2 = play w1 (Answer 0 False)
+      [l.entry.label | l <- (shown w2.model).today] `shouldBe` ["a", "b", "c"]
+      Map.toList w2.model.notes `shouldBe` [(page1, "down")]
+      w2.faults `shouldBe` []
+    it "keeps a listing of another version that answered while the write was out" $ do
+      -- A save elsewhere (version 2), listed; another (version 3); then the
+      -- write's answer, with the page as it is now.
+      let w1 = foldl' play (readAll (start server)) [Click 0, Edit 0 0 [task 0 "a", task 1 "b"], TryAgain, Answer 1 True, Edit 0 0 [task 0 "a", task 1 "b"], Answer 0 True]
+      [l.version | Right c <- Map.elems w1.model.lists, l <- Map.elems c.days, l.page == page1] `shouldBe` [Version (versionTime 2)]
+      w1.faults `shouldBe` []
     it "takes no click on a calendar the reader may not edit" $ do
       let w = play (readAll (start server)) (Click 2)
       writes w `shouldBe` []

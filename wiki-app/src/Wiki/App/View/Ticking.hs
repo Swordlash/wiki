@@ -219,15 +219,15 @@ boxState :: Staging -> Int -> Maybe Bool
 boxState s i = Map.lookup i s.ticks <|> head [t.done | t <- allTasks s.tasks, t.index == i]
 
 -- | A text with clicks on its boxes written in, as the page view writes
--- a click ('step''s 'Clicked'): each click, by its task's index, ticks
+-- its clicks ('step''s 'Clicked'): each click, by its task's index, ticks
 -- by 'tick''s rules (the tasks under it, and those above it, follow), in
--- the order of the indices, and 'applyTicks' writes the boxes, checked to
--- change nothing else. The start page's "Today" ticks through it
+-- the order the clicks were made, and 'applyTicks' writes the boxes,
+-- checked to change nothing else. The start page's "Today" ticks through it
 -- ("Wiki.App.Plugin.Host"'s @setTasks@).
-clicksWritten :: Text -> Map Int Bool -> Either Text Text
+clicksWritten :: Text -> [(Int, Bool)] -> Either Text Text
 clicksWritten body clicks =
   let tasks = tasksIn body
-   in first tickErrorText (applyTicks (Map.foldlWithKey' (\ts i v -> tick tasks ts i v) mempty clicks) body)
+   in first tickErrorText (applyTicks (foldl' (\ts (i, v) -> tick tasks ts i v) mempty clicks) body)
 
 -- | The tasks of a page's text, none if it cannot be parsed.
 tasksIn :: Text -> [Task]

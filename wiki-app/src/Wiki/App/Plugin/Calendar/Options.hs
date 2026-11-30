@@ -85,15 +85,20 @@ subscribe s options
 
 -- | The options without the subscription to this page. When the list is
 -- then empty, the key goes; when nothing is left of the options, they are
--- cleared ('Nothing'), as they were before the first subscription.
+-- cleared ('Nothing'), as they were before the first subscription. When
+-- the options hold no entry for the page, they are returned as they are,
+-- so nothing is written: a value of the key that is not a list (another
+-- client's) is not dropped for a list it never held.
 unsubscribe :: PageId -> Maybe Value -> Maybe Value
-unsubscribe p options = case [v | v <- listed options, ((\s -> s.page) <$> entry v) /= Just p] of
-  [] -> case options of
-    Just (Object o)
-      | KM.null (KM.delete key o) -> Nothing
-      | otherwise -> Just (Object (KM.delete key o))
-    other -> other
-  rest -> Just (withList rest options)
+unsubscribe p options
+  | not (any (\v -> ((\s -> s.page) <$> entry v) == Just p) (listed options)) = options
+  | otherwise = case [v | v <- listed options, ((\s -> s.page) <$> entry v) /= Just p] of
+      [] -> case options of
+        Just (Object o)
+          | KM.null (KM.delete key o) -> Nothing
+          | otherwise -> Just (Object (KM.delete key o))
+        other -> other
+      rest -> Just (withList rest options)
 
 -- | The entries of the list as they are written, read or not.
 listed :: Maybe Value -> [Value]

@@ -1289,8 +1289,9 @@ instance (MonadIO m) => MonadPlugins (HttpWiki m) where
   pluginsNow = cached (\c -> c.plugins) endpoints.plugins (\a c -> c {Cache.plugins = Just a})
 
   -- Asked of the server each time; what is on, as this tab kept it, is
-  -- forgotten when the answer comes, so that the read of what is on
-  -- after an edit asks the server too, and shows what it now keeps.
+  -- forgotten when the answer comes, so that the next read of what is on
+  -- asks the server too, and shows what it now keeps, even after an edit
+  -- that wrote nothing.
   pluginOptionsRead p =
     send (endpoints.account.pluginOptions p) <* HttpWiki (ask >>= \env -> liftIO (atomicModifyIORef' env.cache (\s -> (changedBy (\c -> c {Cache.plugins = Nothing}) s, ()))))
   setPluginOptionsIfMatch p tag = \case

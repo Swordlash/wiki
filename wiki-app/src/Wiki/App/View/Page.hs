@@ -1337,13 +1337,19 @@ component =
     -- ticks leave it only as 'Ticking.step' lets them.
     stage :: Ticking.Event -> H.HalogenM State Action Slots ViewOutput m ()
     stage event = do
+      -- The step is taken once ('Ticking.step' may parse the whole text,
+      -- to write the ticks into it), and its result written as it is.
+      -- Nothing between the read and the write waits ('marksFor' stops and
+      -- starts a fork and reads the clock in 'H.sync'), so no other program
+      -- of the view runs between them, and the state written over is the
+      -- state read.
       st <- get
       let staged = st {staging = Ticking.step event st.staging}
       -- Another text shown has other tasks to do, and other deadlines:
       -- the clock is read, and the timer set, in the same step as the
       -- staging, so that a tick renders once.
       marks <- if staged.staging.shown /= st.staging.shown then fromMaybe identity <$> marksFor staged else pure identity
-      modify (\now -> marks now {staging = Ticking.step event now.staging})
+      modify (\now -> marks now {staging = staged.staging})
       let before = unsaved st
       after <- gets unsaved
       when (before /= after) $ H.liftEffect (guardUnload after)

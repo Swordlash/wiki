@@ -541,12 +541,14 @@ data OwnPage = OwnPage
 -- | 'Unreached' is why 'OwnPages''s @list@ could not give a page: it is
 -- gone, deleted or where the reader may not see it, which the server tells
 -- apart for nobody ('Gone'); it is no longer of the plugin's kind, with its
--- title ('NotOwnKind'); it is in an encrypted space whose key this browser
+-- title ('NotOwnKind'); it is in an encrypted space that asks for a
+-- passkey or the password each time it is opened, which nothing but the
+-- space's own pages asks ('Gated'); it is in an encrypted space whose key this browser
 -- cannot open without the reader (a space that asks each time it is
 -- opened, keys locked on this device, a key not shared yet), with the
 -- reason ('KeyNeeded'); or its space could not be listed, with the reason
 -- ('Unlisted'), which a later list may not meet.
-data Unreached = Gone | NotOwnKind Text | KeyNeeded Text | Unlisted Text
+data Unreached = Gone | NotOwnKind Text | Gated | KeyNeeded Text | Unlisted Text
   deriving stock (Eq, Show)
 
 --------------------------------------------------------------------------------

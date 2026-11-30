@@ -87,7 +87,7 @@ withWiki body = do
     team <- orPanic <$> getSpace (slugs ["team"])
     projects <- orPanic <$> getSpace (slugs ["team", "projects"])
     work <- orPanic <$> createPageOf calendarKind team.id Nothing "Work" ""
-    today <- orPanic <$> createPage team.id (Just work.id) "2026-11-27" "{.day}\n- 15:00 Review\n- ! Plan the week\n- [ ] ! 09:00 Call the bank\n- [x] 08:00 Coffee\n"
+    today <- orPanic <$> createPage team.id (Just work.id) "2026-11-27" "{.day}\n- 15:00 Review\n- ! Plan the week\n- [ ] ! 09:00 Call the bank\n- [x] 08:00 Coffee\n- [ ] 18:00 Shop\n"
     _ <- orPanic <$> createPage team.id (Just today.id) "2026-11-28" "Not a day of Work: under a day."
     _ <- orPanic <$> createPage team.id (Just work.id) "2026-11-25" "{.day}\n- [ ] ! Send the invoice\n- [ ] Not highlighted\n- [x] ! Done already\n"
     home <- orPanic <$> createPageOf calendarKind team.id Nothing "Home" ""
@@ -148,6 +148,12 @@ spec = describe "the start page's Today" $ do
     it "finds a calendar where it is now when it has left the space it was known in" $ withWiki $ \w -> do
       listed <- listIn w [(w.home.id, Just w.projects)]
       (isRight <$> Map.lookup w.home.id listed) `shouldBe` Just True
+    it "asks the backend for a space the tab's list of spaces does not hold, rather than calling the calendar gone" $ withWiki $ \w -> do
+      let unknowing = viewContextAs w.router w.admin [] 0
+      listed <- runMemDOM (run w.wiki ((ownPages unknowing (Just calendarKind)).list [(w.home.id, Nothing)]))
+      case Map.lookup w.home.id listed of
+        Just (Right o) -> o.page.title `shouldBe` "Home"
+        other -> expectationFailure ("not listed: " <> show (void <$> other))
     it "reads a page by its reference, and refuses another page found at its path" $ withWiki $ \w -> do
       listed <- listIn w [(w.work.id, Just w.team)]
       let own = ownPages (contextOf w) (Just calendarKind)
@@ -183,13 +189,17 @@ spec = describe "the start page's Today" $ do
     it "lists today's entries, whole-day first and then by the hour, each with its calendar and its marks" $ withWiki $ \w -> do
       withView (run w.wiki) section (inputOf (ownPages (contextOf w) (Just calendarKind)) (subscribedTo w [w.work, w.home])) $ \view -> do
         settle view
-        (findAll view ".start-brief-body > .start-brief-list .start-brief-label" >>= traverse textContent) `shouldReturn` ["Plan the week", "Coffee", "Call the bank", "Review"]
-        (findAll view ".start-brief-body > .start-brief-list .start-brief-calendar" >>= traverse textContent) `shouldReturn` replicate 4 "Work"
+        (findAll view ".start-brief-body > .start-brief-list .start-brief-label" >>= traverse textContent) `shouldReturn` ["Plan the week", "Coffee", "Call the bank", "Review", "Shop"]
+        (findAll view ".start-brief-body > .start-brief-list .start-brief-calendar" >>= traverse textContent) `shouldReturn` replicate 5 "Work"
         (findAll view ".start-brief-body > .start-brief-list .start-brief-highlight .start-brief-label" >>= traverse textContent) `shouldReturn` ["Plan the week", "Call the bank"]
         (findAll view ".start-brief-body > .start-brief-list .start-brief-done .start-brief-label" >>= traverse textContent) `shouldReturn` ["Coffee"]
         -- 09:00 has passed at noon: the task to do is missed, and says so.
         (findAll view ".start-brief-body > .start-brief-list .start-brief-missed .start-brief-label" >>= traverse textContent) `shouldReturn` ["Call the bank"]
         textOf view ".start-brief-body > .start-brief-list .start-brief-missed .visually-hidden" `shouldReturn` "Missed: "
+        -- A screen reader hears what each task is, as in the calendar's
+        -- month; an entry that is no task is named nothing.
+        (findAll view ".start-brief-body > .start-brief-list .visually-hidden" >>= traverse textContent) `shouldReturn` ["Done: ", "Missed: ", "To do: "]
+        (findAll view ".start-brief-body > .start-brief-list .start-brief-entry:not(.start-brief-done):not(.start-brief-missed) .visually-hidden" >>= traverse textContent) `shouldReturn` ["To do: "]
         -- The highlighted task not done of the 25th, under its date; not
         -- the one not highlighted, nor the one done.
         textOf view ".start-brief-date" `shouldReturn` "Wednesday, 25 November"
@@ -223,4 +233,27 @@ spec = describe "the start page's Today" $ do
         click view ".start-brief-failed .retry"
         settle view
         textOf view ".start-brief-failed" `shouldReturn` ""
-        (findAll view ".start-brief-body > .start-brief-list .start-brief-label" >>= traverse textContent) `shouldReturn` ["Plan the week", "Coffee", "Call the bank", "Review"]
+        (findAll view ".start-brief-body > .start-brief-list .start-brief-label" >>= traverse textContent) `shouldReturn` ["Plan the week", "Coffee", "Call the bank", "Review", "Shop"]
+
+    it "says nothing for today only once every calendar is listed and today's pages read, and never over a failure" $ withWiki $ \w -> do
+      let own0 = ownPages (contextOf w) (Just calendarKind)
+          down = own0 {list = \wanted -> pure (Map.fromList [(p, Left (Unlisted "The network is down.")) | (p, _) <- wanted])}
+      -- Home has no page today; its list fails: what today holds is not
+      -- known, and the failure says so.
+      withView (run w.wiki) section (inputOf down (subscribedTo w [w.home])) $ \view -> do
+        settle view
+        isJust <$> find view ".start-brief-empty" `shouldReturn` False
+        textOf view ".start-brief-failed p" >>= (`shouldSatisfy` T.isInfixOf "could not be")
+      -- The same, listed: nothing for today.
+      withView (run w.wiki) section (inputOf own0 (subscribedTo w [w.home])) $ \view -> do
+        settle view
+        textOf view ".start-brief-empty" `shouldReturn` "Nothing for today."
+
+    it "points to the calendar's own page for a space that asks each time it is opened" $ withWiki $ \w -> do
+      let own0 = ownPages (contextOf w) (Just calendarKind)
+          gated = own0 {list = \wanted -> pure (Map.fromList [(p, Left Gated) | (p, _) <- wanted])}
+      withView (run w.wiki) section (inputOf gated (subscribedTo w [w.work])) $ \view -> do
+        settle view
+        textOf view ".start-brief-locked" `shouldReturn` "An encrypted calendar that asks for your passkey or password each time: its entries are shown on its own page."
+        (find view ".start-brief-locked a" >>= traverse (N.attribute "href")) `shouldReturn` Just (Just ("/l/" <> w.work.id.text <> "/"))
+        isJust <$> find view ".start-brief-empty" `shouldReturn` False

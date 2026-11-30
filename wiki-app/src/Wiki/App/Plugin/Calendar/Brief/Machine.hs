@@ -63,6 +63,7 @@ module Wiki.App.Plugin.Calendar.Brief.Machine
 
     -- * What is shown
   , Shown (..)
+  , Known (..)
   , Line (..)
   , shown
   , quiet
@@ -125,9 +126,11 @@ data Calendar ref = Calendar
 
 -- | 'Unlisted' is why a calendar is not listed: gone (deleted, or where
 -- the reader may not see it); no longer a calendar, with its title; in an
--- encrypted space this browser cannot open without the reader, with why;
--- or its list failed, with why, until "Try again".
-data Unlisted = Gone | NotCalendar Text | Locked Text | Failed Text
+-- encrypted space that asks for a passkey or the password each time it is
+-- opened, which the start page never asks; in an encrypted space this
+-- browser cannot open without the reader, with why; or its list failed,
+-- with why, until "Try again".
+data Unlisted = Gone | NotCalendar Text | Gated | Locked Text | Failed Text
   deriving stock (Eq, Show)
 
 -- | 'Read' is what a read of a day's page gave: the version and the date
@@ -150,17 +153,20 @@ data Asked = Asked
 
 -- | 'Model' is what the machine knows: the input; the present time last
 -- read; each calendar's list, by the calendar's page; the list out, if one
--- is, and whether its answer is still wanted (not when the reader changed
--- since it was asked); whether another list is wanted; the reads kept, by
--- page; the reads out, by ticket; the reads of a reader before, still in
--- flight; the next ticket; and the wake out.
+-- is, with the calendars it asked for, and whether its answer is still
+-- wanted (not when the reader changed since it was asked); whether another
+-- list is wanted; the reads kept, by page; the pages whose failed reads are
+-- read again only from the list asked after "Try again" ('afterList'); the
+-- reads out, by ticket; the reads of a reader before, still in flight; the
+-- next ticket; and the wake out.
 data Model ref = Model
   { input :: Input
   , present :: Maybe LocalTime
   , lists :: Map PageId (Either Unlisted (Calendar ref))
-  , listing :: Maybe (Ticket, Bool)
+  , listing :: Maybe (Ticket, [PageId], Bool)
   , relist :: Bool
   , reads :: Map PageId Read
+  , afterList :: Set PageId
   , out :: Map Ticket Asked
   , dropped :: Map Ticket PageId
   , next :: Ticket
@@ -170,16 +176,19 @@ data Model ref = Model
 
 -- | A machine that has read nothing.
 initial :: Input -> Model r
-initial input = Model {input, present = Nothing, lists = mempty, listing = Nothing, relist = True, reads = mempty, out = mempty, dropped = mempty, next = Ticket 0, wake = Nothing}
+initial input = Model {input, present = Nothing, lists = mempty, listing = Nothing, relist = True, reads = mempty, afterList = mempty, out = mempty, dropped = mempty, next = Ticket 0, wake = Nothing}
 
 -- | The day the present time is in, once it has been read.
 today :: Model r -> Maybe Day
 today m = localDay <$> m.present
 
 data Event ref
-  = -- | The section's input, as it is now. One equal to the input before
-    -- changes nothing.
-    Inputs Input
+  = -- | The section's input, as it is now, with the time read as it came
+    -- ('Nothing' where there is no clock): both taken in one step, so that
+    -- nothing is asked under the input before at the new time, or under
+    -- the new input at the time before. An input equal to the one before
+    -- changes only the time.
+    Inputs Input (Maybe LocalTime)
   | -- | The answer of the list with this ticket: for each calendar, its
     -- name, reference and the pages under it, or why it is not listed.
     Lists Ticket (Map PageId (Either Unlisted (Text, ref, [Under ref])))
@@ -214,48 +223,36 @@ data Effect ref
 
 step :: Event r -> Model r -> (Model r, [Effect r])
 step event m = case event of
-  Inputs input
-    | input == m.input -> (m, [])
-    -- Another reader: nothing listed or read is theirs. What is out stays
-    -- in flight.
-    | input.reader /= m.input.reader ->
-        settle
-          m
-            { input
-            , lists = mempty
-            , reads = mempty
-            , out = mempty
-            , dropped = m.dropped <> map (\a -> a.page) m.out
-            , listing = (\(t, _) -> (t, False)) <$> m.listing
-            , relist = True
-            }
-    | input.calendars /= m.input.calendars ->
-        settle m {input, lists = Map.restrictKeys m.lists (Set.fromList (map fst input.calendars)), relist = True}
-    | otherwise -> settle m {input}
+  Inputs input time -> settle (withInput input (maybe identity withTime time m))
   Lists ticket answer -> case m.listing of
-    Just (t, stillWanted)
+    Just (t, asked, stillWanted)
       | t == ticket ->
-          let freed = m {listing = Nothing}
+          let freed = m {listing = Nothing, afterList = mempty}
+              -- Only the calendars the list asked for, and still
+              -- subscribed: one subscribed since waits for its own list.
+              wanted' = Set.intersection (Set.fromList asked) (Set.fromList (map fst m.input.calendars))
            in settle $
                 if stillWanted
-                  then freed {lists = Map.fromList [(p, calendarOf <$> Map.findWithDefault (Left Gone) p answer) | (p, _) <- m.input.calendars]}
+                  then freed {lists = Map.union (Map.fromList [(p, calendarOf <$> Map.findWithDefault (Left Gone) p answer) | p <- Set.toList wanted']) m.lists}
                   else freed
     _ -> (m, [])
   Answered ticket answer time -> case Map.lookup ticket m.out of
     Nothing
-      | Map.member ticket m.dropped -> settle m {dropped = Map.delete ticket m.dropped}
+      | Map.member ticket m.dropped -> settle (maybe identity withTime time m {dropped = Map.delete ticket m.dropped})
       | otherwise -> (m, [])
     Just asked ->
-      let freed = m {out = Map.delete ticket m.out, present = time <|> m.present}
+      let freed = maybe identity withTime time m {out = Map.delete ticket m.out}
           stillListed = any (\c -> ((\l -> (l.page, l.version)) <$> Map.lookup asked.date c.days) == Just (asked.page, asked.version)) (calendars freed)
        in settle $
             if stillListed
               then freed {reads = Map.insert asked.page Read {version = asked.version, date = asked.date, entries = answer} freed.reads}
               else freed
+  -- The calendars are listed again first, and the days whose reads
+  -- failed are read from that list: a day moved or deleted since the list
+  -- before is not read at a place it has left.
   Retry ->
     let failedReads = Map.keysSet (Map.filter (isLeft . (\r -> r.entries)) m.reads)
-        failedLists = not (null [() | Left (Failed _) <- Map.elems m.lists])
-     in settle m {reads = Map.withoutKeys m.reads failedReads, relist = m.relist || failedLists}
+     in settle m {reads = Map.withoutKeys m.reads failedReads, afterList = Set.union m.afterList failedReads, relist = True}
   Clock which time -> case which of
     Nothing -> settle (withTime time m)
     Just ticket
@@ -266,7 +263,30 @@ step event m = case event of
     | otherwise -> (m, [])
   Unclocked -> (m, [])
 
--- | The model with the present time: a new day lists the calendars again.
+-- | The model with the section's input. Another reader: nothing listed or
+-- read is theirs, and what is out stays in flight. Other subscriptions:
+-- the calendars no longer subscribed to are forgotten, and the calendars
+-- are listed again.
+withInput :: Input -> Model r -> Model r
+withInput input m
+  | input == m.input = m
+  | input.reader /= m.input.reader =
+      m
+        { input
+        , lists = mempty
+        , reads = mempty
+        , afterList = mempty
+        , out = mempty
+        , dropped = m.dropped <> map (\a -> a.page) m.out
+        , listing = (\(t, asked, _) -> (t, asked, False)) <$> m.listing
+        , relist = True
+        }
+  | input.calendars /= m.input.calendars = m {input, lists = Map.restrictKeys m.lists (Set.fromList (map fst input.calendars)), relist = True}
+  | otherwise = m {input}
+
+-- | The model with a new present time, from wherever it comes (the clock
+-- read as the section starts, with its input, after a wake, or with a
+-- read's answer): the one place a new day lists the calendars again.
 withTime :: LocalTime -> Model r -> Model r
 withTime time m
   | (localDay <$> m.present) /= Just (localDay time) && isJust m.present = m {present = Just time, relist = True}
@@ -301,7 +321,7 @@ sendList :: Model r -> (Model r, [Effect r])
 sendList m
   | ready m && m.relist && isNothing m.listing && inFlight m < outAtOnce =
       let Ticket n = m.next
-       in (m {next = Ticket (n + 1), listing = Just (m.next, True), relist = False}, [List m.next m.input.calendars])
+       in (m {next = Ticket (n + 1), listing = Just (m.next, map fst m.input.calendars, True), relist = False}, [List m.next m.input.calendars])
   | otherwise = (m, [])
 
 -- | How many asks are in flight: the list, the reads out, and the reads
@@ -328,7 +348,7 @@ fill :: Model r -> (Model r, [Effect r])
 fill m
   | not (ready m) = (m, [])
   | otherwise =
-      let busy = Set.fromList (map (\a -> a.page) (Map.elems m.out) <> Map.elems m.dropped)
+      let busy = Set.fromList (map (\a -> a.page) (Map.elems m.out) <> Map.elems m.dropped) <> m.afterList
           todo = [(d, l) | (d, l) <- ordNubOn (\(_, l) -> l.page) (wanted m), not (Set.member l.page busy), ((\r -> r.version) <$> Map.lookup l.page m.reads) /= Just l.version]
        in foldl' send (m, []) (take (outAtOnce - inFlight m) todo)
   where
@@ -387,13 +407,23 @@ data Shown ref = Shown
   , noPage :: [(Text, ref)]
   , unlisted :: [(PageId, Unlisted)]
   , unread :: Int
+  , todayKnown :: Known
   }
+  deriving stock (Eq, Show)
+
+-- | 'Known' is what is known of today: every subscribed calendar listed
+-- and today's page of each read, with no failure and no calendar locked
+-- ('AllKnown': an empty list then says there is nothing for today); some
+-- of it still being listed or read ('Pending'); or what is not known will
+-- not be until the reader does something, a failure or a calendar this
+-- browser cannot open ('Unknowable').
+data Known = AllKnown | Pending | Unknowable
   deriving stock (Eq, Show)
 
 -- | What "Today" shows, from what was listed and read and the present time.
 shown :: Model r -> Shown r
 shown m = case today m of
-  Nothing -> Shown {today = [], earlier = [], noPage = [], unlisted = unlistedOnes, unread = 0}
+  Nothing -> Shown {today = [], earlier = [], noPage = [], unlisted = unlistedOnes, unread = 0, todayKnown = Pending}
   Just t ->
     let linesOn d = ordered [line c d l p e | c <- calendars m, Just l <- [Map.lookup d c.days], Just r <- [Map.lookup l.page m.reads], r.date == d, Right es <- [r.entries], (p, e) <- zip [0 ..] es]
         line c d l p e = Line {calendar = c.name, calendarRef = c.ref, date = d, dayRef = l.ref, place = p, entry = e, missedNow = maybe False (\now -> missed d now e) m.present}
@@ -406,9 +436,24 @@ shown m = case today m of
           , noPage = [(c.name, c.ref) | c <- calendars m, not (Map.member t c.days)]
           , unlisted = unlistedOnes
           , unread = length failedOn
+          , todayKnown =
+              let todays = [l | c <- calendars m, Just l <- [Map.lookup t c.days]]
+                  readNow l = case Map.lookup l.page m.reads of
+                    Just r | r.version == l.version -> Just r.entries
+                    _ -> Nothing
+                  listedAll = all (\(p, _) -> Map.member p m.lists) m.input.calendars
+                  blocked = not (null [() | (_, u) <- unlistedOnes, u /= Gone, not (isNotCalendar u)]) || any (\l -> maybe False isLeft (readNow l)) todays
+                  known
+                    | blocked = Unknowable
+                    | listedAll && isNothing m.listing && not m.relist && all (isJust . readNow) todays = AllKnown
+                    | otherwise = Pending
+               in known
           }
   where
     unlistedOnes = [(p, u) | (p, _) <- m.input.calendars, Just (Left u) <- [Map.lookup p m.lists]]
+    isNotCalendar = \case
+      NotCalendar _ -> True
+      _ -> False
     -- The order of the subscriptions, kept by the stable sort.
     ordered xs = sortOn (\x -> timeKey x.entry.time) xs
     timeKey = \case

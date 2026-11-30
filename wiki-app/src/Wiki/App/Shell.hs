@@ -530,6 +530,12 @@ data State m = State
   -- ("Wiki.App.View.Migration.Machine"). The shell runs it, so that a run
   -- goes on whatever view is shown, and gives the options it finds to
   -- the plugins' state.
+  , startShut :: Bool
+  -- ^ Whether the start page's sections are taken out: from the step that
+  -- starts a sign-out, or hears another tab's ('sealScreen'), until the
+  -- next answer about who is signed in. A section shows what it read in
+  -- encrypted spaces, decrypted; taken out, it goes with what it showed,
+  -- and the answers it waits for go nowhere.
   , edits :: Map Int (UserId, Maybe Value -> Either Text (Maybe Value))
   -- ^ The edits of plugins' options asked for and not carried out yet, by
   -- the number the plugins' state knows them by
@@ -689,6 +695,7 @@ component =
                   , droppedUnsaved = False
                   , pluginState = Machine.new (PluginsMachine.initialRead readPlugins readInstalled 0)
                   , assistantMove = MigrationMachine.initial
+                  , startShut = False
                   , edits = mempty
                   , nextEdit = 0
                   , optionsLearnt = Nothing
@@ -1607,7 +1614,8 @@ component =
                   , own = ownPages ctx kind
                   }
                 (FromStart manifest.id)
-            | (manifest, sec, kind) <- (contributed (pluginsOn ctx) plugins).startSections
+            | not st.startShut
+            , (manifest, sec, kind) <- (contributed (pluginsOn ctx) plugins).startSections
             ]
 
     -- Asked when a route is followed away from unsaved changes ('leaving').
@@ -2098,6 +2106,8 @@ component =
     -- then fails.
     sealScreen :: H.HalogenM (State m) Action Slots output m ()
     sealScreen = do
+      -- The start page's sections go with what they showed, in this step.
+      modify (\s -> s {startShut = True})
       st <- get
       let encrypted path = maybe False (any (\x -> isJust x.encryption)) (findSpace st.spaces path)
       case st.here of
@@ -2148,7 +2158,7 @@ component =
       demo <- gets (\st -> st.demo)
       ticket <- Latest.asking worldAsksOf setWorldAsks
       H.async (attempt (fetchWorld False demo)) >>= \case
-        Right w -> whenM (Latest.answered worldAsksOf setWorldAsks ticket (\st -> st {session = w.asking, sessionNumber = if sameUser st.session w.asking then st.sessionNumber else st.sessionNumber + 1, users = w.users, spaces = w.spaces, home = w.home, icons = w.icons, avatars = w.avatars, kept = w.kept, world = WorldReady, stale = Nothing})) $ do
+        Right w -> whenM (Latest.answered worldAsksOf setWorldAsks ticket (\st -> st {session = w.asking, sessionNumber = if sameUser st.session w.asking then st.sessionNumber else st.sessionNumber + 1, users = w.users, spaces = w.spaces, home = w.home, icons = w.icons, avatars = w.avatars, kept = w.kept, world = WorldReady, stale = Nothing, startShut = False})) $ do
           -- The server may have answered with another user. What is on is
           -- read with the session, as one more ask of the plugins' state,
           -- in its turn; a closed wiki refuses it to nobody.

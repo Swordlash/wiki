@@ -169,39 +169,49 @@ ownList context kind wanted = do
     listOnce known sid
       | Map.member sid known = pure known
       | otherwise = (\r -> Map.insert sid r known) . join <$> attempt (listPages sid)
+    -- A page found in the space it was known in; otherwise (not there, no
+    -- space known, or that space's list failed, for its key or anything
+    -- else) looked for where the server says it is now: one
+    -- 'pageLocation' a page, and its space listed, asked of the server
+    -- when this tab does not list it.
     findOne (known, found) (p, hint) = case hint >>= \sid -> (sid,) <$> Map.lookup sid known of
-      Just (sid, Right ps) | any (\x -> x.id == p) ps -> pure (known, found <> [(p, ownIn sid ps p)])
-      Just (_, Left e) | not (gone e) -> pure (known, found <> [(p, Left (unreachedOf e))])
+      Just (sid, Right ps) | any (\x -> x.id == p) ps, Just space <- find (\x -> x.id == sid) context.spaces -> pure (known, found <> [(p, ownIn space (spacePathOf context.spaces sid) ps p)])
       _ ->
         join <$> attempt (pageLocation p) >>= \case
           Left e -> pure (known, found <> [(p, Left (if gone e then Gone else unreachedOf e))])
-          Right at -> case lastMay =<< findSpace context.spaces at.space of
-            Nothing -> pure (known, found <> [(p, Left Gone)])
-            Just space -> do
-              known' <- listOnce known space.id
-              pure
-                ( known'
-                , found <> [(p, maybe (Left Gone) (either (Left . unreachedOf) (\ps -> ownIn space.id ps p)) (Map.lookup space.id known'))]
-                )
+          Right at -> do
+            space <- case lastMay =<< findSpace context.spaces at.space of
+              Just s -> pure (Right s)
+              Nothing -> join <$> attempt (getSpace at.space)
+            case space of
+              Left e -> pure (known, found <> [(p, Left (if gone e then Gone else unreachedOf e))])
+              Right s -> do
+                known' <- listOnce known s.id
+                pure
+                  ( known'
+                  , found <> [(p, maybe (Left Gone) (either (\e -> Left (if gone e then Gone else unreachedOf e)) (\ps -> ownIn s at.space ps p)) (Map.lookup s.id known'))]
+                  )
     gone e = e == NotFound || e == Forbidden
     -- The page in its space's list, if it is there and of the kind.
-    ownIn sid ps p = case (find (\x -> x.id == p) ps, find (\x -> x.id == sid) context.spaces) of
-      (Just page, Just space)
+    ownIn space spacePath ps p = case find (\x -> x.id == p) ps of
+      Just page
         | page.kind /= kind -> Left (NotOwnKind page.title)
         | otherwise ->
             let index = Map.fromList [(x.id, x) | x <- ps]
                 refOf pid =
                   let path = fromMaybe [] (pagePath space (`Map.lookup` index) pid)
-                   in PageRef {space = sid, path, page = pid, route = pageRoute (spacePathOf context.spaces sid) path}
+                   in PageRef {space = space.id, path, page = pid, route = pageRoute spacePath path}
              in Right OwnPage {page, ref = refOf page.id, under = [(c, refOf c.id) | c <- ps, c.parent == Just page.id]}
-      (Just _, Nothing) -> Left (Unlisted "The space of this page is not one this tab lists.")
-      (Nothing, _) -> Left Gone
+      Nothing -> Left Gone
 
--- | Why a list of a space failed, as 'OwnPages' says it: 'KeyNeeded' for an
+-- | Why a list of a space failed, as 'OwnPages' says it: 'Gated' for an
+-- encrypted space that asks each time it is opened; 'KeyNeeded' for an
 -- encrypted space whose key this browser cannot open without the reader,
 -- by the reason the backend gives ("Wiki.App.Backend.Encrypted"'s
 -- 'keyStateText'); 'Unlisted' for anything else.
 unreachedOf :: WikiError -> Unreached
 unreachedOf = \case
-  Invalid why | why `elem` map keyStateText [NeedsHttps, SignInFirst, KeysLocked, ConfirmFirst, WaitingForKey] -> KeyNeeded why
+  Invalid why
+    | why == keyStateText ConfirmFirst -> Gated
+    | why `elem` map keyStateText [NeedsHttps, SignInFirst, KeysLocked, WaitingForKey] -> KeyNeeded why
   e -> Unlisted (errorMessage e)

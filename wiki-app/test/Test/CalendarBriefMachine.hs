@@ -107,16 +107,12 @@ data World = World
   , faults :: [Text]
   , saves :: Int
   -- ^ The version the next save elsewhere gives its page.
-  , snapshot :: Map PageId Kept
-  -- ^ The server as the last list that answered saw it: the machine learns
-  -- of a change made elsewhere only with a list, and a read answers the
-  -- page as that list gave it.
   }
 
 start :: Map PageId Kept -> World
 start server =
   let input = Input {reader = 0, settled = False, calendars = [(c, Just (SpaceId "s")) | c <- calendarIds]}
-      w = World {model = initial input, server, now = LocalTime day0 (TimeOfDay 8 0 0), asks = [], faults = [], saves = 2, snapshot = mempty}
+      w = World {model = initial input, server, now = LocalTime day0 (TimeOfDay 8 0 0), asks = [], faults = [], saves = 2}
    in stepWith (Clock Nothing w.now) w
 
 -- | The machine stepped, its effects kept or done, and its rules checked.
@@ -145,11 +141,40 @@ rules e previous m effects =
     <> ["an ask before the start page settled or the time was read" | any isRequest effects, not m.input.settled || isNothing m.present]
     <> ["a list while one is out" | any isList effects, isJust previous.listing, not (answersList e)]
     <> [ "what another reader read kept"
-       | Inputs i <- [e]
+       | Inputs i _ <- [e]
        , i.reader /= previous.input.reader
        , not (Map.null m.lists && Map.null m.reads && Map.null m.out)
        ]
     <> ["more than one wake asked in a step" | length [() | WakeAt {} <- effects] > 1]
+    -- A new day, from whatever brought the time, lists the calendars again.
+    <> [ "a new day and no list asked or waiting"
+       | Just before' <- [previous.present]
+       , Just now <- [m.present]
+       , localDay now /= localDay before'
+       , not (any isList effects || isJust m.listing || m.relist)
+       ]
+    -- "Try again" reads a failed day again only from the list it asks.
+    <> [ "a failed day read again before the list after Try again"
+       | Retry <- [e]
+       , let failed = Map.keysSet (Map.filter (isLeft . (\r -> r.entries)) previous.reads)
+       , any (`Set.member` failed) [p | ReadDay _ p _ <- effects]
+       ]
+    -- A list's answer is taken for the calendars it asked for only.
+    <> [ "a calendar not asked for marked by a list's answer"
+       | Lists t _ <- [e]
+       , Just (t', asked, True) <- [previous.listing]
+       , t == t'
+       , p <- Map.keys m.lists
+       , p `notElem` asked
+       , Map.lookup p m.lists /= Map.lookup p previous.lists
+       ]
+    -- "Nothing for today" is said only of what is known.
+    <> [ "today said known with a calendar not listed or today's page not read"
+       | (shown m).todayKnown == AllKnown
+       , not (all (\(p, _) -> Map.member p m.lists) m.input.calendars)
+           || isJust m.listing
+           || any (\c -> maybe False (\l -> ((\r -> r.version) <$> Map.lookup l.page m.reads) /= Just l.version) (Map.lookup (localDay (fromMaybe (LocalTime day0 midnight) m.present)) c.days)) [c | Right c <- Map.elems m.lists]
+       ]
     <> [ "the wake is not at the earlier of midnight and the next deadline shown"
        | Just now <- [m.present]
        , m.input.settled
@@ -170,7 +195,7 @@ rules e previous m effects =
       _ -> False
     -- The answer to the list out, after which another may go.
     answersList = \case
-      Lists t _ -> (fst <$> previous.listing) == Just t
+      Lists t _ -> ((\(x, _, _) -> x) <$> previous.listing) == Just t
       _ -> False
 
 inFlightOf :: Model r -> Int
@@ -213,10 +238,12 @@ play w = \case
           w1 = w {asks = rest}
        in case x of
             List t wanted
-              | ok -> stepWith (Lists t (listAnswer w.server wanted)) w1 {snapshot = w.server}
+              | ok -> stepWith (Lists t (listAnswer w.server wanted)) w1
               | otherwise -> stepWith (Lists t (Map.fromList [(c, Left (Failed "down")) | (c, _) <- wanted])) w1
             ReadDay t page d ->
-              let found = [es | (c, KeptDays ds) <- Map.toList w.snapshot, Just (_, es) <- [Map.lookup d ds], pageOf c d == page]
+              -- The page as the server holds it now: deleted since the list,
+              -- it is not found.
+              let found = [es | (c, KeptDays ds) <- Map.toList w.server, Just (_, es) <- [Map.lookup d ds], pageOf c d == page]
                in stepWith (Answered t (if ok then maybe (Left "gone") Right (head found) else Left "down") (Just w.now)) w1
             WakeAt t at _
               | at <= w.now -> stepWith (Clock (Just t) w.now) (stepWith' (Woke t) w1)
@@ -233,9 +260,9 @@ play w = \case
           t : _ -> stepWith (Clock (Just t) w1.now) (stepWith' (Woke t) w1 {asks = [x | x <- w1.asks, not (isWakeOf t x)]})
           [] -> w1
   TryAgain -> stepWith Retry w
-  NewReader -> stepWith (Inputs w.model.input {reader = w.model.input.reader + 1}) w
-  Subscribe places -> stepWith (Inputs w.model.input {calendars = [(calendarAt i, Just (SpaceId "s")) | i <- ordNub places]}) w
-  Settle -> stepWith (Inputs w.model.input {settled = True}) w
+  NewReader -> stepWith (Inputs w.model.input {reader = w.model.input.reader + 1} (Just w.now)) w
+  Subscribe places -> stepWith (Inputs w.model.input {calendars = [(calendarAt i, Just (SpaceId "s")) | i <- ordNub places]} (Just w.now)) w
+  Settle -> stepWith (Inputs w.model.input {settled = True} (Just w.now)) w
   where
     withDays c f = case Map.lookup (calendarAt c) w.server of
       Just (KeptDays ds) -> w {server = Map.insert (calendarAt c) (KeptDays (f ds)) w.server}
@@ -277,7 +304,7 @@ expected w =
   let now = fromMaybe w.now w.model.present
       t = localDay now
       subs = map fst w.model.input.calendars
-      listed = [(c, ds) | c <- subs, Just (KeptDays ds) <- [Map.lookup c w.snapshot]]
+      listed = [(c, ds) | c <- subs, Just (KeptDays ds) <- [Map.lookup c w.server]]
       onDay d = [(nameOf c, e) | (c, ds) <- listed, Just (_, es) <- [Map.lookup d ds], e <- es]
       key e = case e.time of
         AllDay -> Nothing
@@ -289,7 +316,7 @@ expected w =
       unlisted' =
         [ (c, u)
         | c <- subs
-        , Just u <- [case Map.findWithDefault KeptGone c w.snapshot of KeptGone -> Just Gone; KeptPlain -> Just (NotCalendar (nameOf c)); KeptLocked -> Just (Locked "locked"); KeptDays _ -> Nothing]
+        , Just u <- [case Map.findWithDefault KeptGone c w.server of KeptGone -> Just Gone; KeptPlain -> Just (NotCalendar (nameOf c)); KeptLocked -> Just (Locked "locked"); KeptDays _ -> Nothing]
         ]
    in (today', earlier', noPage', unlisted')
 
@@ -339,5 +366,10 @@ spec = describe "Wiki.App.Plugin.Calendar.Brief.Machine" $ do
         failed = play w0 (Answer 0 False)
     [() | ReadDay {} <- failed.asks] `shouldBe` []
     (shown failed.model).unread `shouldBe` 1
+    -- "Try again" lists the calendars first, and reads the day from the
+    -- new list.
     let tried = play failed TryAgain
-    length [() | ReadDay {} <- tried.asks] `shouldBe` 1
+    [() | ReadDay {} <- tried.asks] `shouldBe` []
+    length [() | List {} <- tried.asks] `shouldBe` 1
+    let listed = play tried (Answer 0 True)
+    length [() | ReadDay {} <- listed.asks] `shouldBe` 1

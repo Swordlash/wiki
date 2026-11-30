@@ -101,21 +101,26 @@ section =
       where
         model = Machine.current st.machine
         seen = M.shown model
-        listedYet = not (Map.null model.lists)
         busy = st.sent || st.input.writingOptions || not st.input.settingsRead
-        body
-          | isNothing model.present || not listedYet = [[hh|<p class="start-brief-status">Reading your calendars…</p>|]]
-          | otherwise =
-              [ if null seen.today
-                  then [hh|<p class="start-brief-empty">Nothing for today.</p>|]
-                  else [hh|<ul class="start-brief-list">{% for l in seen.today %}{{ line l }}{% end %}</ul>|]
-              ]
-                <> [ [hh|<p class="start-brief-no-page">No page for today in {{ names }}.</p>|]
-                   | not (null seen.noPage)
-                   , let names = intersperse (HH.text ", ") [[hh|<a {{ linkProps (st.input.own.link r) (Followed (st.input.own.link r)) }}>{{ n }}</a>|] | (n, r) <- seen.noPage]
-                   ]
-                <> map unlistedRow seen.unlisted
-                <> [ [hh|
+        -- Today's entries; when there are none, "Nothing for today." only
+        -- once everything of today is known, the reading line while some of
+        -- it is still read, and nothing when what is not known waits for the
+        -- reader (a failure, a calendar this browser cannot open), whose
+        -- rows say so.
+        todayList
+          | not (null seen.today) = [[hh|<ul class="start-brief-list">{% for l in seen.today %}{{ line l }}{% end %}</ul>|]]
+          | otherwise = case seen.todayKnown of
+              M.AllKnown -> [[hh|<p class="start-brief-empty">Nothing for today.</p>|]]
+              M.Pending -> [[hh|<p class="start-brief-status">Reading your calendars…</p>|]]
+              M.Unknowable -> []
+        body =
+          todayList
+            <> [ [hh|<p class="start-brief-no-page">No page for today in {{ names }}.</p>|]
+               | not (null seen.noPage)
+               , let names = intersperse (HH.text ", ") [[hh|<a {{ linkProps (st.input.own.link r) (Followed (st.input.own.link r)) }}>{{ n }}</a>|] | (n, r) <- seen.noPage]
+               ]
+            <> map unlistedRow seen.unlisted
+            <> [ [hh|
                       <div class="start-brief-earlier">
                         <h3 class="start-brief-subtitle">Still to do</h3>
                         {% for (d, ls) in seen.earlier %}
@@ -124,8 +129,8 @@ section =
                         {% end %}
                       </div>
                     |]
-                   | not (null seen.earlier)
-                   ]
+               | not (null seen.earlier)
+               ]
         line :: M.Line PageRef -> H.ComponentHTML (Action m) Empty m
         line l =
           let dayLink = st.input.own.link l.dayRef
@@ -134,7 +139,7 @@ section =
                 <li {{ [attr "class" classes] }}>
                   <a {{ linkProps dayLink (Followed dayLink) }}>
                     {% for done in maybeToList l.entry.task %}<span class="start-brief-box" aria-hidden="true">{{ if done then "\x2611" else "\x2610" :: Text }}</span>{% end %}
-                    {% if l.missedNow %}<span class="visually-hidden">Missed: </span>{% end %}
+                    {% for named in maybeToList (taskName l) %}<span class="visually-hidden">{{ named }}</span>{% end %}
                     {% for t in maybeToList (timeText l.entry.time) %}<span class="start-brief-time">{{ t }}</span>{% end %}
                     <span class="start-brief-label">{{ if T.null l.entry.label then "Entry" else l.entry.label }}</span>
                     <span class="start-brief-calendar">{{ l.calendar }}</span>
@@ -147,6 +152,11 @@ section =
           M.Locked _ ->
             let opening = st.input.own.permanent p
              in [hh|<p class="start-brief-locked">An encrypted calendar: <a {{ linkProps opening (Followed opening) }}>open it</a> to read it here.</p>|]
+          -- A space that asks each time it is opened is never opened from
+          -- the start page: its entries are on the calendar's own page.
+          M.Gated ->
+            let opening = st.input.own.permanent p
+             in [hh|<p class="start-brief-locked">An encrypted calendar that asks for your passkey or password each time: its entries are shown on <a {{ linkProps opening (Followed opening) }}>its own page</a>.</p>|]
           M.Failed _ -> HH.text ""
           where
             gone :: Text -> H.ComponentHTML (Action m) Empty m
@@ -185,9 +195,9 @@ section =
         st <- get
         unless (input == st.input) $ do
           let moved = input.options /= st.input.options || input.writingOptions /= st.input.writingOptions || input.settingsRead /= st.input.settingsRead || input.reader /= st.input.reader
+          time <- traverse (\clock -> H.sync (liftIO clock.readNow)) input.clock
           put st {input, sent = st.sent && not moved, problem = if moved then Nothing else st.problem}
-          tellTime
-          happen (M.Inputs (machineInput (startData input)))
+          happen (M.Inputs (machineInput (startData input)) time)
       TryAgain -> happen M.Retry
       -- A calendar taken out of the options as the server keeps them, as
       -- the calendar's "Unsubscribe" does.
@@ -255,6 +265,7 @@ unlistedOf :: Unreached -> M.Unlisted
 unlistedOf = \case
   Gone -> M.Gone
   NotOwnKind title -> M.NotCalendar title
+  Gated -> M.Gated
   KeyNeeded why -> M.Locked why
   Unlisted why -> M.Failed why
 
@@ -271,6 +282,17 @@ readEntries own ref day = own.readPage ref >>= \answer -> liftIO (evaluate (forc
     forced r = case r of
       Left why -> T.length why `seq` r
       Right es -> foldl' (flip seq) () es `seq` r
+
+-- | What a screen reader hears before a task, as the calendar's month
+-- names it: done, missed, or to do; nothing for an entry that is no task.
+-- The box's sign is hidden from it.
+taskName :: M.Line r -> Maybe Text
+taskName l = case l.entry.task of
+  Just True -> Just "Done: "
+  Just False
+    | l.missedNow -> Just "Missed: "
+    | otherwise -> Just "To do: "
+  Nothing -> Nothing
 
 -- | An entry's time as the list shows it: "09:00", or "09:00–10:30".
 timeText :: EntryTime -> Maybe Text

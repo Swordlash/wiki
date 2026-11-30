@@ -15,7 +15,7 @@ import Control.Monad.IO.Unlift (MonadUnliftIO)
 import Control.Monad.Primitive (PrimMonad)
 import Control.Monad.Trans.Class (MonadTrans (..))
 import Control.Monad.UUID (MonadUUID (..))
-import Data.Aeson (object)
+import Data.Aeson (object, (.=))
 import Data.ByteString qualified as BS
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
 import Data.Map.Strict qualified as Map
@@ -72,6 +72,7 @@ import Wiki.Core.Space (Space (id))
 spec :: Spec
 spec = do
   section
+  startOnSignOut
   editor
   external
   externalSettings
@@ -409,6 +410,32 @@ section = describe "Wiki.App.View.Plugins, in the shell on the in-memory DOM" $ 
       drain
       choicesOf wiki "user-editor" `shouldReturn` mempty
       choicesOf wiki "user-admin" `shouldReturn` Map.fromList [(assistant, choice PluginOff)]
+
+-- | The start page's sections when a sign-out starts. A section shows what
+-- it read in encrypted spaces, decrypted: it is taken out in the step that
+-- starts the sign-out, before the request goes, and stays out when the
+-- request fails, until the shell hears again who is signed in.
+startOnSignOut :: Spec
+startOnSignOut = describe "the start page's sections, when a sign-out starts" $
+  it "are taken out at once, stay out when the sign-out fails, and come back once the shell hears who is signed in" $ do
+    changes <- HS.create
+    let admin = UserId "user-admin"
+        subscribed st = st {current = Just admin, pluginChoices = Map.insert admin (Map.singleton (PluginId "calendar") PluginChoice {state = PluginDefault, options = Just (object ["subscriptions" .= [object ["page" .= ("a-calendar" :: Text), "space" .= ("a-space" :: Text)]]])}) st.pluginChoices}
+        -- A wiki where people sign in: the menu under their name.
+        telling i = i {Shell.accounts = Just (accountsTelling changes.emitter), Shell.demo = Nothing}
+    adminsSession <- newMemWiki (subscribed (demoState demoNow)) >>= \w -> runMemDOM (runMemWiki w session)
+    withShellAtWith telling (subscribed (demoState demoNow)) free Home $ \view _ _ quiet -> do
+      textOf view ".start-brief-title" `shouldReturn` "Today"
+      click view ".account-toggle"
+      quiet
+      -- The sign-out the test's accounts refuse.
+      click view ".account-menu .sign-out"
+      quiet
+      (length <$> findAll view ".start-sections > *") `shouldReturn` 0
+      -- The session, as the server tells it again.
+      HS.notify changes.listener adminsSession
+      quiet
+      textOf view ".start-brief-title" `shouldReturn` "Today"
 
 -- | Sign-in methods that refuse everything, with the changes of session
 -- this emitter tells.

@@ -116,7 +116,8 @@ cachedOptions backing = describe "a plugin's options in a tab with an older copy
 -- after the write. A read of what is on would then be answered by the
 -- service worker's copy, kept before the write, as a success; the
 -- transport here does what the worker does. The machine holds the write's
--- answer, and asks for no read after it.
+-- answer, and asks for no read after it; nor after a second write that
+-- cannot reach the server.
 writtenNotReadBack :: Backing -> Spec
 writtenNotReadBack backing = describe "a write of a plugin's options when the network fails after it" $
   it "is held as the write answered, with no read of what is on after it" $
@@ -150,9 +151,10 @@ writtenNotReadBack backing = describe "a write of a plugin's options when the ne
       let carry m = \case
             [] -> pure m
             e : rest -> case e of
-              Machine.EditOptions a p _ -> do
-                answer <- runHttpWiki tab (editPluginOptions me p (const (Right written)))
-                -- The network goes, the write made.
+              Machine.EditOptions a p n -> do
+                -- The first edit subscribes, the second takes it back.
+                answer <- runHttpWiki tab (editPluginOptions me p (const (Right (if n == 0 then written else Nothing))))
+                -- The network goes, the first write made.
                 writeIORef offline True
                 next (Machine.OptionsWritten a p answer) m rest
               Machine.Load a -> runHttpWiki tab pluginsNow >>= \answer -> next (Machine.Loaded a answer) m rest
@@ -163,7 +165,15 @@ writtenNotReadBack backing = describe "a write of a plugin's options when the ne
       m <- carry m0 effects0
       Machine.shownOptions m calendar `shouldBe` written
       readIORef readsAfter `shouldReturn` 0
-      -- The write was made.
+      -- A second click, with the network gone: its edit cannot reach the
+      -- server, and no read follows, which the worker would answer from
+      -- its copy. The options written stay, with the failure told.
+      let (m1, effects1) = Machine.step (Machine.OptionsEdited calendar 1 Nothing) m
+      m2 <- carry m1 effects1
+      Machine.shownOptions m2 calendar `shouldBe` written
+      readIORef readsAfter `shouldReturn` 0
+      Map.member calendar m2.optionsRefused `shouldBe` True
+      -- The first write was made, and the second was not.
       elsewhere <- newHttpEnv (inProcess env who)
       ((\r -> r.options) <$> (runHttpWiki elsewhere (pluginOptionsRead calendar) >>= ok)) `shouldReturn` written
 

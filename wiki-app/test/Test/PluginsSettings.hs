@@ -426,10 +426,13 @@ data World = World
   , owed :: Int
   -- ^ How many reads the model owes: one for each load of the session,
   -- and one for each answer of a write or a save of this session, which
-  -- says one part of what is on only. A write of options that succeeded
-  -- owes none: its answer is the plugin's choice as the server keeps it
-  -- after the write, and a read after it could be answered by the service
-  -- worker's copy from before the write ('wroteOptions').
+  -- says one part of what is on only. A write of options owes none when
+  -- it succeeded over what is on, read (its answer is the plugin's choice
+  -- as the server keeps it after the write), or when the server could not
+  -- be reached (a read would not reach it either): either read could be
+  -- answered by the service worker's copy from before the write
+  -- ('wroteOptions'). A success with nothing read to put it into owes
+  -- one, as a refusal does.
   , paid :: Int
   -- ^ The most reads owed when a read whose answer came was sent.
   , chosen :: [(Int, Write)]
@@ -639,15 +642,23 @@ playing w = \case
                     Right _ -> "an options write taken"
                     Left (Invalid _) -> "an options write refused"
                     Left _ -> "an options write lost"
-               in afterEvent "a write of options comes back" (OptionsWritten t p r) $
-                    w'
-                      { seen = [tag | ours] <> w'.seen
-                      , optionsTold = if ours then either (\e -> Map.insert p e) (const (Map.delete p)) r w'.optionsTold else w'.optionsTold
-                      , owed = if ours && isLeft r then w'.owed + 1 else w'.owed
-                      , -- The answer to these options came: from now on
-                        -- the plugin is given what the model holds.
-                        givenOptions = if ours && Map.lookup p w'.givenOptions == Just o' then Map.delete p w'.givenOptions else w'.givenOptions
-                      }
+                  owes = case r of
+                    Left (Unreachable _) -> False
+                    Left _ -> True
+                    Right _ -> isNothing (knownNow w'.model)
+                  w3 =
+                    afterEvent "a write of options comes back" (OptionsWritten t p r) $
+                      w'
+                        { seen = [tag | ours] <> ["an options write taken with nothing read" | ours, isRight r, isNothing (knownNow w'.model)] <> w'.seen
+                        , optionsTold = if ours then either (\e -> Map.insert p e) (const (Map.delete p)) r w'.optionsTold else w'.optionsTold
+                        , owed = if ours && owes then w'.owed + 1 else w'.owed
+                        , -- The answer to these options came: from now on
+                          -- the plugin is given what the model holds.
+                          givenOptions = if ours && Map.lookup p w'.givenOptions == Just o' then Map.delete p w'.givenOptions else w'.givenOptions
+                        }
+               in -- A write that could not reach the server leaves what is
+                  -- held as it was.
+                  w3 {faults = w3.faults <> ["an options write that did not reach the server changed what is held" | ours, Left (Unreachable _) <- [r], w3.model.known /= w'.model.known]}
             (SetPolicy t _, PolicyWritten r) ->
               afterEvent "a write of the policy comes back" (PolicySaved t r) $
                 w'
@@ -1014,6 +1025,26 @@ machine = do
         `shouldBe` [(True, False), (False, False), (True, True)]
       -- Another session's read is not this one's.
       settingsReadIn 1 (initialRead (Just known) Nothing 0) `shouldBe` False
+  describe "the assistant's options, written when the first read of what is on failed" $
+    it "are read back after the write, having nowhere to be kept, and then shown as saved" $ do
+      let assistantId = PluginId "assistant"
+          v = Just (Number 7)
+          saved = Plugins {offForWiki = mempty, mine = Map.singleton assistantId PluginChoice {state = PluginDefault, options = v}}
+          (m1, read1) = step Refresh (initial 0)
+          -- The read fails, both of its requests.
+          m2 = case read1 of
+            [Load a] -> case step (Loaded a (Left (Unreachable "the network"))) m1 of
+              (m', [LoadInstalled b]) -> fst (step (LoadedInstalled b (Left (Unreachable "the network"))) m')
+              other -> panic ("not the second request: " <> show (snd other))
+            other -> panic ("not a read: " <> show other)
+          (m3, written) = step (OptionsChosen assistantId v) m2
+      case written of
+        [WriteOptions a _ _] -> do
+          let (m4, readBack) = step (OptionsWritten a assistantId (Right PluginChoice {state = PluginDefault, options = v})) m3
+          case readBack of
+            [Load b] -> shownOptions (fst (step (Loaded b (Right saved)) m4)) assistantId `shouldBe` v
+            other -> expectationFailure ("no read after the write: " <> show other)
+        other -> expectationFailure ("not a write: " <> show other)
   describe "the plugins' state, on generated runs" $ do
     for_ [("", start, []), (", over the HTTP backend's cache", startCached, ["a read from the cache"])] $ \(how, w0, more) ->
       it ("keeps every rule on any run" <> how) $
@@ -1036,6 +1067,8 @@ machine = do
                   , (2, "a choice after a read learnt another tab's")
                   , (5, "an options write taken")
                   , (1, "an options write refused")
+                  , (1, "an options write lost")
+                  , (1, "an options write taken with nothing read")
                   , (1, "options chosen after a refusal of options")
                   , (2, "options chosen with an ask out")
                   , (10, "the plugins installed, read")
@@ -1241,6 +1274,16 @@ machine = do
           (\e m -> case e of OptionsWritten _ p (Left err) -> first (\m' -> m' {refused = Map.insert p err m'.refused}) (step e m); _ -> step e m)
           [SetOptions 0 (Just Null), Handle, Deliver 0]
           "a refusal that is no write of its state's"
+      it "a read after a write of options with nothing read: the success taken with no read after it" $
+        fails
+          ( \e m -> case (e, step e m) of
+              (OptionsWritten {}, (m', [Load _])) -> (m' {flight = Nothing}, [])
+              (_, r) -> r
+          )
+          -- Another reader signs in, and the read of what is on is lost:
+          -- nothing is read when the write of options comes back.
+          [SwitchUser, Lose, Handle, Deliver 0, Handle, Deliver 0, SetOptions 0 (Just (Number 1)), Handle, Deliver 0]
+          "no read was sent after"
       it "a read after a refused write of options: the refusal taken with no read after it" $
         fails
           ( \e m -> case (e, step e m) of

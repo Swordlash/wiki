@@ -668,28 +668,30 @@ wrote = answered True (\m -> m.refused) (\r m -> m {refused = r})
 -- this session, taken into the model: a refusal is told to the plugin's
 -- surfaces ('optionsRefused').
 --
--- A success taken in is not read again: the answer is what the server
--- keeps after the write, and a read after it could be answered from the
--- service worker's copy of what is on, kept before the write, when the
--- network fails between the two ("web/src/sw.js"). The shell would then
--- show the options as they were before a write that was made.
+-- Two answers are not followed by a read. A success put into what is on,
+-- as the model holds it: the answer is what the server keeps after the
+-- write. A failure to reach the server: a read would not reach it either.
+-- Either read could be answered from the service worker's copy of what is
+-- on, kept before the write ("web/src/sw.js"), and the shell would show
+-- the options as they were before a write that was made. A success with
+-- nothing read yet to put it into is followed by a read, as is a refusal.
 wroteOptions :: Ask -> PluginId -> Either WikiError PluginChoice -> Model -> (Model, [Effect])
 wroteOptions = answered False (\m -> m.optionsRefused) (\r m -> m {optionsRefused = r})
 
 -- | The answer to a write for a plugin, with the refusals of its kind of
--- write, read and set, and whether a read follows a success taken in.
--- A failure, or an answer older than what the model holds, is always
--- followed by a read.
+-- write, read and set, and whether a read follows every answer (a write
+-- of a state) or only the answers 'wroteOptions' names.
 answered :: Bool -> (Model -> Map PluginId WikiError) -> (Map PluginId WikiError -> Model -> Model) -> Ask -> PluginId -> Either WikiError PluginChoice -> Model -> (Model, [Effect])
-answered readAfter refusals setRefusals asked p answer m1 =
-  let (m2, taken) = case (answer, takes asked m1.asks) of
+answered readAlways refusals setRefusals asked p answer m1 =
+  let (m2, owes) = case (answer, takes asked m1.asks) of
         -- A success clears the plugin's refusal of its kind: the last
         -- answer about it is not one.
-        (Right choice, Just after) -> (setRefusals (Map.delete p (refusals m1)) m1 {asks = after, known = withChoice p choice <$> m1.known}, True)
-        (Right _, Nothing) -> (m1, False)
-        (Left e, _) -> (setRefusals (Map.insert p e (refusals m1)) m1, False)
+        (Right choice, Just after) -> (setRefusals (Map.delete p (refusals m1)) m1 {asks = after, known = withChoice p choice <$> m1.known}, isNothing (knownNow m1))
+        (Right _, Nothing) -> (m1, True)
+        (Left e@(Unreachable _), _) -> (setRefusals (Map.insert p e (refusals m1)) m1, False)
+        (Left e, _) -> (setRefusals (Map.insert p e (refusals m1)) m1, True)
    in -- The answer is the one plugin's: a read follows, after what waits.
-      landed asked m2 {wanted = m2.wanted || readAfter || not taken}
+      landed asked m2 {wanted = m2.wanted || readAlways || owes}
 
 -- | What the server keeps, as the model holds it, once read.
 knownNow :: Model -> Maybe Plugins

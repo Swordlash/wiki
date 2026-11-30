@@ -166,6 +166,10 @@ refusing = describe "refuses" $ do
     why <- run reader (setPluginState (PluginId "one-more") PluginOn)
     run reader (setPluginOptions (PluginId "one-more") (object [])) `shouldReturn` why
     isLeft why `shouldBe` True
+    -- Options written over a tag that is not theirs are refused for the
+    -- tag first, before the most a user keeps is counted: an edit reads
+    -- and tries again on that answer.
+    run reader (setPluginOptionsIfMatch (PluginId "one-more") "not-the-tag" (Just (object []))) >>= (`shouldFailWith` Conflict optionsChanged)
     -- A plugin kept already may change, and one cleared makes room.
     run reader (setPluginOptions (PluginId "p1") someOptions) `shouldReturn` Right (chose PluginDefault (Just someOptions))
     _ <- run reader (clearPluginOptions (PluginId "p1")) >>= ok

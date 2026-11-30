@@ -3179,7 +3179,24 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   can change (the earliest deadline of a task not done), the clock
   is read when it fires, and the next is set; no timer when nothing
   can change. On the day's page the page view owns it; in the
-  calendar its machine does, which knows the entries read. In the brief, a
+  calendar its machine does, which knows the entries read. **On
+  the day's page, merged (#402):** a task not done whose deadline
+  has come (its hour, a span's end, the end of the day for a task of
+  the whole day) is red, and its box is named "Missed: …" for a
+  screen reader; the renderer stays pure (an option with the page's
+  date and the present time, off for the feed and the server); the
+  page view reads the browser's clock when a day's page is shown or
+  its shown text changes, and keeps one timer, killed when replaced,
+  to the next deadline, its pause asked of the browser as a
+  difference of two instants and capped at 12 hours; the first
+  render is the server's. Under `forced-colors` a wavy underline; a
+  task without text of its own has a ring round its box. Left (the
+  owner, 2026-11-28; four rounds): a deadline inside the hour
+  skipped or repeated when the clocks change is resolved one way by
+  the timer and another by the mark, and in the repeated hour a mark
+  can go for that hour; an old version of a day's page and a
+  template titled with a date are marked by the same rule; a fetch
+  of a day's page renders once more than before. In the brief, a
   highlighted task that was missed stays, under the day it belongs
   to, until it is ticked or moved to another day; and a task is
   ticked from the brief, which writes the day's page it is on (a

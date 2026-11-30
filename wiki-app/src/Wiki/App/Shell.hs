@@ -1744,8 +1744,9 @@ component =
       -- encrypted spaces goes at once, whether the request then succeeds
       -- or not (offline, it does not).
       SigningOut -> do
-        H.async forgetEncrypted
+        -- The start page's sections first, before anything waits.
         shutStart
+        H.async forgetEncrypted
         sealScreen
       Online False -> modify (\st -> st {offline = True})
       -- Back online: whatever failed to load because the server could not
@@ -1772,9 +1773,9 @@ component =
       SecretsChanged -> migrationStep MigrationMachine.Nudged
       OptionsLearnt -> migrationStep MigrationMachine.OptionsLearnt
       KeysDropped -> do
+        shutStart
         readerChanging
         H.async forgetEncrypted
-        shutStart
         sealScreen
         reload Nothing
       Arrived r -> do

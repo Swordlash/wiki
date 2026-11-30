@@ -159,11 +159,14 @@ rules e previous m effects =
        ]
     <> ["more than one wake asked in a step" | length [() | WakeAt {} <- effects] > 1]
     -- Today's pages first: no day before is read while one of today's is
-    -- out or not read at its version.
+    -- out or not read at its version, or while a list is out or wanted,
+    -- which may bring today's (at midnight, the new day's).
     <> [ "a day before today read while one of today's is out or owed"
        | Just t <- [localDay <$> m.present]
        , any (\d -> d < t) [d | ReadDay _ _ d <- effects]
-       , any (\a -> a.date == t) (Map.elems m.out)
+       , isJust m.listing
+           || m.relist
+           || any (\a -> a.date == t) (Map.elems m.out)
            || any (\c -> maybe False (\l -> ((\r -> r.version) <$> Map.lookup l.page m.reads) /= Just l.version) (Map.lookup t c.days)) [c | (p, _) <- m.input.calendars, Just (Right c) <- [Map.lookup p m.lists]]
        ]
     -- A new day, from whatever brought the time, lists the calendars again.

@@ -558,13 +558,16 @@ spec m = do
     let labels = sort <$> (findAll ui ".calendar-month .calendar-entry .calendar-entry-label" >>= traverse textContent)
         drawnAt k = fromJSText <$> unsafeIOToPageM (js_calendar_entry_at (toJSText k))
         -- A view's button: focused and clicked, as a reader's click does.
-        -- The island says when the new view's entries are drawn; the focus
-        -- stays on the button.
-        switchTo name label = do
+        -- The island says when it has drawn the new range's entries, and
+        -- how many: a day's read may still be out when it first says so,
+        -- so the wait is for the count the view shows once every day is
+        -- read. The focus stays on the button.
+        switchTo name label (count :: Int) = do
           button <- find ui (".calendar-month .calendar-view-" <> name)
           focus button
           click button
           untilAttribute ".calendar-month" "data-view" (Just name)
+          untilAttribute ".calendar-month" "data-entries" (Just (show count))
           (fromJSText <$> unsafeIOToPageM js_calendar_focused) `shouldReturn` label
     -- The month, once the entries are read and drawn: the two highlighted
     -- of the seven only.
@@ -573,7 +576,7 @@ spec m = do
     labels `shouldReturn` ["Birthday", "Standup"]
     -- The week: every entry of its days. One at a time at its hour, one of
     -- the whole day in the row above the hours.
-    switchTo "week" "Week"
+    switchTo "week" "Week" 7
     labels `shouldReturn` ["Birthday", "Call the bank", "Last minute", "Late call", "Lunch", "Run", "Standup"]
     drawnAt (key monday 0) `shouldReturn` (iso monday <> " 09:00 true")
     drawnAt (key monday 1) `shouldReturn` (iso monday <> " all-day true")
@@ -600,11 +603,11 @@ spec m = do
     waitQuiet
     untilAttribute ".calendar-month" "data-entries" (Just "2")
     find ui ".calendar-month" >>= (`getAttribute` "data-view") >>= (`shouldBe` Just "month")
-    switchTo "day" "Day"
+    switchTo "day" "Day" 2
     labels `shouldReturn` ["Birthday", "Run"]
     drawnAt (key today 0) `shouldReturn` (iso today <> " 08:00 true")
     -- Back in the month, the highlights only.
-    switchTo "month" "Month"
+    switchTo "month" "Month" 2
     labels `shouldReturn` ["Birthday", "Standup"]
     unsafeIOToPageM (js_calendar_today (toJSText ""))
 

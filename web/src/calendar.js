@@ -142,16 +142,26 @@ const pointStart = (viewType, date, start) => {
   return `${date}T${hours * 60 + minutes > last ? clockOf(last) : start}:00`;
 };
 
-// Whether an entry's time is left out of what a view shows: in the weeks,
-// for an entry at a time alone. A span keeps its time, on a line of its
-// own in its taller block; the day has room for the time.
-const timeHiddenIn = (viewType, entry) => (viewType === "timeGridWeek" || viewType === "timeGridWorkWeek") && Boolean(entry.start) && !entry.end;
+// How an entry at a time is drawn in the weeks, whose columns are narrow:
+// with a title, its name ('nameOf'), which shows its whole time and label
+// on hover; and without its time, when its block holds one line of text:
+// an entry at a time alone, or a span shorter than an hour (half an hour
+// is one row of the hours, one line). Its place on the hours says the time,
+// and the label, which tells entries apart, gets the line. A screen reader
+// still hears the time. A longer span keeps its time on a line of its own.
+// The day has room for the time; the month draws no blocks.
+const inWeek = (viewType, entry) => (viewType === "timeGridWeek" || viewType === "timeGridWorkWeek") && Boolean(entry.start);
+const minutesOf = (clock) => {
+  const [hours, minutes] = clock.split(":").map(Number);
+  return hours * 60 + minutes;
+};
+const timeHiddenIn = (viewType, entry) => inWeek(viewType, entry) && (!entry.end || minutesOf(entry.end) - minutesOf(entry.start) < 60);
 
 // An entry's name, as a screen reader reads its link: what its box means,
 // its time and its label ("To do: 14:00 Dentist"). The title of an entry
-// whose time is not shown is the same, so that hovering shows the time,
-// and a screen reader, which reads a title equal to the name once, hears
-// nothing twice.
+// in the weeks is the same, so that hovering shows the time and the whole
+// label, and a screen reader, which reads a title equal to the name once,
+// hears nothing twice.
 const nameOf = (event) => {
   const { task, missed, start, end } = event.extendedProps;
   const meaning = task === true ? "Done:" : task === false ? (missed ? "Missed:" : "To do:") : "";
@@ -160,10 +170,10 @@ const nameOf = (event) => {
 
 // What the month draws inside an entry: its task box, as a sign (with what
 // it means for a screen reader: done, missed or to do), its time, and its
-// label. In the weeks, an entry at a time alone shows no time: its place
-// on the hours says it, and its column is too narrow for both. The time is
-// still there for a screen reader, and in the entry's title ('nameOf'). FullCalendar's own colours of an event are not used: an entry is
-// drawn as text (`eventOf`, and the stylesheet), bold where it is
+// label. In the weeks, a block of one line shows no time ('timeHiddenIn'):
+// the time is still there for a screen reader, and in the entry's title.
+// FullCalendar's own colours of an event are not used: an entry is drawn
+// as text (`eventOf`, and the stylesheet), bold where it is
 // highlighted, struck through where it is a done task and red where it is
 // a missed one.
 const entryContent = (arg) => {
@@ -192,6 +202,14 @@ const entryContent = (arg) => {
   label.dataset.time = time;
   return { domNodes: nodes };
 };
+
+// The entries as the month is told them. A tab opened before pull request
+// #405 runs the program of then, which gives a bare array of every entry
+// read and leaves to the month which ones a view shows: such entries are
+// drawn by that rule (in the month the highlighted ones, in the other
+// views every one), and said drawn whatever the range. For such tabs only,
+// until they are reloaded; this can go once none is left.
+const toldOf = (given) => (Array.isArray(given) ? { range: null, older: true, entries: given } : given);
 
 // Put a month in `host`, in an element of its own, with the days in `days`
 // marked: triples of a date (2026-11-27), the address of its page, and its
@@ -335,10 +353,17 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
     },
     // The month as tall as its weeks; the weeks and the day a window of
     // about twelve hours, which scrolls through the day.
+    // In the weeks and the day, the row of whole days shows two entries a
+    // day at most, and a link to the rest ("+3 more"), so that most of the
+    // height stays the hours'. Two entries at one time are drawn side by
+    // side, not over each other: an entry has no colour behind it.
     views: {
       dayGridMonth: { height: "auto" },
+      timeGrid: { dayMaxEventRows: 2 },
       timeGridWorkWeek: { type: "timeGrid", duration: { weeks: 1 }, weekends: false },
     },
+    slotEventOverlap: false,
+    popoverClass: "calendar-popover",
     contentHeight: 600,
     // The weeks and the day: the hours of a 24-hour clock, the entries of
     // the whole day in a row above them, the line of the present time (by
@@ -365,7 +390,7 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
     // among its day's entries, which name it from one drawing to the next.
     eventDidMount: (info) => {
       info.el.dataset.entry = info.event.extendedProps.key;
-      if (info.event.extendedProps.timeHidden && !info.el.title) info.el.title = nameOf(info.event);
+      if (info.event.extendedProps.titled && !info.el.title) info.el.title = nameOf(info.event);
     },
     // A plain click on an entry, a link to its day's page, is the
     // application's, as a click on the day's number is; any other is the
@@ -394,7 +419,7 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
   // every entry's element anew when they are given again: an entry that
   // holds the focus then is kept, by its date and place, and the focus
   // given back to it once the drawing is done ('keepFocus').
-  let told = entries;
+  let told = toldOf(entries);
   let source = null;
   // The view the entries were last given for, null before the first
   // drawing; and the range shown, as `wiki-calendar-range` names it.
@@ -427,6 +452,7 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
       start: entry.start,
       end: entry.end,
       timeHidden: timeHiddenIn(viewType, entry),
+      titled: inWeek(viewType, entry),
     },
   });
   // Keep the entry that holds the focus, if one does, before anything of
@@ -455,7 +481,7 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
         return;
       }
       giveFocusBack(true);
-      if (told.range !== null && told.range === shownRange) {
+      if (told.older || (told.range !== null && told.range === shownRange)) {
         host.dataset.entries = String(told.entries.length);
         host.dataset.view = viewNames[viewType] ?? viewType;
       } else {
@@ -469,7 +495,11 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
     const viewType = calendar.view.type;
     drawnView = viewType;
     // The entries told for this view, or none for another's.
-    const shown = told.range?.split(" ")[0] === viewNames[viewType] ? told.entries : [];
+    const shown = told.older
+      ? told.entries.filter((entry) => viewType !== "dayGridMonth" || entry.highlight)
+      : told.range?.split(" ")[0] === viewNames[viewType]
+        ? told.entries
+        : [];
     calendar.batchRendering(() => {
       source?.remove();
       source = calendar.addEventSource(shown.map((entry) => eventOf(viewType, entry)));
@@ -488,7 +518,7 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
     },
     entries: (given) => {
       keepFocusedEntry();
-      told = given;
+      told = toldOf(given);
       drawEntries();
     },
     destroy: () => {

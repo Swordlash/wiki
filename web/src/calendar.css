@@ -7,8 +7,12 @@
 @import "fullcalendar/themes/classic/theme.css";
 
 /* The classic theme's palette, in place of its palette.css. Today's cell
-   takes a quiet tint of the accent, not the theme's yellow. */
-.calendar-month {
+   takes a quiet tint of the accent, not the theme's yellow. The list of a
+   day's whole-day entries opened from "+3 more" in the weeks is put at
+   the end of the page, outside the month: it has the palette and the
+   entries' styles too (`popoverClass` in web/src/calendar.js). */
+.calendar-month,
+.calendar-popover {
   --fc-classic-button: var(--surface);
   --fc-classic-button-border: var(--border);
   --fc-classic-button-strong: var(--border);
@@ -65,11 +69,11 @@
    struck through and muted, and a missed task red (the palette's red, as
    on the day's page; in forced colours, where the red is lost, a wavy
    underline). */
-.calendar-month .calendar-entry:hover {
+:is(.calendar-month, .calendar-popover) .calendar-entry:hover {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
-.calendar-month .calendar-entry:focus-visible {
+:is(.calendar-month, .calendar-popover) .calendar-entry:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -78,17 +82,17 @@
    box, the time and the label are items of FullCalendar's row, which would
    not shrink below their text; they wrap onto more lines instead, and a
    word longer than the cell is broken. */
-.calendar-month .calendar-entry > * {
+:is(.calendar-month, .calendar-popover) .calendar-entry > * {
   flex-wrap: wrap;
   min-width: 0;
 }
 
-.calendar-month .calendar-entry span {
+:is(.calendar-month, .calendar-popover) .calendar-entry span {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.calendar-month .calendar-entry-highlight {
+:is(.calendar-month, .calendar-popover) .calendar-entry-highlight {
   font-weight: 600;
 }
 
@@ -97,12 +101,12 @@
   margin-right: 0.25em;
 }
 
-.calendar-month .calendar-entry-done .calendar-entry-label {
+:is(.calendar-month, .calendar-popover) .calendar-entry-done .calendar-entry-label {
   text-decoration: line-through;
 }
 
 @media (forced-colors: active) {
-  .calendar-month .calendar-entry-missed .calendar-entry-label {
+  :is(.calendar-month, .calendar-popover) .calendar-entry-missed .calendar-entry-label {
     text-decoration: underline wavy;
     text-underline-offset: 0.3em;
   }

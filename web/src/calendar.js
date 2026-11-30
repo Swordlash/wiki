@@ -353,16 +353,20 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
     },
     // The month as tall as its weeks; the weeks and the day a window of
     // about twelve hours, which scrolls through the day.
-    // In the weeks and the day, the row of whole days shows two entries a
-    // day at most, and a link to the rest ("+3 more"), so that most of the
-    // height stays the hours'. Two entries at one time are drawn side by
-    // side, not over each other: an entry has no colour behind it.
+    // In the weeks and the day, the row of whole days holds six rows a day
+    // at most: five entries and a link to the rest ("+3 more"), a day's
+    // ordinary list of tasks without a time. A row is 20 px, so the row
+    // takes 140 px and the hours keep about 430 of the 600. Two entries at
+    // one time are drawn side by side, not over each other: an entry has no
+    // colour behind it. The entries of a day follow their time, and then
+    // their order on the day's page (`place`), not their titles.
     views: {
       dayGridMonth: { height: "auto" },
-      timeGrid: { dayMaxEventRows: 2 },
+      timeGrid: { dayMaxEventRows: 6 },
       timeGridWorkWeek: { type: "timeGrid", duration: { weeks: 1 }, weekends: false },
     },
     slotEventOverlap: false,
+    eventOrder: "start,place",
     popoverClass: "calendar-popover",
     contentHeight: 600,
     // The weeks and the day: the hours of a 24-hour clock, the entries of
@@ -447,6 +451,7 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
     extendedProps: {
       date: entry.date,
       key: `${entry.date}:${entry.place}`,
+      place: entry.place,
       task: entry.task,
       missed: entry.missed,
       start: entry.start,

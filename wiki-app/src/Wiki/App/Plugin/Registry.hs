@@ -37,12 +37,13 @@ import Protolude
 import Wiki.Api.Plugins (PluginChoice (..), PluginState (..), Plugins (..))
 import Wiki.Api.Plugins.External (ExternalPlugin, ExternalPlugins)
 import Wiki.App.Backend (WikiError (..))
-import Wiki.App.Plugin (Agent, Diagnostics, KindView, Manifest (..), Options, Plugin (..), PluginId)
+import Wiki.App.Plugin (Agent, Diagnostics, KindView (..), Manifest (..), Options, Plugin (..), PluginId, StartSection)
 import Wiki.App.Plugin.Assistant (assistant, assistantId)
 import Wiki.App.Plugin.Calendar (calendar)
 import Wiki.App.Plugin.Errors (errors)
 import Wiki.App.Plugin.External (manifestOf, runnable)
 import Wiki.App.View.Common (Context (..), errorMessage)
+import Wiki.Core.PageKind (PageKind)
 
 -- | Every plugin built into the wiki, in the order their contributions are
 -- shown.
@@ -90,13 +91,16 @@ externalOn known installed = [p | p <- runnable installed, isOn known (manifestO
 -- pages, each kind of contribution in the plugins' order. The editor has
 -- room for one agent: the first plugin's that is on. The kinds of page are
 -- what "New page" offers after a document and a presentation, and what the
--- page view shows a page of the kind with. A plugin's options
+-- page view shows a page of the kind with. The sections of the start page
+-- come in the plugins' order, each with the plugin's own kind of page, the
+-- pages it may read there ("Wiki.App.Plugin"'s @OwnPages@). A plugin's options
 -- are not here: they are reachable whether the plugin is on or off
 -- ('optionsOf').
 data Contributed m = Contributed
   { diagnostics :: [Diagnostics]
   , agent :: Maybe (Manifest, Agent m)
   , pageKinds :: [(Manifest, KindView m)]
+  , startSections :: [(Manifest, StartSection m, Maybe PageKind)]
   }
 
 -- | What the plugins among the given ones whose ids are in the set
@@ -107,6 +111,7 @@ contributed chosenIds given =
     { diagnostics = mapMaybe (\p -> p.diagnostics) chosen
     , agent = head [(p.manifest, a) | p <- chosen, Just a <- [p.agent]]
     , pageKinds = [(p.manifest, k) | p <- chosen, Just k <- [p.pageKind]]
+    , startSections = [(p.manifest, sec, (\k -> k.kind) <$> p.pageKind) | p <- chosen, Just sec <- [p.start]]
     }
   where
     chosen = filter (\p -> Set.member p.manifest.id chosenIds) given

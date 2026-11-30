@@ -69,7 +69,7 @@ import Data.List.NonEmpty qualified as NE
 import Data.Map.Strict qualified as Map
 import Data.Row (Empty)
 import Data.Text qualified as T
-import Data.Time (Day, LocalTime, NominalDiffTime, defaultTimeLocale, formatTime)
+import Data.Time (Day, defaultTimeLocale, formatTime)
 import Data.Time.Format.ISO8601 (iso8601Show)
 import Halogen qualified as H
 import Halogen.HTML.Events qualified as HE
@@ -79,7 +79,9 @@ import Halogen.TH (hh)
 import Protolude hiding (State)
 import Web.DOM.Internal.Types (Element)
 import Web.Event.Event (EventType (..))
-import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindView (..), Link, LinkClick, Manifest (..), OptionsChange (..), PageText (..), Plugin (..), PluginId, ReaderClock (..), attr, builtin, followLink, kindData, linkAddress, linkProps, openLink)
+import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindView (..), Link, LinkClick, Manifest (..), OptionsChange (..), PageText (..), Plugin (..), PluginId, ReaderClock (..), StartSection (..), attr, builtin, followLink, kindData, linkAddress, linkProps, openLink)
+import Wiki.App.Plugin.Calendar.Brief qualified as Brief
+import Wiki.App.Plugin.Calendar.Clock (pauseUntil)
 import Wiki.App.Plugin.Calendar.Island (Marked (..), clickedDay, drawnProblem, dropMonth, foldList, showEntries, showMonth, shownRange)
 import Wiki.App.Plugin.Calendar.Machine qualified as M
 import Wiki.App.Plugin.Calendar.Options (Subscription (..), isSubscribed, subscribe, unsubscribe)
@@ -95,6 +97,7 @@ calendar =
     , diagnostics = Nothing
     , agent = Nothing
     , pageKind = Just KindView {kind = calendarKind, label = "Calendar", hint = "A month with its days, the pages under it titled with a date.", surface = surfaceWith browserIsland}
+    , start = Just StartSection {surface = Brief.section}
     , options = Nothing
     }
 
@@ -416,24 +419,9 @@ surfaceWith island =
           (Machine.run . liftIO . traverse (\c -> c.readNow))
           (either (const M.Unclocked) (maybe M.Unclocked (M.Clock (Just ticket))))
 
--- | How long a wake for a moment waits: what the reader's clock says is
--- left until it ('waitUntil'). When that is nothing, the clock is read
--- again: if the moment has passed by then (the time the wake was made
--- from was read before it, and stepped after: a tab that slept between),
--- not at all, and the marks are drawn at once; if it has not (the hour
--- that repeats when the clocks go back, in which the moment comes again),
--- the time from the present time last read to the moment, which the
--- machine gives. It does not wait: call it in place.
-pauseUntil :: ReaderClock -> LocalTime -> NominalDiffTime -> IO NominalDiffTime
-pauseUntil clock at byLocalTime = do
-  left <- clock.waitUntil at
-  if left > 0
-    then pure left
-    else clock.readNow <&> \now -> if now >= at then 0 else byLocalTime
-
 -- | What the button's title says it does.
 subscribeHint :: Text
-subscribeHint = "Keep this calendar among your subscriptions, with your account, or take it out."
+subscribeHint = "Keep this calendar among your subscriptions, with your account, so that the start page shows its entries under “Today”; or take it out."
 
 -- | What the button says, in its title and when it is clicked, before the
 -- reader's options are read. The shell reads them with the session, and

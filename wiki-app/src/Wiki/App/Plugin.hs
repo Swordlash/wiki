@@ -64,6 +64,16 @@ module Wiki.App.Plugin
   , kindData
   , childData
 
+    -- * A section of the start page
+  , StartSection (..)
+  , StartInput (..)
+  , StartData (..)
+  , startData
+  , OwnPages (..)
+  , OwnPage (..)
+  , Unreached (..)
+  , PageRef
+
     -- * Options
   , Options (..)
   , OptionsInput (..)
@@ -116,11 +126,12 @@ import Wiki.Api.Plugins (PluginId (..))
 import Wiki.App.Browser (ReaderClock (..))
 import Wiki.App.Editor.Browser (clearField, focusElement)
 import Wiki.App.Plugin.Capability.Assistant (AssistantCapabilities)
+import Wiki.App.Plugin.Host.Ref (PageRef)
 import Wiki.App.Route (Route)
 import Wiki.App.View.Common (attr)
 import Wiki.Core.Assistant.Edit (Change, Decision, Edit, Refusal, Replacement)
 import Wiki.Core.Assistant.Prompt (Span)
-import Wiki.Core.Id (PageId, UserId)
+import Wiki.Core.Id (PageId, SpaceId, UserId)
 import Wiki.Core.Markdown.Problems (IslandPlace, Problem)
 import Wiki.Core.Markdown.Render (IslandKey)
 import Wiki.Core.Page (Page, PageSummary)
@@ -172,6 +183,7 @@ data Plugin m = Plugin
   , diagnostics :: Maybe Diagnostics
   , agent :: Maybe (Agent m)
   , pageKind :: Maybe (KindView m)
+  , start :: Maybe (StartSection m)
   , options :: Maybe (Options m)
   }
 
@@ -431,6 +443,110 @@ data PageText = PageText
   , body :: Text
   , updatedAt :: UTCTime
   }
+  deriving stock (Eq, Show)
+
+--------------------------------------------------------------------------------
+-- A section of the start page
+
+-- | 'StartSection' is a contribution to the start page: a section the
+-- host shows above the start page's document, for every reader, the
+-- calendar's "Today". Its first render draws from its input alone, so that
+-- the page the server renders ahead of the program is the page the
+-- program shows: a section with nothing to show for the reader draws
+-- nothing, and one that will draw what it reads keeps a place for it.
+-- After that render, once the input says the start page has settled and
+-- gives a clock, the section may read the pages of its own kind
+-- ('OwnPages'). It changes the plugin's options for the reader as a
+-- kind's surface does ('OptionsChange').
+newtype StartSection m = StartSection {surface :: H.Component (Const Void) (StartInput m) OptionsChange m}
+
+-- | 'StartInput' is what the host gives a 'StartSection' each time the
+-- start page renders: who is signed in and the shell's number of the
+-- session ('KindInput''s @reader@), the plugin's options for the reader,
+-- why their last write was refused, whether one is under way and whether
+-- they were read ('KindInput''s), whether the start page has settled, the reader's clock
+-- ('Nothing' in the page the server renders, and natively), and the reads
+-- of the pages of the plugin's own kind ('OwnPages').
+--
+-- 'pageSettled' is true once the shell has shown the start page with what it
+-- loaded. Before then the section reads nothing: a read ends the keeping of
+-- what the server's page carried ('Wiki.App.Backend.endPreload'), which the
+-- start page's own views read from until then.
+--
+-- Two inputs are equal when their data are ('startData').
+data StartInput m = StartInput
+  { user :: Maybe UserId
+  , reader :: Int
+  , options :: Maybe Value
+  , refused :: Maybe Text
+  , writingOptions :: Bool
+  , settingsRead :: Bool
+  , pageSettled :: Bool
+  , clock :: Maybe ReaderClock
+  , own :: OwnPages m
+  }
+
+instance Eq (StartInput m) where
+  a == b = startData a == startData b
+
+-- | 'StartData' is a 'StartInput' without its clock and its reads.
+data StartData = StartData
+  { user :: Maybe UserId
+  , reader :: Int
+  , options :: Maybe Value
+  , refused :: Maybe Text
+  , writingOptions :: Bool
+  , settingsRead :: Bool
+  , pageSettled :: Bool
+  }
+  deriving stock (Eq, Show)
+
+-- | The data of a start section's input, by the places of its fields, as
+-- 'kindData'.
+startData :: StartInput m -> StartData
+startData (StartInput user session options refused writingOptions settingsRead pageSettled _clock _own) = StartData {user, reader = session, options, refused, writingOptions, settingsRead, pageSettled}
+
+-- | 'OwnPages' is what a plugin may read of the pages of its own kind
+-- ('KindView''s @kind@), for a section of the start page.
+--
+-- 'list' takes pages by their ids, each with the space it was last known
+-- in, and answers for each: the page with the pages directly under it, each
+-- with a 'PageRef'; or why it cannot be read ('Unreached'). It answers only
+-- for a page of the plugin's own kind, and only the pages directly under
+-- that page, which is what the plugin's 'KindView' is given when the reader
+-- opens the page. A plugin that brings no kind of page reaches nothing.
+-- 'readPage' reads a page handed by 'list', as 'Child''s @readText@ does.
+-- 'link' is the link to such a page, and 'permanent' the link to a page's
+-- permanent address, by its id, for a page that could not be listed.
+--
+-- 'list' and 'readPage' wait: call them in 'H.async'. Both always ask the
+-- server, and end the keeping of what the page the server rendered carried.
+data OwnPages m = OwnPages
+  { list :: [(PageId, Maybe SpaceId)] -> m (Map PageId (Either Unreached OwnPage))
+  , readPage :: PageRef -> m (Either Text PageText)
+  , link :: PageRef -> Link
+  , permanent :: PageId -> Link
+  }
+
+-- | 'OwnPage' is a page of the plugin's own kind as 'OwnPages''s @list@
+-- gives it: the page, as its space lists it (in an encrypted space, its
+-- title decrypted in this browser), its reference, and the pages directly
+-- under it, in the space's order, each with its reference.
+data OwnPage = OwnPage
+  { page :: PageSummary
+  , ref :: PageRef
+  , under :: [(PageSummary, PageRef)]
+  }
+
+-- | 'Unreached' is why 'OwnPages''s @list@ could not give a page: it is
+-- gone, deleted or where the reader may not see it, which the server tells
+-- apart for nobody ('Gone'); it is no longer of the plugin's kind, with its
+-- title ('NotOwnKind'); it is in an encrypted space whose key this browser
+-- cannot open without the reader (a space that asks each time it is
+-- opened, keys locked on this device, a key not shared yet), with the
+-- reason ('KeyNeeded'); or its space could not be listed, with the reason
+-- ('Unlisted'), which a later list may not meet.
+data Unreached = Gone | NotOwnKind Text | KeyNeeded Text | Unlisted Text
   deriving stock (Eq, Show)
 
 --------------------------------------------------------------------------------

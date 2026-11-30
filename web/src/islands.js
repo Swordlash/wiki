@@ -23,6 +23,8 @@
 //   wikiIslands.calendarEntries(host, entries)
 //   wikiIslands.dropCalendar(host)
 //   wikiIslands.calendarHooks: { load, module, freshModule, importModule, now }, for the browser suite
+//   wikiIslands.clockHooks: { now }, the reader's clock as the program reads it (Wiki.App.Browser's
+//     readerClock), which the browser suite fixes for an example
 //
 // It also gives the pages' spoilers and the code blocks' copy buttons their
 // behaviour (see "Spoilers" and "Copy buttons" below), with listeners on the
@@ -446,6 +448,11 @@ const cropAvatar = (host, file) =>
 //   suite fails the first one.
 // - `now`: the time now, which the month reads for today's day and opens
 //   on. The suite fixes the day for a walk that must not cross midnight.
+// The time now as the program reads the reader's clock (Wiki.App.Browser's
+// readerClock: a day's missed tasks, the calendar's "Today"). The browser
+// suite fixes it for an example, as it fixes the month's (calendarHooks.now).
+const clockHooks = { now: () => new Date() };
+
 const calendarModule = () => lazily("islands/calendar.js", (url) => calendarHooks.importModule(url));
 const calendarHooks = {
   load: () => Promise.all([calendarHooks.module(), loadCalendarStyle()]).then(([calendar]) => calendar),
@@ -798,6 +805,7 @@ globalThis.wikiIslands = Object.freeze({
   calendarEntries,
   dropCalendar,
   calendarHooks,
+  clockHooks,
 });
 
 // opaque-hs's client (Crypto.OPAQUE.Client, in Wiki.App.Backend.Opaque)

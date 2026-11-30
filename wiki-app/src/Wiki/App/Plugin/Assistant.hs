@@ -34,6 +34,7 @@ assistant =
     , diagnostics = Nothing
     , agent = Just (Agent Agent.component)
     , pageKind = Nothing
+    , start = Nothing
     , options = Just (Options Options.component)
     }
 

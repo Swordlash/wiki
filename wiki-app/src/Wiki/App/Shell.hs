@@ -181,9 +181,9 @@ import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Islands qualified as Islands
 import Wiki.App.Live (Feed (..), Live (..))
 import Wiki.App.Offline (browserOnline, install, installAvailable, installChanges, offlineCopy)
-import Wiki.App.Plugin (Manifest (..), Options (..), OptionsInput (..), OptionsOutput (..), Plugin (..))
-import Wiki.App.Plugin.Host (capabilities)
-import Wiki.App.Plugin.Registry (assistantId, optionsFor, plugins, pluginsOn, refusalFor)
+import Wiki.App.Plugin (Manifest (..), Options (..), OptionsChange (..), OptionsInput (..), OptionsOutput (..), Plugin (..), StartInput (..), StartSection (..))
+import Wiki.App.Plugin.Host (capabilities, ownPages)
+import Wiki.App.Plugin.Registry (Contributed (..), assistantId, contributed, optionsFor, plugins, pluginsOn, refusalFor)
 import Wiki.App.Recent (rememberVisit)
 import Wiki.App.Route (AdminSection, Route (..), SettingsSection (..), adminSections, locationRoute, sectionName, sectionTitle, settingsName, settingsSections, settingsTitle, settledRoute)
 import Wiki.App.Route qualified as R
@@ -307,6 +307,7 @@ type Slots =
      , "reset" :-> H.Slot (Const Void) ResetView.Output ()
      , "signIn" :-> H.Slot SignInView.Query SignInView.Output ()
      , "signInMethods" :-> H.Slot SignInMethodsView.Query SignInMethodsView.Output (Maybe UserId)
+     , "start" :-> H.Slot (Const Void) OptionsChange PluginId
      , "view" :-> H.Slot ViewQuery ViewOutput ViewSlot
      , "wikiPlugins" :-> H.Slot (Const Void) PluginsMachine.Event (Maybe UserId)
      ]
@@ -600,6 +601,7 @@ data Action
   | ChangePassword (Maybe UserId) SignInMethodsView.Output
   | FromPlugins PluginsMachine.Event
   | FromPluginOptions PluginId OptionsOutput
+  | FromStart PluginId OptionsChange
   | SessionChanged Session
   | OpenSignIn
   | FromInvite InviteView.Output
@@ -1564,7 +1566,8 @@ component =
       here ->
         HH.div
           [HP.class_ "wiki-home"]
-          [ HH.div
+          [ startSections st
+          , HH.div
               [HP.class_ "home-document"]
               [ case here of
                   InSpace _ space pages ->
@@ -1578,6 +1581,34 @@ component =
 
     loading :: H.ComponentHTML Action Slots m
     loading = [hh|<p class="loading">Loading…</p>|]
+
+    -- The sections of the start page the plugins that are on bring
+    -- ("Wiki.App.Plugin"'s 'StartSection'), above its document: the
+    -- calendar's "Today". Each reads only after the start page has settled
+    -- ('settled'), and with the reader's clock.
+    startSections :: State m -> H.ComponentHTML Action Slots m
+    startSections st =
+      let ctx = context st
+       in HH.div
+            [HP.class_ "start-sections"]
+            [ HH.slot
+                "start"
+                manifest.id
+                sec.surface
+                StartInput
+                  { user = (\u -> u.id) <$> st.session.user
+                  , reader = st.sessionNumber
+                  , options = optionsFor manifest.id ctx.plugins
+                  , refused = refusalFor manifest.id ctx.optionsRefused
+                  , writingOptions = Set.member manifest.id ctx.optionsWriting
+                  , settingsRead = ctx.settingsRead
+                  , pageSettled = st.settled
+                  , clock = readerClock
+                  , own = ownPages ctx kind
+                  }
+                (FromStart manifest.id)
+            | (manifest, sec, kind) <- (contributed (pluginsOn ctx) plugins).startSections
+            ]
 
     -- Asked when a route is followed away from unsaved changes ('leaving').
     leaveConfirm :: Unsaved -> H.ComponentHTML Action Slots m
@@ -1841,12 +1872,8 @@ component =
       FromView (PluginOptions p o) -> Machine.happen pluginsSpec (PluginsMachine.OptionsChosen p o)
       -- An edit is kept by its number in the step that numbers it, and the
       -- plugin is given meanwhile the edit applied to the options it has.
-      FromView (PluginOptionsEdit p edit) -> do
-        (n, given') <- state $ \st ->
-          let n = st.nextEdit
-              now' = optionsFor p (context st).plugins
-           in ((n, either (const now') identity (edit now')), st {edits = Map.insert n edit st.edits, nextEdit = n + 1})
-        Machine.happen pluginsSpec (PluginsMachine.OptionsEdited p n given')
+      FromView (PluginOptionsEdit p edit) -> editOptionsOf p edit
+      FromStart p (ChangeOptions edit) -> editOptionsOf p edit
       FromPluginOptions p (SaveOptions o) -> Machine.happen pluginsSpec (PluginsMachine.OptionsChosen p o)
       FromView Entered -> do
         now <- H.liftEffect historyEntry
@@ -2155,6 +2182,17 @@ component =
     -- The plugins' state given the session's number: a new one forgets
     -- what it held, and drops a write chosen in the session before. The
     -- same number changes nothing.
+    -- An edit of a plugin's options a surface asked for, kept by its
+    -- number in the step that numbers it; the plugin is given meanwhile
+    -- the edit applied to the options it has.
+    editOptionsOf :: PluginId -> (Maybe Value -> Either Text (Maybe Value)) -> H.HalogenM (State m) Action Slots output m ()
+    editOptionsOf p edit = do
+      (n, given') <- state $ \st ->
+        let n = st.nextEdit
+            now' = optionsFor p (context st).plugins
+         in ((n, either (const now') identity (edit now')), st {edits = Map.insert n edit st.edits, nextEdit = n + 1})
+      Machine.happen pluginsSpec (PluginsMachine.OptionsEdited p n given')
+
     newPluginSession :: H.HalogenM (State m) Action Slots output m ()
     newPluginSession = do
       gets (\st -> st.sessionNumber) >>= Machine.happen pluginsSpec . PluginsMachine.Given

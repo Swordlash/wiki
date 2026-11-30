@@ -85,6 +85,9 @@ spec = describe "the plugins' imports" $ do
       `shouldBe` ["Wiki.App.View.Editor", "Wiki.App.Plugin.Registry", "Wiki.App.Plugin.Other", "Wiki.Api.Types", "Wiki.Server.Api", "Wiki.App.Plugins"]
     forbidden "Wiki.App.Plugin.Errors.Parts" ["Wiki.App.Plugin.Errors", "Wiki.App.Plugin.Assistant", "Wiki.App.Plugin.Capability.Assistant", "Wiki.App.Plugin.Host"] `shouldBe` ["Wiki.App.Plugin.Assistant", "Wiki.App.Plugin.Capability.Assistant", "Wiki.App.Plugin.Host"]
     forbidden "Wiki.App.Plugin.Assistant.Panel" ["Wiki.App.Plugin.Capability.Assistant", "Wiki.App.Plugin.Capability.Errors"] `shouldBe` ["Wiki.App.Plugin.Capability.Errors"]
+    -- A reference to a page is the host's to make: a plugin that could
+    -- make one could read any page ("Wiki.App.Plugin"'s @OwnPages@).
+    forbidden "Wiki.App.Plugin.Calendar.Brief" ["Wiki.App.Plugin", "Wiki.App.Plugin.Host.Ref"] `shouldBe` ["Wiki.App.Plugin.Host.Ref"]
 
   it "forbid the interface and the host a plugin, but the registry" $ do
     forbidden "Wiki.App.Plugin" ["Wiki.App.Plugin.Errors", "Wiki.App.Plugin.Registry", "Wiki.App.View.Common"] `shouldBe` ["Wiki.App.Plugin.Errors"]
@@ -99,7 +102,7 @@ spec = describe "the plugins' imports" $ do
   it "hold for every module of the application" $ do
     modules <- modulesUnder ["Wiki"]
     -- The scan reads the plugins themselves, not an empty directory.
-    let expected = ["Wiki.App.Plugin", "Wiki.App.Plugin.Assistant", "Wiki.App.Plugin.Assistant.Agent", "Wiki.App.Plugin.Assistant.Icons", "Wiki.App.Plugin.Assistant.Options", "Wiki.App.Plugin.Assistant.Panel", "Wiki.App.Plugin.Calendar", "Wiki.App.Plugin.Calendar.Options", "Wiki.App.Plugin.Capability.Assistant", "Wiki.App.Plugin.Errors", "Wiki.App.Plugin.Host", "Wiki.App.Plugin.Registry"]
+    let expected = ["Wiki.App.Plugin", "Wiki.App.Plugin.Assistant", "Wiki.App.Plugin.Assistant.Agent", "Wiki.App.Plugin.Assistant.Icons", "Wiki.App.Plugin.Assistant.Options", "Wiki.App.Plugin.Assistant.Panel", "Wiki.App.Plugin.Calendar", "Wiki.App.Plugin.Calendar.Brief", "Wiki.App.Plugin.Calendar.Brief.Machine", "Wiki.App.Plugin.Calendar.Options", "Wiki.App.Plugin.Capability.Assistant", "Wiki.App.Plugin.Errors", "Wiki.App.Plugin.Host", "Wiki.App.Plugin.Registry"]
     sort [name | (name, _) <- modules, name `elem` expected] `shouldBe` sort expected
     broken <- for modules $ \(name, path) -> do
       source <- decodeUtf8 <$> BS.readFile path

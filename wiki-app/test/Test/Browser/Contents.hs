@@ -63,6 +63,7 @@ $( browserJS
      , ("js_calendar_errors", "wiki_test_calendar_errors", Safe, [t|IO JSText|])
      , ("js_calendar_months", "wiki_test_calendar_months", Safe, [t|IO Int|])
      , ("js_calendar_today", "wiki_test_calendar_today", Safe, [t|JSText -> IO ()|])
+     , ("js_reader_now", "wiki_test_reader_now", Safe, [t|JSText -> JSText -> IO ()|])
      , ("js_calendar_focused", "wiki_test_calendar_focused", Safe, [t|IO JSText|])
      , ("js_history_back_heardPromise", "wiki_test_history_back_heard", Safe, [t|IO (Promise ())|])
      , ("js_calendar_click", "wiki_test_calendar_click", Safe, [t|JSText -> Bool -> IO Bool|])
@@ -493,6 +494,36 @@ spec m = do
     unsafeIOToPageM js_calendar_months `shouldReturn` 1
     find ui ".calendar-all-days" >>= (`getAttribute` "open") >>= (`shouldBe` Just "")
     (fromJSText <$> unsafeIOToPageM js_calendar_focused) `shouldReturn` dayWords day
+
+  it "subscribes to a calendar, and shows its entries of today under Today on the start page, with an earlier day's missed task, each a link to its day's page" $ runPage $ do
+    -- The month's today and the reader's clock fixed at noon of 27
+    -- November 2026: the task of nine that day is missed, as is the task
+    -- of the 24th.
+    let today = fromGregorian 2026 11 27
+        earlier = fromGregorian 2026 11 24
+    unsafeIOToPageM (js_calendar_today (toJSText (iso today)))
+    unsafeIOToPageM (js_reader_now (toJSText (iso today)) (toJSText ("12:00" :: Text)))
+    (ui, _) <- startWritten m (writeDays [(today, "{.day}\n- ! Standup\n- [ ] ! 09:00 Call the bank\n"), (earlier, "{.day}\n- [ ] ! Send the invoice\n- Lunch\n")]) (Just "user-admin") (Page (slugs ["team"]) (slugs ["days"]))
+    untilAttribute ".calendar-all-days" "open" Nothing
+    find ui ".calendar-subscribe" >>= click
+    waitQuiet
+    find ui ".calendar-subscribe" >>= (`shouldHaveText` "Unsubscribe")
+    -- The start page: "Today" says once it has drawn what its reads gave.
+    find ui ".wiki-brand" >>= click
+    waitQuiet
+    untilAttribute ".start-brief" "data-drawn" (Just "true")
+    (findAll ui ".start-brief-body > .start-brief-list .start-brief-label" >>= traverse textContent) `shouldReturn` ["Standup", "Call the bank"]
+    (findAll ui ".start-brief-body > .start-brief-list .start-brief-calendar" >>= traverse textContent) `shouldReturn` ["Days", "Days"]
+    computed ".start-brief-body > .start-brief-list .start-brief-highlight .start-brief-label" "font-weight" `shouldReturn` "600"
+    computed ".start-brief-body > .start-brief-list .start-brief-missed .start-brief-label" "color" `shouldReturn` "rgb(180, 34, 40)"
+    (find ui ".start-brief-date" >>= textContent) `shouldReturn` "Tuesday, 24 November"
+    (findAll ui ".start-brief-earlier .start-brief-label" >>= traverse textContent) `shouldReturn` ["Send the invoice"]
+    -- The earlier task's link opens its day's page.
+    find ui ".start-brief-earlier .start-brief-entry a" >>= click
+    waitQuiet
+    (find ui ".page-view h1" >>= textContent) `shouldReturn` iso earlier
+    unsafeIOToPageM (js_calendar_today (toJSText ""))
+    unsafeIOToPageM (js_reader_now (toJSText "") (toJSText ""))
 
   it "shows the highlighted entries of the days in the month, a done task struck through and a missed one red, and a task ticked on its day's page done" $ runPage $ do
     -- The month's today is fixed at noon of 27 November 2026. The page

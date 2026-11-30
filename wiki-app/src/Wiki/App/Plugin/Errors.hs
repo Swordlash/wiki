@@ -28,6 +28,7 @@ errors =
     , diagnostics = Just (Diagnostics islandFailures)
     , agent = Nothing
     , pageKind = Nothing
+    , start = Nothing
     , options = Nothing
     }
 

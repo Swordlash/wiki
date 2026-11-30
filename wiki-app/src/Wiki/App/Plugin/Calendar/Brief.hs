@@ -1,0 +1,301 @@
+{-# LANGUAGE QuasiQuotes #-}
+
+-- | The start page's "Today": the calendar plugin's section of the start
+-- page ("Wiki.App.Plugin"'s 'StartSection'). For a reader subscribed to
+-- calendars ("Wiki.App.Plugin.Calendar.Options"), it shows the entries of
+-- today's page of each calendar as one list, and under "Still to do" the
+-- highlighted tasks missed on the days before today
+-- ("Wiki.App.Plugin.Calendar.Brief.Machine"'s 'M.daysBack'), each a link
+-- to its day's page with its calendar's name.
+--
+-- The calendars' pages are listed and read through the host
+-- ('OwnPages'), as a calendar's own page reads them, so an encrypted
+-- space works as a plain one, its pages decrypted in this browser. Which
+-- list and which page is read, and when, is the machine's, which the
+-- section runs as the calendar's month runs its own.
+--
+-- The section's first render draws from its input alone, so that the page
+-- the server renders is the page the program shows: nothing for a reader
+-- with no subscription, and otherwise the heading and a place for the
+-- list, at least as tall as a few lines. Nothing is read before the start
+-- page has settled and the reader's clock is given.
+--
+-- The section says it has drawn what the reads gave in its attribute
+-- @data-drawn@, for whoever waits for it (a test).
+module Wiki.App.Plugin.Calendar.Brief
+  ( section
+  )
+where
+
+import Control.Monad.UUID (MonadUUID)
+import Data.Map.Strict qualified as Map
+import Data.Row (Empty)
+import Data.Text qualified as T
+import Data.Time (Day, defaultTimeLocale, formatTime)
+import Data.Time.Format.ISO8601 (iso8601Show)
+import Halogen qualified as H
+import Halogen.HTML qualified as HH
+import Halogen.Machine qualified as Machine
+import Halogen.Sync qualified as Sync
+import Halogen.TH (hh)
+import Protolude hiding (State)
+import Wiki.App.Plugin (Link, LinkClick, OptionsChange (..), OwnPage (..), OwnPages (..), PageRef, PageText (..), ReaderClock (..), StartData (..), StartInput (..), Unreached (..), attr, followLink, linkProps, startData)
+import Wiki.App.Plugin.Calendar.Brief.Machine qualified as M
+import Wiki.App.Plugin.Calendar.Clock (pauseUntil)
+import Wiki.App.Plugin.Calendar.Machine (Version (..), entriesOfDay, longestPause)
+import Wiki.App.Plugin.Calendar.Options (Subscription (..), subscriptions, unsubscribe)
+import Wiki.Core.Id (PageId)
+import Wiki.Core.Markdown.Day (DayEntry (..), EntryTime (..))
+import Wiki.Core.Page (PageSummary (..))
+
+data State m = State
+  { input :: StartInput m
+  , machine :: Machine.Machine () (M.Event PageRef) (M.Model PageRef)
+  , sent :: Bool
+  -- ^ Whether an "Unsubscribe" told the host an edit the input has not
+  -- shown yet. Until it does, no other "Unsubscribe" is taken.
+  , problem :: Maybe Text
+  -- ^ Why the last "Unsubscribe" changed nothing (the reader's options
+  -- are not read yet), until the input changes.
+  }
+
+data Action m
+  = Initialize
+  | Receive (StartInput m)
+  | TryAgain
+  | Unsubscribe PageId
+  | Followed Link LinkClick
+
+-- | What the machine is told of the section's input: the reader's session,
+-- whether the start page has settled, and the calendars subscribed to.
+machineInput :: StartData -> M.Input
+machineInput given = M.Input {reader = given.reader, settled = given.pageSettled, calendars = [(s.page, Just s.space) | s <- subscriptions given.options]}
+
+-- | The section.
+section :: forall m. (Typeable m, MonadUUID m, MonadIO m) => H.Component (Const Void) (StartInput m) OptionsChange m
+section =
+  H.mkComponent
+    H.ComponentSpec
+      { initialState = \input -> pure State {input, machine = Machine.new (M.initial (machineInput (startData input))), sent = False, problem = Nothing}
+      , render
+      , eval =
+          H.mkEval
+            H.defaultEval
+              { H.handleAction = handleAction
+              , H.receive = Just . Receive
+              , H.initialize = Just Initialize
+              }
+      }
+  where
+    render :: State m -> H.ComponentHTML (Action m) Empty m
+    render st = case model.input.calendars of
+      [] -> [hh|<div class="start-brief-none"></div>|]
+      _ ->
+        [hh|
+          <section class="start-brief" aria-label="Today" {{ [attr "data-drawn" (if M.quiet model then "true" else "false")] }}>
+            <h2 class="start-brief-title">Today</h2>
+            <div class="start-brief-body">{{ body }}</div>
+            <div class="start-brief-failed" role="alert">{{ failures }}</div>
+          </section>
+        |]
+      where
+        model = Machine.current st.machine
+        seen = M.shown model
+        listedYet = not (Map.null model.lists)
+        busy = st.sent || st.input.writingOptions || not st.input.settingsRead
+        body
+          | isNothing model.present || not listedYet = [[hh|<p class="start-brief-status">Reading your calendars…</p>|]]
+          | otherwise =
+              [ if null seen.today
+                  then [hh|<p class="start-brief-empty">Nothing for today.</p>|]
+                  else [hh|<ul class="start-brief-list">{% for l in seen.today %}{{ line l }}{% end %}</ul>|]
+              ]
+                <> [ [hh|<p class="start-brief-no-page">No page for today in {{ names }}.</p>|]
+                   | not (null seen.noPage)
+                   , let names = intersperse (HH.text ", ") [[hh|<a {{ linkProps (st.input.own.link r) (Followed (st.input.own.link r)) }}>{{ n }}</a>|] | (n, r) <- seen.noPage]
+                   ]
+                <> map unlistedRow seen.unlisted
+                <> [ [hh|
+                      <div class="start-brief-earlier">
+                        <h3 class="start-brief-subtitle">Still to do</h3>
+                        {% for (d, ls) in seen.earlier %}
+                          <h4 class="start-brief-date"><time {{ [attr "datetime" (toS (iso8601Show d))] }}>{{ dateName d }}</time></h4>
+                          <ul class="start-brief-list">{% for l in ls %}{{ line l }}{% end %}</ul>
+                        {% end %}
+                      </div>
+                    |]
+                   | not (null seen.earlier)
+                   ]
+        line :: M.Line PageRef -> H.ComponentHTML (Action m) Empty m
+        line l =
+          let dayLink = st.input.own.link l.dayRef
+              classes = T.unwords (["start-brief-entry"] <> ["start-brief-highlight" | l.entry.highlight] <> ["start-brief-done" | l.entry.task == Just True] <> ["start-brief-missed" | l.missedNow])
+           in [hh|
+                <li {{ [attr "class" classes] }}>
+                  <a {{ linkProps dayLink (Followed dayLink) }}>
+                    {% for done in maybeToList l.entry.task %}<span class="start-brief-box" aria-hidden="true">{{ if done then "\x2611" else "\x2610" :: Text }}</span>{% end %}
+                    {% if l.missedNow %}<span class="visually-hidden">Missed: </span>{% end %}
+                    {% for t in maybeToList (timeText l.entry.time) %}<span class="start-brief-time">{{ t }}</span>{% end %}
+                    <span class="start-brief-label">{{ if T.null l.entry.label then "Entry" else l.entry.label }}</span>
+                    <span class="start-brief-calendar">{{ l.calendar }}</span>
+                  </a>
+                </li>
+              |]
+        unlistedRow (p, u) = case u of
+          M.Gone -> gone "A calendar you subscribed to is gone, or no longer one you may read."
+          M.NotCalendar title -> gone ("“" <> title <> "” is no longer a calendar.")
+          M.Locked _ ->
+            let opening = st.input.own.permanent p
+             in [hh|<p class="start-brief-locked">An encrypted calendar: <a {{ linkProps opening (Followed opening) }}>open it</a> to read it here.</p>|]
+          M.Failed _ -> HH.text ""
+          where
+            gone :: Text -> H.ComponentHTML (Action m) Empty m
+            gone what =
+              [hh|
+                <p class="start-brief-gone">
+                  {{ what }}
+                  <button type="button" class="start-brief-unsubscribe" {{ [attr "aria-busy" "true" | busy] }} {{ [attr "aria-disabled" "true" | busy] }} onClick={{ const (Unsubscribe p) }}>Unsubscribe</button>
+                </p>
+              |]
+        -- The failures, with "Try again": the days whose pages could not
+        -- be read, the calendars that could not be listed, and why the last
+        -- change of the subscriptions was not made. Its place is always
+        -- there, so that a screen reader hears it when it comes.
+        failures =
+          let listsFailed = [why | (_, M.Failed why) <- seen.unlisted]
+              said = maybeToList (st.problem <|> st.input.refused)
+           in [[hh|<p class="start-brief-problem">{{ why }}</p>|] | why <- said]
+                <> [ [hh|
+                      <div class="error stale-reload">
+                        <p>{{ failedText seen.unread (length listsFailed) }}</p>
+                        <button type="button" class="retry" onClick={{ const TryAgain }}>Try again</button>
+                      </div>
+                    |]
+                   | seen.unread > 0 || not (null listsFailed)
+                   ]
+
+    handleAction :: Action m -> H.HalogenM (State m) (Action m) Empty OptionsChange m ()
+    handleAction = \case
+      -- The time, read once as the section starts.
+      Initialize -> tellTime
+      -- The shell gives its input at each of its renders: taken only when
+      -- its data changed. The machine is told the time before it is told
+      -- the input, so that what it asks then is for the time as it is.
+      Receive input -> do
+        st <- get
+        unless (input == st.input) $ do
+          let moved = input.options /= st.input.options || input.writingOptions /= st.input.writingOptions || input.settingsRead /= st.input.settingsRead || input.reader /= st.input.reader
+          put st {input, sent = st.sent && not moved, problem = if moved then Nothing else st.problem}
+          tellTime
+          happen (M.Inputs (machineInput (startData input)))
+      TryAgain -> happen M.Retry
+      -- A calendar taken out of the options as the server keeps them, as
+      -- the calendar's "Unsubscribe" does.
+      Unsubscribe p -> do
+        st <- get
+        when (isJust st.input.user && not st.sent && not st.input.writingOptions) $
+          if st.input.settingsRead
+            then do
+              modify (\s -> s {sent = True, problem = Nothing})
+              H.raise (ChangeOptions (Right . unsubscribe p))
+            else modify (\s -> s {problem = Just notRead})
+      Followed l click -> followLink l click
+
+    happen :: M.Event PageRef -> H.HalogenM (State m) (Action m) Empty OptionsChange m ()
+    happen = Machine.happen machineSpec
+
+    tellTime :: H.HalogenM (State m) (Action m) Empty OptionsChange m ()
+    tellTime = gets (\st -> st.input.clock) >>= traverse_ (\clock -> H.sync (liftIO clock.readNow) >>= happen . M.Clock Nothing)
+
+    -- The machine's step runs in one change of the state, and its effects
+    -- are carried out in their order, none waiting, as the calendar's
+    -- month carries out its own ("Wiki.App.Plugin.Calendar"): a list and a
+    -- read are asks whose work, forked, lists or reads and parses through
+    -- the host's reads of this step's input; a wake is a pause, cancelled
+    -- by 'M.StopWake'.
+    machineSpec :: Machine.Spec () (State m) (Action m) Empty OptionsChange m (M.Event PageRef) (M.Effect PageRef) (M.Model PageRef)
+    machineSpec = Machine.Spec {Machine.step = M.step, Machine.carry = carry, Machine.get = \st -> st.machine, Machine.set = \machine st -> st {machine}}
+
+    carry :: M.Effect PageRef -> Machine.Carry () (State m) (Action m) Empty OptionsChange m (M.Event PageRef)
+    carry = \case
+      M.List ticket wanted ->
+        Machine.AskWith
+          (gets (\st -> st.input.own))
+          (\own -> Machine.run (own.list wanted))
+          ( \case
+              Right answer -> M.Lists ticket (Map.map (bimap unlistedOf listedOf) answer)
+              Left _ -> M.Lists ticket (Map.fromList [(p, Left (M.Failed "The calendars could not be listed.")) | (p, _) <- wanted])
+          )
+      M.ReadDay ticket ref day ->
+        Machine.AskWith
+          (gets (\st -> (st.input.own, st.input.clock)))
+          (\(own, clock) -> Machine.run ((,) <$> readEntries own ref day <*> liftIO (traverse (\c -> c.readNow) clock)))
+          ( \case
+              Right (entries, time) -> M.Answered ticket entries time
+              Left _ -> M.Answered ticket (Left "The day's page could not be read.") Nothing
+          )
+      M.WakeAt ticket at byLocalTime ->
+        Machine.AskUnderWith
+          ()
+          (gets (\st -> st.input.clock) >>= traverse (\clock -> Sync.sync (liftIO (pauseUntil clock at byLocalTime))))
+          ( \pause -> case min longestPause (fromMaybe byLocalTime pause) of
+              left | left <= 0 -> Machine.run (pure ())
+              left -> Machine.delay left
+          )
+          (const (M.Woke ticket))
+      M.StopWake -> Machine.Cancel ()
+      M.ReadClock ticket ->
+        Machine.AskWith
+          (gets (\st -> st.input.clock))
+          (Machine.run . liftIO . traverse (\c -> c.readNow))
+          (either (const M.Unclocked) (maybe M.Unclocked (M.Clock (Just ticket))))
+
+-- | Why the host gave no calendar, as the machine knows it.
+unlistedOf :: Unreached -> M.Unlisted
+unlistedOf = \case
+  Gone -> M.Gone
+  NotOwnKind title -> M.NotCalendar title
+  KeyNeeded why -> M.Locked why
+  Unlisted why -> M.Failed why
+
+-- | A calendar as the host listed it, as the machine knows it: its title,
+-- its reference, and the pages under it with their versions.
+listedOf :: OwnPage -> (Text, PageRef, [M.Under PageRef])
+listedOf o = (o.page.title, o.ref, [M.Under {page = c.id, title = c.title, template = c.template, version = Version c.updatedAt, ref = r} | (c, r) <- o.under])
+
+-- | The entries of a day's page, read for a date and parsed, evaluated in
+-- the read's fork, as the calendar's month reads them.
+readEntries :: (MonadIO m) => OwnPages m -> PageRef -> Day -> m (Either Text [DayEntry])
+readEntries own ref day = own.readPage ref >>= \answer -> liftIO (evaluate (forced (answer >>= \p -> entriesOfDay day p.title p.body)))
+  where
+    forced r = case r of
+      Left why -> T.length why `seq` r
+      Right es -> foldl' (flip seq) () es `seq` r
+
+-- | An entry's time as the list shows it: "09:00", or "09:00–10:30".
+timeText :: EntryTime -> Maybe Text
+timeText = \case
+  AllDay -> Nothing
+  At start -> Just (clockText start)
+  Span start end -> Just (clockText start <> "\x2013" <> clockText end)
+  where
+    clockText t = toS (formatTime defaultTimeLocale "%H:%M" t)
+
+-- | A day under "Still to do": "Friday, 27 November".
+dateName :: Day -> Text
+dateName = toS . formatTime defaultTimeLocale "%A, %-d %B"
+
+-- | What the line of failures says.
+failedText :: Int -> Int -> Text
+failedText days lists =
+  T.unwords $
+    ["Some of your calendars could not be listed." | lists > 0]
+      <> [ case days of
+             1 -> "The entries of 1 day could not be read."
+             n -> "The entries of " <> show n <> " days could not be read."
+         | days > 0
+         ]
+
+-- | What "Unsubscribe" says before the reader's options are read.
+notRead :: Text
+notRead = "Your settings are still being read. If this lasts, reload the page."

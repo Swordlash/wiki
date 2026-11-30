@@ -1603,7 +1603,9 @@ component =
                 manifest.id
                 sec.surface
                 StartInput
-                  { user = (\u -> u.id) <$> st.session.user
+                  { -- A user of the wiki: not the server's operator, who
+                    -- has no account to keep options for ('notified').
+                    user = guard (notified ctx) *> ((\u -> u.id) <$> st.session.user)
                   , reader = st.sessionNumber
                   , options = optionsFor manifest.id ctx.plugins
                   , refused = refusalFor manifest.id ctx.optionsRefused

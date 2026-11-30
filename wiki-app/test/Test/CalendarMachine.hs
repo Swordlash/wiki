@@ -18,15 +18,17 @@
 -- kept only from the answer to its own ticket, under the reader and the
 -- calendar of now, at the version it was asked for; nothing kept in the
 -- step that changes the reader or the calendar; and the month told the
--- entries each time they change, each task marked missed as of the time
--- last read. At most one wake out, for the earliest moment a task of the
+-- entries, with the range shown, each time they or the range change, none
+-- outside the range nor one its view does not show, each task marked
+-- missed as of the time last read. At most one wake out, for the earliest moment a task of the
 -- range shown turns missed after the time last read, with the pause to it,
 -- and none when no task can; a wake's late answer, or the clock read
 -- after it, under a ticket not the wake's out, changes nothing; the clock
 -- is read after a wake only for the wake out, once. Once the events stop,
 -- the list is read again and the reader tries again: each failed day in
 -- the range is read exactly once more, and every day in the range holds
--- what the server holds now, drawn with the tasks missed at the time.
+-- what the server holds now; the month is told the entries the range
+-- shows, and no other, with the tasks missed at the time.
 module Test.CalendarMachine (spec) where
 
 import Data.Map.Strict qualified as Map
@@ -57,13 +59,15 @@ spec = describe "Wiki.App.Plugin.Calendar.Machine" $ do
             . cover 15 (sim.retried > 0) "a failed read tried again"
             . cover 20 (sim.rangeWithOut > 0) "the range changed while reads were out"
             . cover 10 (sim.epochWithOut > 0) "the reader or the calendar changed while reads were out"
-            . cover 20 (any (\e -> e.missed) sim.lastDraw) "a missed task drawn"
+            . cover 10 (any (\e -> e.missed) sim.lastDraw) "a missed task drawn"
             . cover 4 (sim.wakesFired > 0) "a wake's time read, and its marks drawn"
             . cover 4 (sim.missedByWake > 0) "a task drawn missed after a wake"
             . cover 10 (sim.wakesStopped > 0) "a wake stopped for another"
             . cover 10 (sim.staleWakes > 0) "a stopped wake's answer dropped"
             . cover 2 (sim.renamedRefused > 0) "a page renamed since the list was read, its read refused"
             . cover 2 (sim.blockedByDropped > 0) "a read waiting for a dropped read of the same page"
+            . cover 30 (sim.viewChanges > 0) "the view changed"
+            . cover 10 (sim.wakeByView > 0) "a wake made, moved or stopped by a change of view"
             $ conjoin (reverse checks)
 
   it "reads nothing before the month is drawn, then the days of its range in their order, four at a time" $ do
@@ -71,14 +75,14 @@ spec = describe "Wiki.App.Plugin.Calendar.Machine" $ do
         (m0, e0) = step (Clock Nothing noon) (initial input)
     e0 `shouldBe` []
     let (m1, e1) = step (Ranged (rangeOf Month 0)) m0
-    e1 `shouldBe` [ReadDay (Ticket n) p d | (n, (p, d)) <- zip [0 ..] (take outAtOnce (pagesIn (rangeOf Month 0) input))]
+    e1 `shouldBe` [Draw (rangeOf Month 0) []] <> [ReadDay (Ticket n) p d | (n, (p, d)) <- zip [0 ..] (take outAtOnce (pagesIn (rangeOf Month 0) input))]
     Map.size m1.out `shouldBe` outAtOnce
 
   it "keeps a failed read until the reader tries again, and then reads it once" $ do
     let input = inputOf (serverOf startPages) 0 CalA
         dayRange = rangeOf OneDay 2
         (m1, e1) = step (Ranged dayRange) (initial input)
-        page = case e1 of
+        page = case [r | r@ReadDay {} <- e1] of
           [ReadDay _ p _] -> p
           other -> panic (show other)
         (m2, e2) = step (Answered (Ticket 0) (Left "unreachable") Nothing) m1
@@ -97,7 +101,7 @@ spec = describe "Wiki.App.Plugin.Calendar.Machine" $ do
     -- flight, their pages not read again; the 1st is read at once.
     let (m3, e3) = step (Inputs input {reader = 1}) m2
     (m3.reads, Map.keys m3.out, Map.keys m3.dropped) `shouldBe` (mempty, [Ticket 3], [Ticket 1, Ticket 2])
-    e3 `shouldSatisfy` elem (Draw [])
+    e3 `shouldSatisfy` elem (Draw (rangeOf Month 0) [])
     [r | r@ReadDay {} <- e3] `shouldBe` [ReadDay (Ticket 3) p d | (p, d) <- take 1 days']
     -- A dropped read answers: nothing of it is kept, and its page is read
     -- for the reader now.
@@ -107,7 +111,7 @@ spec = describe "Wiki.App.Plugin.Calendar.Machine" $ do
   it "draws a page's kept entries only under the date they were read for, and reads a page moved to another date again" $ do
     let input = inputOf (serverOf startPages) 0 CalB
         (m1, e1) = step (Ranged (rangeOf Month 0)) (initial input)
-        (moved, first') = case e1 of
+        (moved, first') = case [r | r@ReadDay {} <- e1] of
           ReadDay _ p d : _ -> (p, d)
           other -> panic (show other)
         (m2, _) = step (Answered (Ticket 0) (Right [entryAt]) Nothing) m1
@@ -134,14 +138,14 @@ spec = describe "Wiki.App.Plugin.Calendar.Machine" $ do
         (m1, _) = step (Ranged (rangeOf OneDay 2)) (fst (step (Clock Nothing halfPast) (initial input)))
         at = LocalTime (dayAt 2) (TimeOfDay 14 0 0)
         (m2, e2) = step (Answered (Ticket 0) (Right call) (Just halfPast)) m1
-    e2 `shouldBe` [Draw [Entry {date = dayAt 2, place = 0, time = At (TimeOfDay 14 0 0), label = "Call the bank", highlight = False, task = Just False, missed = False}], WakeAt (Ticket 1) at (30 * 60)]
+    e2 `shouldBe` [Draw (rangeOf OneDay 2) [Entry {date = dayAt 2, place = 0, time = At (TimeOfDay 14 0 0), label = "Call the bank", highlight = False, task = Just False, missed = False}], WakeAt (Ticket 1) at (30 * 60)]
     -- An answer for no wake out changes nothing.
     step (Woke (Ticket 0)) m2 `shouldBe` (m2, [])
     let (m3, e3) = step (Woke (Ticket 1)) m2
     e3 `shouldBe` [ReadClock (Ticket 1)]
     step (Clock (Just (Ticket 0)) at) m3 `shouldBe` (m3, [])
     let (m4, e4) = step (Clock (Just (Ticket 1)) at) m3
-    e4 `shouldBe` [Draw [Entry {date = dayAt 2, place = 0, time = At (TimeOfDay 14 0 0), label = "Call the bank", highlight = False, task = Just False, missed = True}]]
+    e4 `shouldBe` [Draw (rangeOf OneDay 2) [Entry {date = dayAt 2, place = 0, time = At (TimeOfDay 14 0 0), label = "Call the bank", highlight = False, task = Just False, missed = True}]]
     m4.wake `shouldBe` Nothing
 
   it "ends a wake for a moment further than the longest pause early, and makes it again for the rest" $ do
@@ -156,6 +160,31 @@ spec = describe "Wiki.App.Plugin.Calendar.Machine" $ do
     let (m3, _) = step (Woke (Ticket 1)) m2
         (_, e4) = step (Clock (Just (Ticket 1)) evening) m3
     e4 `shouldBe` [WakeAt (Ticket 2) midnight' (diffLocalTime midnight' evening)]
+
+  it "wakes for a plain task once a week shows it, and stops the wake back in the month" $ do
+    let input = inputOf (serverOf startPages) 0 CalA
+        halfPast = LocalTime (dayAt 2) (TimeOfDay 13 30 0)
+        call = either (panic . show) identity (entriesOf "{.day}\n- [ ] 14:00 Call the bank\n")
+        wakes = filter (\case WakeAt {} -> True; StopWake -> True; _ -> False)
+        (m1, _) = step (Ranged (rangeOf Month 2)) (fst (step (Clock Nothing halfPast) (initial input)))
+        ticket = case [t | (t, a) <- Map.toList m1.out, Just a.page == ((\l -> l.page) <$> Map.lookup (dayAt 2) input.days)] of
+          [t] -> t
+          other -> panic (show other)
+        (m2, e2) = step (Answered ticket (Right call) (Just halfPast)) m1
+    -- The month shows highlighted entries only: the task is not drawn,
+    -- and wakes nothing.
+    [e.label | Draw _ es <- e2, e <- es] `shouldBe` []
+    (wakes e2, m2.wake) `shouldBe` ([], Nothing)
+    -- The week shows it: in the step that takes the week, it is drawn
+    -- from the read kept, and a wake is out for two.
+    let (m3, e3) = step (Ranged (rangeOf Week 2)) m2
+        two = LocalTime (dayAt 2) (TimeOfDay 14 0 0)
+    [(r, map (\e -> e.label) es) | Draw r es <- e3, any (\e -> e.date == dayAt 2) es] `shouldBe` [(rangeOf Week 2, ["Call the bank"])]
+    [(at, pause) | WakeAt _ at pause <- e3] `shouldBe` [(two, 30 * 60)]
+    (\w -> w.at) <$> m3.wake `shouldBe` Just two
+    -- Back in the month, the wake is stopped.
+    let (m4, e4) = step (Ranged (rangeOf Month 2)) m3
+    (wakes e4, m4.wake) `shouldBe` ([StopWake], Nothing)
 
   it "keeps no wake when no task shown can turn missed" $ do
     let input = inputOf (serverOf startPages) 0 CalA
@@ -236,7 +265,7 @@ texts = [(t, entriesOf t) | t <- sources]
       , "{.day}\n- [ ] Call the bank\n- ! [ ] 23:30 Late call\n"
       , "{.day}\n- 07:15 Run\n- ! Birthday\n"
       , "Notes without a day's list.\n\n- 09:00 Not an entry\n"
-      , "{.day}\n- [ ] 06:00 Early\n- [x] ! 18:00 Done\n- [ ] 21:00 Evening\n"
+      , "{.day}\n- [ ] ! 06:00 Early\n- [x] ! 18:00 Done\n- [ ] 21:00 Evening\n"
       , "# Long\n\n" <> T.replicate 9000 "word word\n"
       ]
 
@@ -404,6 +433,10 @@ data Sim = Sim
   , staleWakes :: Int
   , renamedRefused :: Int
   , blockedByDropped :: Int
+  , viewChanges :: Int
+  , wakeByView :: Int
+  -- ^ The steps that changed the view, and those of them that made, moved
+  -- or stopped the wake.
   }
 
 -- | The test's start: the surface reads the clock as it starts.
@@ -441,6 +474,8 @@ start =
       , staleWakes = 0
       , renamedRefused = 0
       , blockedByDropped = 0
+      , viewChanges = 0
+      , wakeByView = 0
       }
     []
     (Clock Nothing (LocalTime (dayAt 8) (TimeOfDay 9 0 0)))
@@ -554,7 +589,7 @@ stepped sim checks event =
         , counterexample ("each entry drawn under the date its page was read for, " <> when') $
             conjoin
               [ counterexample (show e) (e.date `elem` [r.date | l <- Map.elems model.input.days, l.page `elem` pagesOn e.date model, Just r <- [Map.lookup l.page model.reads]])
-              | Draw es <- effects
+              | Draw _ es <- effects
               , e <- es
               ]
         , counterexample ("a page read once at a version under one reader and calendar, and once more for each try again or answer dropped, " <> when') $
@@ -570,10 +605,13 @@ stepped sim checks event =
               ]
         , counterexample ("nothing kept in the step that changes the reader or the calendar, " <> when') $
             not epochChanged || (null model.reads && all (`elem` [t | ReadDay t _ _ <- reads']) (Map.keys model.out))
-        , counterexample ("the month told the entries when they change, and only then, " <> when') $
-            ([d | Draw d <- effects], sim'.lastDraw) === ([model.drawn | model.drawn /= prior.drawn], model.drawn)
+        , counterexample ("the month told the entries, with the range shown, when they or the range change, and only then, " <> when') $
+            ([(r, d) | Draw r d <- effects], sim'.lastDraw)
+              === ([(r, model.drawn) | Just r <- [model.range], (model.drawn, model.range) /= (prior.drawn, prior.drawnFor)], model.drawn)
+        , counterexample ("no entry drawn outside the range shown, nor one its view does not show, " <> when') $
+            conjoin [counterexample (show (r, e)) (inRange r e.date && viewShows r.view e) | Draw r es <- effects, e <- es]
         , counterexample ("each entry drawn missed as of the time last read, " <> when') $
-            conjoin [counterexample (show e) (e.missed === maybe False (\now -> missed e.date now (dayEntryOf e)) model.present) | Draw es <- effects, e <- es]
+            conjoin [counterexample (show e) (e.missed === maybe False (\now -> missed e.date now (dayEntryOf e)) model.present) | Draw _ es <- effects, e <- es]
         , counterexample ("at most one wake out, the one the model keeps, " <> when') $
             (length sim'.live <= 1) .&&. (sim'.live === maybeToList ((\w -> w.ticket) <$> model.wake))
         , counterexample ("the wake out for the earliest moment a task shown turns missed, " <> when') $
@@ -589,6 +627,10 @@ stepped sim checks event =
             conjoin [(event, (\w -> w.ticket) <$> prior.wake) === (Woke t, Just t) | ReadClock t <- effects]
               .&&. all (<= 1) sim'.readsAfterWake
         ]
+      -- Whether the step changed the view.
+      viewChanged = case (event, prior.range) of
+        (Ranged r, Just shownBefore) -> r.view /= shownBefore.view
+        _ -> False
       -- An answer dropped for a version the list no longer gives lets the
       -- page be read once more at that version, should the list give it
       -- again.
@@ -605,9 +647,11 @@ stepped sim checks event =
           , failedKept = sim'.failedKept + length [() | (_, Read {entries = Left _}) <- changedReads]
           , tooLong = sim'.tooLong + length [() | (_, Read {entries = Left e}) <- changedReads, "too long" `T.isInfixOf` e]
           , wakesFired = sim'.wakesFired + (case event of Clock (Just t) _ | Just t == ((\w -> w.ticket) <$> prior.wake) -> 1; _ -> 0)
-          , missedByWake = sim'.missedByWake + (case event of Clock (Just _) _ | or [e.missed && not (e `elem` prior.drawn) | Draw es <- effects, e <- es] -> 1; _ -> 0)
+          , missedByWake = sim'.missedByWake + (case event of Clock (Just _) _ | or [e.missed && not (e `elem` prior.drawn) | Draw _ es <- effects, e <- es] -> 1; _ -> 0)
           , staleWakes = sim'.staleWakes + (case event of Woke t | Just t /= ((\w -> w.ticket) <$> prior.wake) -> 1; _ -> 0)
           , renamedRefused = sim'.renamedRefused + length [() | (_, Read {entries = Left e}) <- changedReads, "another title" `T.isInfixOf` e]
+          , viewChanges = sim'.viewChanges + (if viewChanged then 1 else 0)
+          , wakeByView = sim'.wakeByView + (if viewChanged && ((\w -> w.at) <$> model.wake) /= ((\w -> w.at) <$> prior.wake) then 1 else 0)
           , blockedByDropped =
               sim'.blockedByDropped
                 + length [() | Just range <- [model.range], (d, l) <- Map.toList model.input.days, inRange range d, l.page `elem` Map.elems model.dropped, Map.notMember l.page model.reads]
@@ -628,7 +672,7 @@ carry model sim = \case
           , sentLog = Map.insert t sent sim.sentLog
           , readCounts = Map.insertWith (+) (sim.era, p, stampOf version) 1 sim.readCounts
           }
-  Draw entries -> sim {lastDraw = entries}
+  Draw _ entries -> sim {lastDraw = entries}
   WakeAt t at _ -> sim {wakes = Map.insert t at sim.wakes, live = sim.live <> [t]}
   StopWake -> sim {live = [], wakesStopped = sim.wakesStopped + 1}
   ReadClock t -> sim {clockReads = sim.clockReads <> [t], readsAfterWake = Map.insertWith (+) t 1 sim.readsAfterWake}
@@ -652,20 +696,27 @@ drain played =
         | (d, l) <- inRangeDays
         , Right es <- [answerOf sim.server sim.signedIn l.page d]
         , (place, e) <- zip [0 ..] es
+        , Just r <- [sim.model.range]
+        , r.view /= Month || e.highlight
         ]
       final =
         [ counterexample "each failed day in the range read exactly once more after trying again" $
             conjoin [counterexample (show p) (readsAfter p === 1) | p <- toList retriedNow]
         , counterexample "every day in the range holds what the server holds now" $
             Map.restrictKeys sim.model.reads (Map.keysSet expected) === expected
-        , counterexample "the month draws the entries of the days in the range, with the tasks missed now" $
-            filter (\e -> maybe False (`inRange` e.date) sim.model.range) sim.lastDraw === expectedDrawn
+        , counterexample "the month draws the entries the range shows, and no other, with the tasks missed now" $
+            sim.lastDraw === expectedDrawn
         ]
    in (sim, final <> checks)
   where
     answerAll (s, cs)
       | null s.pending = (s, cs)
       | otherwise = answerAll (play (s, cs) (Answer 0 True))
+
+-- | Whether a view shows an entry, as the test knows it: the month the
+-- highlighted ones, the weeks and the day every one.
+viewShows :: View -> Entry -> Bool
+viewShows view e = view /= Month || e.highlight
 
 -- | An entry drawn, as the day's entry it was made from, for 'missed'.
 dayEntryOf :: Entry -> DayEntry

@@ -9,6 +9,9 @@
 --
 -- The surface is a month, drawn by FullCalendar in the browser
 -- ("Wiki.App.Plugin.Calendar.Island"), with the list of the days under it.
+-- Its toolbar changes it to a week of five days, a week of seven or a day,
+-- which show every entry of their days at their hours; it opens on the
+-- month each time.
 -- In the month, the number of each day that has a page is a link to the
 -- day's page: a plain click opens it in this tab, through the router, and
 -- any other is the browser's. The list names every day, newest first, each a
@@ -143,7 +146,7 @@ machineInput given =
 -- native test gives one that keeps what it is told.
 data Island = Island
   { showDays :: Element -> [Marked] -> IO ()
-  , showDayEntries :: Element -> [M.Entry] -> IO ()
+  , showDayEntries :: Element -> M.Range -> [M.Entry] -> IO ()
   , dropDays :: Element -> IO ()
   , foldDays :: Element -> IO ()
   }
@@ -336,7 +339,7 @@ surfaceWith island =
               Right (entries, time) -> M.Answered ticket entries time
               Left _ -> M.Answered ticket (Left "The day's page could not be read.") Nothing
           )
-      M.Draw entries -> Machine.Now $ gets (\st -> st.shown) >>= traverse_ (\el -> Sync.sync (liftIO (island.showDayEntries el entries)))
+      M.Draw range entries -> Machine.Now $ gets (\st -> st.shown) >>= traverse_ (\el -> Sync.sync (liftIO (island.showDayEntries el range entries)))
       M.WakeAt ticket at byLocalTime ->
         Machine.AskUnderWith
           ()

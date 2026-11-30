@@ -12,7 +12,11 @@
 -- read when the surface starts, when the range is told and with each
 -- answer, then not again until the moment a task shown turns missed,
 -- when it is read once and the task drawn missed; the page view reads
--- none for a calendar and runs no ticker.
+-- none for a calendar and runs no ticker. The island is told only the
+-- entries of the range it shows, and those its view shows: a task that is
+-- not highlighted is not told in the month and wakes nothing there; once
+-- the island tells a week, it is told at once, and marked missed at its
+-- hour.
 --
 -- The rules over every order of answers and changes are the machine's
 -- properties ("Test.CalendarMachine").
@@ -37,7 +41,7 @@ import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Plugin (Child (..), KindInput (..), PageText (..), ReaderClock (..), linkTo)
 import Wiki.App.Plugin.Calendar (Island (..), surfaceWith)
-import Wiki.App.Plugin.Calendar.Island (Marked (..))
+import Wiki.App.Plugin.Calendar.Island (Marked (..), rangeText)
 import Wiki.App.Plugin.Calendar.Machine (Entry (..))
 import Wiki.App.Route (Route (..), route)
 import Wiki.App.View.Common (pageRouteOf)
@@ -56,22 +60,28 @@ slugs = mapMaybe (rightToMaybe . mkSlug)
 orPanic :: (Show e) => Either e a -> a
 orPanic = either (panic . show) identity
 
--- | 'Told' is what the surface told the island, in order.
-data Told = Days [Marked] | Entries [Entry]
+-- | 'Told' is what the surface told the island, in order: days, or the
+-- entries of a range (as @wiki-calendar-range@ names it).
+data Told = Days [Marked] | Entries Text [Entry]
 
 -- | An island that keeps what it is told.
 keeping :: IORef [Told] -> Island
 keeping told =
   Island
     { showDays = \_ ms -> modifyIORef' told (<> [Days ms])
-    , showDayEntries = \_ es -> modifyIORef' told (<> [Entries es])
+    , showDayEntries = \_ r es -> modifyIORef' told (<> [Entries (rangeText r) es])
     , dropDays = \_ -> pass
     , foldDays = \_ -> pass
     }
 
 -- | The entries the island was told last, if it was told any.
 lastEntries :: IORef [Told] -> IO (Maybe [Entry])
-lastEntries told = lastMay . mapMaybe (\case Entries es -> Just es; Days _ -> Nothing) <$> readIORef told
+lastEntries told = fmap snd <$> lastTold told
+
+-- | The range and the entries the island was told last, if it was told
+-- any.
+lastTold :: IORef [Told] -> IO (Maybe (Text, [Entry]))
+lastTold told = lastMay . mapMaybe (\case Entries r es -> Just (r, es); Days _ -> Nothing) <$> readIORef told
 
 -- | The demo's team space, with a calendar "Week" holding six days, from
 -- 20 to 25 November 2026; the surface's input for it, for a reader, with
@@ -198,17 +208,20 @@ spec = describe "the entries in a calendar's month" $ do
       heldNow <- held gate
       -- Forked together, the reads reach the gate in any order.
       sort (heldDates ds heldNow) `shouldBe` ["2026-11-20", "2026-11-21", "2026-11-22", "2026-11-23"]
-      -- The 20th answers: its entries reach the month, the task to do
-      -- missed by noon of the 27th; and the fifth day is read.
+      -- The 20th answers: the entries the month shows reach it, the
+      -- highlighted ones, the task to do missed by noon of the 27th; and
+      -- the fifth day is read.
       for_ (find' "2026-11-20" ds heldNow) $ \(h, c) -> answer gate h (textOf' c dayText)
       settleHolding view (holds gate)
-      lastEntries told
+      lastTold told
         `shouldReturn` Just
-          [ Entry {date = fromGregorian 2026 11 20, place = 0, time = At (TimeOfDay 9 0 0), label = "Standup", highlight = True, task = Nothing, missed = False}
-          , Entry {date = fromGregorian 2026 11 20, place = 1, time = AllDay, label = "Lunch", highlight = False, task = Nothing, missed = False}
-          , Entry {date = fromGregorian 2026 11 20, place = 2, time = AllDay, label = "Pay the invoice", highlight = True, task = Just True, missed = False}
-          , Entry {date = fromGregorian 2026 11 20, place = 3, time = At (TimeOfDay 10 0 0), label = "Call the bank", highlight = True, task = Just False, missed = True}
-          ]
+          ( november
+          ,
+            [ Entry {date = fromGregorian 2026 11 20, place = 0, time = At (TimeOfDay 9 0 0), label = "Standup", highlight = True, task = Nothing, missed = False}
+            , Entry {date = fromGregorian 2026 11 20, place = 2, time = AllDay, label = "Pay the invoice", highlight = True, task = Just True, missed = False}
+            , Entry {date = fromGregorian 2026 11 20, place = 3, time = At (TimeOfDay 10 0 0), label = "Call the bank", highlight = True, task = Just False, missed = True}
+            ]
+          )
       held gate >>= (`shouldBe` ["2026-11-21", "2026-11-22", "2026-11-23", "2026-11-24"]) . sort . heldDates ds
 
   it "says how many days' entries could not be read, and reads them again on \"Try again\"" $ withWiki $ \w -> do
@@ -252,7 +265,7 @@ spec = describe "the entries in a calendar's month" $ do
       for_ (find' "2026-11-22" ds heldNow) $ \(h, c) -> answer gate h (Right PageText {id = c.id, title = "Notes", body = dayText, updatedAt = c.updatedAt})
       settleHolding view (holds gate)
       textOf view ".calendar-entries-failed p" `shouldReturn` "The entries of 1 day could not be read."
-      lastEntries told `shouldReturn` Nothing
+      lastEntries told `shouldReturn` Just []
       -- The check can fail: the same page under its date is taken.
       click view ".calendar-entries-failed button"
       settleHolding view (holds gate)
@@ -273,7 +286,7 @@ spec = describe "the entries in a calendar's month" $ do
       heldNow <- held gate
       for_ (find' "2026-11-20" ds heldNow) $ \(h, c) -> answer gate h (textOf' c dayText)
       settleHolding view (holds gate)
-      fmap length <$> lastEntries told `shouldReturn` Just 4
+      fmap length <$> lastEntries told `shouldReturn` Just 3
       -- Another reader's session: the entries go, and the days are read
       -- again for them.
       setInput view =<< inputOf w gate 1 (Just (stopped noon))
@@ -288,7 +301,7 @@ spec = describe "the entries in a calendar's month" $ do
       later <- held gate
       for_ (find' "2026-11-20" ds [h | h <- later, h.number > 5]) $ \(h, c) -> answer gate h (textOf' c dayText)
       settleHolding view (holds gate)
-      fmap length <$> lastEntries told `shouldReturn` Just 4
+      fmap length <$> lastEntries told `shouldReturn` Just 3
 
   it "opens the day of an entry clicked in the month" $ withWiki $ \w -> do
     gate <- newGate
@@ -398,6 +411,49 @@ spec = describe "the entries in a calendar's month" $ do
         advance clock (minutes 60)
         settleHolding view (holds gate)
         reads' `shouldReturn` sofar
+
+  it "tells the island a task that is not highlighted once it tells a week, and marks it missed at its hour" $
+    withTrace $ \events -> withTestClock $ \clock -> withWiki $ \w -> do
+      gate <- newGate
+      told <- newIORef []
+      ds <- dayPages w
+      (theClock, _) <- counting clock (LocalTime (fromGregorian 2026 11 24) (TimeOfDay 13 30 0))
+      input <- inputOf w gate 0 (Just theClock)
+      let missedNow = fmap (map (\e -> (e.label, e.missed))) <$> lastEntries told
+      withView (run w.wiki) (surfaceWith (keeping told)) input $ \view -> do
+        -- Every read held is answered, the 24th with a task to do at two
+        -- that is not highlighted, the others with no entry, until none is
+        -- held.
+        let answered = do
+              heldNow <- held gate
+              unless (null heldNow) $ do
+                for_ heldNow $ \h -> for_ [(t, c) | (t, c) <- ds, c.id == h.asked] $ \(t, c) ->
+                  answer gate h (textOf' c (if t == "2026-11-24" then "{.day}\n- [ ] 14:00 Call the bank\n" else "A day."))
+                settleHolding view (holds gate)
+                answered
+        settleHolding view (holds gate)
+        month view >>= N.dispatch "wiki-calendar-range" (object ["detail" .= november])
+        settleHolding view (holds gate)
+        answered
+        -- The month shows highlighted entries only: the island is told
+        -- none for the month, and no wake is out for the task.
+        lastTold told `shouldReturn` Just (november, [])
+        liveForks events view `shouldReturn` 0
+        advance clock (minutes 10)
+        settleHolding view (holds gate)
+        -- The island tells the week of the 23rd: in that step it is told
+        -- the week's entries, the task among them, from the reads kept,
+        -- and a wake is out for two o'clock, which marks it missed. (The
+        -- checks can fail: the month above has neither.)
+        month view >>= N.dispatch "wiki-calendar-range" (object ["detail" .= ("week 2026-11-23 2026-11-30" :: Text)])
+        settleHolding view (holds gate)
+        held gate >>= (`shouldBe` []) . map (\h -> h.number)
+        fmap fst <$> lastTold told `shouldReturn` Just "week 2026-11-23 2026-11-30"
+        liveForks events view `shouldReturn` 1
+        missedNow `shouldReturn` Just [("Call the bank", False)]
+        advance clock (minutes 21)
+        settleHolding view (holds gate)
+        missedNow `shouldReturn` Just [("Call the bank", True)]
 
   it "reads no clock in the page view for a calendar, and runs no ticker for it" $
     withTestClock $ \clock -> withWiki $ \w -> do

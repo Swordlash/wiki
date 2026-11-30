@@ -45,12 +45,20 @@
 --   only while its title still names that date ('entriesOfDay'): a page
 --   renamed in another tab since the list was read counts as a day that
 --   could not be read, until the list is read again.
--- * A wake is for the entries the view shows ('shownIn'): in the month the
---   highlighted ones, so a hidden task's time wakes nothing.
--- * The month is told the entries of every page read ('Draw'), each time
---   they change, with the tasks missed at the present time
---   ('Wiki.Core.Markdown.Day.missed'). The month itself shows those of the
---   range it shows, and in the month view the highlighted ones only.
+-- * The month is told the entries it shows ('shownEntries'), with the
+--   range they are for ('Draw'): those of the days in the range shown, and
+--   of those the ones its view shows ('shownIn'): in the month the
+--   highlighted ones, in the weeks and the day every one. It is told each
+--   time they or the range change, with the tasks missed at the present
+--   time ('Wiki.Core.Markdown.Day.missed'). So what the month is told, and
+--   draws again, is bounded by what is on the screen, not by every page
+--   read since the calendar was opened. A change of range, the reader
+--   paging or changing the view, is told in the step that takes it, drawn
+--   from what was read. The rule of which entries a view shows is here
+--   only: the month draws what it is told.
+-- * A wake is for the entries shown too: a hidden task's time wakes
+--   nothing. A change of view comes as a 'Ranged' with the new view, and
+--   the wake is made again in the step that takes it.
 -- * The present time is the one last read from the reader's clock. The
 --   surface reads it when it starts, and before it tells a change of its
 --   input or of the range ('Clock'); a read's answer brings the time read
@@ -204,8 +212,8 @@ data Wake = Wake
 
 -- | 'Model' is what the machine knows: the input; the range the month
 -- shows, once it has told one; what was read, by page; the reads out, by
--- ticket; the next ticket; the entries the month was last told to draw;
--- the present time last read ('Nothing' before the first read, and
+-- ticket; the next ticket; the entries the month was last told to draw,
+-- and the range they were for; the present time last read ('Nothing' before the first read, and
 -- always where there is no clock); the wake out, if one is; and the reads
 -- of a reader or a calendar before, still out ('dropped').
 data Model = Model
@@ -220,6 +228,7 @@ data Model = Model
   -- theirs is not read again until it answers; their answers are dropped.
   , next :: Ticket
   , drawn :: [Entry]
+  , drawnFor :: Maybe Range
   , present :: Maybe LocalTime
   , wake :: Maybe Wake
   }
@@ -228,7 +237,7 @@ data Model = Model
 -- | The model of a surface that has read nothing, and whose month has not
 -- been drawn.
 initial :: Input -> Model
-initial input = Model {input, range = Nothing, reads = mempty, out = mempty, dropped = mempty, next = Ticket 0, drawn = [], present = Nothing, wake = Nothing}
+initial input = Model {input, range = Nothing, reads = mempty, out = mempty, dropped = mempty, next = Ticket 0, drawn = [], drawnFor = Nothing, present = Nothing, wake = Nothing}
 
 -- | How many reads are out at most. A month shows six weeks, so up to 42
 -- days with a page; one read at a time would wait for 42 answers in turn.
@@ -276,9 +285,9 @@ data Effect
   = -- | Read the day's page with this id, under this ticket, for this
     -- date, and parse it ('entriesOfDay'): its answer is 'Answered'.
     ReadDay Ticket PageId Day
-  | -- | Tell the month to draw these entries, in the place of those it
-    -- drew.
-    Draw [Entry]
+  | -- | Tell the month to draw these entries, those it shows of this
+    -- range ('shownEntries'), in the place of those it drew.
+    Draw Range [Entry]
   | -- | Wake under this ticket for this moment, its answer 'Woke'. The
     -- runner asks the reader's clock how long it is until the moment, at
     -- most 'longestPause'; the time given here, from the present time last
@@ -337,21 +346,22 @@ step event model = case event of
   Unclocked -> (model, [])
 
 -- | The model after a step, with the reads it sends, the entries it tells
--- the month when they changed, and the wake for the next moment a task of
--- the range shown turns missed, when that moment changed.
+-- the month when they or the range shown changed, and the wake for the
+-- next moment a task of the range shown turns missed, when that moment
+-- changed.
 settle :: Model -> (Model, [Effect])
 settle model =
   let (filled, sent) = fill model
       entries = drawnOf filled
-      (woken, wakes) = rewake filled {drawn = entries}
-   in (woken, [Draw entries | entries /= model.drawn] <> sent <> wakes)
+      (woken, wakes) = rewake filled {drawn = entries, drawnFor = filled.range}
+   in (woken, [Draw r entries | Just r <- [filled.range], (entries, filled.range) /= (model.drawn, model.drawnFor)] <> sent <> wakes)
 
 -- | The wake for the next moment a task of the range shown turns missed,
 -- by the present time last read: made when that moment differs from the
 -- one of the wake out, which is stopped; none when no task can turn
 -- missed, or no time was read.
 rewake :: Model -> (Model, [Effect])
-rewake model = case (model.present, model.present >>= \now -> nextMissed now (shownEntries model)) of
+rewake model = case (model.present, model.present >>= \now -> nextMissed now [(d, e) | (d, _, e) <- shownEntries model]) of
   (Just now, Just at)
     | ((\w -> w.at) <$> model.wake) == Just at -> (model, [])
     | otherwise ->
@@ -361,28 +371,28 @@ rewake model = case (model.present, model.present >>= \now -> nextMissed now (sh
             )
   _ -> (model {wake = Nothing}, [StopWake | isJust model.wake])
 
--- | The entries of the days in the range shown whose pages were read, with
--- their dates, which the view shows ('shownIn'): those whose marks the
--- month shows.
-shownEntries :: Model -> [(Day, DayEntry)]
+-- | The entries the month shows: of the days in the range shown whose
+-- pages were read, in the order of the days and of each page's text, those
+-- the view shows ('shownIn'), each with its date and its place among all
+-- the entries of its page. A read kept from an older version of the page
+-- is shown until the newer one answers, under the date it was read for
+-- only.
+shownEntries :: Model -> [(Day, Int, DayEntry)]
 shownEntries model =
-  [ (d, e)
+  [ (d, place, e)
   | Just range <- [model.range]
   , (d, l) <- Map.toAscList model.input.days
   , inRange range d
   , Just r <- [Map.lookup l.page model.reads]
   , r.date == d
   , Right es <- [r.entries]
-  , e <- es
+  , (place, e) <- zip [0 ..] es
   , shownIn range.view e
   ]
 
 -- | Whether a view shows an entry: the month its highlighted entries only,
--- the weeks and the day every entry. The month is told every entry
--- ('Draw') and keeps to the same rule itself (@shownIn@ in
--- @web/src/calendar.js@, which the browser suite's walk checks); this is
--- the machine's side of it, for the entries whose time can change a mark
--- the month shows.
+-- the weeks and the day every entry. The month draws what it is told
+-- ('Draw'), so this is the one place of the rule.
 shownIn :: View -> DayEntry -> Bool
 shownIn view e = case view of
   Month -> e.highlight
@@ -421,18 +431,12 @@ fill model = case model.range of
 listedVersion :: Input -> PageId -> Maybe Version
 listedVersion input page = head [l.version | l <- Map.elems input.days, l.page == page]
 
--- | The entries of every day whose page was read, in the order of the
--- days and of each page's text, with the tasks missed at the present time.
--- A read kept from an older version of the page is drawn until the newer
--- one answers, under the date it was read for only.
+-- | The entries the month shows ('shownEntries'), as it draws them, with
+-- the tasks missed at the present time.
 drawnOf :: Model -> [Entry]
 drawnOf model =
   [ Entry {date = d, place, time = e.time, label = e.label, highlight = e.highlight, task = e.task, missed = maybe False (\now -> missed d now e) model.present}
-  | (d, l) <- Map.toAscList model.input.days
-  , Just r <- [Map.lookup l.page model.reads]
-  , r.date == d
-  , Right es <- [r.entries]
-  , (place, e) <- zip [0 ..] es
+  | (d, place, e) <- shownEntries model
   ]
 
 -- | Whether a day is in a range.

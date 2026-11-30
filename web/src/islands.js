@@ -60,10 +60,10 @@
 // HPKE, @hpke/core (hpke.js, bundled into islands/hpke.js), the first time
 // a key is sealed to someone or opened.
 //
-// showCalendar puts a calendar's month in the element its page holds
-// (calendar.js, FullCalendar, bundled into islands/calendar.js with its
-// stylesheet beside it, islands/calendar.css, both fetched the first time a
-// calendar's page is shown), for wiki-app/jsbits/calendar.js; dropCalendar
+// showCalendar puts a calendar's month (with its weeks and its day) in the
+// element its page holds (calendar.js, FullCalendar, bundled into
+// islands/calendar.js with its stylesheet beside it, islands/calendar.css,
+// both fetched the first time a calendar's page is shown), for wiki-app/jsbits/calendar.js; dropCalendar
 // takes it out. The element gets a "wiki-island-drawn" event once the month
 // is drawn, as a diagram's does.
 // The demo's export and import, which have nowhere better to be bundled.
@@ -477,14 +477,19 @@ const showCalendar = (host, days) => {
     kept.month?.days(list);
     return Promise.resolve();
   }
-  const wanted = { list, entries: [], month: null };
+  const wanted = { list, entries: { range: null, entries: [] }, month: null };
   host.wikiCalendar = wanted;
   const stillWanted = () => host.isConnected && host.wikiCalendar === wanted;
   return calendarHooks
     .load()
     .then((calendar) => {
       if (!stillWanted()) return;
-      wanted.month = calendar.mount(host, wanted.list, () => calendarHooks.now(), wanted.entries);
+      // The month tells its range as it is drawn, inside `mount`, and the
+      // page may answer at once with the entries of that range, kept here
+      // before the month is: they are handed to it once it is.
+      const given = wanted.entries;
+      wanted.month = calendar.mount(host, wanted.list, () => calendarHooks.now(), given);
+      if (wanted.entries !== given) wanted.month.entries(wanted.entries);
       drawn(host, null);
     })
     .catch((error) => {
@@ -495,9 +500,10 @@ const showCalendar = (host, days) => {
     });
 };
 
-// The entries of a calendar's days in the month in `host`: a JSON array
-// of objects (date, start, end, label, highlight, task, missed), in the
-// place of those it had. Kept on the element with the days while the
+// The entries of a calendar's days in the month in `host`: a JSON object
+// of the range they are for ("week 2026-11-23 2026-11-30") and the entries
+// that range shows, an array of objects (date, place, start, end, label,
+// highlight, task, missed), in the place of those it had. Kept on the element with the days while the
 // month loads, and drawn once it is in; nothing for an element no month
 // was asked into.
 const calendarEntries = (host, entries) => {

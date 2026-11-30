@@ -14,9 +14,9 @@ function wiki_calendar_show(host, days) {
   globalThis.wikiIslands?.showCalendar?.(host, days);
 }
 
-// Tell the month in `host` the entries of the days read (a JSON array of
-// objects: date, start, end, label, highlight, task, missed), in the place
-// of those it was told.
+// Tell the month in `host` the entries of a range (a JSON object: the
+// range, and an array of objects: date, place, start, end, label,
+// highlight, task, missed), in the place of those it was told.
 function wiki_calendar_entries(host, entries) {
   globalThis.wikiIslands?.calendarEntries?.(host, entries);
 }

@@ -31,7 +31,7 @@
 #                    (web/src/hpke.js), @hpke/core, HPKE over WebCrypto, which
 #                    it imports the first time a key is sealed to someone,
 #                    and calendar.js (web/src/calendar.js), FullCalendar's
-#                    month, with calendar.css (web/src/calendar.css) beside
+#                    month, weeks and day, with calendar.css (web/src/calendar.css) beside
 #                    it, which it imports and links the first time a
 #                    calendar's page is shown;
 #   tikzjax/         TikZJax's worker and TeX (from npm's @drgrice1/tikzjax,
@@ -123,7 +123,7 @@ npx esbuild web/src/hpke.js \
   --bundle --minify --format=esm --target=es2022 --platform=browser --log-level=warning \
   --metafile="$meta/hpke.json" --outfile="$out_dir/islands/hpke.js"
 
-# A calendar's month, FullCalendar: one file in islands/ too, with its
+# A calendar's month, weeks and day, FullCalendar: one file in islands/ too, with its
 # stylesheet beside it (FullCalendar's own, its classic theme, and the
 # wiki's colours for it), both fetched the first time a calendar's page is
 # shown.

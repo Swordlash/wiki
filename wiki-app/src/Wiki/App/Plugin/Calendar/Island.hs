@@ -1,19 +1,21 @@
 {-# LANGUAGE TemplateHaskell #-}
 
--- | The calendar's month, an island: FullCalendar's month view, which the
--- page's islands put in an element the calendar's surface holds by ref
--- and never looks inside (@web/src/calendar.js@, loaded the first time a
--- calendar's page is shown). The bindings here only forward to the
+-- | The calendar's month, an island: FullCalendar's month view, with a
+-- week of five days, a week of seven and a day beside it, chosen in its
+-- toolbar, which the page's islands put in an element the calendar's
+-- surface holds by ref and never looks inside (@web/src/calendar.js@,
+-- loaded the first time a calendar's page is shown). The bindings here only forward to the
 -- page's islands (@jsbits/calendar.js@).
 --
 -- The island is told the days that have a page ('showMonth') and the
 -- entries of the days read ('showEntries'), and tells the element three
 -- things, in events: that the month is drawn, or that its library could
 -- not be loaded (@wiki-island-drawn@, as a diagram's element is told;
--- 'drawnProblem'); the range of days the month shows, when it is drawn
--- and each time the reader pages (@wiki-calendar-range@; 'shownRange');
--- and that the reader clicked the number of a day that has a page, or one
--- of its entries, a link to its page, with a plain click
+-- 'drawnProblem'); the view and the range of days the month shows, when
+-- it is drawn and each time the reader pages or changes the view
+-- (@wiki-calendar-range@; 'shownRange'); and that the reader clicked the
+-- number of a day that has a page, its header in the weeks and the day,
+-- or one of its entries, a link to its page, with a plain click
 -- (@wiki-calendar-day@; 'clickedDay'). The island decides which clicks
 -- are plain as the application's own links do: the main button and no
 -- modifier key. It prevents the default of those only, and leaves any
@@ -21,8 +23,9 @@
 -- window.
 --
 -- Once it has drawn entries it was told, the month's element says how
--- many it was told, in its @data-entries@ attribute: what the browser
--- suite waits for before it reads the entries drawn.
+-- many it was told, in its @data-entries@ attribute, and for which view,
+-- in its @data-view@ attribute ("month", "work-week", "week" or "day"):
+-- what the browser suite waits for before it reads the entries drawn.
 --
 -- Natively there is no browser: 'showMonth' and 'dropMonth' do nothing,
 -- and a native test dispatches the events itself, made from JSON.
@@ -35,6 +38,7 @@ module Wiki.App.Plugin.Calendar.Island
   , drawnProblem
   , clickedDay
   , shownRange
+  , rangeText
   )
 where
 
@@ -72,17 +76,35 @@ $( browserJS
 showMonth :: (MonadIO m) => Element -> [Marked] -> m ()
 showMonth host days = liftIO (js_show host (toJSText (decodeUtf8 (BSL.toStrict (encode [(iso8601Show m.day, m.address, m.name) | m <- days])))))
 
--- | Tell the month these entries, in the place of those it was told: a
--- JSON array of objects, each with its date (2026-11-27), its place among
+-- | Tell the month these entries of a range (its view and its days), in
+-- the place of those it was told: a JSON object of the range, as
+-- @wiki-calendar-range@ names one ('rangeText'), and the entries, an array
+-- of objects, each with its date (2026-11-27), its place among
 -- its day's entries (which with the date names it from one drawing to the
 -- next, so that one that has the focus keeps it), its start and
 -- end ("09:30", or null), its label, whether it is highlighted, its task
 -- box (null, false for to do, true for done), and whether it is a missed
--- task. The month draws those of the days it shows, and in the month view
--- the highlighted ones only. Before the month is drawn they are kept for
--- it. It returns at once: call it in @H.sync@.
-showEntries :: (MonadIO m) => Element -> [Entry] -> m ()
-showEntries host entries = liftIO (js_entries host (toJSText (decodeUtf8 (BSL.toStrict (encode (map entryJson entries))))))
+-- task. The month draws them as they are: which entries a view shows is
+-- the machine's to decide ("Wiki.App.Plugin.Calendar.Machine"'s
+-- 'Wiki.App.Plugin.Calendar.Machine.shownIn'). Once it has drawn them for
+-- the range it shows, it says so (its @data-entries@ and @data-view@
+-- attributes). Before
+-- the month is drawn they are kept for it. It returns at once: call it in
+-- @H.sync@.
+showEntries :: (MonadIO m) => Element -> Range -> [Entry] -> m ()
+showEntries host range entries = liftIO (js_entries host (toJSText (decodeUtf8 (BSL.toStrict (encode (object ["range" .= rangeText range, "entries" .= map entryJson entries]))))))
+
+-- | A range as @wiki-calendar-range@ names it ('shownRange'): the view's
+-- name, the first day shown and the day after the last, separated by
+-- spaces: @week 2026-11-23 2026-11-30@.
+rangeText :: Range -> Text
+rangeText range = T.unwords [viewName range.view, toS (iso8601Show range.start), toS (iso8601Show range.end)]
+  where
+    viewName = \case
+      Month -> "month"
+      WorkWeek -> "work-week"
+      Week -> "week"
+      OneDay -> "day"
 
 -- | An entry as the month is told it ('showEntries').
 entryJson :: Entry -> Value

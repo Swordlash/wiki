@@ -108,38 +108,60 @@ const timeOf = (start, end) => (start && end ? `${start}\u2013${end}` : (start ?
 // by: "Task" for a task, as its box is named, and "Entry" for the rest.
 const labelOf = (entry) => entry.label || (entry.task === true || entry.task === false ? "Task" : "Entry");
 
-// The end an entry at a time alone is drawn to, in a view. FullCalendar
-// gives an event without an end an hour, which for an entry after 23:00
-// crosses midnight, and the month then draws it across two days. In the
-// month, a minute; in the weeks and the day, half an hour (`pointLength`),
-// one row of the hours, so that the entry is a block tall enough to read.
-// Never past its day's last second: an entry at 23:30 or later ends at
-// 23:59:59.
-const pointEnd = (viewType, date, start) => {
-  const [hours, minutes] = start.split(":").map(Number);
-  const after = hours * 60 + minutes + pointLength(viewType);
-  return after >= 24 * 60 ? `${date}T23:59:59` : `${date}T${clockOf(after)}:00`;
+// The day a view opens on when the reader leaves the month for it: a day
+// of the month shown (from `first` to the day before `after`, UTC
+// midnights) that the view shows. Today when it is in that month, else the
+// month's first day. For the week of five days, a Saturday or a Sunday is
+// moved to the Monday after it, the next working days, unless that Monday
+// is in the next month: then to the Friday before, so that the week shown
+// is still of the month shown. FullCalendar's own choice is the month's
+// first day as it is: a month beginning on a Sunday would open the five
+// days of the week before, all of the month before.
+export const openingDay = (viewType, first, after, today) => {
+  const day = new Date(first <= today && today < after ? today : first);
+  if (viewType !== "timeGridWorkWeek") return day;
+  const weekday = day.getUTCDay();
+  if (weekday !== 0 && weekday !== 6) return day;
+  const monday = new Date(day);
+  monday.setUTCDate(day.getUTCDate() + (weekday === 6 ? 2 : 1));
+  if (monday < after) return monday;
+  day.setUTCDate(day.getUTCDate() - (weekday === 6 ? 1 : 2));
+  return day;
 };
 
 // A time of day as FullCalendar reads it, from minutes after midnight:
-// 570 is 09:30.
+// 570 is 09:30:00; 1440, the end of the day, is its last second, 23:59:59.
 const clockOf = (minutes) => {
+  if (minutes >= 24 * 60) return "23:59:59";
   const two = (n) => String(n).padStart(2, "0");
-  return `${two(Math.floor(minutes / 60))}:${two(minutes % 60)}`;
+  return `${two(Math.floor(minutes / 60))}:${two(minutes % 60)}:00`;
 };
 
-// How long an entry at a time alone is drawn in a view, in minutes.
-const pointLength = (viewType) => (viewType === "dayGridMonth" ? 1 : 30);
+// Minutes after midnight of a time of a day's list: "09:30" is 570.
+const minutesOf = (clock) => {
+  const [hours, minutes] = clock.split(":").map(Number);
+  return hours * 60 + minutes;
+};
 
-// The start an entry at a time alone is drawn from, in a view: its time,
-// except in the weeks and the day for an entry in the last half hour of
-// its day, which is drawn as that half hour, 23:30 to 23:59:59. A block
-// from 23:59 would be a second tall, and FullCalendar would draw it past
-// the bottom of the day's column. The entry still shows its own time.
-const pointStart = (viewType, date, start) => {
-  const [hours, minutes] = start.split(":").map(Number);
-  const last = 24 * 60 - pointLength(viewType);
-  return `${date}T${hours * 60 + minutes > last ? clockOf(last) : start}:00`;
+// The start and the end an entry at a time is drawn from and to, in a view
+// (date-times in the month's UTC), never past its day's last second:
+// FullCalendar gives an event without an end an hour, and draws a block
+// that crosses midnight across two days.
+//
+// - In the month, its own times, and an entry at a time alone a minute.
+// - In the weeks and the day, a block at least half an hour long, one row
+//   of the hours, so that it is tall enough to read: FullCalendar would
+//   draw a shorter one at its least height, past the bottom of its column
+//   near midnight. A block that would end after midnight is moved up to
+//   end at the day's last second: 23:59 alone, or 23:58-23:59, is drawn
+//   23:30-23:59:59 (`moved`). The entry still shows its own times
+//   ('timeHiddenIn').
+export const drawnTimes = (viewType, entry) => {
+  const start = minutesOf(entry.start);
+  const end = entry.end ? minutesOf(entry.end) : start;
+  const length = Math.max(end - start, viewType === "dayGridMonth" ? 1 : 30);
+  const from = Math.min(start, 24 * 60 - length);
+  return { start: `${entry.date}T${clockOf(from)}`, end: `${entry.date}T${clockOf(from + length)}`, moved: from !== start, length };
 };
 
 // How an entry at a time is drawn in the weeks, whose columns are narrow:
@@ -147,19 +169,17 @@ const pointStart = (viewType, date, start) => {
 // on hover; and without its time, when its block holds one line of text:
 // an entry at a time alone, or a span shorter than an hour (half an hour
 // is one row of the hours, one line), unless the block is drawn from
-// another time than the entry's ('pointStart'). Its place on the hours says
-// the time,
-// and the label, which tells entries apart, gets the line. A screen reader
+// another time than the entry's ('drawnTimes'). Its place on the hours
+// says the time, and the label, which tells entries apart, gets the line.
+// A screen reader
 // still hears the time. A longer span keeps its time on a line of its own.
 // The day has room for the time; the month draws no blocks.
 const inWeek = (viewType, entry) => (viewType === "timeGridWeek" || viewType === "timeGridWorkWeek") && Boolean(entry.start);
-const minutesOf = (clock) => {
-  const [hours, minutes] = clock.split(":").map(Number);
-  return hours * 60 + minutes;
+const timeHiddenIn = (viewType, entry) => {
+  if (!inWeek(viewType, entry)) return false;
+  const drawn = drawnTimes(viewType, entry);
+  return drawn.length < 60 && !drawn.moved;
 };
-const timeHiddenIn = (viewType, entry) =>
-  inWeek(viewType, entry) &&
-  (entry.end ? minutesOf(entry.end) - minutesOf(entry.start) < 60 : pointStart(viewType, entry.date, entry.start) === `${entry.date}T${entry.start}:00`);
 
 // An entry's name, as a screen reader reads its link: what its box means,
 // its time and its label ("To do: 14:00 Dentist"). The title of an entry
@@ -336,29 +356,32 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
     queueMicrotask(() => node.parentElement && oneDateRead(node.parentElement, Boolean(page)));
     return { domNodes: [node] };
   };
-  // The date a view opens on when the reader leaves the month for it, from
-  // the month shown: today when it is in that month, else the month's
-  // first day, or for the week of five days its first weekday, so that
-  // the view shows a day of that month. FullCalendar's own choice is the
-  // month's first day: a month beginning on a Sunday would open the five
-  // days of the week before, of the month before. Leaving a week or a day
-  // for the month, FullCalendar opens the month of the date the view was
-  // opened or paged to, a date of the days shown.
+  // The date a view opens on when the reader leaves the month for it
+  // ('openingDay'), or none: leaving a week or a day for the month,
+  // FullCalendar opens the month of the date the view was opened or paged
+  // to, a date of the days shown.
   const openingDate = (viewType) => {
     const view = calendar.view;
     if (view.type !== "dayGridMonth" || viewType === "dayGridMonth") return undefined;
     const clock = wallClock(now());
-    const today = new Date(Date.UTC(clock.getUTCFullYear(), clock.getUTCMonth(), clock.getUTCDate()));
-    if (view.currentStart <= today && today < view.currentEnd) return today;
-    const day = new Date(view.currentStart);
-    while (viewType === "timeGridWorkWeek" && (day.getUTCDay() === 0 || day.getUTCDay() === 6)) day.setUTCDate(day.getUTCDate() + 1);
-    return day;
+    return openingDay(viewType, view.currentStart, view.currentEnd, new Date(Date.UTC(clock.getUTCFullYear(), clock.getUTCMonth(), clock.getUTCDate())));
   };
   // The view a view's button shows, and the button's text and class. The
   // class names the button for the stylesheet, which hides the weeks'
   // buttons where the calendar is too narrow for them (calendar.css). A
-  // click opens the view on its date ('openingDate').
-  const viewButton = (text, name, viewType) => ({ text, class: `calendar-view-${name}`, click: () => calendar.changeView(viewType, openingDate(viewType)) });
+  // click that opens the view on a date of its own ('openingDate') keeps
+  // FullCalendar from changing the view again after it, which would tell
+  // the range twice; any other is left to FullCalendar.
+  const viewButton = (text, name, viewType) => ({
+    text,
+    class: `calendar-view-${name}`,
+    click: (event) => {
+      const date = openingDate(viewType);
+      if (date === undefined) return;
+      event.preventDefault();
+      calendar.changeView(viewType, date);
+    },
+  });
   const calendar = new Calendar(place, {
     plugins: [dayGridPlugin, timeGridPlugin, classicTheme],
     initialView: "dayGridMonth",
@@ -450,8 +473,8 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
   let shownRange = null;
   const eventOf = (viewType, entry) => ({
     title: labelOf(entry),
-    start: entry.start ? (entry.end ? `${entry.date}T${entry.start}:00` : pointStart(viewType, entry.date, entry.start)) : entry.date,
-    end: entry.end ? `${entry.date}T${entry.end}:00` : entry.start ? pointEnd(viewType, entry.date, entry.start) : undefined,
+    start: entry.start ? drawnTimes(viewType, entry).start : entry.date,
+    end: entry.start ? drawnTimes(viewType, entry).end : undefined,
     allDay: !entry.start,
     url: pages.get(entry.date)?.address,
     // Drawn as text: no colour behind it, and the text's colour the page's,

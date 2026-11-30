@@ -614,6 +614,12 @@ spec m = do
     -- Back in the month, the highlights only.
     switchTo "month" "Month" 2
     labels `shouldReturn` ["Birthday", "Standup"]
+    -- Today a Sunday, the month's first day: the five days open on the
+    -- week after it, the month's first working days, not on the week
+    -- before, of October.
+    unsafeIOToPageM (js_calendar_today (toJSText (iso (fromGregorian 2026 11 1))))
+    switchTo "work-week" "5 days" 0
+    length <$> findAll ui ".calendar-month [role=columnheader][data-date='2026-11-02']" `shouldReturn` 1
     unsafeIOToPageM (js_calendar_today (toJSText ""))
 
   it "makes a page a presentation, which is offered to be presented, and a document again" $ runPage $ do

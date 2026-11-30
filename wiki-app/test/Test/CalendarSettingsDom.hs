@@ -5,9 +5,10 @@
 -- space is off and while it is on, and the section that shows it.
 module Test.CalendarSettingsDom (spec) where
 
-import Data.Aeson (Value)
+import Data.Aeson (Value, object, (.=))
 import Data.IORef (IORef, readIORef)
 import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
 import Halogen.Router (Router)
 import Halogen.Router qualified as Router
 import Halogen.VDom.DOM.Monad (MemDOM, runMemDOM)
@@ -15,20 +16,21 @@ import Halogen.VDom.DOM.Monad.Native qualified as N
 import Protolude hiding (find)
 import Test.Harness.MemDom
 import Test.Hspec
+import Wiki.Api.Plugins (PluginId (..))
 import Wiki.App (component, input)
 import Wiki.App.Backend (MonadWiki (..), Session, session)
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
-import Wiki.App.Plugin (Link, OptionsChange (..), OptionsInput (..), OptionsOutput (..), OwnPage (..), Personal (..), Plugin (..), linkAddress)
+import Wiki.App.Plugin (Link, OptionsChange (..), OptionsInput (..), OptionsOutput (..), OwnPage (..), OwnPages (..), Personal (..), Plugin (..), Unreached (..), linkAddress)
 import Wiki.App.Plugin.Calendar (calendar)
-import Wiki.App.Plugin.Calendar.Options (Subscription (..), subscriptions)
+import Wiki.App.Plugin.Calendar.Options (Subscription (..), maxSubscriptions, subscriptions, tooMany)
 import Wiki.App.Plugin.Calendar.Settings qualified as Settings
 import Wiki.App.Plugin.Host (capabilities, ownPages, ownPersonal)
 import Wiki.App.Route (Route (..), SettingsSection (..), route)
 import Wiki.App.Shell qualified as Shell
 import Wiki.App.View.Common (Context, ownSpace)
-import Wiki.Core.Id (UserId (..))
+import Wiki.Core.Id (PageId (..), UserId (..))
 import Wiki.Core.Page (PageSummary (..))
 import Wiki.Core.Page qualified as P
 import Wiki.Core.PageKind (calendarKind)
@@ -102,12 +104,14 @@ spec = describe "the calendar's options" $ do
       earlier <- calendarsIn r
       personal <- either (const (panic "no capability")) pure (ownPersonal (contextOf r) (Just calendarKind) :: Either Link (Personal (MemWiki MemDOM)))
       made <- runMemDOM (run r.wiki (personal.make "Calendar" "The first text."))
-      made' <- either (panic . show) pure made
-      (made'.page.space, made'.page.parent, made'.page.kind, made'.page.title) `shouldBe` (own.id, rootPage own, calendarKind, "Calendar")
+      (pid, sid) <- either (panic . show) pure made
+      sid `shouldBe` own.id
+      madePage <- maybe (panic "not made") pure . Map.lookup pid . (\st -> st.pages) =<< readIORef r.wiki
+      (madePage.space, madePage.parent, madePage.kind, madePage.title) `shouldBe` (own.id, rootPage own, calendarKind, "Calendar")
       later <- calendarsIn r
       map (\p -> (p.space, p.parent, p.body)) (filter (`notElem` earlier) later) `shouldBe` [(own.id, rootPage own, "The first text.")]
       listed <- runMemDOM (run r.wiki personal.pages)
-      map (\o -> o.page.id) <$> listed `shouldBe` Right [made'.page.id]
+      map (\o -> o.page.id) <$> listed `shouldBe` Right [pid]
     it "gives no capability while the personal space is not enabled, only the link to Profile" $ withRig False $ \r ->
       case ownPersonal (contextOf r) (Just calendarKind) :: Either Link (Personal (MemWiki MemDOM)) of
         Left enable -> linkAddress enable `shouldBe` "/settings/profile/"
@@ -188,7 +192,42 @@ spec = describe "the calendar's options" $ do
         length <$> calendarsIn r `shouldReturn` 1
         length <$> outputs view `shouldReturn` 1
 
-  describe "the settings' section Plugins" $
+  describe "the rows and the refusals" $ do
+    it "says the host's refusal of the last edit" $ withRig True $ \r ->
+      withView (run r.wiki) Settings.component (inputOf r Nothing) {refused = Just "Your options could not be saved."} $ \view -> do
+        settle view
+        textOf view ".calendar-options-problem" `shouldReturn` "Your options could not be saved."
+
+    it "gives every subscribed row what it can say and Unsubscribe, a calendar that could not be read and a locked one too, with Try again" $ withRig True $ \r -> do
+      let given = inputOf r (Just (object ["subscriptions" .= [object ["page" .= p, "space" .= ("s" :: Text)] | p <- ["unread" :: Text, "locked"]]]))
+          own0 = fromMaybe (panic "no reads") given.own
+          answered = own0 {list = \wanted -> pure (Map.fromList [(p, Left (if p == PageId "unread" then Unlisted "The network is down." else KeyNeeded "locked")) | (p, _) <- wanted])}
+      withView (run r.wiki) Settings.component given {own = Just answered} $ \view -> do
+        settle view
+        textOf view ".calendar-options-unread" `shouldReturn` "A calendar that could not be read."
+        length <$> findAll view ".calendar-subscribed .calendar-unsubscribe" `shouldReturn` 2
+        isJust <$> find view ".calendar-subscribed .start-brief-locked" `shouldReturn` True
+        isJust <$> find view ".calendar-options .retry" `shouldReturn` True
+
+    it "makes nothing with the subscriptions at their most, and says so" $ withRig True $ \r -> do
+      let fifty = Just (object ["subscriptions" .= [object ["page" .= ("p" <> show i :: Text), "space" .= ("s" :: Text)] | i <- [1 .. maxSubscriptions]]])
+      withView (run r.wiki) Settings.component (inputOf r fifty) $ \view -> do
+        settle view
+        click view ".calendar-add"
+        settle view
+        textOf view ".calendar-options-problem" `shouldReturn` tooMany
+        length <$> outputs view `shouldReturn` 0
+      calendarsIn r >>= (`shouldBe` []) . map (\x -> x.id)
+
+  describe "the settings' section Plugins" $ do
+    it "shows no calendar's options while the calendar is off for the wiki" $ do
+      wiki <- newMemWiki ((demoState demoNow) {current = Just (UserId "user-admin"), pluginsOff = Set.fromList [PluginId "calendar"]})
+      router <- runMemDOM (run wiki (Router.newRouter "/" Unknown route))
+      Router.redirect router (UserSettings PluginsSection)
+      withView (run wiki) (component @Void) (input router) {Shell.sectionsAtOnce = True} $ \view -> do
+        settle view
+        length <$> findAll view ".settings-plugin-options[data-plugin=calendar]" `shouldReturn` 0
+      Router.stop router
     it "shows the calendar's options after the list of plugins" $
       withRig False $ \r -> do
         Router.redirect r.router (UserSettings PluginsSection)

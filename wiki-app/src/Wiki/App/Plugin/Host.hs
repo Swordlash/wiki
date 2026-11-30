@@ -225,8 +225,8 @@ ownPageIn context kind space spacePath ps p = case find (\x -> x.id == p) ps of
 --
 -- 'make' is the call "New page" makes ('createPageOf'), with the kind,
 -- the space and the parent (none: the top of the space) chosen here, and
--- the backend's checks of a page made. The page made is then found in the
--- space's list, as 'pages' finds them.
+-- the backend's checks of a page made. It answers the ids the create gave:
+-- the page's, and its space's.
 ownPersonal :: (MonadLoad m) => Context -> Maybe PageKind -> Either Link (Personal m)
 ownPersonal context kind = maybeToRight (linkTo context.router (UserSettings ProfileSection)) $ do
   k <- kind
@@ -241,12 +241,10 @@ ownPersonal context kind = maybeToRight (linkTo context.router (UserSettings Pro
       { pages = endPreload >> (bimap errorMessage tops <$> listed)
       , make = \title body -> do
           endPreload
-          join <$> attempt (createPageOf k space.id Nothing title body) >>= \case
-            Left e -> pure (Left (errorMessage e))
-            Right made ->
-              listed <&> \case
-                Left e -> Left (errorMessage e)
-                Right ps -> first (const "The page was made, but could not be found in your space's pages.") (ownPageIn context k space spacePath ps made.id)
+          attempt (createPageOf k space.id Nothing title body) <&> \case
+            Right (Right made) -> Right (made.id, made.space)
+            Right (Left e) -> Left (errorMessage e)
+            Left e -> Left (errorMessage e)
       }
 
 -- | 'OwnPages''s @setTasks@ for a plugin of this kind: the boxes of tasks

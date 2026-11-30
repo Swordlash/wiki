@@ -13,7 +13,10 @@
 -- * A press of "Add calendar" is taken only with a personal space, a user,
 --   the reader's settings read, and nothing under way: no press, no edit
 --   told and not shown yet, no edit being written, no ask of the personal
---   space out.
+--   space out. With the subscriptions at their most ('maxSubscriptions')
+--   it makes nothing and says so ('tooMany'), at the press and when the
+--   personal space's list answers.
+-- * "Try again" lists the subscribed calendars again ('Retried').
 -- * A press lists the pages of the plugin's kind at the top of the
 --   personal space ('FindPersonal'). One not subscribed to is subscribed
 --   to; with none, one is made ('Make'), and subscribed to. So a make
@@ -45,6 +48,7 @@ module Wiki.App.Plugin.Calendar.Settings.Machine
 where
 
 import Protolude
+import Wiki.App.Plugin.Calendar.Options (maxSubscriptions, tooMany)
 import Wiki.Core.Id (PageId, SpaceId)
 
 -- | 'Ticket' is the number of one ask: its answer comes back with it.
@@ -112,6 +116,8 @@ data Event row
     Pressed
   | -- | The reader pressed "Unsubscribe" for this calendar.
     Unsubscribed PageId
+  | -- | The reader pressed "Try again": the calendars are listed again.
+    Retried
   | -- | The answer of the list of the subscribed calendars with this
     -- ticket.
     Listed Ticket (Map PageId row)
@@ -147,6 +153,7 @@ step :: Event row -> Model row -> (Model row, [Effect])
 step event m = case event of
   Inputs input -> settle (withInput input m)
   Pressed
+    | not (busy m) && m.input.personal && m.input.user && full m -> (m {problem = Just tooMany}, [])
     | not (busy m) && m.input.personal && m.input.user ->
         let (t, m1) = ticket m
             number = m.presses + 1
@@ -155,6 +162,7 @@ step event m = case event of
   Unsubscribed p
     | not (busy m) && m.input.user -> (m {sent = True, problem = Nothing}, [Unsubscribe p])
     | otherwise -> (m, [])
+  Retried -> settle m {relist = True}
   Listed t answer -> case m.listing of
     Just (t', wanted)
       | t == t' -> settle (m {listing = Nothing, listed = if wanted then Just answer else m.listed})
@@ -167,6 +175,7 @@ step event m = case event of
            in case answer of
                 Left why -> (freed {press = Nothing, problem = Just why}, [])
                 Right tops -> case [c | c@(page, _) <- tops, page `notElem` map fst m.input.subscribed] of
+                  _ | full m -> (freed {press = Nothing, problem = Just tooMany}, [])
                   c : _ -> (freed {press = Just p {stage = Waiting}}, [Subscribe c])
                   [] ->
                     let (t2, m1) = ticket freed
@@ -222,6 +231,10 @@ settle m
           let (t, m1) = ticket m
            in (m1 {listing = Just (t, True), relist = False}, [List t m.input.subscribed])
   | otherwise = (m, [])
+
+-- | Whether the reader is subscribed to the most calendars there can be.
+full :: Model row -> Bool
+full m = length m.input.subscribed >= maxSubscriptions
 
 -- | A new ticket, and the model that gives the next one.
 ticket :: Model row -> (Ticket, Model row)

@@ -631,8 +631,8 @@ data OptionsOutput = SaveOptions (Maybe Value) | EditOptions OptionsChange
 -- 'pages' lists the pages of the plugin's own kind ('KindView''s @kind@)
 -- at the top of the reader's personal space, as 'OwnPages''s @list@ gives
 -- a page. 'make' makes one page of the plugin's own kind at the top of
--- that space, with this title and this first text, and answers it as
--- 'pages' would. The host chooses the kind, the space and the parent; the
+-- that space, with this title and this first text, and answers the ids
+-- the create gave, the page's and its space's. The host chooses the kind, the space and the parent; the
 -- plugin gives the title and the text only. So what a plugin can make
 -- through it is exactly this: pages of its own kind, in the reader's own
 -- personal space, as that reader, through the call and the checks "New
@@ -641,7 +641,7 @@ data OptionsOutput = SaveOptions (Maybe Value) | EditOptions OptionsChange
 -- 'pages' and 'make' wait: call them in 'H.async'.
 data Personal m = Personal
   { pages :: m (Either Text [OwnPage])
-  , make :: Text -> Text -> m (Either Text OwnPage)
+  , make :: Text -> Text -> m (Either Text (PageId, SpaceId))
   }
 
 --------------------------------------------------------------------------------

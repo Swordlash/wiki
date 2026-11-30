@@ -1103,12 +1103,13 @@ component =
           </div>
         |]
       -- The list of plugins, then the options of each built-in plugin that
-      -- has some, but the assistant's, which have a section of their own.
+      -- is on and has some, but the assistant's, which have a section of
+      -- their own, there whether it is on or off.
       PluginsSection ->
         [hh|
           <div class="settings-sections">
             {{ HH.slot "plugins" who PluginsView.component PluginsView.Input {model = Machine.current st.pluginState, router = st.router, demo = isJust st.demo} FromPlugins }}
-            {% for (p, Options options) in [(p, o) | p <- plugins, Just o <- [p.options], p.manifest.id /= assistantId] %}
+            {% for (p, Options options) in [(p, o) | p <- plugins, Just o <- [p.options], p.manifest.id /= assistantId, Set.member p.manifest.id (pluginsOn (context st))] %}
               <div class="settings-plugin-options" {{ [HP.attr (HH.AttrName "data-plugin") p.manifest.id.text] }}>
                 {{ HH.slot "pluginOptions" (p.manifest.id, who) options (optionsInputOf st p) (FromPluginOptions p.manifest.id) }}
               </div>
@@ -1143,7 +1144,10 @@ component =
       let ctx = context st
           kind = (\k -> k.kind) <$> p.pageKind
        in OptionsInput
-            { user = guard (notified ctx) *> ((\u -> u.id) <$> st.session.user)
+            { -- The assistant's settings are the operator's too, as they
+              -- were; another plugin keeps its options for an account,
+              -- which the server's operator has not ('notified').
+              user = (if p.manifest.id == assistantId then identity else (guard (notified ctx) *>)) ((\u -> u.id) <$> st.session.user)
             , options = optionsFor p.manifest.id ctx.plugins
             , refused = refusalFor p.manifest.id ctx.optionsRefused
             , adopted = not st.preloadEnded

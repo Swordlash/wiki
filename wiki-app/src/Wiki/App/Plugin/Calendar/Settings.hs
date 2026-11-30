@@ -37,6 +37,7 @@ import Halogen.Sync qualified as Sync
 import Halogen.TH (hh)
 import Protolude hiding (State)
 import Wiki.App.Plugin (Link, LinkClick, OptionsChange (..), OptionsInput (..), OptionsOutput (..), OwnPage (..), OwnPages (..), Personal (..), Unreached (..), attr, followLink, linkProps)
+import Wiki.App.Plugin.Calendar.Brief.Machine qualified as M'
 import Wiki.App.Plugin.Calendar.Options (Subscription (..), subscribe, subscriptions, unsubscribe)
 import Wiki.App.Plugin.Calendar.Rows qualified as Rows
 import Wiki.App.Plugin.Calendar.Settings.Machine qualified as M
@@ -55,6 +56,7 @@ data Action m
   = Initialize
   | Receive (OptionsInput m)
   | Add
+  | TryAgain
   | Unsubscribe PageId
   | Followed Link LinkClick
 
@@ -97,7 +99,13 @@ component =
           <h3>Calendar</h3>
           {{ subscribed }}
           {{ addButton }}
-          {% for why in maybeToList model.problem %}<p class="error calendar-options-problem" role="alert">{{ why }}</p>{% end %}
+          {% for why in maybeToList (model.problem <|> st.input.refused) %}<p class="error calendar-options-problem" role="alert">{{ why }}</p>{% end %}
+          {% if failedRows %}
+            <div class="error stale-reload">
+              <p>Some of your calendars could not be read.</p>
+              <button type="button" class="retry" onClick={{ const TryAgain }}>Try again</button>
+            </div>
+          {% end %}
         </section>
       |]
       where
@@ -108,6 +116,11 @@ component =
           ([], _, _) -> [hh|<p class="calendar-options-none">You are subscribed to no calendar. “Today” on the start page shows the entries of the calendars you subscribe to.</p>|]
           (_, Just own, Just answer) -> [hh|<ul class="calendar-subscriptions">{% for s in subs %}{{ row own answer s }}{% end %}</ul>|]
           _ -> [hh|<p class="calendar-options-reading">Reading your calendars…</p>|]
+        failedRows = case model.listed of
+          Just answer -> not (null [() | Left (Unlisted _) <- Map.elems answer])
+          Nothing -> False
+        unsubscribeButton :: PageId -> H.ComponentHTML (Action m) Empty m
+        unsubscribeButton p = [hh|<button type="button" class="calendar-unsubscribe" {{ [attr "aria-busy" "true" | busy'] }} {{ [attr "aria-disabled" "true" | busy'] }} onClick={{ const (Unsubscribe p) }}>Unsubscribe</button>|]
         row own answer s = case Map.lookup s.page answer of
           Just (Right o) ->
             let l = own.link o.ref
@@ -117,7 +130,13 @@ component =
                     <button type="button" class="calendar-unsubscribe" {{ [attr "aria-busy" "true" | busy'] }} {{ [attr "aria-disabled" "true" | busy'] }} onClick={{ const (Unsubscribe s.page) }}>Unsubscribe</button>
                   </li>
                 |]
-          Just (Left u) -> [hh|<li class="calendar-subscribed">{{ Rows.unlistedRow own.permanent busy' Unsubscribe Followed s.page (Rows.unlistedOf u) }}</li>|]
+          -- However its list answered, a row says what it can and can be
+          -- unsubscribed from: the edit needs the page's id alone.
+          Just (Left u) -> case Rows.unlistedOf u of
+            gone@M'.Gone -> [hh|<li class="calendar-subscribed">{{ Rows.unlistedRow own.permanent busy' Unsubscribe Followed s.page gone }}</li>|]
+            gone@(M'.NotCalendar _) -> [hh|<li class="calendar-subscribed">{{ Rows.unlistedRow own.permanent busy' Unsubscribe Followed s.page gone }}</li>|]
+            M'.Failed _ -> [hh|<li class="calendar-subscribed"><span class="calendar-options-unread">A calendar that could not be read.</span>{{ unsubscribeButton s.page }}</li>|]
+            locked -> [hh|<li class="calendar-subscribed">{{ Rows.unlistedRow own.permanent busy' Unsubscribe Followed s.page locked }}{{ unsubscribeButton s.page }}</li>|]
           -- Subscribed since the list: read with the next one.
           Nothing -> [hh|<li class="calendar-subscribed calendar-options-reading">Reading…</li>|]
         addButton = case st.input.personal of
@@ -144,6 +163,7 @@ component =
         modify (\st -> st {input})
         happen (M.Inputs (machineInput input))
       Add -> happen M.Pressed
+      TryAgain -> happen M.Retried
       Unsubscribe p -> happen (M.Unsubscribed p)
       Followed l click -> followLink l click
 
@@ -173,7 +193,7 @@ component =
       M.Make ticket ->
         Machine.AskWith
           (gets (\st -> st.input.personal))
-          (\personal -> Machine.run (either (const (pure (Left notEnabled))) (\p -> map (\o -> (o.page.id, o.page.space)) <$> p.make madeTitle "") personal))
+          (\personal -> Machine.run (either (const (pure (Left notEnabled))) (\p -> p.make madeTitle "") personal))
           (M.Made ticket . either (const (Left "The calendar could not be made.")) identity)
       M.Subscribe (page, space) -> Machine.Now (Sync.raise (EditOptions (ChangeOptions (subscribe Subscription {page, space}))))
       M.Unsubscribe p -> Machine.Now (Sync.raise (EditOptions (ChangeOptions (Right . unsubscribe p))))

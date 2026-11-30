@@ -14,6 +14,7 @@ import Protolude
 import Test.Hspec
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
+import Wiki.App.Plugin.Calendar.Options (maxSubscriptions)
 import Wiki.App.Plugin.Calendar.Settings.Machine
 import Wiki.Core.Id (PageId (..), SpaceId (..))
 
@@ -34,6 +35,9 @@ data Move
     NewReader
   | -- | The page settles.
     Settle
+  | -- | Another tab subscribes the reader to the most calendars there can
+    -- be.
+    Fill
   deriving stock (Eq, Show)
 
 genMove :: Gen Move
@@ -46,6 +50,7 @@ genMove =
     , (1, pure Elsewhere)
     , (1, pure NewReader)
     , (2, pure Settle)
+    , (1, pure Fill)
     ]
 
 -- | A run: the machine, the server (the personal space's calendars and the
@@ -140,6 +145,7 @@ rules e previous m effects w =
            _ -> False
        ]
     <> ["two makes in one press" | any (> 1) (Map.elems w.madeIn)]
+    <> ["a make with the subscriptions at their most" | Make _ <- effects, length previous.input.subscribed >= maxSubscriptions]
     <> [ "a second calendar made after a make whose answer was lost"
        | Make _ <- effects
        , Just lost <- [w.lostMade]
@@ -190,6 +196,9 @@ play w = \case
     let w1 = w {reader = w.reader + 1, spaceCalendars = [], stored = [], edits = [], lostMade = Nothing}
      in stepWith (Inputs (inputOf w1)) w1
   Settle -> let w1 = w {pageSettled = True} in stepWith (Inputs (inputOf w1)) w1
+  Fill ->
+    let w1 = w {stored = [(PageId ("other-" <> show i), space) | i <- [1 .. maxSubscriptions]], seen = Set.insert "subscriptions full" w.seen}
+     in stepWith (Inputs (inputOf w1)) w1
 
 -- | How an ask is answered.
 data Answering = Fine | Fails | Lost
@@ -236,6 +245,7 @@ spec = describe "Wiki.App.Plugin.Calendar.Settings.Machine" $ do
             . cover 20 (NewReader `elem` moves) "another reader"
             . cover 10 ("an unsubscribed calendar found" `Set.member` w.seen) "an unsubscribed calendar found and subscribed to"
             . cover 20 (not (Map.null w.madeIn)) "a calendar made"
+            . cover 5 ("subscriptions full" `Set.member` w.seen && Click `elem` moves) "a press with the subscriptions full"
             $ counterexample (toS (T.unlines w.faults))
             $ (w.faults === [])
               .&&. counterexample "a press made more than one calendar" (all (<= 1) (Map.elems w.madeIn))

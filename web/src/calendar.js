@@ -14,6 +14,7 @@
 // loaded; this module only builds the month and changes its days.
 import { Calendar } from "fullcalendar";
 import dayGridPlugin from "fullcalendar/daygrid";
+import timeGridPlugin from "fullcalendar/timegrid";
 import classicTheme from "fullcalendar/themes/classic";
 
 // The day of a cell of the month, as the wiki writes a date: 2026-11-27.
@@ -46,12 +47,12 @@ const numberOf = (day) => String(Number(day.slice(8, 10)));
 // "Friday, 27 November 2026"). A plain click is the application's: its
 // default is prevented, and `host` is told the day with a
 // `wiki-calendar-day` event.
-const dayLink = (host, day, address, name) => {
+const dayLink = (host, day, address, name, text = numberOf(day)) => {
   const link = document.createElement("a");
   link.className = "calendar-day-link";
   link.href = address;
   link.dataset.date = day;
-  link.textContent = numberOf(day);
+  link.textContent = text;
   link.setAttribute("aria-label", name);
   link.addEventListener("click", (event) => {
     if (!plainLeftClick(event)) return;
@@ -90,8 +91,9 @@ const oneDateRead = (node, linked) => {
 };
 
 // The name the page gives a view of FullCalendar's, in the range the month
-// tells it (Wiki.App.Plugin.Calendar.Island's shownRange).
-const viewNames = { dayGridMonth: "month" };
+// tells it (Wiki.App.Plugin.Calendar.Island's shownRange): the month, the
+// week of five days (Monday to Friday), the week of seven, and the day.
+const viewNames = { dayGridMonth: "month", timeGridWorkWeek: "work-week", timeGridWeek: "week", timeGridDay: "day" };
 
 // Whether the month shows an entry in a view: in the month view, only a
 // highlighted one, and in the others every one. The machine that tells the
@@ -111,15 +113,35 @@ const labelOf = (entry) => entry.label || (entry.task === true || entry.task ===
 // The end an entry at a time alone is drawn to, in a view. FullCalendar
 // gives an event without an end an hour, which for an entry after 23:00
 // crosses midnight, and the month then draws it across two days. In the
-// month, a minute, never past its day's last second. The weeks and the day
-// will want an entry to show a height there: this is where each view's end
-// is chosen.
+// month, a minute; in the weeks and the day, half an hour (`pointLength`),
+// one row of the hours, so that the entry is a block tall enough to read.
+// Never past its day's last second: an entry at 23:30 or later ends at
+// 23:59:59.
 const pointEnd = (viewType, date, start) => {
   const [hours, minutes] = start.split(":").map(Number);
-  const after = hours * 60 + minutes + 1;
-  if (after >= 24 * 60) return `${date}T23:59:59`;
+  const after = hours * 60 + minutes + pointLength(viewType);
+  return after >= 24 * 60 ? `${date}T23:59:59` : `${date}T${clockOf(after)}:00`;
+};
+
+// A time of day as FullCalendar reads it, from minutes after midnight:
+// 570 is 09:30.
+const clockOf = (minutes) => {
   const two = (n) => String(n).padStart(2, "0");
-  return `${date}T${two(Math.floor(after / 60))}:${two(after % 60)}:00`;
+  return `${two(Math.floor(minutes / 60))}:${two(minutes % 60)}`;
+};
+
+// How long an entry at a time alone is drawn in a view, in minutes.
+const pointLength = (viewType) => (viewType === "dayGridMonth" ? 1 : 30);
+
+// The start an entry at a time alone is drawn from, in a view: its time,
+// except in the weeks and the day for an entry in the last half hour of
+// its day, which is drawn as that half hour, 23:30 to 23:59:59. A block
+// from 23:59 would be a second tall, and FullCalendar would draw it past
+// the bottom of the day's column. The entry still shows its own time.
+const pointStart = (viewType, date, start) => {
+  const [hours, minutes] = start.split(":").map(Number);
+  const last = 24 * 60 - pointLength(viewType);
+  return `${date}T${hours * 60 + minutes > last ? clockOf(last) : start}:00`;
 };
 
 // What the month draws inside an entry: its task box, as a sign (with what
@@ -243,16 +265,62 @@ export const mount = (host, days, now, entries = []) => {
     queueMicrotask(() => oneDateRead(node, Boolean(page)));
     return { domNodes: [node] };
   };
+  // The header of each day in the weeks and the day: a link to the day's
+  // page when the day has one, by the same rule as a day's number in the
+  // month, and FullCalendar's text when it has none. The month's headers
+  // name the days of the week, and are FullCalendar's own. Drawn again,
+  // and the focus kept, as a day's number is ('topContent').
+  // FullCalendar hides a header's text from screen readers, beside a
+  // whole date only they read, one element further out than in a month's
+  // cell: the element around the text's is the place 'oneDateRead' shows
+  // or hides.
+  const headerContent = () => (info) => {
+    if (info.view.type === "dayGridMonth" || info.inPopover) return true;
+    const day = isoDay(info.date);
+    const page = pages.get(day);
+    const node = page ? dayLink(host, day, page.address, page.name, info.text) : document.createElement("span");
+    if (page) node.classList.add("calendar-day-head");
+    else node.textContent = info.text;
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && place.contains(focused) && focused.classList.contains("calendar-day-link") && focused.dataset.date === day) keepFocus({ date: day });
+    queueMicrotask(() => node.parentElement && oneDateRead(node.parentElement, Boolean(page)));
+    return { domNodes: [node] };
+  };
+  // The view a view's button shows, and the button's text and class. The
+  // class names the button for the stylesheet, which hides the weeks'
+  // buttons where the calendar is too narrow for them (calendar.css).
+  const viewButton = (text, name) => ({ text, class: `calendar-view-${name}` });
   const calendar = new Calendar(place, {
-    plugins: [dayGridPlugin, classicTheme],
+    plugins: [dayGridPlugin, timeGridPlugin, classicTheme],
     initialView: "dayGridMonth",
     timeZone: "UTC",
     now: () => wallClock(now()),
     firstDay: 1,
     locale: "en-GB",
-    headerToolbar: { start: "title", end: "today prev,next" },
-    buttons: { today: { text: "Today" } },
-    height: "auto",
+    headerToolbar: { start: "title", end: "dayGridMonth,timeGridWorkWeek,timeGridWeek,timeGridDay today prev,next" },
+    buttons: {
+      today: { text: "Today" },
+      dayGridMonth: viewButton("Month", "month"),
+      timeGridWorkWeek: viewButton("5 days", "work-week"),
+      timeGridWeek: viewButton("Week", "week"),
+      timeGridDay: viewButton("Day", "day"),
+    },
+    // The month as tall as its weeks; the weeks and the day a window of
+    // about twelve hours, which scrolls through the day.
+    views: {
+      dayGridMonth: { height: "auto" },
+      timeGridWorkWeek: { type: "timeGrid", duration: { weeks: 1 }, weekends: false },
+    },
+    contentHeight: 600,
+    // The weeks and the day: the hours of a 24-hour clock, the entries of
+    // the whole day in a row above them, the line of the present time (by
+    // the reader's wall clock, as today's cell is marked in the month), and
+    // the hours opened at seven in the morning.
+    slotHeaderFormat: { hour: "2-digit", minute: "2-digit", hour12: false },
+    allDayText: "All day",
+    nowIndicator: true,
+    scrollTime: "07:00:00",
+    dayHeaderContent: headerContent(),
     dayCellTopContent: topContent(),
     eventDisplay: "block",
     eventTimeFormat: { hour: "2-digit", minute: "2-digit", hour12: false },
@@ -278,9 +346,13 @@ export const mount = (host, days, now, entries = []) => {
       info.jsEvent.preventDefault();
       host.dispatchEvent(new CustomEvent("wiki-calendar-day", { detail: info.event.extendedProps.date }));
     },
+    // The range shown, told to the page when it is drawn, when the reader
+    // pages, and when the reader changes the view. A new view shows other
+    // entries, drawn to other ends: they are given again ('drawEntries').
     datesSet: (info) => {
       const name = viewNames[info.view.type];
       if (name) host.dispatchEvent(new CustomEvent("wiki-calendar-range", { detail: `${name} ${isoDay(info.start)} ${isoDay(info.end)}` }));
+      if (drawnView !== null && info.view.type !== drawnView) drawEntries();
     },
   });
   // The entries as FullCalendar's events: those the view shows, each a
@@ -292,9 +364,12 @@ export const mount = (host, days, now, entries = []) => {
   // given back to it once the drawing is done ('keepFocus').
   let told = entries;
   let source = null;
+  // The view the entries were last given for: a change of view gives them
+  // again ('datesSet').
+  let drawnView = null;
   const eventOf = (viewType, entry) => ({
     title: labelOf(entry),
-    start: entry.start ? `${entry.date}T${entry.start}:00` : entry.date,
+    start: entry.start ? (entry.end ? `${entry.date}T${entry.start}:00` : pointStart(viewType, entry.date, entry.start)) : entry.date,
     end: entry.end ? `${entry.date}T${entry.end}:00` : entry.start ? pointEnd(viewType, entry.date, entry.start) : undefined,
     allDay: !entry.start,
     url: pages.get(entry.date)?.address,
@@ -304,6 +379,7 @@ export const mount = (host, days, now, entries = []) => {
     contrastColor: entry.missed ? "var(--c-red)" : entry.task === true ? "var(--muted)" : "var(--text)",
     className: [
       "calendar-entry",
+      viewType !== "dayGridMonth" && entry.start && "calendar-entry-timed",
       entry.highlight && "calendar-entry-highlight",
       entry.task === true && "calendar-entry-done",
       entry.missed && "calendar-entry-missed",
@@ -321,11 +397,12 @@ export const mount = (host, days, now, entries = []) => {
   };
   // Once the entries drawn are shown (FullCalendar shows a new one a frame
   // or so after it draws it, once measured), give back the focus an entry
-  // held, and say in `data-entries` how many entries the month was told:
-  // what the browser suite waits for. A later drawing watches in the place
-  // of this one's; it waits a second at most, then gives up waiting.
+  // held, and say in `data-entries` how many entries the month was told,
+  // and in `data-view` the view they were drawn for ("week"): what the
+  // browser suite waits for. A later drawing watches in the place of this
+  // one's; it waits a second at most, then gives up waiting.
   let watching = 0;
-  const whenShown = () => {
+  const whenShown = (viewType) => {
     const watch = ++watching;
     let frames = 0;
     const check = () => {
@@ -337,16 +414,18 @@ export const mount = (host, days, now, entries = []) => {
       }
       giveFocusBack(true);
       host.dataset.entries = String(told.length);
+      host.dataset.view = viewNames[viewType] ?? viewType;
     };
     check();
   };
   const drawEntries = () => {
     const viewType = calendar.view.type;
+    drawnView = viewType;
     calendar.batchRendering(() => {
       source?.remove();
       source = calendar.addEventSource(told.filter((entry) => shownIn(viewType, entry)).map((entry) => eventOf(viewType, entry)));
     });
-    whenShown();
+    whenShown(viewType);
   };
   calendar.render();
   drawEntries();
@@ -355,6 +434,7 @@ export const mount = (host, days, now, entries = []) => {
       keepFocusedEntry();
       pages = byDay(list);
       calendar.setOption("dayCellTopContent", topContent());
+      calendar.setOption("dayHeaderContent", headerContent());
       drawEntries();
     },
     entries: (list) => {
@@ -367,6 +447,7 @@ export const mount = (host, days, now, entries = []) => {
       place.remove();
       watching += 1;
       delete host.dataset.entries;
+      delete host.dataset.view;
     },
   };
 };

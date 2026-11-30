@@ -93,3 +93,56 @@
     text-underline-offset: 0.3em;
   }
 }
+
+/* The weeks and the day (web/src/calendar.js): an entry at a time is a
+   block of its hours, drawn on the page's own background with a bar at its
+   left, in the accent, red for a missed task and muted for a done one; its
+   text on one line, as small as the entries of the whole day, and cut off
+   where the block is narrow. A highlighted
+   entry is bold, as in the month, with no colour behind it. */
+.calendar-month .calendar-entry-timed {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 3px;
+  background: var(--background);
+  font-size: 0.85em;
+  white-space: nowrap;
+}
+
+.calendar-month .calendar-entry-timed.calendar-entry-missed {
+  border-left-color: var(--c-red);
+}
+
+.calendar-month .calendar-entry-timed.calendar-entry-done {
+  border-left-color: var(--muted);
+}
+
+/* A day's header in the weeks and the day, when the day has a page: a
+   link, drawn as a day's number is in the month. */
+.calendar-day-head {
+  padding: 0 0.2rem;
+}
+
+/* The buttons of the views (web/src/calendar.js), offered where the
+   calendar is wide enough for them, as measured in Chromium: the week of
+   seven days from 700 px, where a day's column holds about 90 px, and the
+   week of five from 520 px, the same. Narrower, as on a phone, a day's
+   column holds a few letters of an entry, and only the month and the day
+   are offered. The rule follows the calendar's own width, not the
+   window's. */
+.calendar-month {
+  container-type: inline-size;
+}
+
+@container (max-width: 699px) {
+  .calendar-month .calendar-view-week {
+    display: none;
+  }
+}
+
+@container (max-width: 519px) {
+  .calendar-month .calendar-view-work-week {
+    display: none;
+  }
+}

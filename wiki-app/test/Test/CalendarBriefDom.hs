@@ -26,9 +26,11 @@ module Test.CalendarBriefDom (spec) where
 import Data.Aeson (Value, object, (.=))
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.Map.Strict qualified as Map
+import Data.Row.Internal (LT (..), Row (R))
 import Data.Text qualified as T
 import Data.Time (LocalTime (..), TimeOfDay (..), addUTCTime, fromGregorian)
 import Halogen qualified as H
+import Halogen.HTML qualified as HH
 import Halogen.Router (Router)
 import Halogen.Router qualified as Router
 import Halogen.VDom.DOM.Monad (MemDOM, runMemDOM)
@@ -373,3 +375,39 @@ spec = describe "the start page's Today" $ do
         settle view
         length <$> findAll view "button.start-brief-box" `shouldReturn` 0
         (findAll view ".start-brief-box[aria-disabled=true]" >>= traverse (N.attribute "aria-label")) `shouldReturn` map Just ["Coffee", "Call the bank", "Shop", "Send the invoice"]
+
+    -- The shell mounts the section under the reader's session: another
+    -- reader's is another section, and the one before goes with its forks.
+    it "ends a tick's write, its first read held, when the section is mounted again for another reader, and saves nothing" $ withWiki $ \w -> do
+      gate <- newGate
+      let own0 = ownPages (contextOf w) (Just calendarKind)
+          own = own0 {setTasks = \r base ticks -> liftIO (hold gate ()) >> own0.setTasks r base ticks}
+          shop = ".start-brief-body > .start-brief-list button.start-brief-box[aria-label=Shop]"
+      withView (run w.wiki) keyedSection (0, inputOf own (subscribedTo w [w.work])) $ \view -> do
+        settle view
+        click view shop
+        settleHolding view (holds gate)
+        length <$> held gate `shouldReturn` 1
+        setInput view (1, (inputOf own (subscribedTo w [w.work])) {reader = 1})
+        settleHolding view (holds gate)
+        -- The write's fork ended with its section: its ask left the gate.
+        length <$> held gate `shouldReturn` 0
+        held gate >>= traverse_ (\h -> answer gate h ())
+        settle view
+      ((\st -> (\x -> x.body) <$> Map.lookup w.today.id st.pages) <$> readIORef w.wiki) `shouldReturn` Just w.today.body
+
+type KeyedSlots = R '["section" ':-> H.Slot (Const Void) OptionsChange Int]
+
+-- | The section mounted under a reader's number, as the shell mounts it
+-- under the reader's session ("Wiki.App.Shell"'s start sections).
+keyedSection :: H.Component (Const Void) (Int, StartInput (MemWiki MemDOM)) Void (MemWiki MemDOM)
+keyedSection =
+  H.mkComponent
+    H.ComponentSpec
+      { initialState = pure
+      , render
+      , eval = H.mkEval H.defaultEval {H.handleAction = traverse_ put, H.receive = Just . Just}
+      }
+  where
+    render :: (Int, StartInput (MemWiki MemDOM)) -> H.ComponentHTML (Maybe (Int, StartInput (MemWiki MemDOM))) KeyedSlots (MemWiki MemDOM)
+    render (number, given) = HH.div_ [HH.slot "section" number section given (const Nothing)]

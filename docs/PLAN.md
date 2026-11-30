@@ -3124,7 +3124,7 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   takes a quiet tint from our tokens, not the library's yellow (the
   owner disliked a yellow band on #397); Tab passes every day's
   number before the first entry. Built in two pull requests: (4a)
-  the island, the bundle and the binding, the month alone (#403):
+  the island, the bundle and the binding, the month alone (merged, #403; left by the owner's word of 2026-11-28, four rounds: today's tint follows the month's own UTC clock, so across the night the clocks change it can stay on yesterday for up to an hour; Tab passes every linked day's number):
   the days that have a page are links, a click opens one, and the
   list of days folds under it; the interface gains two functions
   beside a link's properties (`openLink`, `linkAddress`); (4b) the

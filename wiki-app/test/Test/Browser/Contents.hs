@@ -76,6 +76,8 @@ $( browserJS
      , ("js_calendar_days_twicePromise", "wiki_test_calendar_days_twice", Safe, [t|JSText -> JSText -> IO (Promise ())|])
      , ("js_calendar_entry_at", "wiki_test_calendar_entry_at", Safe, [t|JSText -> IO JSText|])
      , ("js_calendar_hours_height", "wiki_test_calendar_hours_height", Safe, [t|IO Int|])
+     , ("js_calendar_redraw", "wiki_test_calendar_redraw", Safe, [t|IO ()|])
+     , ("js_calendar_row_view", "wiki_test_calendar_row_view", Safe, [t|IO JSText|])
      ]
  )
 
@@ -582,6 +584,16 @@ spec m = do
     -- them scrolls by itself.
     switchTo "week" "Week" 27
     unsafeIOToPageM js_calendar_hours_height >>= (`shouldSatisfy` (> 300))
+    -- The row of whole days scrolled to Wednesday's last entry, which has
+    -- the focus, keeps its scroll and the focus in its view when the
+    -- entries are drawn again for the same week, as a wake draws them.
+    find ui (".calendar-month .calendar-entry[data-entry='" <> key wednesday 19 <> "']") >>= focus
+    scrolled <- fromJSText <$> unsafeIOToPageM js_calendar_row_view
+    scrolled `shouldSatisfy` (\v -> v /= "0 true" && "true" `T.isSuffixOf` v)
+    unsafeIOToPageM js_calendar_redraw
+    untilAttribute ".calendar-month" "data-entries" (Just "27")
+    (fromJSText <$> unsafeIOToPageM js_calendar_row_view) `shouldReturn` scrolled
+    (fromJSText <$> unsafeIOToPageM js_calendar_focused_entry) `shouldReturn` key wednesday 19
     labels `shouldReturn` ["Birthday", "Call the bank", "Last minute", "Late call", "Lunch", "Run", "Standup"]
     drawnAt (key monday 0) `shouldReturn` (iso monday <> " 09:00 true")
     drawnAt (key monday 1) `shouldReturn` (iso monday <> " all-day true")

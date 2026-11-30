@@ -249,3 +249,22 @@ function wiki_test_calendar_hours_height() {
   const hours = [...document.querySelectorAll(".calendar-month [role=table] div")].find((d) => d !== row && getComputedStyle(d).overflowY === "auto");
   return hours ? Math.round(hours.getBoundingClientRect().height) : 0;
 }
+
+// Tell the month again the entries it was last told, as a wake's drawing
+// does, its `data-entries` taken off first, so that the suite waits for
+// the drawing by its coming back.
+function wiki_test_calendar_redraw() {
+  const host = document.querySelector(".calendar-month");
+  delete host.dataset.entries;
+  globalThis.wikiIslands.calendarEntries(host, JSON.stringify(host.wikiCalendar.entries));
+}
+
+// The scroll of the row of whole days, and whether the element that has
+// the focus lies inside the row's box: "499 true".
+function wiki_test_calendar_row_view() {
+  const row = document.querySelector('.calendar-month [role="rowgroup"] > [role="row"]:has(> [role="rowheader"])');
+  if (!row) return "";
+  const box = row.getBoundingClientRect();
+  const at = document.activeElement.getBoundingClientRect();
+  return `${Math.round(row.scrollTop)} ${at.top >= box.top - 1 && at.bottom <= box.bottom + 1}`;
+}

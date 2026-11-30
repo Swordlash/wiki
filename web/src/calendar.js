@@ -303,7 +303,17 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
   // it has measured it, a frame or so later, and a hidden link takes no
   // focus: then the focus is given back when the entries are shown
   // ('whenShown'), unless `shown` says they are.
+  //
+  // The row of whole days in the weeks and the day scrolls by itself
+  // (calendar.css), and FullCalendar draws it again at the top: its scroll
+  // is kept when the entries are given again for the same range and view
+  // ('keepScroll'), and put back here, before the focus. A link given the
+  // focus inside the row is scrolled into the row's view, the row alone:
+  // the page does not move.
   const giveFocusBack = (shown = false) => {
+    const row = wholeDayRow();
+    if (row && pendingScroll !== null) row.scrollTop = pendingScroll;
+    if (shown) pendingScroll = null;
     const target = pendingFocus;
     if (target === null) return;
     const active = document.activeElement;
@@ -315,6 +325,29 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
     if (link && !shown && getComputedStyle(link).visibility === "hidden") return;
     pendingFocus = null;
     link?.focus({ preventScroll: true });
+    if (link && row?.contains(link)) {
+      const box = row.getBoundingClientRect();
+      const at = link.getBoundingClientRect();
+      if (at.top < box.top) row.scrollTop -= box.top - at.top;
+      else if (at.bottom > box.bottom) row.scrollTop += at.bottom - box.bottom;
+    }
+  };
+  // The row of whole days of the weeks and the day, if the view has one:
+  // the row directly in the grid's group of rows that has a header.
+  const wholeDayRow = () => place.querySelector('[role="rowgroup"] > [role="row"]:has(> [role="rowheader"])');
+  // The row's scroll to put back once the entries are drawn again, or
+  // null; and the range and view the entries were last drawn for.
+  let pendingScroll = null;
+  let drawnFor = null;
+  // Keep the row's scroll before the entries are given again, when they
+  // are for the range and the view drawn: a change of range or view starts
+  // at the top. A second drawing before the first is shown keeps the
+  // scroll kept first.
+  const keepScroll = () => {
+    const now = `${calendar.view.type} ${shownRange}`;
+    if (now !== drawnFor) pendingScroll = null;
+    else if (pendingScroll === null) pendingScroll = wholeDayRow()?.scrollTop ?? null;
+    drawnFor = now;
   };
   // The number of each day, a link when the day has a page. FullCalendar
   // asks for it each time it draws the cell: when the days change (a new
@@ -547,6 +580,7 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
       : told.range?.split(" ")[0] === viewNames[viewType]
         ? told.entries
         : [];
+    keepScroll();
     calendar.batchRendering(() => {
       source?.remove();
       source = calendar.addEventSource(shown.map((entry) => eventOf(viewType, entry)));

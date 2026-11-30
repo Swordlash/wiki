@@ -57,6 +57,7 @@ module Wiki.App.Plugin
   , KindInput (..)
   , Child (..)
   , PageText (..)
+  , ReaderClock (..)
   , KindData (..)
   , ChildData (..)
   , kindData
@@ -102,7 +103,7 @@ where
 import DOM.HTML.Indexed qualified as I
 import Data.Aeson (Value)
 import Data.Row (HasType)
-import Data.Time (LocalTime, UTCTime)
+import Data.Time (UTCTime)
 import Halogen qualified as H
 import Halogen.HTML qualified as HH
 import Halogen.HTML.Properties qualified as HP
@@ -111,6 +112,7 @@ import Halogen.Router qualified as Router
 import Halogen.Subscription (Emitter)
 import Protolude
 import Wiki.Api.Plugins (PluginId (..))
+import Wiki.App.Browser (ReaderClock (..))
 import Wiki.App.Editor.Browser (clearField, focusElement)
 import Wiki.App.Plugin.Capability.Assistant (AssistantCapabilities)
 import Wiki.App.Route (Route)
@@ -314,10 +316,11 @@ data KindView m = KindView
 -- order ('Child'), the plugin's options for the reader ('AgentInput''s
 -- @options@), whether the reader may edit the page's space, the reader's
 -- session (the shell's number of it: the same user signed out and in again
--- is another session), and the reader's clock: a read of the present time
--- in the reader's time zone ('Nothing' where there is no reader: in the
--- page the server renders ahead of the program, and natively). A read of
--- the clock does not wait.
+-- is another session), and the reader's clock ("Wiki.App.Browser"'s
+-- 'ReaderClock': the present time in the reader's time zone, and how long
+-- it is until a moment of it; 'Nothing' where there is no reader: in the
+-- page the server renders ahead of the program, and natively). Neither of
+-- the clock's reads waits.
 --
 -- Two inputs are equal when their data are ('kindData'): the reads of the
 -- pages under the page and the clock are not compared, so an input changes
@@ -328,7 +331,7 @@ data KindInput m = KindInput
   , options :: Maybe Value
   , mayEdit :: Bool
   , reader :: Int
-  , clock :: Maybe (IO LocalTime)
+  , clock :: Maybe ReaderClock
   }
 
 instance Eq (KindInput m) where

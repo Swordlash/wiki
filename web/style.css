@@ -1824,6 +1824,42 @@ pre.numbered > code {
   }
 }
 
+/* A missed task whose item has no text of its own (a formula or a
+   quotation under its box, or only "!" after it, which the page does not
+   show) has its box ringed in red instead: the ring is on its own box
+   only, not on the tasks inside. The ring is a shadow, so that the
+   outline stays the focus's: a box the keyboard is on has an outline
+   outside the ring as well. */
+.day-missed:not(:has(> .task-text:not(:empty), > p > .task-text:not(:empty))) > input,
+.day-missed:not(:has(> .task-text:not(:empty), > p > .task-text:not(:empty))) > p > input {
+  box-shadow:
+    0 0 0 1px var(--background),
+    0 0 0 3px var(--c-red);
+}
+
+.day-missed:not(:has(> .task-text:not(:empty), > p > .task-text:not(:empty))) > input:focus-visible,
+.day-missed:not(:has(> .task-text:not(:empty), > p > .task-text:not(:empty))) > p > input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
+/* Forced colours drop the shadow: there the ring is a solid outline in
+   the system's colour, and the focus a dashed one, thicker and further
+   out, in its place. */
+@media (forced-colors: active) {
+  .day-missed:not(:has(> .task-text:not(:empty), > p > .task-text:not(:empty))) > input,
+  .day-missed:not(:has(> .task-text:not(:empty), > p > .task-text:not(:empty))) > p > input {
+    outline: 2px solid CanvasText;
+    outline-offset: 1px;
+  }
+
+  .day-missed:not(:has(> .task-text:not(:empty), > p > .task-text:not(:empty))) > input:focus-visible,
+  .day-missed:not(:has(> .task-text:not(:empty), > p > .task-text:not(:empty))) > p > input:focus-visible {
+    outline: 3px dashed Highlight;
+    outline-offset: 3px;
+  }
+}
+
 /* A box the reader may tick in the page view (Wiki.App.View.Page). */
 .page-body .task-list-item input:enabled {
   cursor: pointer;
@@ -2254,6 +2290,12 @@ pre.numbered > code {
 
 .calendar-month-failed {
   color: var(--muted);
+}
+
+/* The line is always there, so that the list after it keeps its place,
+   and says something only when the month could not be shown. */
+.calendar-month-failed:empty {
+  display: none;
 }
 
 .calendar-empty {

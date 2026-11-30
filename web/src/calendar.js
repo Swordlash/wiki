@@ -136,29 +136,45 @@ const entryContent = (arg) => {
 export const mount = (host, days, now, entries = []) => {
   const byDay = (list) => new Map(list.map(([day, address, name]) => [day, { address, name }]));
   let pages = byDay(days);
-  // The date of the day's link that had the focus when the days changed:
-  // the cells are drawn again, with new links, and the focus goes to the
-  // new link of that date, if it has one.
-  let refocus = null;
   const place = document.createElement("div");
   place.className = "calendar-month-place";
   host.replaceChildren(place);
-  // The number of each day, a link when the day has a page, made again
-  // each time the days change: a new function is a changed option, and
-  // FullCalendar draws the cells again with it, reading `pages` as it is
-  // then.
+  // The date of the day's link that held the focus when FullCalendar began
+  // drawing its cell again, until the focus is given back ('giveFocusBack').
+  let pendingFocus = null;
+  // Give the focus back to the link of the pending date, as the month is
+  // once FullCalendar's drawing is done: one microtask after the first
+  // drawing that took the focus away, by when every drawing of the same
+  // turn has run. Only if nothing else took the focus meanwhile: it is
+  // then on no element (the page's body), and only if that date still has
+  // a link.
+  const giveFocusBack = () => {
+    const day = pendingFocus;
+    pendingFocus = null;
+    const active = document.activeElement;
+    if (day === null || (active !== null && active !== document.body)) return;
+    place.querySelector(`.calendar-day-link[data-date="${day}"]`)?.focus({ preventScroll: true });
+  };
+  // The number of each day, a link when the day has a page. FullCalendar
+  // asks for it each time it draws the cell: when the days change (a new
+  // function is a changed option, and the cells are drawn again with it,
+  // reading `pages` as it is then), and when the month's width changes.
+  // The new number takes the place of the old, so a link that held the
+  // focus loses it: when the focus is on this cell's link as it is asked
+  // for, the date is kept, and the focus given back to the link of that
+  // date once the drawing is done. A second drawing in the same turn finds
+  // the date kept already.
   const topContent = () => (info) => {
     if (info.inPopover) return true;
     const day = isoDay(info.date);
     const page = pages.get(day);
     const node = page ? dayLink(host, day, page.address, page.name) : dayNumber(day);
-    queueMicrotask(() => {
-      oneDateRead(node, Boolean(page));
-      if (page && refocus === day && node.isConnected) {
-        refocus = null;
-        node.focus({ preventScroll: true });
-      }
-    });
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && place.contains(focused) && focused.classList.contains("calendar-day-link") && focused.dataset.date === day) {
+      if (pendingFocus === null) queueMicrotask(giveFocusBack);
+      pendingFocus = day;
+    }
+    queueMicrotask(() => oneDateRead(node, Boolean(page)));
     return { domNodes: [node] };
   };
   const calendar = new Calendar(place, {
@@ -226,8 +242,6 @@ export const mount = (host, days, now, entries = []) => {
   drawEntries();
   return {
     days: (list) => {
-      const focused = document.activeElement;
-      refocus = place.contains(focused) && focused.classList.contains("calendar-day-link") ? focused.dataset.date : null;
       pages = byDay(list);
       calendar.setOption("dayCellTopContent", topContent());
       drawEntries();

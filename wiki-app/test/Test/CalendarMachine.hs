@@ -40,7 +40,7 @@ import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
 import Wiki.App.Plugin.Calendar.Machine
 import Wiki.Core.Id (PageId (..))
-import Wiki.Core.Markdown.Day (DayEntry (..), EntryTime (..), dayOfTitle, missed)
+import Wiki.Core.Markdown.Day (DayEntry (..), EntryTime (..), dayOfTitle, deadline, missed)
 
 spec :: Spec
 spec = describe "Wiki.App.Plugin.Calendar.Machine" $ do
@@ -100,9 +100,9 @@ spec = describe "Wiki.App.Plugin.Calendar.Machine" $ do
         halfPast = LocalTime (dayAt 2) (TimeOfDay 13 30 0)
         call = either (panic . show) identity (entriesOf "{.day}\n- [ ] 14:00 Call the bank\n")
         (m1, _) = step (Ranged (rangeOf OneDay 2)) (fst (step (Clock Nothing halfPast) (initial input)))
-        at = addLocalTime 1 (LocalTime (dayAt 2) (TimeOfDay 14 0 0))
+        at = LocalTime (dayAt 2) (TimeOfDay 14 0 0)
         (m2, e2) = step (Answered (Ticket 0) (Right call) (Just halfPast)) m1
-    e2 `shouldBe` [Draw [Entry {date = dayAt 2, time = At (TimeOfDay 14 0 0), label = "Call the bank", highlight = False, task = Just False, missed = False}], WakeAt (Ticket 1) at (30 * 60 + 1)]
+    e2 `shouldBe` [Draw [Entry {date = dayAt 2, time = At (TimeOfDay 14 0 0), label = "Call the bank", highlight = False, task = Just False, missed = False}], WakeAt (Ticket 1) at (30 * 60)]
     -- An answer for no wake out changes nothing.
     step (Woke (Ticket 0)) m2 `shouldBe` (m2, [])
     let (m3, e3) = step (Woke (Ticket 1)) m2
@@ -617,9 +617,8 @@ dayEntryOf :: Entry -> DayEntry
 dayEntryOf e = DayEntry {place = 0, task = e.task, highlight = e.highlight, time = e.time, label = e.label}
 
 -- | The earliest moment after the time last read at which a task of the
--- range shown turns missed, by 'missed' itself: of the moments a task's
--- mark can change (a second after its time, the midnight after its day),
--- the first at which it is missed and is not now.
+-- range shown turns missed, by 'missed' itself: of the tasks' deadlines,
+-- the first at which a task is missed and is not now.
 nextTurn :: Model -> Maybe LocalTime
 nextTurn model = do
   now <- model.present
@@ -630,13 +629,8 @@ nextTurn model = do
     , inRange range d
     , Just Read {entries = Right es} <- [Map.lookup l.page model.reads]
     , e <- es
-    , c <- [LocalTime (addDays 1 d) midnight] <> [addLocalTime 1 (LocalTime d t) | t <- timesOf e.time]
+    , Just c <- [deadline d e]
     , c > now
     , missed d c e
     , not (missed d now e)
     ]
-  where
-    timesOf = \case
-      AllDay -> []
-      At t -> [t]
-      Span a b -> [a, b]

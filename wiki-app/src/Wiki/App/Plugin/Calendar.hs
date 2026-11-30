@@ -70,7 +70,7 @@ import Halogen.TH (hh)
 import Protolude hiding (State)
 import Web.DOM.Internal.Types (Element)
 import Web.Event.Event (EventType (..))
-import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindView (..), Link, LinkClick, Manifest (..), PageText (..), Plugin (..), PluginId, attr, builtin, followLink, kindData, linkAddress, linkProps, openLink)
+import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindView (..), Link, LinkClick, Manifest (..), PageText (..), Plugin (..), PluginId, ReaderClock (..), attr, builtin, followLink, kindData, linkAddress, linkProps, openLink)
 import Wiki.App.Plugin.Calendar.Island (Marked (..), clickedDay, drawnProblem, dropMonth, foldList, showEntries, showMonth, shownRange)
 import Wiki.App.Plugin.Calendar.Machine qualified as M
 import Wiki.Core.Markdown.Day (DayEntry, dayOfTitle)
@@ -166,6 +166,12 @@ data State m = State
   -- ^ The days the month was last told ('marked'), so that a change of
   -- input that changes none of them tells it nothing.
   , month :: Month
+  , listOpen :: Bool
+  -- ^ Whether the list of days is open as it is made: open while the
+  -- month is not drawn, folded once it is. Decided when the list comes
+  -- (the calendar's first day), and the same for as long as the list is
+  -- there, so that no render opens or folds a list the reader may have
+  -- opened or folded since.
   , machine :: Machine.Machine () M.Event M.Model
   -- ^ The reads of the days' pages, what they gave, and the entries the
   -- month was told.
@@ -199,7 +205,7 @@ surfaceWith island =
       { initialState = \input -> do
           host <- H.newRefLabel "calendar-month"
           allDays <- H.newRefLabel "calendar-all-days"
-          pure State {input, host, allDays, shown = Nothing, marks = marked input.under, month = Waiting, machine = Machine.new (M.initial (machineInput (kindData input)))}
+          pure State {input, host, allDays, shown = Nothing, marks = marked input.under, month = Waiting, listOpen = True, machine = Machine.new (M.initial (machineInput (kindData input)))}
       , render
       , eval =
           H.mkEval
@@ -216,21 +222,21 @@ surfaceWith island =
       [hh|
         <section class="calendar-days" aria-label="Days">
           <div class="calendar-month" ref={{ st.host }} {{ HE.handler' (EventType "wiki-island-drawn") (Just . MonthDrawn . drawnProblem) }} {{ HE.handler' (EventType "wiki-calendar-range") (fmap RangeShown . shownRange) }} {{ HE.handler' (EventType "wiki-calendar-day") (fmap DayClicked . clickedDay) }}></div>
-          {% if st.month == Failed %}
-            <p class="calendar-month-failed">The month could not be shown.</p>
-          {% end %}
-          {{ unread }}
+          <p class="calendar-month-failed" role="status">{% if st.month == Failed %}The month could not be shown.{% end %}</p>
+          <div class="calendar-entries-failed" role="alert">{{ unread }}</div>
           {{ listed }}
         </section>
       |]
       where
         -- The days in the range shown whose entries could not be read,
-        -- said under the month, with a button that reads them again.
+        -- said under the month, with a button that reads them again. The
+        -- line's place is always there, empty when every day was read, so
+        -- that a screen reader hears it when it comes, and nothing moves.
         unread = case length (M.failedInRange (Machine.current st.machine)) of
           0 -> []
           n ->
             [ [hh|
-                <div class="error stale-reload calendar-entries-failed" role="alert">
+                <div class="error stale-reload">
                   <p>{{ failedText n }}</p>
                   <button type="button" class="retry" onClick={{ const TryAgain }}>Try again</button>
                 </div>
@@ -242,7 +248,7 @@ surfaceWith island =
             | otherwise -> [hh|<p class="calendar-empty">No days yet.</p>|]
           ds ->
             [hh|
-              <details class="calendar-all-days" open ref={{ st.allDays }}>
+              <details class="calendar-all-days" {{ [attr "open" "" | st.listOpen] }} ref={{ st.allDays }}>
                 <summary>All days ({{ show (length ds) :: Text }})</summary>
                 <ul class="calendar-day-list">
                   {% for (d, c) in ds %}
@@ -275,15 +281,16 @@ surfaceWith island =
         st <- get
         unless (input == st.input) $ do
           let marks = marked input.under
-          put st {input, marks}
+              listOpen = if null st.marks && not (null marks) then st.month /= Drawn else st.listOpen
+          put st {input, marks, listOpen}
           when (marks /= st.marks) $
             for_ st.shown (\el -> H.sync (liftIO (island.showDays el marks)))
           tellTime
           happen (M.Inputs (machineInput (kindData input)))
       -- Drawn, the month folds the list, unless the reader has the focus
       -- in it: the check and the fold are one call of the browser's, made
-      -- in this step. The list is open in every render, so no render
-      -- opens or folds it again.
+      -- in this step. The list's attribute stays as it was made
+      -- ('listOpen'), so no render opens or folds it again.
       MonthDrawn Nothing -> do
         modify (\st -> st {month = Drawn})
         gets (\st -> st.allDays) >>= H.getRef >>= traverse_ (H.sync . liftIO . island.foldDays)
@@ -301,18 +308,21 @@ surfaceWith island =
     -- where there is one: before a change of the input or the range, so
     -- that the entries drawn after it are marked by the time as it is.
     tellTime :: H.HalogenM (State m) (Action m) Empty Void m ()
-    tellTime = gets (\st -> st.input.clock) >>= traverse_ (\clock -> H.sync (liftIO clock) >>= happen . M.Clock Nothing)
+    tellTime = gets (\st -> st.input.clock) >>= traverse_ (\clock -> H.sync (liftIO clock.readNow) >>= happen . M.Clock Nothing)
 
     -- The machine's step runs in one change of the state, and its effects
     -- are carried out in their order, none waiting: a read is an ask,
     -- whose work, forked ('Machine.run', in 'H.async'), reads the day's
     -- page found in the input of this step, parses it and reads the clock,
     -- and whose answer is stepped when it comes; the entries are told to
-    -- the month in place, through 'H.sync'. A wake is a pause
-    -- ('Machine.delay', which the test's clock drives and a wait for a
-    -- quiet program does not wait for: a wake may be hours away), under
-    -- the key '()', which 'M.StopWake' cancels; then the clock is read in
-    -- a fork, and its time stepped.
+    -- the month in place, through 'H.sync'. A wake is a pause of what the
+    -- reader's clock says is left until its moment ('waitUntil', asked in
+    -- place, which counts a change of summer time on the way), at most
+    -- 'M.longestPause' ('Machine.delay', which the test's clock drives and
+    -- a wait for a quiet program does not wait for: a wake may be hours
+    -- away), under the key '()', which 'M.StopWake' cancels, killing the
+    -- pause's fork; then the clock is read in a fork, and its time
+    -- stepped.
     machineSpec :: Machine.Spec () (State m) (Action m) Empty Void m M.Event M.Effect M.Model
     machineSpec = Machine.Spec {Machine.step = M.step, Machine.carry = carry, Machine.get = \st -> st.machine, Machine.set = \machine st -> st {machine}}
 
@@ -321,18 +331,23 @@ surfaceWith island =
       M.ReadDay ticket page ->
         Machine.AskWith
           (gets (\st -> (find (\c -> c.page.id == page) st.input.under, st.input.clock)))
-          (\(child, clock) -> Machine.run ((,) <$> readEntries child <*> liftIO (sequence clock)))
+          (\(child, clock) -> Machine.run ((,) <$> readEntries child <*> liftIO (traverse (\c -> c.readNow) clock)))
           ( \case
               Right (entries, time) -> M.Answered ticket entries time
               Left _ -> M.Answered ticket (Left "The day's page could not be read.") Nothing
           )
       M.Draw entries -> Machine.Now $ gets (\st -> st.shown) >>= traverse_ (\el -> Sync.sync (liftIO (island.showDayEntries el entries)))
-      M.WakeAt ticket _ pause -> Machine.AskUnder () (Machine.delay pause) (const (M.Woke ticket))
+      M.WakeAt ticket at byLocalTime ->
+        Machine.AskUnderWith
+          ()
+          (gets (\st -> st.input.clock) >>= traverse (\clock -> Sync.sync (liftIO (clock.waitUntil at))))
+          (\left -> Machine.delay (min M.longestPause (maybe byLocalTime (\l -> if l > 0 then l else byLocalTime) left)))
+          (const (M.Woke ticket))
       M.StopWake -> Machine.Cancel ()
       M.ReadClock ticket ->
         Machine.AskWith
           (gets (\st -> st.input.clock))
-          (Machine.run . liftIO . sequence)
+          (Machine.run . liftIO . traverse (\c -> c.readNow))
           (either (const M.Unclocked) (maybe M.Unclocked (M.Clock (Just ticket))))
 
 -- | What the line under the month says when the entries of some days in

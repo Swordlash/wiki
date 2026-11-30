@@ -134,12 +134,33 @@ spec = describe "the calendar, a plugin's kind of page" $ do
         setInput view (newPage w offForWiki') {NewPage.pages = ps}
         settle view
         kindsOffered view `shouldReturn` ["Document", "Presentation"]
-        -- Before this session's read of the plugins answers, or when it
+        -- Before this session's read of what is on answers, or when it
         -- failed, the context holds the defaults: no plugin's kind yet.
         let unread = newPage w noPlugins
-        setInput view unread {NewPage.context = unread.context {pluginsRead = False}, NewPage.pages = ps}
+        setInput view unread {NewPage.context = unread.context {pluginsRead = False, settingsRead = False}, NewPage.pages = ps}
         settle view
         kindsOffered view `shouldReturn` ["Document", "Presentation"]
+        -- What is on read, the list of external plugins not (slow, or
+        -- failed): the calendar is offered.
+        setInput view unread {NewPage.context = unread.context {pluginsRead = False, settingsRead = True}, NewPage.pages = ps}
+        settle view
+        kindsOffered view `shouldReturn` ["Document", "Presentation", "Calendar"]
+
+    it "keeps a calendar chosen when a refresh of the external plugins' list fails, and makes it" $ withWiki $ \w -> do
+      ps <- pagesOf w w.team
+      let form = newPage w noPlugins
+      withView (run w.wiki) NewPage.component form {NewPage.pages = ps} $ \view -> do
+        settle view
+        typeInto view ".new-page-title" "Kept"
+        choices <- findAll view ".new-page-kind-choice input"
+        maybe (expectationFailure "no third kind offered") clickNode (atMay choices 2)
+        settle view
+        setInput view form {NewPage.context = form.context {pluginsRead = False}, NewPage.pages = ps}
+        settle view
+        (traverse checked =<< findAll view ".new-page-kind-choice input") `shouldReturn` [False, False, True]
+        click view ".new-page-form button[type=submit]"
+        settle view
+      ((\p -> p.kind) <$>) <$> runMemDOM (run w.wiki (getPage w.team.id (slugs ["kept"]))) `shouldReturn` Right calendarKind
 
     it "makes a calendar, and a document when the plugin goes off while a calendar is chosen" $ withWiki $ \w -> do
       ps <- pagesOf w w.team
@@ -234,7 +255,7 @@ spec = describe "the calendar, a plugin's kind of page" $ do
       ps <- pagesOf w w.team
       withView (run w.wiki) Page.component (pageInput w w.admin noPlugins w.team ps ["days"]) $ \view -> do
         settle view
-        isJust <$> find view ".calendar-month-failed" `shouldReturn` False
+        textOf view ".calendar-month-failed" `shouldReturn` ""
         month view >>= N.dispatch "wiki-island-drawn" (object ["detail" .= ("Failed to fetch dynamically imported module" :: Text)])
         settle view
         textOf view ".calendar-month-failed" `shouldReturn` "The month could not be shown."
@@ -242,7 +263,33 @@ spec = describe "the calendar, a plugin's kind of page" $ do
         -- Asked again (the days changed), the library loaded this time.
         month view >>= N.dispatch "wiki-island-drawn" (object ["detail" .= ("" :: Text)])
         settle view
-        isJust <$> find view ".calendar-month-failed" `shouldReturn` False
+        textOf view ".calendar-month-failed" `shouldReturn` ""
+
+    it "makes the list of an empty calendar's first day folded once the month is drawn, and open before" $ withWiki $ \w -> do
+      let input ps = pageInput w w.admin noPlugins w.projects ps ["plans"]
+      ps <- pagesOf w w.projects
+      planId <- maybe (panic "no calendar Plans") (pure . (\p -> p.id)) (head (filter (\p -> p.title == "Plans") ps))
+      -- Each view takes its first day after its own first render.
+      let addDay title = runMemDOM . run w.wiki $ orPanic <$> createPage w.projects.id (Just planId) title "A day."
+      -- The month drawn first: the list comes folded.
+      withView (run w.wiki) Page.component (input ps) $ \view -> do
+        settle view
+        isJust <$> find view ".calendar-all-days" `shouldReturn` False
+        month view >>= N.dispatch "wiki-island-drawn" (object ["detail" .= ("" :: Text)])
+        settle view
+        _ <- addDay "2026-11-27"
+        ps' <- pagesOf w w.projects
+        setInput view (input ps')
+        settle view
+        find view ".calendar-all-days" >>= traverse (N.attribute "open") >>= (`shouldBe` Just Nothing)
+      -- The month not drawn yet: the list comes open.
+      withView (run w.wiki) Page.component (input ps) $ \view -> do
+        settle view
+        _ <- addDay "2026-11-28"
+        ps' <- pagesOf w w.projects
+        setInput view (input ps')
+        settle view
+        find view ".calendar-all-days" >>= traverse (N.attribute "open") >>= (`shouldBe` Just (Just ""))
 
     it "opens the page of a day whose number was clicked in the month, the first of its date, and nothing for a date without one" $ withWiki $ \w -> do
       -- A second page of the 27th, after the first in the space's order.

@@ -93,11 +93,11 @@ where
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as T
-import Data.Time (Day, LocalTime (..), NominalDiffTime, UTCTime, addDays, addLocalTime, diffLocalTime, midnight)
+import Data.Time (Day, LocalTime, NominalDiffTime, UTCTime, diffLocalTime)
 import Protolude hiding (Read)
 import Wiki.Core.Id (PageId)
 import Wiki.Core.Markdown.Ast (parseMarkdown)
-import Wiki.Core.Markdown.Day (DayEntry (..), EntryTime (..), missed, pageDayEntries)
+import Wiki.Core.Markdown.Day (DayEntry (..), EntryTime, missed, nextChange, pageDayEntries)
 
 -- | 'Version' is the version of a page a read was asked for: the time of
 -- the page's latest version, as the list of the space's pages gives it.
@@ -210,11 +210,14 @@ initial input = Model {input, range = Nothing, reads = mempty, out = mempty, nex
 outAtOnce :: Int
 outAtOnce = 4
 
--- | The longest pause of a wake, in seconds: twelve hours. A wake for a
--- later moment ends early, reads the time, and is made again for the rest.
--- A browser's timer keeps at most about 24 days, and one asked for longer
--- ends at once; and a computer asleep stops the timers, so a long pause
--- would end late.
+-- | The longest pause of a wake, in seconds: twelve hours, as the page
+-- view's timer of a day's page waits ("Wiki.App.View.Page"'s
+-- @longestWait@, which a plugin cannot import). A wake for a later moment
+-- ends early, reads the time, and is made again for the rest. A browser's
+-- timer keeps at most about 24 days, and one asked for longer ends at
+-- once; and a pause measured on the computer's clock does not follow a
+-- change of the wall clock (summer time, the clock set by hand), which
+-- this bounds.
 longestPause :: NominalDiffTime
 longestPause = 12 * 3600
 
@@ -249,9 +252,13 @@ data Effect
   | -- | Tell the month to draw these entries, in the place of those it
     -- drew.
     Draw [Entry]
-  | -- | Wake under this ticket for this moment: after a pause of this
-    -- long, from the present time last read to the moment, or
-    -- 'longestPause' if that is shorter, its answer is 'Woke'.
+  | -- | Wake under this ticket for this moment, its answer 'Woke'. The
+    -- runner asks the reader's clock how long it is until the moment, at
+    -- most 'longestPause'; the time given here, from the present time last
+    -- read to the moment (at most 'longestPause' too), is what is waited
+    -- when the clock answers that the moment has passed already (in the
+    -- hour that repeats when the clocks go back), so that the wake does
+    -- not end at once and again.
     WakeAt Ticket LocalTime NominalDiffTime
   | -- | Stop the wake out: its answer never comes.
     StopWake
@@ -337,24 +344,12 @@ shownEntries model =
   , e <- es
   ]
 
--- | The earliest moment after @now@ at which one of these entries turns
--- missed ('Wiki.Core.Markdown.Day.missed'), if one can: a task not done
--- and not missed yet. A task at a time is missed from the moment after
--- that time, so it turns missed a second after it; a task for the whole
--- day at the midnight that ends its day.
---
--- The day's page (#402) brings the same function to
--- "Wiki.Core.Markdown.Day", which settles what happens at the moment
--- itself; this one is to be replaced by it.
+-- | The earliest moment after @now@ at which one of these entries, of
+-- several days, turns missed: the earliest of each entry's next change, as
+-- a day's page has it ("Wiki.Core.Markdown.Day"'s 'nextChange': a task's
+-- deadline still to come, from which on it is missed).
 nextMissed :: LocalTime -> [(Day, DayEntry)] -> Maybe LocalTime
-nextMissed now entries = minimumMay [at | (d, e) <- entries, not (missed d now e), Just at <- [turns d e], at > now]
-  where
-    turns d e = case e.task of
-      Just False -> Just $ case e.time of
-        AllDay -> LocalTime (addDays 1 d) midnight
-        At start -> addLocalTime 1 (LocalTime d start)
-        Span _ end -> addLocalTime 1 (LocalTime d end)
-      _ -> Nothing
+nextMissed now entries = minimumMay [at | (d, e) <- entries, Just at <- [nextChange d now [e]]]
 
 -- | Send the reads wanted, in the order of the days, while fewer than
 -- 'outAtOnce' are out: of each day in the range shown whose page is not

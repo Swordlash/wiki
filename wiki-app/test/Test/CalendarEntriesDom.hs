@@ -19,11 +19,13 @@
 module Test.CalendarEntriesDom (spec) where
 
 import Data.Aeson (object, (.=))
-import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
-import Data.Time (LocalTime (..), NominalDiffTime, TimeOfDay (..), addLocalTime, fromGregorian)
+import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
+import Data.Set qualified as Set
+import Data.Time (LocalTime (..), NominalDiffTime, TimeOfDay (..), addLocalTime, diffLocalTime, fromGregorian)
 import Halogen.Router (Router)
 import Halogen.Router qualified as Router
 import Halogen.Subscription qualified as HS
+import Halogen.Trace qualified as Trace
 import Halogen.VDom.DOM.Monad (MemDOM, runMemDOM)
 import Halogen.VDom.DOM.Monad.Native qualified as N
 import Protolude hiding (find)
@@ -33,7 +35,7 @@ import Wiki.App.Backend (MonadWiki (..), Session, session)
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
-import Wiki.App.Plugin (Child (..), KindInput (..), PageText (..), linkTo)
+import Wiki.App.Plugin (Child (..), KindInput (..), PageText (..), ReaderClock (..), linkTo)
 import Wiki.App.Plugin.Calendar (Island (..), surfaceWith)
 import Wiki.App.Plugin.Calendar.Island (Marked (..))
 import Wiki.App.Plugin.Calendar.Machine (Entry (..))
@@ -104,9 +106,9 @@ withWiki body = do
   Router.stop router
   pure outcome
 
--- | The surface's input, for this reader's session and present time, the
--- read of each day held in the gate.
-inputOf :: Wiki -> Gate PageId (Either Text PageText) -> Int -> Maybe (IO LocalTime) -> IO (KindInput (MemWiki MemDOM))
+-- | The surface's input, for this reader's session and clock, the read of
+-- each day held in the gate.
+inputOf :: Wiki -> Gate PageId (Either Text PageText) -> Int -> Maybe ReaderClock -> IO (KindInput (MemWiki MemDOM))
 inputOf w gate who time = do
   ps <- orPanic <$> runMemDOM (run w.wiki (listPages w.team.id))
   pure
@@ -141,6 +143,38 @@ november = "month 2026-10-26 2026-12-07"
 noon :: LocalTime
 noon = LocalTime (fromGregorian 2026 11 27) (TimeOfDay 12 0 0)
 
+-- | A reader's clock that stays at a time.
+stopped :: LocalTime -> ReaderClock
+stopped t = ReaderClock {readNow = pure t, waitUntil = \at -> pure (diffLocalTime at t)}
+
+-- | The reader's clock on the test's clock, from a time, counting its reads
+-- of the present time. The test's clock has no summer time: how long
+-- until a moment is the difference of the two local times.
+counting :: TestClock -> LocalTime -> IO (ReaderClock, IO Int)
+counting clock start = do
+  reads' <- newIORef (0 :: Int)
+  let wall = (`addLocalTime` start) <$> now clock
+  pure (ReaderClock {readNow = modifyIORef' reads' (+ 1) >> wall, waitUntil = \at -> diffLocalTime at <$> wall}, readIORef reads')
+
+-- | The program's trace while the body runs ("Halogen.Trace").
+withTrace :: (IORef [Trace.Event] -> IO a) -> IO a
+withTrace body = do
+  events <- newIORef []
+  bracket (Trace.subscribe (\e -> atomicModifyIORef' events (\es -> (e : es, ())))) identity (\_ -> body events)
+
+-- | How many forks of the view's components are alive, made and not ended:
+-- the surface's wake, when no read is out. The view's components are those
+-- whose root on the page is the root of the view.
+liveForks :: IORef [Trace.Event] -> View q i o -> IO Int
+liveForks events view = do
+  es <- reverse <$> readIORef events
+  root <- headMay <$> N.childNodes view.container
+  let made = ordNub [e.tag.id | e <- es, Trace.Mounted <- [e.what]]
+  mine <- filterM (\i -> (\n -> isJust root && (N.toNative <$> n) == root) <$> Trace.rootNode i) made
+  let forked = Set.fromList [(e.tag.id, f) | e <- es, Trace.Forked f <- [e.what], e.tag.id `elem` mine]
+      ended = Set.fromList [(e.tag.id, f) | e <- es, Trace.ForkEnded f <- [e.what]]
+  pure (Set.size (forked `Set.difference` ended))
+
 -- | A day's list: a highlighted entry at nine, a plain one, a highlighted
 -- task done, and a highlighted task to do at ten, which is missed by noon
 -- of a later day.
@@ -153,7 +187,7 @@ spec = describe "the entries in a calendar's month" $ do
     gate <- newGate
     told <- newIORef []
     ds <- dayPages w
-    input <- inputOf w gate 0 (Just (pure noon))
+    input <- inputOf w gate 0 (Just (stopped noon))
     withView (run w.wiki) (surfaceWith (keeping told)) input $ \view -> do
       settleHolding view (holds gate)
       -- Before the month tells its range, nothing is read.
@@ -181,12 +215,12 @@ spec = describe "the entries in a calendar's month" $ do
     gate <- newGate
     told <- newIORef []
     ds <- dayPages w
-    input <- inputOf w gate 0 (Just (pure noon))
+    input <- inputOf w gate 0 (Just (stopped noon))
     withView (run w.wiki) (surfaceWith (keeping told)) input $ \view -> do
       settleHolding view (holds gate)
       month view >>= N.dispatch "wiki-calendar-range" (object ["detail" .= ("day 2026-11-22 2026-11-23" :: Text)])
       settleHolding view (holds gate)
-      isJust <$> find view ".calendar-entries-failed" `shouldReturn` False
+      textOf view ".calendar-entries-failed" `shouldReturn` ""
       heldNow <- held gate
       heldDates ds heldNow `shouldBe` ["2026-11-22"]
       traverse_ (\h -> answer gate h (Left "The server could not be reached.")) heldNow
@@ -198,7 +232,7 @@ spec = describe "the entries in a calendar's month" $ do
       settleHolding view (holds gate)
       again <- held gate
       heldDates ds again `shouldBe` ["2026-11-22"]
-      isJust <$> find view ".calendar-entries-failed" `shouldReturn` False
+      textOf view ".calendar-entries-failed" `shouldReturn` ""
       for_ (find' "2026-11-22" ds again) $ \(h, c) -> answer gate h (textOf' c dayText)
       settleHolding view (holds gate)
       fmap length <$> lastEntries told `shouldReturn` Just 4
@@ -207,7 +241,7 @@ spec = describe "the entries in a calendar's month" $ do
     gate <- newGate
     told <- newIORef []
     ds <- dayPages w
-    input <- inputOf w gate 0 (Just (pure noon))
+    input <- inputOf w gate 0 (Just (stopped noon))
     withView (run w.wiki) (surfaceWith (keeping told)) input $ \view -> do
       settleHolding view (holds gate)
       month view >>= N.dispatch "wiki-calendar-range" (object ["detail" .= november])
@@ -218,7 +252,7 @@ spec = describe "the entries in a calendar's month" $ do
       fmap length <$> lastEntries told `shouldReturn` Just 4
       -- Another reader's session: the entries go, and the days are read
       -- again for them.
-      setInput view =<< inputOf w gate 1 (Just (pure noon))
+      setInput view =<< inputOf w gate 1 (Just (stopped noon))
       settleHolding view (holds gate)
       lastEntries told `shouldReturn` Just []
       -- The reads of the reader before answer now: dropped.
@@ -235,7 +269,7 @@ spec = describe "the entries in a calendar's month" $ do
   it "opens the day of an entry clicked in the month" $ withWiki $ \w -> do
     gate <- newGate
     told <- newIORef []
-    input <- inputOf w gate 0 (Just (pure noon))
+    input <- inputOf w gate 0 (Just (stopped noon))
     withView (run w.wiki) (surfaceWith (keeping told)) input $ \view -> do
       settleHolding view (holds gate)
       -- The island tells a click on an entry as a click on its day's
@@ -247,63 +281,90 @@ spec = describe "the entries in a calendar's month" $ do
     readIORef w.went `shouldReturn` [pageRouteOf w.spaces w.team ps c.id | (t, c) <- ds, t == "2026-11-21"]
 
   it "reads the clock when the surface starts and with each answer, then only when a task shown turns missed" $
-    withTestClock $ \clock -> withWiki $ \w -> do
+    withTrace $ \events -> withTestClock $ \clock -> withWiki $ \w -> do
       gate <- newGate
       told <- newIORef []
-      reads' <- newIORef (0 :: Int)
       ds <- dayPages w
       -- Half past one in the afternoon of the 24th, plus the test's clock.
-      let halfPast = LocalTime (fromGregorian 2026 11 24) (TimeOfDay 13 30 0)
-          counted = modifyIORef' reads' (+ 1) >> ((`addLocalTime` halfPast) <$> now clock)
-          missedNow = fmap (map (\e -> (e.label, e.missed))) <$> lastEntries told
-      input <- inputOf w gate 0 (Just counted)
+      (theClock, reads') <- counting clock (LocalTime (fromGregorian 2026 11 24) (TimeOfDay 13 30 0))
+      let missedNow = fmap (map (\e -> (e.label, e.missed))) <$> lastEntries told
+      input <- inputOf w gate 0 (Just theClock)
       withView (run w.wiki) (surfaceWith (keeping told)) input $ \view -> do
         settleHolding view (holds gate)
-        readIORef reads' `shouldReturn` 1
+        reads' `shouldReturn` 1
         month view >>= N.dispatch "wiki-calendar-range" (object ["detail" .= ("day 2026-11-24 2026-11-25" :: Text)])
         settleHolding view (holds gate)
-        readIORef reads' `shouldReturn` 2
+        reads' `shouldReturn` 2
         held gate >>= traverse_ (\h -> for_ [c | (t, c) <- ds, t == "2026-11-24", c.id == h.asked] (answer gate h . (`textOf'` "{.day}\n- [ ] 14:00 Call the bank\n- [x] 09:00 Pay\n")))
         settleHolding view (holds gate)
-        readIORef reads' `shouldReturn` 3
+        reads' `shouldReturn` 3
         missedNow `shouldReturn` Just [("Call the bank", False), ("Pay", False)]
+        -- One wake is out, for two o'clock.
+        liveForks events view `shouldReturn` 1
         -- Minutes pass before the task's hour: nothing is read.
         advance clock (minutes 29)
         settleHolding view (holds gate)
-        readIORef reads' `shouldReturn` 3
-        -- Just past two: the wake reads the clock once, and the task is
-        -- drawn missed.
+        reads' `shouldReturn` 3
+        -- Past two: the wake reads the clock once, and the task is drawn
+        -- missed. Nothing is pending any more: no wake is left.
         advance clock (minutes 2)
         settleHolding view (holds gate)
-        readIORef reads' `shouldReturn` 4
+        reads' `shouldReturn` 4
         missedNow `shouldReturn` Just [("Call the bank", True), ("Pay", False)]
-        -- Nothing is pending any more: hours pass, and nothing is read.
+        liveForks events view `shouldReturn` 0
+        -- Hours pass, and nothing is read.
         advance clock (minutes 300)
         settleHolding view (holds gate)
-        readIORef reads' `shouldReturn` 4
+        reads' `shouldReturn` 4
+
+  it "stops the wake out when the range shown no longer holds its task" $
+    withTrace $ \events -> withTestClock $ \clock -> withWiki $ \w -> do
+      gate <- newGate
+      told <- newIORef []
+      ds <- dayPages w
+      (theClock, reads') <- counting clock (LocalTime (fromGregorian 2026 11 24) (TimeOfDay 13 30 0))
+      input <- inputOf w gate 0 (Just theClock)
+      let answerAll body = held gate >>= traverse_ (\h -> for_ [c | (_, c) <- ds, c.id == h.asked] (answer gate h . (`textOf'` body)))
+      withView (run w.wiki) (surfaceWith (keeping told)) input $ \view -> do
+        settleHolding view (holds gate)
+        month view >>= N.dispatch "wiki-calendar-range" (object ["detail" .= ("day 2026-11-24 2026-11-25" :: Text)])
+        settleHolding view (holds gate)
+        answerAll "{.day}\n- [ ] 14:00 Call the bank\n"
+        settleHolding view (holds gate)
+        liveForks events view `shouldReturn` 1
+        -- The 25th, whose page has no task: the wake is stopped, its
+        -- pause's fork killed, and nothing wakes at two.
+        month view >>= N.dispatch "wiki-calendar-range" (object ["detail" .= ("day 2026-11-25 2026-11-26" :: Text)])
+        settleHolding view (holds gate)
+        answerAll "{.day}\n- 09:00 Coffee\n"
+        settleHolding view (holds gate)
+        liveForks events view `shouldReturn` 0
+        sofar <- reads'
+        advance clock (minutes 60)
+        settleHolding view (holds gate)
+        reads' `shouldReturn` sofar
 
   it "reads no clock in the page view for a calendar, and runs no ticker for it" $
     withTestClock $ \clock -> withWiki $ \w -> do
-      reads' <- newIORef (0 :: Int)
-      let counted = modifyIORef' reads' (+ 1) >> ((`addLocalTime` noon) <$> now clock)
+      (theClock, reads') <- counting clock noon
       ps <- orPanic <$> runMemDOM (run w.wiki (listPages w.team.id))
-      let pageInput = Page.Input {context = viewContextAs w.router w.admin w.spaces 0, space = w.team, pages = ps, path = slugs ["week"], version = Nothing, feed = Nothing, clock = Just counted}
+      let pageInput = Page.Input {context = viewContextAs w.router w.admin w.spaces 0, space = w.team, pages = ps, path = slugs ["week"], version = Nothing, feed = Nothing, clock = Just theClock}
       withView (run w.wiki) Page.component pageInput $ \view -> do
         settle view
         isJust <$> find view ".calendar-month" `shouldReturn` True
         -- The surface's own read as it starts; natively no month tells a
         -- range, so nothing more is read.
-        readIORef reads' `shouldReturn` 1
+        reads' `shouldReturn` 1
         advance clock (minutes 3)
         settle view
-        readIORef reads' `shouldReturn` 1
+        reads' `shouldReturn` 1
         -- The count can grow: a day's page reads the clock when it is
         -- fetched (one of a past date, then not on the ticker).
         setInput view pageInput {Page.path = slugs ["week", "2026-11-25"]}
         settle view
         advance clock (minutes 3)
         settle view
-        readIORef reads' `shouldReturn` 2
+        reads' `shouldReturn` 2
   where
     month view = find view ".calendar-month" >>= maybe (panic "no element for the month") pure
     find' date ds hs = [(h, c) | h <- hs, (t, c) <- ds, t == date, c.id == h.asked]

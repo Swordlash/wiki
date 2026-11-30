@@ -1824,13 +1824,40 @@ pre.numbered > code {
   }
 }
 
-/* A missed task whose item has no text of its own (only a quotation or a
-   code block after its box) has its box ringed in red instead: the ring
-   is on its own box only, not on the tasks inside, and the system keeps
-   it in forced colours, in its own colour. */
-.day-missed:not(:has(> .task-text, > p)) > input {
-  outline: 2px solid var(--c-red);
-  outline-offset: 1px;
+/* A missed task whose item has no text of its own (a formula or a
+   quotation under its box, or only "!" after it, which the page does not
+   show) has its box ringed in red instead: the ring is on its own box
+   only, not on the tasks inside. The ring is a shadow, so that the
+   outline stays the focus's: a box the keyboard is on has an outline
+   outside the ring as well. */
+.day-missed:not(:has(> .task-text:not(:empty), > p > .task-text:not(:empty))) > input,
+.day-missed:not(:has(> .task-text:not(:empty), > p > .task-text:not(:empty))) > p > input {
+  box-shadow:
+    0 0 0 1px var(--background),
+    0 0 0 3px var(--c-red);
+}
+
+.day-missed:not(:has(> .task-text:not(:empty), > p > .task-text:not(:empty))) > input:focus-visible,
+.day-missed:not(:has(> .task-text:not(:empty), > p > .task-text:not(:empty))) > p > input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
+/* Forced colours drop the shadow: there the ring is a solid outline in
+   the system's colour, and the focus a dashed one, thicker and further
+   out, in its place. */
+@media (forced-colors: active) {
+  .day-missed:not(:has(> .task-text:not(:empty), > p > .task-text:not(:empty))) > input,
+  .day-missed:not(:has(> .task-text:not(:empty), > p > .task-text:not(:empty))) > p > input {
+    outline: 2px solid CanvasText;
+    outline-offset: 1px;
+  }
+
+  .day-missed:not(:has(> .task-text:not(:empty), > p > .task-text:not(:empty))) > input:focus-visible,
+  .day-missed:not(:has(> .task-text:not(:empty), > p > .task-text:not(:empty))) > p > input:focus-visible {
+    outline: 3px dashed Highlight;
+    outline-offset: 3px;
+  }
 }
 
 /* A box the reader may tick in the page view (Wiki.App.View.Page). */

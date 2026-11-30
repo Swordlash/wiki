@@ -142,14 +142,32 @@ const pointStart = (viewType, date, start) => {
   return `${date}T${hours * 60 + minutes > last ? clockOf(last) : start}:00`;
 };
 
+// Whether an entry's time is left out of what a view shows: in the weeks,
+// for an entry at a time alone. A span keeps its time, on a line of its
+// own in its taller block; the day has room for the time.
+const timeHiddenIn = (viewType, entry) => (viewType === "timeGridWeek" || viewType === "timeGridWorkWeek") && Boolean(entry.start) && !entry.end;
+
+// An entry's name, as a screen reader reads its link: what its box means,
+// its time and its label ("To do: 14:00 Dentist"). The title of an entry
+// whose time is not shown is the same, so that hovering shows the time,
+// and a screen reader, which reads a title equal to the name once, hears
+// nothing twice.
+const nameOf = (event) => {
+  const { task, missed, start, end } = event.extendedProps;
+  const meaning = task === true ? "Done:" : task === false ? (missed ? "Missed:" : "To do:") : "";
+  return [meaning, timeOf(start, end), event.title].filter(Boolean).join(" ");
+};
+
 // What the month draws inside an entry: its task box, as a sign (with what
 // it means for a screen reader: done, missed or to do), its time, and its
-// label. FullCalendar's own colours of an event are not used: an entry is
+// label. In the weeks, an entry at a time alone shows no time: its place
+// on the hours says it, and its column is too narrow for both. The time is
+// still there for a screen reader, and in the entry's title ('nameOf'). FullCalendar's own colours of an event are not used: an entry is
 // drawn as text (`eventOf`, and the stylesheet), bold where it is
 // highlighted, struck through where it is a done task and red where it is
 // a missed one.
 const entryContent = (arg) => {
-  const { task, missed, start, end } = arg.event.extendedProps;
+  const { task, missed, start, end, timeHidden } = arg.event.extendedProps;
   const nodes = [];
   const span = (className, text) => {
     const node = document.createElement("span");
@@ -163,7 +181,7 @@ const entryContent = (arg) => {
     span("visually-hidden", task ? "Done: " : missed ? "Missed: " : "To do: ");
   }
   const time = timeOf(start, end);
-  if (time) span("calendar-entry-time", time);
+  if (time) span(timeHidden ? "calendar-entry-time visually-hidden" : "calendar-entry-time", time);
   // The label says which entry it is too: its day, its place among its
   // day's entries, and its time, beside its text. It is drawn with the
   // entry, at once, so the focus can be given back to the entry in the
@@ -347,6 +365,7 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
     // among its day's entries, which name it from one drawing to the next.
     eventDidMount: (info) => {
       info.el.dataset.entry = info.event.extendedProps.key;
+      if (info.event.extendedProps.timeHidden && !info.el.title) info.el.title = nameOf(info.event);
     },
     // A plain click on an entry, a link to its day's page, is the
     // application's, as a click on the day's number is; any other is the
@@ -400,7 +419,15 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
     ]
       .filter(Boolean)
       .join(" "),
-    extendedProps: { date: entry.date, key: `${entry.date}:${entry.place}`, task: entry.task, missed: entry.missed, start: entry.start, end: entry.end },
+    extendedProps: {
+      date: entry.date,
+      key: `${entry.date}:${entry.place}`,
+      task: entry.task,
+      missed: entry.missed,
+      start: entry.start,
+      end: entry.end,
+      timeHidden: timeHiddenIn(viewType, entry),
+    },
   });
   // Keep the entry that holds the focus, if one does, before anything of
   // the month is drawn again: a change of the days draws the cells again,

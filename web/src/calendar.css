@@ -123,8 +123,8 @@
 }
 
 /* A block of the hours is as tall as its time, so its text stays on one
-   line, cut off at the block's edge, where the month's entries wrap: the
-   box and the time keep their width, and the label is what is cut. */
+   line where the month's entries wrap: the box and the time keep their
+   width, and a label too long for the column ends in an ellipsis. */
 .calendar-month .calendar-entry-timed > * {
   flex-wrap: nowrap;
 }
@@ -132,6 +132,11 @@
 .calendar-month .calendar-entry-timed .calendar-entry-box,
 .calendar-month .calendar-entry-timed .calendar-entry-time {
   flex-shrink: 0;
+}
+
+.calendar-month .calendar-entry-timed .calendar-entry-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .calendar-month .calendar-entry-timed.calendar-entry-missed {

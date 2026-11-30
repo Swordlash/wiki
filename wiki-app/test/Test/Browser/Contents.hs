@@ -578,11 +578,13 @@ spec m = do
     drawnAt (key monday 0) `shouldReturn` (iso monday <> " 09:00 true")
     drawnAt (key monday 1) `shouldReturn` (iso monday <> " all-day true")
     -- Late entries: one block each, inside its own day's column. The one
-    -- at 23:59 is drawn as the day's last half hour, and shows its time.
+    -- at 23:59 is drawn as the day's last half hour. A week shows the
+    -- label of an entry at a time alone, not its time: the time is in its
+    -- title, the same as its name.
     drawnAt (key monday 3) `shouldReturn` (iso monday <> " 23:30 true")
     drawnAt (key tuesday 0) `shouldReturn` (iso tuesday <> " 23:30 true")
     length <$> findAll ui (".calendar-month .calendar-entry[data-entry='" <> key tuesday 0 <> "']") `shouldReturn` 1
-    find ui (".calendar-month .calendar-entry[data-entry='" <> key tuesday 0 <> "'] .calendar-entry-time") >>= (`shouldHaveText` "23:59")
+    find ui (".calendar-month .calendar-entry[data-entry='" <> key tuesday 0 <> "']") >>= (`getAttribute` "title") >>= (`shouldBe` Just "23:59 Last minute")
     -- The task to do of the 23rd is missed, and red.
     (findAll ui ".calendar-month .calendar-entry-missed" >>= traverse (`getAttribute` "data-entry")) `shouldReturn` [Just (key monday 2)]
     computed ".calendar-month .calendar-entry-missed .calendar-entry-label" "color" `shouldReturn` "rgb(180, 34, 40)"

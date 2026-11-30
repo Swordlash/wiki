@@ -74,6 +74,20 @@
   outline-offset: 1px;
 }
 
+/* An entry keeps inside its day's cell, however narrow the month: the
+   box, the time and the label are items of FullCalendar's row, which would
+   not shrink below their text; they wrap onto more lines instead, and a
+   word longer than the cell is broken. */
+.calendar-month .calendar-entry > * {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.calendar-month .calendar-entry span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .calendar-month .calendar-entry-highlight {
   font-weight: 600;
 }

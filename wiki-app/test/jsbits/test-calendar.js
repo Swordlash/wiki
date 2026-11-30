@@ -221,3 +221,22 @@ function wiki_test_calendar_entry_at(key) {
   }
   return `${date} ${at} ${inside}`;
 }
+
+// How many of the month's entries reach out of their day's cell: the
+// entry's link, and the box, the time and the label in it, each compared
+// with the cell of the entry's date.
+function wiki_test_calendar_entries_outside() {
+  let outside = 0;
+  for (const label of document.querySelectorAll(".calendar-month .calendar-entry-label")) {
+    const link = label.closest("a");
+    const cell = document.querySelector(`.calendar-month [role="cell"][data-date="${label.dataset.date}"]`);
+    if (!link || !cell) {
+      outside += 1;
+      continue;
+    }
+    const bounds = cell.getBoundingClientRect();
+    const parts = [link, ...link.querySelectorAll("span")].map((node) => node.getBoundingClientRect());
+    if (parts.some((r) => r.left < bounds.left - 0.5 || r.right > bounds.right + 0.5)) outside += 1;
+  }
+  return outside;
+}

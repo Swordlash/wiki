@@ -24,7 +24,9 @@
 --   or another page now first for its date), until the reader or the
 --   calendar changes. A page is read again when the list gives it another
 --   version. A read kept from an older version is still
---   drawn until the newer one answers.
+--   drawn until the newer one answers, but only under the date it was
+--   read for: a page moved to another date shows nothing there until it
+--   is read again.
 -- * At most 'outAtOnce' reads are out, and never two of one page: a page
 --   whose version changes while its read is out is read again once that
 --   read answers.
@@ -159,17 +161,23 @@ data Input = Input
   deriving stock (Eq, Show)
 
 -- | 'Read' is what a read of a day's page gave: the version it was asked
--- for, and the page's entries, or why they could not be read.
+-- for, the date it was read for, and the page's entries, or why they could
+-- not be read. Its entries are drawn under that date only: a page the
+-- list moves to another date (renamed) shows nothing there until it is
+-- read again.
 data Read = Read
   { version :: Version
+  , date :: Day
   , entries :: Either Text [DayEntry]
   }
   deriving stock (Eq, Show)
 
--- | 'Asked' is a read out: the page, and the version it was asked for.
+-- | 'Asked' is a read out: the page, the version it was asked for, and
+-- the date it was asked for.
 data Asked = Asked
   { page :: PageId
   , version :: Version
+  , date :: Day
   }
   deriving stock (Eq, Show)
 
@@ -212,10 +220,6 @@ data Model = Model
   -- ticket, with their pages, until they answer. They are still in
   -- flight, so they count among the 'outAtOnce' reads out, and a page of
   -- theirs is not read again until it answers; their answers are dropped.
-  , retried :: Set PageId
-  -- ^ The pages whose failed read the reader asked to try again
-  -- ('Retry'), until they are read: that read must ask the server, past
-  -- any copy of the failed answer the backend keeps.
   , next :: Ticket
   , drawn :: [Entry]
   , present :: Maybe LocalTime
@@ -226,7 +230,7 @@ data Model = Model
 -- | The model of a surface that has read nothing, and whose month has not
 -- been drawn.
 initial :: Input -> Model
-initial input = Model {input, range = Nothing, reads = mempty, out = mempty, dropped = mempty, retried = mempty, next = Ticket 0, drawn = [], present = Nothing, wake = Nothing}
+initial input = Model {input, range = Nothing, reads = mempty, out = mempty, dropped = mempty, next = Ticket 0, drawn = [], present = Nothing, wake = Nothing}
 
 -- | How many reads are out at most. A month shows six weeks, so up to 42
 -- days with a page; one read at a time would wait for 42 answers in turn.
@@ -272,10 +276,8 @@ data Event
 
 data Effect
   = -- | Read the day's page with this id, under this ticket, for this
-    -- date, and parse it ('entriesOfDay'): its answer is 'Answered'. The
-    -- last field says whether the read must ask the server, past any copy
-    -- the backend keeps: a read tried again.
-    ReadDay Ticket PageId Day Bool
+    -- date, and parse it ('entriesOfDay'): its answer is 'Answered'.
+    ReadDay Ticket PageId Day
   | -- | Tell the month to draw these entries, in the place of those it
     -- drew.
     Draw [Entry]
@@ -301,7 +303,7 @@ step event model = case event of
     -- Another reader, or another calendar: nothing read or asked before
     -- is theirs. The reads out are dropped, but still in flight.
     | input.reader /= model.input.reader || input.calendar /= model.input.calendar ->
-        settle model {input, reads = mempty, out = mempty, dropped = model.dropped <> map (\a -> a.page) model.out, retried = mempty}
+        settle model {input, reads = mempty, out = mempty, dropped = model.dropped <> map (\a -> a.page) model.out}
     -- What was read stays, of pages no longer among the days too: such a
     -- page that comes back at the same version is not read again. A page
     -- listed at another version is read again.
@@ -318,11 +320,11 @@ step event model = case event of
       let freed = model {out = Map.delete ticket model.out, present = time <|> model.present}
        in settle $
             if listedVersion freed.input asked.page == Just asked.version
-              then freed {reads = Map.insert asked.page Read {version = asked.version, entries = answer} freed.reads}
+              then freed {reads = Map.insert asked.page Read {version = asked.version, date = asked.date, entries = answer} freed.reads}
               else freed
   Retry ->
     let failed = Set.fromList [l.page | (_, l) <- failedListed model]
-     in settle model {reads = Map.withoutKeys model.reads failed, retried = model.retried <> failed}
+     in settle model {reads = Map.withoutKeys model.reads failed}
   Clock which time -> case which of
     Nothing -> settle model {present = Just time}
     -- The time read after the wake out: the wake is over.
@@ -371,6 +373,7 @@ shownEntries model =
   , (d, l) <- Map.toAscList model.input.days
   , inRange range d
   , Just r <- [Map.lookup l.page model.reads]
+  , r.date == d
   , Right es <- [r.entries]
   , e <- es
   , shownIn range.view e
@@ -414,9 +417,7 @@ fill model = case model.range of
   where
     send (m, effects) (d, l) =
       let Ticket n = m.next
-       in ( m {next = Ticket (n + 1), out = Map.insert m.next Asked {page = l.page, version = l.version} m.out, retried = Set.delete l.page m.retried}
-          , effects <> [ReadDay m.next l.page d (Set.member l.page m.retried)]
-          )
+       in (m {next = Ticket (n + 1), out = Map.insert m.next Asked {page = l.page, version = l.version, date = d} m.out}, effects <> [ReadDay m.next l.page d])
 
 -- | The version the input lists a page at, if the page is one of its days.
 listedVersion :: Input -> PageId -> Maybe Version
@@ -425,12 +426,13 @@ listedVersion input page = head [l.version | l <- Map.elems input.days, l.page =
 -- | The entries of every day whose page was read, in the order of the
 -- days and of each page's text, with the tasks missed at the present time.
 -- A read kept from an older version of the page is drawn until the newer
--- one answers.
+-- one answers, under the date it was read for only.
 drawnOf :: Model -> [Entry]
 drawnOf model =
   [ Entry {date = d, place, time = e.time, label = e.label, highlight = e.highlight, task = e.task, missed = maybe False (\now -> missed d now e) model.present}
   | (d, l) <- Map.toAscList model.input.days
   , Just r <- [Map.lookup l.page model.reads]
+  , r.date == d
   , Right es <- [r.entries]
   , (place, e) <- zip [0 ..] es
   ]

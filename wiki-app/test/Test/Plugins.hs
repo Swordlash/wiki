@@ -17,7 +17,7 @@ import Protolude
 import Test.Hspec
 import Test.QuickCheck
 import Wiki.Api.Plugins (PluginChoice (..), PluginState (..), Plugins (..), noPlugins)
-import Wiki.App.Plugin (AgentButton (..), Child (..), Diagnostics (..), Drawn (..), Face (..), KindView (..), Manifest (..), PageText, Plugin (..), PluginId (..), ReadFrom, builtin, linkTo)
+import Wiki.App.Plugin (AgentButton (..), Child (..), Diagnostics (..), Drawn (..), Face (..), KindView (..), Manifest (..), PageText, Plugin (..), PluginId (..), builtin, linkTo)
 import Wiki.App.Plugin.Assistant.Agent (buttonsOf)
 import Wiki.App.Plugin.Calendar (dayName, days, marked)
 import Wiki.App.Plugin.Calendar.Island (Marked (..))
@@ -204,8 +204,8 @@ spec = describe "plugins" $ do
           pure [Child {page = summary title template position, link = linkTo router Home, readText = notRead} | (position, (title, template)) <- zip [0 ..] titles]
         listed titles = (\cs -> [(d, c.page.title) | (d, c) <- days cs]) <$> under titles
         -- The pages' read, which these pure functions never call.
-        notRead :: ReadFrom -> IO (Either Text PageText)
-        notRead _ = pure (Left "not read")
+        notRead :: IO (Either Text PageText)
+        notRead = pure (Left "not read")
     it "are the pages titled with a date, newest first" $
       listed [("2026-11-02", False), ("2026-11-27", False), (" 2025-12-31 ", False)]
         `shouldReturn` [(fromGregorian 2026 11 27, "2026-11-27"), (fromGregorian 2026 11 2, "2026-11-02"), (fromGregorian 2025 12 31, " 2025-12-31 ")]

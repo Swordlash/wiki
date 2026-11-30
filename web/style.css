@@ -2382,6 +2382,38 @@ pre.numbered > code {
   color: var(--muted);
 }
 
+/* A task's box: a control for a reader who may tick it, its sign alone
+   shown. Busy while its tick is out. */
+button.start-brief-box {
+  padding: 0 0.1em;
+  border: none;
+  border-radius: 0.2em;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
+
+button.start-brief-box:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+button.start-brief-box[aria-busy="true"] {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+span.start-brief-box[aria-disabled="true"] {
+  color: var(--muted);
+}
+
+.start-brief-note {
+  margin: 0.25rem 0;
+  color: var(--muted);
+}
+
 .start-brief-highlight .start-brief-label {
   font-weight: 600;
 }

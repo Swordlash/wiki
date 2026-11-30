@@ -94,6 +94,9 @@ import Wiki.App.DecryptedExport (DecryptedExport (..), LeftOut (..))
 import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Encrypted (keepSeen, seenOf)
 import Wiki.App.Islands (MonadIslands)
+import Wiki.App.Plugin (PageText (..))
+import Wiki.App.Plugin.Host (ownSetTasks)
+import Wiki.App.Plugin.Host.Ref (PageRef (..))
 import Wiki.App.Route qualified as R
 import Wiki.Core.Access (Access (..))
 import Wiki.Core.Anchor (Anchor (..))
@@ -276,6 +279,22 @@ spec m = readsOnce Quiet $ do
     stored <- unsafeIOToPageM (fromJSText <$> js_stored)
     filter (`T.isInfixOf` stored) ["Kick-off", "Launch days", "Notes of the day"] `shouldBe` []
     unsafeIOToPageM (js_calendar_today (toJSText ""))
+
+  -- The start page's "Today" ticks a day's task through the host
+  -- ("Wiki.App.Plugin.Host"'s 'ownSetTasks'), which saves as the page view
+  -- saves: here sealed with the page's key this browser holds.
+  it "ticks a task of a calendar's day in an encrypted space through the start page's host, sealed, and reads it back ticked" $ runPage $ do
+    env <- encryptedSpace "user-admin"
+    void (ok =<< run env (encryptSpace secret.id))
+    days <- ok =<< run env (createPageOf Kind.calendarKind secret.id Nothing "Launch days" "")
+    day <- ok =<< run env (createPage secret.id (Just days.id) "2026-11-27" "{.day}\n- [ ] Ship the release\n- Lunch\n")
+    let ref = PageRef {space = secret.id, path = [days.slug, day.slug], page = day.id, route = R.Page [secretSlug] [days.slug, day.slug]}
+    saved <- run env (ownSetTasks Kind.calendarKind ref day.updatedAt (Map.fromList [(0, True)]))
+    (\p -> p.body) <$> saved `shouldBe` Right "{.day}\n- [x] Ship the release\n- Lunch\n"
+    readBack <- ok =<< run env (getPage secret.id [days.slug, day.slug])
+    readBack.body `shouldBe` "{.day}\n- [x] Ship the release\n- Lunch\n"
+    stored <- unsafeIOToPageM (fromJSText <$> js_stored)
+    filter (`T.isInfixOf` stored) ["Ship the release", "Launch days"] `shouldBe` []
 
   it "gives a second member the key through a pending grant, when a member opens the space" $ runPage $ do
     env <- encryptedSpace "user-admin"

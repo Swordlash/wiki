@@ -66,6 +66,14 @@ function wiki_test_history_back_heard() {
   });
 }
 
+// The browser's Forward, as its button does, answered as Back's is.
+function wiki_test_history_forward_heard() {
+  return new Promise((resolve) => {
+    window.addEventListener("popstate", () => resolve(), { once: true });
+    history.forward();
+  });
+}
+
 // An address typed into the address bar (its fragment, which the test
 // router keeps the route in), answered once the router has heard it, as
 // above.

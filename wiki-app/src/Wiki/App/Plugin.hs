@@ -72,6 +72,7 @@ module Wiki.App.Plugin
   , OwnPages (..)
   , OwnPage (..)
   , Unreached (..)
+  , TaskRefusal (..)
   , PageRef
 
     -- * Options
@@ -519,22 +520,48 @@ startData (StartInput user session options refused writingOptions settingsRead p
 -- 'link' is the link to such a page, and 'permanent' the link to a page's
 -- permanent address, by its id, for a page that could not be listed.
 --
--- 'list' and 'readPage' wait: call them in 'H.async'. Both always ask the
--- server, and end the keeping of what the page the server rendered carried.
+-- 'setTasks' sets the boxes of tasks on a page handed by 'list', and
+-- nothing else. What a plugin can change through it is exactly this: the
+-- boxes of tasks (@[ ]@, @[x]@) on a page directly under a page of its own
+-- kind, for a reader who may edit that page. It names the version of the
+-- page the ticks were made on (its 'PageText''s @updatedAt@) and the
+-- ticks, by each task's index among the page's tasks
+-- ("Wiki.Core.Markdown.Tasks"). The host reads the page again; when it was
+-- saved since that version, nothing is written and the answer is
+-- 'Changed', with the page as it is now. Otherwise the host ticks the
+-- tasks as the page view ticks them, the tasks under and above a task
+-- following its rules, writes the boxes into the text, checked to change
+-- nothing else, and saves it on that version, as the page view saves it.
+-- The plugin never sends text. The answer is the page as saved, or as it
+-- was when the ticks changed nothing.
+--
+-- 'list', 'readPage' and 'setTasks' wait: call them in 'H.async'. They
+-- always ask the server, and end the keeping of what the page the server
+-- rendered carried.
 data OwnPages m = OwnPages
   { list :: [(PageId, Maybe SpaceId)] -> m (Map PageId (Either Unreached OwnPage))
   , readPage :: PageRef -> m (Either Text PageText)
+  , setTasks :: PageRef -> UTCTime -> Map Int Bool -> m (Either TaskRefusal PageText)
   , link :: PageRef -> Link
   , permanent :: PageId -> Link
   }
 
+-- | 'TaskRefusal' is why 'OwnPages''s @setTasks@ wrote nothing: the page
+-- was saved since the version the ticks were made on, with the page as it
+-- is now when the host has it ('Changed'); or the save failed or was
+-- refused, with why ('NotSaved').
+data TaskRefusal = Changed (Maybe PageText) | NotSaved Text
+  deriving stock (Eq, Show)
+
 -- | 'OwnPage' is a page of the plugin's own kind as 'OwnPages''s @list@
 -- gives it: the page, as its space lists it (in an encrypted space, its
--- title decrypted in this browser), its reference, and the pages directly
--- under it, in the space's order, each with its reference.
+-- title decrypted in this browser), its reference, whether the reader may
+-- edit the pages under it, and the pages directly under it, in the
+-- space's order, each with its reference.
 data OwnPage = OwnPage
   { page :: PageSummary
   , ref :: PageRef
+  , mayEdit :: Bool
   , under :: [(PageSummary, PageRef)]
   }
 

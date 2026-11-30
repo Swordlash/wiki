@@ -1,14 +1,18 @@
 -- | The start page's "Today" as a machine
 -- ("Wiki.App.Plugin.Calendar.Brief.Machine"), over generated orders of
 -- answers, edits made elsewhere, changes of reader and of subscriptions,
--- failures and the passing of time, against a model of the server: the
--- calendars subscribed to, each gone, no calendar, locked or listed with
--- its days' pages at their versions. The rules hold after every step, and
--- once every ask is answered, what "Today" shows is what the server holds.
+-- failures, the passing of time and the reader's ticks, against a model
+-- of the server: the calendars subscribed to, each gone, no calendar,
+-- locked or listed with its days' pages at their versions, editable by the
+-- reader or not. A write of ticks is answered as the host answers it: the
+-- page saved, changed since its base (with the page, or without), or not
+-- saved. The rules hold after every step, and once every ask is answered,
+-- what "Today" shows is what the server holds.
 module Test.CalendarBriefMachine (spec) where
 
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
+import Data.Text qualified as T
 import Data.Time (Day, LocalTime (..), TimeOfDay (..), UTCTime (..), addDays, addLocalTime, fromGregorian, midnight)
 import Protolude hiding (Read)
 import Test.Hspec
@@ -20,9 +24,9 @@ import Wiki.Core.Id (PageId (..), SpaceId (..))
 import Wiki.Core.Markdown.Day (DayEntry (..), EntryTime (..), missed)
 
 -- | A calendar as the server keeps it: gone, no longer a calendar, locked
--- in this browser, or listed with its days' pages (a page's id, its
--- version, and its entries).
-data Kept = KeptGone | KeptPlain | KeptLocked | KeptDays (Map Day (Int, [DayEntry]))
+-- in this browser, or listed with whether the reader may edit its days and
+-- its days' pages (a page's version, and its entries).
+data Kept = KeptGone | KeptPlain | KeptLocked | KeptDays Bool (Map Day (Int, [DayEntry]))
   deriving stock (Eq, Show)
 
 -- | The day of the runs: 27 November 2026. The clock starts at 08:00.
@@ -59,7 +63,7 @@ genKept =
     [ (1, pure KeptGone)
     , (1, pure KeptPlain)
     , (1, pure KeptLocked)
-    , (8, KeptDays . Map.fromList <$> listOf ((,) <$> (flip addDays day0 . negate <$> chooseInteger (0, 20)) <*> ((1,) <$> genEntries)))
+    , (8, KeptDays <$> frequency [(4, pure True), (1, pure False)] <*> (Map.fromList <$> listOf ((,) <$> (flip addDays day0 . negate <$> chooseInteger (0, 20)) <*> ((1,) <$> genEntries))))
     ]
 
 -- | One thing that happens.
@@ -82,6 +86,13 @@ data Move
     Subscribe [Int]
   | -- | The start page settles.
     Settle
+  | -- | The ask at this place among those out is handled by the server,
+    -- and its answer lost: a write of ticks is saved, and fails.
+    Lose Int
+  | -- | The reader clicks the box of the task shown at this place, among
+    -- the tasks shown today and still to do, whether it is a control or
+    -- not: the machine takes only what it may.
+    Click Int
   deriving stock (Eq, Show)
 
 genMove :: Gen Move
@@ -95,6 +106,8 @@ genMove =
     , (1, pure NewReader)
     , (1, Subscribe <$> sublistOf [0, 1, 2])
     , (1, pure Settle)
+    , (6, Click <$> chooseInt (0, 3))
+    , (1, Lose <$> chooseInt (0, 3))
     ]
 
 -- | A run: the machine, the server, the time, the asks out (each effect
@@ -106,25 +119,41 @@ data World = World
   , asks :: [Effect PageId]
   , faults :: [Text]
   , saves :: Int
-  -- ^ The version the next save elsewhere gives its page.
+  -- ^ The version the next save, elsewhere or of ticks, gives its page.
+  , stepper :: Event PageId -> Model PageId -> (Model PageId, [Effect PageId])
+  -- ^ The machine's step: 'step', or a fault put in it to show a rule
+  -- able to fail.
+  , written :: Int
+  -- ^ How many writes of ticks the server saved.
+  , failedWrites :: Int
+  -- ^ How many writes of ticks were answered with a failure.
+  , changedAway :: Int
+  -- ^ How many writes were answered that the page changed, without it.
+  , waitedBehind :: Int
+  -- ^ How many ticks waited behind a write out.
   }
 
 start :: Map PageId Kept -> World
 start server =
   let input = Input {reader = 0, settled = False, calendars = [(c, Just (SpaceId "s")) | c <- calendarIds]}
-      w = World {model = initial input, server, now = LocalTime day0 (TimeOfDay 8 0 0), asks = [], faults = [], saves = 2}
+      w = World {model = initial input, server, now = LocalTime day0 (TimeOfDay 8 0 0), asks = [], faults = [], saves = 2, stepper = step, written = 0, failedWrites = 0, changedAway = 0, waitedBehind = 0}
    in stepWith (Clock Nothing w.now) w
 
 -- | The machine stepped, its effects kept or done, and its rules checked.
 stepWith :: Event PageId -> World -> World
 stepWith e w =
   let previous = w.model
-      (m, effects) = step e previous
+      (m, effects) = w.stepper e previous
       asksNow = [x | x <- w.asks <> effects, isAsk x]
       stopped = StopWake `elem` effects
       asks' = if stopped then [x | x <- asksNow, not (isWake x)] <> [x | x@(WakeAt {}) <- effects] else asksNow
       w' = w {model = m, asks = asks'}
-   in w' {faults = w.faults <> rules e previous m effects}
+      counted = case e of
+        Wrote _ (NotSaved _) _ -> w' {failedWrites = w'.failedWrites + 1}
+        Wrote _ (ChangedTo Nothing) _ -> w' {changedAway = w'.changedAway + 1}
+        Tick {} | isJust previous.writing, m.waiting /= previous.waiting -> w' {waitedBehind = w'.waitedBehind + 1}
+        _ -> w'
+   in counted {faults = w.faults <> rules w.server e previous m effects}
   where
     isAsk = \case
       StopWake -> False
@@ -134,8 +163,8 @@ stepWith e w =
       _ -> False
 
 -- | The rules after a step.
-rules :: Event PageId -> Model PageId -> Model PageId -> [Effect PageId] -> [Text]
-rules e previous m effects =
+rules :: Map PageId Kept -> Event PageId -> Model PageId -> Model PageId -> [Effect PageId] -> [Text]
+rules server e previous m effects =
   ["more than " <> show outAtOnce <> " asks in flight" | inFlightOf m > outAtOnce]
     <> ["two reads of one page in flight" | let ps = map (\a -> a.page) (Map.elems m.out) <> Map.elems m.dropped, length ps /= Set.size (Set.fromList ps)]
     <> ["an ask before the start page settled or the time was read" | any isRequest effects, not m.input.settled || isNothing m.present]
@@ -144,6 +173,47 @@ rules e previous m effects =
        | Inputs i _ <- [e]
        , i.reader /= previous.input.reader
        , not (Map.null m.lists && Map.null m.reads && Map.null m.out)
+       ]
+    -- The ticks.
+    <> ["a write sent while one is out" | any isWrite effects, isJust previous.writing, not (answersWrite e)]
+    <> [ "a write of ticks on a calendar the reader may not edit"
+       | SetTasks _ page _ _ _ <- effects
+       , Just (KeptDays False _) <- [Map.lookup (calendarOfPage page) server]
+       ]
+    <> [ "a write on another base than the text its ticks were made on"
+       | SetTasks _ page _ base _ <- effects
+       , baseOf page m /= Just base
+       ]
+    <> [ "ticks waiting on a base the page's text read no longer has"
+       | (page, waiting') <- Map.toList m.waiting
+       , baseOf page m /= Just waiting'.base
+       ]
+    <> [ "a write and a read of one page out together"
+       | Just writing' <- [m.writing]
+       , writing'.page `elem` (map (\a -> a.page) (Map.elems m.out) <> Map.elems m.dropped)
+       ]
+    <> [ "a page changed and nothing read or listed after"
+       | Wrote t (ChangedTo changed) _ <- [e]
+       , Just writing' <- [previous.writing]
+       , writing'.ticket == t
+       , writing'.wanted
+       , writing'.page `elem` [l.page | Right c <- Map.elems m.lists, l <- Map.elems c.days]
+       , case changed of
+           Nothing -> not (m.relist || isJust m.listing)
+           Just got -> baseOf writing'.page m /= Just got.base
+       ]
+    -- A write that failed may have been saved: its page is read again.
+    <> [ "a page not read again after a write of it failed"
+       | Wrote t (NotSaved _) _ <- [e]
+       , Just writing' <- [previous.writing]
+       , writing'.ticket == t
+       , writing'.wanted
+       , not (Set.member writing'.page m.reread || writing'.page `elem` map (\a -> a.page) (Map.elems m.out))
+       ]
+    <> [ "a tick kept after another reader signed in"
+       | Inputs i _ <- [e]
+       , i.reader /= previous.input.reader
+       , not (Map.null m.waiting) || any (\x -> x.wanted) m.writing
        ]
     <> ["more than one wake asked in a step" | length [() | WakeAt {} <- effects] > 1]
     -- A new day, from whatever brought the time, lists the calendars again.
@@ -193,13 +263,37 @@ rules e previous m effects =
     isList = \case
       List {} -> True
       _ -> False
+    isWrite = \case
+      SetTasks {} -> True
+      _ -> False
+    -- The answer to the write out, after which another may go.
+    answersWrite = \case
+      Wrote t _ _ -> ((\x -> x.ticket) <$> previous.writing) == Just t
+      _ -> False
     -- The answer to the list out, after which another may go.
     answersList = \case
       Lists t _ -> ((\(x, _, _) -> x) <$> previous.listing) == Just t
       _ -> False
 
 inFlightOf :: Model r -> Int
-inFlightOf m = maybe 0 (const 1) m.listing + Map.size m.out + Map.size m.dropped
+inFlightOf m = maybe 0 (const 1) m.listing + Map.size m.out + Map.size m.dropped + maybe 0 (const 1) m.writing
+
+-- | The base of the text of a day's page the machine has read.
+baseOf :: PageId -> Model r -> Maybe UTCTime
+baseOf page m = Map.lookup page m.reads >>= rightToMaybe . (\r -> r.entries) <&> (\got -> got.base)
+
+-- | The calendar of a day's page ('pageOf').
+calendarOfPage :: PageId -> PageId
+calendarOfPage (PageId p) = PageId (T.takeWhile (/= '/') p)
+
+-- | A day's entries as a read gives them: each task with its index among
+-- the page's tasks, in order.
+indexed :: [DayEntry] -> [(DayEntry, Maybe Int)]
+indexed es = snd (mapAccumL (\n e -> if isJust e.task then (n + 1, (e, Just n)) else (n, (e, Nothing))) 0 es)
+
+-- | The page's read as the server holds it.
+dayRead :: (Int, [DayEntry]) -> DayRead
+dayRead (v, es) = DayRead {base = versionTime v, entries = indexed es}
 
 deadlineOf :: Day -> DayEntry -> Maybe LocalTime
 deadlineOf d e = case e.task of
@@ -210,7 +304,7 @@ deadlineOf d e = case e.task of
   _ -> Nothing
 
 -- | The answer to a list, from the server as it is now.
-listAnswer :: Map PageId Kept -> [(PageId, Maybe SpaceId)] -> Map PageId (Either Unlisted (Text, PageId, [Under PageId]))
+listAnswer :: Map PageId Kept -> [(PageId, Maybe SpaceId)] -> Map PageId (Either Unlisted (Text, PageId, Bool, [Under PageId]))
 listAnswer server wanted =
   Map.fromList
     [ ( c
@@ -218,7 +312,7 @@ listAnswer server wanted =
           KeptGone -> Left Gone
           KeptPlain -> Left (NotCalendar (nameOf c))
           KeptLocked -> Left (Locked "locked")
-          KeptDays ds -> Right (nameOf c, c, [Under {page = pageOf c d, title = show d, template = False, version = Version (versionTime v), ref = pageOf c d} | (d, (v, _)) <- Map.toList ds])
+          KeptDays editable ds -> Right (nameOf c, c, editable, [Under {page = pageOf c d, title = show d, template = False, version = Version (versionTime v), ref = pageOf c d} | (d, (v, _)) <- Map.toList ds])
       )
     | (c, _) <- wanted
     ]
@@ -243,13 +337,44 @@ play w = \case
             ReadDay t page d ->
               -- The page as the server holds it now: deleted since the list,
               -- it is not found.
-              let found = [es | (c, KeptDays ds) <- Map.toList w.server, Just (_, es) <- [Map.lookup d ds], pageOf c d == page]
+              let found = [dayRead kept | (c, KeptDays _ ds) <- Map.toList w.server, Just kept <- [Map.lookup d ds], pageOf c d == page]
                in stepWith (Answered t (if ok then maybe (Left "gone") Right (head found) else Left "down") (Just w.now)) w1
+            -- The host's write: the page read again and compared with the
+            -- base, then saved; a page saved since is told with its text,
+            -- or, on every other save's version, without it (a conflict
+            -- of the save itself).
+            SetTasks t page d base ticks ->
+              let c = calendarOfPage page
+                  answer = case Map.lookup c w.server of
+                    _ | not ok -> (NotSaved "down", w1)
+                    Just (KeptDays editable ds) -> case Map.lookup d ds of
+                      Just kept@(v, es)
+                        | pageOf c d /= page -> (ChangedTo Nothing, w1)
+                        | versionTime v /= base -> (if even v then ChangedTo Nothing else ChangedTo (Just (dayRead kept)), w1)
+                        | not editable -> (NotSaved "You may not edit this page.", w1)
+                        | otherwise ->
+                            let es' = [(e {task = maybe e.task (\k -> Map.lookup k ticks <|> e.task) n} :: DayEntry) | (e, n) <- indexed es]
+                                saved = (w1.saves, es')
+                             in (Saved (dayRead saved), w1 {server = Map.insert c (KeptDays editable (Map.insert d saved ds)) w1.server, saves = w1.saves + 1, written = w1.written + 1})
+                      Nothing -> (ChangedTo Nothing, w1)
+                    _ -> (ChangedTo Nothing, w1)
+               in stepWith (Wrote t (fst answer) (Just w.now)) (snd answer)
             WakeAt t at _
               | at <= w.now -> stepWith (Clock (Just t) w.now) (stepWith' (Woke t) w1)
               | otherwise -> w
             ReadClock t -> stepWith (Clock (Just t) w.now) w1
             StopWake -> w1
+  -- The server handles the ask, and its answer is lost: a write of ticks
+  -- is saved all the same.
+  Lose i -> case drop i [(j, x) | (j, x) <- zip [0 :: Int ..] w.asks, not (isWakeAsk x)] of
+    (j, SetTasks t _ _ _ _) : _ ->
+      let handled = play w (Answer i True)
+          -- The write's own answer, taken out, and a failure in its place.
+          back = handled {model = w.model, asks = take j w.asks <> drop (j + 1) w.asks, faults = w.faults}
+       in if handled.written > w.written
+            then stepWith (Wrote t (NotSaved "The answer was lost.") (Just w.now)) back {server = handled.server, saves = handled.saves, written = handled.written}
+            else play w (Answer i False)
+    _ -> play w (Answer i False)
   -- Every save gives the page a version no page had: a page deleted and
   -- made again is not at its old version.
   Edit c back es -> (withDays c (Map.insert (addDays (negate back) (localDay w.now)) (w.saves, es))) {saves = w.saves + 1}
@@ -263,9 +388,13 @@ play w = \case
   NewReader -> stepWith (Inputs w.model.input {reader = w.model.input.reader + 1} (Just w.now)) w
   Subscribe places -> stepWith (Inputs w.model.input {calendars = [(calendarAt i, Just (SpaceId "s")) | i <- ordNub places]} (Just w.now)) w
   Settle -> stepWith (Inputs w.model.input {settled = True} (Just w.now)) w
+  -- The box shown, set to the other state than it shows.
+  Click k -> case drop k [l | l <- tasksShown (shown w.model), isJust l.index] of
+    l : _ -> stepWith (Tick l.dayPage l.base (fromMaybe 0 l.index) (not (fromMaybe (l.entry.task == Just True) l.pending))) w
+    [] -> w
   where
     withDays c f = case Map.lookup (calendarAt c) w.server of
-      Just (KeptDays ds) -> w {server = Map.insert (calendarAt c) (KeptDays (f ds)) w.server}
+      Just (KeptDays editable ds) -> w {server = Map.insert (calendarAt c) (KeptDays editable (f ds)) w.server}
       _ -> w
     isWakeOf t = \case
       WakeAt t' _ _ -> t' == t
@@ -299,35 +428,39 @@ drain w0 = go (100 :: Int) (play w0 TryAgain)
 -- run: today's entries as (calendar, label, missed), whole-day ones first,
 -- then by start; the earlier days' highlighted tasks not done; the
 -- calendars without a page today; and those not listed.
-expected :: World -> ([(Text, Text, Bool)], [(Day, [(Text, Text)])], [Text], [(PageId, Unlisted)])
+expected :: World -> ([(Text, Text, Maybe Bool, Bool)], [(Day, [(Text, Text)])], [Text], [(PageId, Unlisted)])
 expected w =
   let now = fromMaybe w.now w.model.present
       t = localDay now
       subs = map fst w.model.input.calendars
-      listed = [(c, ds) | c <- subs, Just (KeptDays ds) <- [Map.lookup c w.server]]
+      listed = [(c, ds) | c <- subs, Just (KeptDays _ ds) <- [Map.lookup c w.server]]
       onDay d = [(nameOf c, e) | (c, ds) <- listed, Just (_, es) <- [Map.lookup d ds], e <- es]
       key e = case e.time of
         AllDay -> Nothing
         At s -> Just s
         Span s _ -> Just s
-      today' = [(n, e.label, missed t now e) | (n, e) <- sortOn (key . snd) (onDay t)]
+      today' = [(n, e.label, e.task, missed t now e) | (n, e) <- sortOn (key . snd) (onDay t)]
       earlier' = [(d, xs) | back <- reverse [1 .. daysBack], let d = addDays (negate back) t, let xs = [(n, e.label) | (n, e) <- sortOn (key . snd) (onDay d), e.highlight, e.task == Just False], not (null xs)]
       noPage' = [nameOf c | (c, ds) <- listed, not (Map.member t ds)]
       unlisted' =
         [ (c, u)
         | c <- subs
-        , Just u <- [case Map.findWithDefault KeptGone c w.server of KeptGone -> Just Gone; KeptPlain -> Just (NotCalendar (nameOf c)); KeptLocked -> Just (Locked "locked"); KeptDays _ -> Nothing]
+        , Just u <- [case Map.findWithDefault KeptGone c w.server of KeptGone -> Just Gone; KeptPlain -> Just (NotCalendar (nameOf c)); KeptLocked -> Just (Locked "locked"); KeptDays _ _ -> Nothing]
         ]
    in (today', earlier', noPage', unlisted')
 
 -- | What the machine shows, in the same terms.
-actual :: Model PageId -> ([(Text, Text, Bool)], [(Day, [(Text, Text)])], [Text], [(PageId, Unlisted)])
+actual :: Model PageId -> ([(Text, Text, Maybe Bool, Bool)], [(Day, [(Text, Text)])], [Text], [(PageId, Unlisted)])
 actual m =
   let s = shown m
-   in ([(l.calendar, l.entry.label, l.missedNow) | l <- s.today], [(d, [(l.calendar, l.entry.label) | l <- ls]) | (d, ls) <- s.earlier], map fst s.noPage, s.unlisted)
+   in ([(l.calendar, l.entry.label, l.entry.task, l.missedNow) | l <- s.today], [(d, [(l.calendar, l.entry.label) | l <- ls]) | (d, ls) <- s.earlier], map fst s.noPage, s.unlisted)
 
 runOf :: Map PageId Kept -> [Move] -> World
 runOf server moves = foldl' play (start server) (Settle : moves)
+
+-- | The lines of tasks shown, today's then those still to do.
+tasksShown :: Shown r -> [Line r]
+tasksShown s = s.today <> concatMap snd s.earlier
 
 spec :: Spec
 spec = describe "Wiki.App.Plugin.Calendar.Brief.Machine" $ do
@@ -345,24 +478,31 @@ spec = describe "Wiki.App.Plugin.Calendar.Brief.Machine" $ do
               . cover 50 (inFlightOf w.model > 0) "asks still out at the end"
               . cover 40 (not (null (shown quietWorld.model).earlier)) "something still to do"
               . cover 10 (not (null (shown quietWorld.model).today)) "something for today"
+              . cover 20 (w.written > 0) "a tick saved"
+              . cover 5 (w.written > 1) "two ticks saved"
+              . cover 5 (any (\case Click _ -> True; _ -> False) counted && NewReader `elem` counted) "a tick and another reader"
+              . cover 3 (w.failedWrites > 0) "a write that failed"
+              . cover 1 (w.changedAway > 0) "a write answered that its page changed, without it"
+              . cover 5 (w.waitedBehind > 0) "a tick waiting behind a write"
+              . cover 1 (any (\(_, said) -> said == "The page changed; tick again.") (Map.toList quietWorld.model.notes) || "The page changed; tick again." `elem` Map.elems w.model.notes) "ticks dropped for a changed page"
               $ counterexample (toS (unlines w.faults))
               $ (w.faults === [])
                 .&&. counterexample "shown once quiet" (actual quietWorld.model === expected quietWorld)
                 .&&. (quietWorld.faults === [])
 
   it "asks nothing before the start page has settled" $ do
-    let w = foldl' play (start (Map.fromList [(c, KeptDays (Map.singleton day0 (1, []))) | c <- calendarIds])) []
+    let w = foldl' play (start (Map.fromList [(c, KeptDays True (Map.singleton day0 (1, []))) | c <- calendarIds])) []
     w.asks `shouldSatisfy` all (\case List {} -> False; ReadDay {} -> False; _ -> True)
 
   it "lists once, then reads today's pages first and the days before newest first, four at a time" $ do
-    let days c = KeptDays (Map.fromList [(addDays (negate b) day0, (1, [])) | b <- [0 .. 3], c /= PageId "cal-3" || b == 0])
+    let days c = KeptDays True (Map.fromList [(addDays (negate b) day0, (1, [])) | b <- [0 .. 3], c /= PageId "cal-3" || b == 0])
         w = play (start (Map.fromList [(c, days c) | c <- calendarIds])) Settle
     [() | List {} <- w.asks] `shouldBe` [()]
     let listed = play w (Answer 0 True)
     [(page, d) | ReadDay _ page d <- listed.asks] `shouldBe` [(pageOf c day0, day0) | c <- calendarIds] <> [(pageOf (PageId "cal-1") (addDays (-1) day0), addDays (-1) day0)]
 
   it "keeps a failed read until the reader tries again, and then reads it once" $ do
-    let w0 = play (play (start (Map.fromList [(PageId "cal-1", KeptDays (Map.singleton day0 (1, [])))])) Settle) (Answer 0 True)
+    let w0 = play (play (start (Map.fromList [(PageId "cal-1", KeptDays True (Map.singleton day0 (1, [])))])) Settle) (Answer 0 True)
         failed = play w0 (Answer 0 False)
     [() | ReadDay {} <- failed.asks] `shouldBe` []
     (shown failed.model).unread `shouldBe` 1
@@ -373,3 +513,71 @@ spec = describe "Wiki.App.Plugin.Calendar.Brief.Machine" $ do
     length [() | List {} <- tried.asks] `shouldBe` 1
     let listed = play tried (Answer 0 True)
     length [() | ReadDay {} <- listed.asks] `shouldBe` 1
+
+  describe "writes ticks" $ do
+    -- Two calendars with two tasks and one, today, each page at version 1:
+    -- the first editable, the second not.
+    let task place named = DayEntry {place, task = Just False, highlight = False, time = AllDay, label = named}
+        server = Map.fromList [(PageId "cal-1", KeptDays True (Map.singleton day0 (1, [task 0 "a", task 1 "b"]))), (PageId "cal-2", KeptDays False (Map.singleton day0 (1, [task 0 "c"])))]
+        -- Listed and both pages read.
+        readAll w0 = foldl' play w0 [Settle, Answer 0 True, Answer 0 True, Answer 0 True]
+        page1 = pageOf (PageId "cal-1") day0
+        writes w = [(page, ticks) | SetTasks _ page _ _ ticks <- w.asks]
+    it "sends one write at a time; two clicks on its page meanwhile go together after it, on the version it saved" $ do
+      let w1 = play (readAll (start server)) (Click 0)
+      writes w1 `shouldBe` [(page1, Map.fromList [(0, True)])]
+      let w2 = foldl' play w1 [Click 1, Click 1, Click 1]
+      writes w2 `shouldBe` [(page1, Map.fromList [(0, True)])]
+      let w3 = play w2 (Answer 0 True)
+      writes w3 `shouldBe` [(page1, Map.fromList [(1, True)])]
+      [base | SetTasks _ _ _ base _ <- w3.asks] `shouldBe` [versionTime 2]
+      let w4 = play w3 (Answer 0 True)
+      [l.entry.task | l <- (shown w4.model).today] `shouldBe` [Just True, Just True, Just False]
+      w4.faults `shouldBe` []
+    it "takes no click on a calendar the reader may not edit" $ do
+      let w = play (readAll (start server)) (Click 2)
+      writes w `shouldBe` []
+    it "drops the ticks waiting for a page saved elsewhere, with a note, and reads its text from the answer" $ do
+      let w1 = foldl' play (readAll (start server)) [Click 0, Edit 0 0 [task 0 "a", task 1 "b"], Edit 0 0 [task 0 "a", task 1 "b"], Click 1, Answer 0 True]
+      writes w1 `shouldBe` []
+      Map.toList w1.model.notes `shouldBe` [(page1, "The page changed; tick again.")]
+      [() | ReadDay {} <- w1.asks] `shouldBe` []
+      baseOf page1 w1.model `shouldBe` Just (versionTime 3)
+      w1.faults `shouldBe` []
+    it "drops the ticks waiting, and the answer of the write out, when another reader signs in" $ do
+      let w1 = foldl' play (readAll (start server)) [Click 0, Click 1, NewReader]
+      w1.model.waiting `shouldBe` mempty
+      ((\x -> x.wanted) <$> w1.model.writing) `shouldBe` Just False
+      let w2 = play w1 (Answer 0 True)
+      writes w2 `shouldBe` []
+      w2.faults `shouldBe` []
+
+  describe "is shown able to fail, rule by rule" $ do
+    let task place named = DayEntry {place, task = Just False, highlight = False, time = AllDay, label = named}
+        server = Map.fromList [(PageId "cal-1", KeptDays True (Map.singleton day0 (1, [task 0 "a", task 1 "b"]))), (PageId "cal-2", KeptDays False (Map.singleton day0 (1, [task 0 "c"])))]
+        readAll w0 = foldl' play w0 [Settle, Answer 0 True, Answer 0 True, Answer 0 True]
+        fails faulty moves rule = do
+          let w = foldl' play (readAll (start server) {stepper = faulty}) moves
+          w.faults `shouldSatisfy` any (T.isInfixOf rule)
+          -- And the same run with the real step keeps every rule.
+          (foldl' play (readAll (start server)) moves).faults `shouldBe` []
+    it "a write only with edit rights: a tick taken on a calendar the reader may not edit" $
+      fails
+        (\e m -> case e of Tick {} -> step e m {lists = Map.map (fmap (\c -> c {mayEdit = True})) m.lists}; _ -> step e m)
+        [Click 2]
+        "may not edit"
+    it "no tick survives a change of base: the ticks waiting kept when the write answers that the page changed" $
+      fails
+        (\e m -> case e of Wrote {} -> first (\m' -> m' {waiting = m.waiting}) (step e m); _ -> step e m)
+        [Click 0, Edit 0 0 [task 0 "a", task 1 "b"], Edit 0 0 [task 0 "a", task 1 "b"], Click 1, Answer 0 True]
+        "a base the page's text read no longer has"
+    it "a failed write's page read again: a write that failed, its page neither marked nor read" $
+      fails
+        ( \e m -> case (e, m.writing) of
+            (Wrote _ (NotSaved _) _, Just w) ->
+              let (m', effects) = step e m
+               in (m' {reread = Set.delete w.page m'.reread, out = Map.filter (\a -> a.page /= w.page) m'.out}, [x | x <- effects, case x of ReadDay {} -> False; _ -> True])
+            _ -> step e m
+        )
+        [Click 0, Lose 0]
+        "not read again after a write of it failed"

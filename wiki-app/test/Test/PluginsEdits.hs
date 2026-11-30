@@ -59,9 +59,17 @@ devicePage k = PageId ("device-" <> show k)
 pluginsOf :: Maybe Value -> Plugins
 pluginsOf o = Plugins {offForWiki = mempty, mine = maybe mempty (\v -> Map.singleton calendarId PluginChoice {state = PluginDefault, options = Just v}) o}
 
--- | The machine's step, with the effects it asks for kept as the ask out.
+-- | The machine's step, with the effects it asks for kept as the ask out,
+-- and the edits it drops forgotten at once, as the shell forgets them.
 stepped :: Event -> Run -> Run
-stepped e r = let (m, effects) = step e r.model in r {model = m, pending = r.pending <> effects}
+stepped e r =
+  let (m, effects) = step e r.model
+      dropped = concat [ns | EditsDropped ns <- effects]
+   in r {model = m, pending = r.pending <> [x | x <- effects, not (isDropped x)], edits = foldr Map.delete r.edits dropped}
+  where
+    isDropped = \case
+      EditsDropped _ -> True
+      _ -> False
 
 -- | One step of a run. The shell applies an edit to the server's options
 -- when its turn comes ('fresh'), or, as a fault put in to show the
@@ -126,6 +134,18 @@ spec = describe "Wiki.App.View.Plugins.Machine, an edit of a plugin's options" $
        in cover 30 devicesBetween "another device wrote before a click"
             $ cover 20 (length [() | Click _ <- steps] >= 3) "three clicks or more"
             $ holds (runOf True steps)
+
+  it "drops an edit that waits when another reader signs in: the shell forgets it, and no write goes for it" $ do
+    let start = Run {model = initialRead (Just (pluginsOf Nothing)) Nothing 0, server = Nothing, edits = mempty, nextEdit = 0, pending = [], wanted = mempty, device = []}
+        -- A read out, and the edit waiting behind it.
+        waiting = play True (stepped Refresh start) (Click 1)
+        signedIn = stepped (Given 1) waiting
+    Map.keys waiting.edits `shouldBe` [0]
+    Map.keys signedIn.edits `shouldBe` []
+    -- The read of the reader before answers: nothing is sent for the edit.
+    let answered = drain True signedIn
+    answered.server `shouldBe` Nothing
+    [() | EditOptions {} <- answered.pending] `shouldBe` []
 
   prop "fails when the edit is made on the options the tab held (the rule shown able to fail)" $
     expectFailure (holds (runOf False [Device 1, Click 2]))

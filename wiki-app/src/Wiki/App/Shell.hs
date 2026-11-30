@@ -2218,6 +2218,9 @@ component =
           (state (\st -> (Map.lookup n st.edits, st {edits = Map.delete n st.edits})))
           (Machine.run . maybe (pure (Left (Invalid "The change was dropped before it could be made."))) (editOptions p))
           (PluginsMachine.OptionsWritten asked p . answerOf)
+      -- The edits dropped with a session before are forgotten in the step
+      -- that drops them.
+      PluginsMachine.EditsDropped dropped -> Machine.Now (modify (\st -> st {edits = Map.withoutKeys st.edits (Set.fromList dropped)}))
       PluginsMachine.WriteOptionsIfNone asked p v -> Machine.Ask (Machine.run (setPluginOptionsIfNone p v)) (PluginsMachine.AdoptWritten asked p . answerOf)
       PluginsMachine.SaveOff asked off -> Machine.Ask (Machine.run (setWikiPluginsOff WikiPlugins {off})) (PluginsMachine.Saved asked . answerOf)
       PluginsMachine.SetPolicy asked policy -> Machine.Ask (Machine.run (setExternalPolicy policy)) (PluginsMachine.PolicySaved asked . answerOf)

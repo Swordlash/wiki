@@ -92,7 +92,9 @@
 -- before (the event's options), as for a write. An edit never takes the
 -- place of another that waits: each is the reader's own act, and they
 -- compose. A change of reader drops the edits that wait, as it drops
--- every write that waits.
+-- every write that waits, and tells the shell their numbers in the same
+-- step ('EditsDropped'), so that it keeps no function of theirs. An edit
+-- that goes leaves the shell's keeping as it goes, whatever its answer.
 --
 -- = External plugins
 --
@@ -403,6 +405,9 @@ data Effect
     -- edit of this number to them, and write the result; the answer comes
     -- back as 'OptionsWritten'.
     EditOptions Ask PluginId Int
+  | -- | Forget the edits of these numbers: they waited their turn, and were
+    -- dropped with the session they were asked for in. No ask.
+    EditsDropped [Int]
   | -- | Set the user's options for a plugin only if the server keeps none;
     -- the answer comes back as 'AdoptWritten'.
     WriteOptionsIfNone Ask PluginId Value
@@ -468,7 +473,8 @@ step event m = case event of
   Given session
     | session /= m.session ->
         let behind = supersede m.asks
-         in ((initial session) {asks = behind, sessionFrom = behind, flight = m.flight, offBefore = (held m).offForWiki, picks = m.picks}, [])
+            dropped = [n | (_, EditWrite _ n) <- m.queued]
+         in ((initial session) {asks = behind, sessionFrom = behind, flight = m.flight, offBefore = (held m).offForWiki, picks = m.picks}, [EditsDropped dropped | not (null dropped)])
     | otherwise -> (m, [])
   Loaded asked answer
     | ofSession asked m ->
@@ -918,6 +924,7 @@ askOf = \case
   WriteState a _ _ -> Just a
   WriteOptions a _ _ -> Just a
   EditOptions a _ _ -> Just a
+  EditsDropped _ -> Nothing
   WriteOptionsIfNone a _ _ -> Just a
   SaveOff a _ -> Just a
   SetPolicy a _ -> Just a

@@ -217,10 +217,10 @@ spec = describe "the entries in a calendar's month" $ do
         `shouldReturn` Just
           ( november
           ,
-          [ Entry {date = fromGregorian 2026 11 20, place = 0, time = At (TimeOfDay 9 0 0), label = "Standup", highlight = True, task = Nothing, missed = False}
-          , Entry {date = fromGregorian 2026 11 20, place = 2, time = AllDay, label = "Pay the invoice", highlight = True, task = Just True, missed = False}
-          , Entry {date = fromGregorian 2026 11 20, place = 3, time = At (TimeOfDay 10 0 0), label = "Call the bank", highlight = True, task = Just False, missed = True}
-          ]
+            [ Entry {date = fromGregorian 2026 11 20, place = 0, time = At (TimeOfDay 9 0 0), label = "Standup", highlight = True, task = Nothing, missed = False}
+            , Entry {date = fromGregorian 2026 11 20, place = 2, time = AllDay, label = "Pay the invoice", highlight = True, task = Just True, missed = False}
+            , Entry {date = fromGregorian 2026 11 20, place = 3, time = At (TimeOfDay 10 0 0), label = "Call the bank", highlight = True, task = Just False, missed = True}
+            ]
           )
       held gate >>= (`shouldBe` ["2026-11-21", "2026-11-22", "2026-11-23", "2026-11-24"]) . sort . heldDates ds
 

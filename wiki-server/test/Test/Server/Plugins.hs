@@ -15,7 +15,7 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as T
 import Database.Beam (all_, runSelectReturningList, select)
-import Network.HTTP.Types (Header, hContentType, hIfNoneMatch, methodDelete, methodGet, methodPut)
+import Network.HTTP.Types (Header, hContentType, hIfMatch, hIfNoneMatch, methodDelete, methodGet, methodPut)
 import Protolude
 import Test.Database (Backing)
 import Test.HUnit (assertFailure)
@@ -137,6 +137,43 @@ choosing backing = describe "a user's choice" $ do
     (putOptions r (onlyIfNone <> editor) errors (encode other) >>= jsonAs 200) `shouldReturn` chose PluginDefault (Just other)
     -- Any other condition is not one this route takes.
     _ <- putOptions r ((hIfNoneMatch, "\"v1\"") : editor) errors (encode other) >>= invalidAs
+    pass
+
+  it "writes options with If-Match only over the options of the tag read, for the user who read them: another is 412, and nothing is stored" $ withUsers backing $ \r -> do
+    editor <- sessionOf r "editor"
+    rita <- sessionOf r "reader"
+    let readOptions hs p = send r methodGet (onPublic r (links.account.pluginOptions p)) hs "" >>= jsonAs @PluginOptionsRead 200
+        matching t = [(hIfMatch, encodeUtf8 ("\"" <> t <> "\""))]
+    -- None yet: none has a tag of its own, which a write takes.
+    none <- readOptions editor assistant
+    (none.options, none.state) `shouldBe` (Nothing, PluginDefault)
+    (putOptions r (matching none.tag <> editor) assistant (encode someOptions) >>= jsonAs 200) `shouldReturn` chose PluginDefault (Just someOptions)
+    -- The tag read before is stale now: 412, and the options stay.
+    let other = object ["model" .= ("another" :: Text)]
+    (putOptions r (matching none.tag <> editor) assistant (encode other) >>= jsonAs 412) >>= \case
+      Conflict why -> why `shouldBe` optionsChanged
+      e -> assertFailure ("expected Conflict, got " <> show e)
+    ((\p -> p.mine) <$> pluginsAs r editor) `shouldReturn` Map.fromList [(assistant, chose PluginDefault (Just someOptions))]
+    -- A write between a read and its tagged write: the tagged one is
+    -- refused.
+    seen <- readOptions editor assistant
+    _ <- putOptions r editor assistant (encode other) >>= jsonAs @PluginChoice 200
+    _ <- putOptions r (matching seen.tag <> editor) assistant (encode someOptions) >>= jsonAs @ApiError 412
+    ((\p -> p.mine) <$> pluginsAs r editor) `shouldReturn` Map.fromList [(assistant, chose PluginDefault (Just other))]
+    -- The same options under another user have another tag: the editor's
+    -- tag does not write the rita's.
+    _ <- putOptions r rita assistant (encode other) >>= jsonAs @PluginChoice 200
+    theirs <- readOptions rita assistant
+    mine <- readOptions editor assistant
+    (theirs.options, mine.options) `shouldBe` (Just other, Just other)
+    theirs.tag `shouldNotBe` mine.tag
+    _ <- putOptions r (matching mine.tag <> rita) assistant (encode someOptions) >>= jsonAs @ApiError 412
+    -- Clearing takes the precondition too; without the header, as before.
+    (clearOptions r (matching seen.tag <> editor) assistant >>= jsonAs @ApiError 412) >>= (`shouldSatisfy` \case Conflict _ -> True; _ -> False)
+    (clearOptions r (matching mine.tag <> editor) assistant >>= jsonAs 200) `shouldReturn` chose PluginDefault Nothing
+    (putOptions r editor assistant (encode someOptions) >>= jsonAs 200) `shouldReturn` chose PluginDefault (Just someOptions)
+    -- Both conditions at once are not one this route takes.
+    _ <- putOptions r ((hIfNoneMatch, "*") : matching mine.tag <> editor) assistant (encode other) >>= invalidAs
     pass
 
   it "sets the state and the options each apart, and keeps nothing for a plugin given back to its default with no options" $ withUsers backing $ \r -> do

@@ -157,7 +157,7 @@ import Web.Event.Event (Event)
 import Web.Storage.Storage (StorageKind (..))
 import Web.Storage.Storage qualified as Storage
 import Wiki.Api.Links (archiveExportUrl)
-import Wiki.Api.Plugins (PluginChoice (..), PluginId, PluginState (..), Plugins (..), WikiPlugins (..))
+import Wiki.Api.Plugins (PluginId, Plugins (..), WikiPlugins (..))
 import Wiki.Api.Plugins.External (ExternalPlugins)
 import Wiki.Api.ServerSettings (HomePage (showAnonymous, title))
 import Wiki.App.Account (Accounts (..), SignInError (..))
@@ -169,7 +169,7 @@ import Wiki.App.Backend.Admin (MonadAdmin)
 import Wiki.App.Backend.Comments (MonadComments)
 import Wiki.App.Backend.Encrypted (MonadEncryption (..))
 import Wiki.App.Backend.Notifications (MonadNotifications)
-import Wiki.App.Backend.Plugins (MonadPlugins (..))
+import Wiki.App.Backend.Plugins (MonadPlugins (..), editPluginOptions)
 import Wiki.App.Backend.Stars (MonadStars)
 import Wiki.App.Backend.WhatsNew (MonadWhatsNew)
 import Wiki.App.Browser (absoluteUrl, download, historyEntry, historyGo, keepContents, keepHeights, readerClock, redirectKeepingFragment, replacingEntry, revealFragment, setDocumentTitle, setFavicon, unzipFiles, zipFiles)
@@ -530,7 +530,7 @@ data State m = State
   -- ("Wiki.App.View.Migration.Machine"). The shell runs it, so that a run
   -- goes on whatever view is shown, and gives the options it finds to
   -- the plugins' state.
-  , edits :: Map Int (Maybe Value -> Either Text (Maybe Value))
+  , edits :: Map Int (UserId, Maybe Value -> Either Text (Maybe Value))
   -- ^ The edits of plugins' options asked for and not carried out yet, by
   -- the number the plugins' state knows them by
   -- ("Wiki.App.View.Plugins.Machine"'s @OptionsEdited@): a function cannot
@@ -1870,8 +1870,8 @@ component =
       -- cut the write off, and gives them to the plugin while the write is
       -- out ('PluginsMachine.held').
       FromView (PluginOptions p o) -> Machine.happen pluginsSpec (PluginsMachine.OptionsChosen p o)
-      -- An edit is kept by its number in the step that numbers it, and the
-      -- plugin is given meanwhile the edit applied to the options it has.
+      -- An edit is kept by its number in the step that numbers it
+      -- ('editOptionsOf').
       FromView (PluginOptionsEdit p edit) -> editOptionsOf p edit
       FromStart p (ChangeOptions edit) -> editOptionsOf p edit
       FromPluginOptions p (SaveOptions o) -> Machine.happen pluginsSpec (PluginsMachine.OptionsChosen p o)
@@ -2183,15 +2183,19 @@ component =
     -- what it held, and drops a write chosen in the session before. The
     -- same number changes nothing.
     -- An edit of a plugin's options a surface asked for, kept by its
-    -- number in the step that numbers it; the plugin is given meanwhile
-    -- the edit applied to the options it has.
+    -- number in the step that numbers it, with the user signed in, for
+    -- whom alone it is made; the plugin is given meanwhile the edit
+    -- applied to the options it has. Nobody signed in has no options to
+    -- edit.
     editOptionsOf :: PluginId -> (Maybe Value -> Either Text (Maybe Value)) -> H.HalogenM (State m) Action Slots output m ()
     editOptionsOf p edit = do
-      (n, given') <- state $ \st ->
-        let n = st.nextEdit
-            now' = optionsFor p (context st).plugins
-         in ((n, either (const now') identity (edit now')), st {edits = Map.insert n edit st.edits, nextEdit = n + 1})
-      Machine.happen pluginsSpec (PluginsMachine.OptionsEdited p n given')
+      numbered <- state $ \st -> case st.session.user of
+        Nothing -> (Nothing, st)
+        Just u ->
+          let n = st.nextEdit
+              now' = optionsFor p (context st).plugins
+           in (Just (n, either (const now') identity (edit now')), st {edits = Map.insert n (u.id, edit) st.edits, nextEdit = n + 1})
+      for_ numbered $ \(n, given') -> Machine.happen pluginsSpec (PluginsMachine.OptionsEdited p n given')
 
     newPluginSession :: H.HalogenM (State m) Action Slots output m ()
     newPluginSession = do
@@ -2254,7 +2258,7 @@ component =
       PluginsMachine.EditOptions asked p n ->
         Machine.AskWith
           (state (\st -> (Map.lookup n st.edits, st {edits = Map.delete n st.edits})))
-          (Machine.run . maybe (pure (Left (Invalid "The change was dropped before it could be made."))) (editOptions p))
+          (Machine.run . maybe (pure (Left (Invalid "The change was dropped before it could be made."))) (\(u, edit) -> editPluginOptions u p edit))
           (PluginsMachine.OptionsWritten asked p . answerOf)
       -- The edits dropped with a session before are forgotten in the step
       -- that drops them.
@@ -2888,23 +2892,5 @@ conversionNotice st = case st.here of
 -- | The answer of the backend, as a machine takes it. The backend gives
 -- what went wrong as a 'Left' and does not throw for it; what it throws
 -- all the same is taken as the failure it is, or as 'Unreachable'.
--- | An edit of a plugin's options for the reader, made on the options the
--- server keeps now ('pluginsFresh', never a copy the tab kept): the result
--- written, or cleared for none. When the edit leaves the options as they
--- are, nothing is written, and the answer is the choice as read. A refusal
--- of the edit is 'Invalid', in its words.
-editOptions :: (MonadPlugins n) => PluginId -> (Maybe Value -> Either Text (Maybe Value)) -> n (Either WikiError PluginChoice)
-editOptions p edit =
-  pluginsFresh >>= \case
-    Left e -> pure (Left e)
-    Right known ->
-      let choice = Map.lookup p known.mine
-          before = choice >>= \c -> c.options
-       in case edit before of
-            Left why -> pure (Left (Invalid why))
-            Right after
-              | after == before -> pure (Right PluginChoice {state = maybe PluginDefault (\c -> c.state) choice, options = before})
-              | otherwise -> maybe (clearPluginOptions p) (setPluginOptions p) after
-
 answerOf :: Either SomeException (Either WikiError a) -> Either WikiError a
 answerOf = either (\e -> Left (fromMaybe (Unreachable (toS (displayException e))) (fromException e))) identity

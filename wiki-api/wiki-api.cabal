@@ -99,6 +99,7 @@ library
       filepath,
       http-api-data,
       protolude,
+      SHA >= 1.6.4 && < 1.7,
       scientific,
       servant >= 0.20.3 && < 0.21,
       servant-multipart-api >= 0.13 && < 0.14,

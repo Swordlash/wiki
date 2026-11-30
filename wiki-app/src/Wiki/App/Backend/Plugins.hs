@@ -17,6 +17,10 @@
 -- from its state, so that a change of one never writes the other back.
 module Wiki.App.Backend.Plugins
   ( MonadPlugins (..)
+  , editPluginOptions
+  , editAttempts
+  , changedElsewhere
+  , anotherAccount
   )
 where
 
@@ -27,11 +31,12 @@ import Data.Type.Equality (type (~))
 import Halogen.Query.HalogenM (HalogenM)
 import Halogen.Query.HalogenM qualified as H
 import Protolude
-import Wiki.Api.Plugins (PluginChoice, PluginId, PluginState, Plugins, WikiPlugins)
+import Wiki.Api.Plugins (PluginChoice (..), PluginId, PluginOptionsRead (..), PluginState, Plugins, WikiPlugins)
 import Wiki.Api.Plugins.External (ExternalPlugin, ExternalPlugins, ExternalPolicy, Owner)
 import Wiki.App.Backend (WikiError (..))
 import Wiki.App.Backend.Mem (MemWiki, memQuery, memWrite)
-import Wiki.App.Backend.Mem.State (externalPluginsIn, installExternalIn, pluginsIn, removeExternalIn, setExternalPolicyIn, setPluginOptionsIfNoneIn, setPluginOptionsIn, setPluginStateIn, setWikiPluginsIn, wikiPluginsIn)
+import Wiki.App.Backend.Mem.State (externalPluginsIn, installExternalIn, pluginOptionsReadIn, pluginsIn, removeExternalIn, setExternalPolicyIn, setPluginOptionsIfMatchIn, setPluginOptionsIfNoneIn, setPluginOptionsIn, setPluginStateIn, setWikiPluginsIn, wikiPluginsIn)
+import Wiki.Core.Id (UserId)
 
 -- | 'MonadPlugins' is the backend interface for which plugins are on.
 --
@@ -46,12 +51,26 @@ class (Monad m) => MonadPlugins m where
   default pluginsNow :: (MonadTrans t, m ~ t n, MonadPlugins n) => m (Either WikiError Plugins)
   pluginsNow = lift pluginsNow
 
-  -- | 'pluginsNow' as the server answers it at this moment, never a copy
-  -- this tab kept: what an edit of a plugin's options is applied to
-  -- ("Wiki.App.View.Plugins.Machine"'s @EditOptions@).
-  pluginsFresh :: m (Either WikiError Plugins)
-  default pluginsFresh :: (MonadTrans t, m ~ t n, MonadPlugins n) => m (Either WikiError Plugins)
-  pluginsFresh = lift pluginsFresh
+  -- | The signed-in user's options for a plugin, as the server keeps them
+  -- at this moment (never a copy this tab kept), with whose they are and
+  -- their tag ("Wiki.Api.Plugins"'s 'PluginOptionsRead'): what an edit of
+  -- a plugin's options is applied to ("Wiki.App.View.Plugins.Machine"'s
+  -- @EditOptions@). The HTTP backend forgets the copy it kept of what is
+  -- on, so that the next 'pluginsNow' asks the server too. Nobody signed
+  -- in is 'Forbidden'.
+  pluginOptionsRead :: PluginId -> m (Either WikiError PluginOptionsRead)
+  default pluginOptionsRead :: (MonadTrans t, m ~ t n, MonadPlugins n) => PluginId -> m (Either WikiError PluginOptionsRead)
+  pluginOptionsRead = lift . pluginOptionsRead
+
+  -- | Replace the signed-in user's options for a plugin with a value, or
+  -- clear them ('Nothing'), only while they are those of the tag
+  -- 'pluginOptionsRead' gave (@If-Match@): the server checks it in the
+  -- write's own transaction, and options changed since, by another
+  -- device or under another account, are 'Conflict', and nothing is
+  -- written. The other refusals are 'setPluginOptions''s.
+  setPluginOptionsIfMatch :: PluginId -> Text -> Maybe Value -> m (Either WikiError PluginChoice)
+  default setPluginOptionsIfMatch :: (MonadTrans t, m ~ t n, MonadPlugins n) => PluginId -> Text -> Maybe Value -> m (Either WikiError PluginChoice)
+  setPluginOptionsIfMatch p tag = lift . setPluginOptionsIfMatch p tag
 
   -- | Turn a plugin on or off for the signed-in user, or give it back to
   -- its default. The result is the user's choice for the plugin after it.
@@ -141,7 +160,8 @@ class (Monad m) => MonadPlugins m where
 -- of the tree goes on meanwhile.
 instance (MonadPlugins m) => MonadPlugins (HalogenM st act slots output m) where
   pluginsNow = H.async pluginsNow
-  pluginsFresh = H.async pluginsFresh
+  pluginOptionsRead = H.async . pluginOptionsRead
+  setPluginOptionsIfMatch p tag = H.async . setPluginOptionsIfMatch p tag
   setPluginState p = H.async . setPluginState p
   setPluginOptions p = H.async . setPluginOptions p
   setPluginOptionsIfNone p = H.async . setPluginOptionsIfNone p
@@ -153,10 +173,61 @@ instance (MonadPlugins m) => MonadPlugins (HalogenM st act slots output m) where
   installExternal o manifest bundle = H.async . installExternal o manifest bundle
   removeExternal o = H.async . removeExternal o
 
+-- | An edit of a user's options for a plugin, made on the options the
+-- server keeps (the calendar's "Subscribe", "Wiki.App.Plugin"'s
+-- @OptionsChange@): read them fresh with their tag ('pluginOptionsRead'),
+-- apply the edit, and write the result only while they are still those
+-- ('setPluginOptionsIfMatch'). When the server refuses the write because
+-- they changed meanwhile, on another device, the edit is made again on
+-- the options read again, 'editAttempts' times in all, and then refused
+-- ('changedElsewhere'). An edit that leaves the options as they are
+-- writes nothing, and answers the choice as read. A refusal of the edit
+-- itself (the calendar's fifty-first subscription) is 'Invalid', in its
+-- words.
+--
+-- The edit is for the user given, the one signed in when it was asked
+-- for. When the options read are another user's (another account signed
+-- in since, whose cookie the read went with), nothing is written
+-- ('anotherAccount'); a write that leaves under another account's cookie
+-- all the same is refused by the server, whose tag names the user.
+editPluginOptions :: (MonadPlugins m) => UserId -> PluginId -> (Maybe Value -> Either Text (Maybe Value)) -> m (Either WikiError PluginChoice)
+editPluginOptions u p edit = go editAttempts
+  where
+    go left =
+      pluginOptionsRead p >>= \case
+        Left e -> pure (Left e)
+        Right read'
+          | read'.user /= u -> pure (Left (Conflict anotherAccount))
+          | otherwise -> case edit read'.options of
+              Left why -> pure (Left (Invalid why))
+              Right after
+                | after == read'.options -> pure (Right PluginChoice {state = read'.state, options = read'.options})
+                | otherwise ->
+                    setPluginOptionsIfMatch p read'.tag after >>= \case
+                      Left (Conflict _)
+                        | left > 1 -> go (left - 1)
+                        | otherwise -> pure (Left (Conflict changedElsewhere))
+                      written -> pure written
+
+-- | How many times an edit is made on options read again before it is
+-- refused ('editPluginOptions').
+editAttempts :: Int
+editAttempts = 3
+
+-- | Why an edit was not made: the options changed between each read and
+-- its write.
+changedElsewhere :: Text
+changedElsewhere = "Your settings changed elsewhere. Try again."
+
+-- | Why an edit was not made: the options read were another account's.
+anotherAccount :: Text
+anotherAccount = "Another account is signed in now: the change was not made."
+
 -- | The demo's instance: the in-memory state, by the server's rules.
 instance (MonadIO m) => MonadPlugins (MemWiki m) where
   pluginsNow = memQuery pluginsIn
-  pluginsFresh = memQuery pluginsIn
+  pluginOptionsRead = memQuery . pluginOptionsReadIn
+  setPluginOptionsIfMatch p tag = memWrite . setPluginOptionsIfMatchIn p tag
   setPluginState p = memWrite . setPluginStateIn p
   setPluginOptions p = memWrite . setPluginOptionsIn p . Just
   setPluginOptionsIfNone p = memWrite . setPluginOptionsIfNoneIn p

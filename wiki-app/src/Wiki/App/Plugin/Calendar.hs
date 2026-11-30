@@ -106,6 +106,12 @@ data State = State
   -- ^ The days the month was last told ('marked'), so that a change of
   -- input that changes none of them tells it nothing.
   , month :: Month
+  , listOpen :: Bool
+  -- ^ Whether the list of days is open as it is made: open while the
+  -- month is not drawn, folded once it is. Decided when the list comes
+  -- (the calendar's first day), and the same for as long as the list is
+  -- there, so that no render opens or folds a list the reader may have
+  -- opened or folded since.
   }
 
 -- | Where the month is: not drawn yet (the page the server rendered, the
@@ -133,7 +139,7 @@ surface =
       { initialState = \input -> do
           host <- H.newRefLabel "calendar-month"
           allDays <- H.newRefLabel "calendar-all-days"
-          pure State {input, host, allDays, shown = Nothing, marks = marked input.under, month = Waiting}
+          pure State {input, host, allDays, shown = Nothing, marks = marked input.under, month = Waiting, listOpen = True}
       , render
       , eval =
           H.mkEval
@@ -150,9 +156,7 @@ surface =
       [hh|
         <section class="calendar-days" aria-label="Days">
           <div class="calendar-month" ref={{ st.host }} {{ HE.handler' (EventType "wiki-island-drawn") (Just . MonthDrawn . drawnProblem) }} {{ HE.handler' (EventType "wiki-calendar-day") (fmap DayClicked . clickedDay) }}></div>
-          {% if st.month == Failed %}
-            <p class="calendar-month-failed">The month could not be shown.</p>
-          {% end %}
+          <p class="calendar-month-failed" role="status">{% if st.month == Failed %}The month could not be shown.{% end %}</p>
           {{ listed }}
         </section>
       |]
@@ -163,7 +167,7 @@ surface =
             | otherwise -> [hh|<p class="calendar-empty">No days yet.</p>|]
           ds ->
             [hh|
-              <details class="calendar-all-days" open ref={{ st.allDays }}>
+              <details class="calendar-all-days" {{ [attr "open" "" | st.listOpen] }} ref={{ st.allDays }}>
                 <summary>All days ({{ show (length ds) :: Text }})</summary>
                 <ul class="calendar-day-list">
                   {% for (d, c) in ds %}
@@ -191,13 +195,14 @@ surface =
         st <- get
         unless (input == st.input) $ do
           let marks = marked input.under
-          put st {input, marks}
+              listOpen = if null st.marks && not (null marks) then st.month /= Drawn else st.listOpen
+          put st {input, marks, listOpen}
           when (marks /= st.marks) $
             for_ st.shown (\el -> H.sync (showMonth el marks))
       -- Drawn, the month folds the list, unless the reader has the focus
       -- in it: the check and the fold are one call of the browser's, made
-      -- in this step. The list is open in every render, so no render
-      -- opens or folds it again.
+      -- in this step. The list's attribute stays as it was made
+      -- ('listOpen'), so no render opens or folds it again.
       MonthDrawn Nothing -> do
         modify (\st -> st {month = Drawn})
         gets (\st -> st.allDays) >>= H.getRef >>= traverse_ (H.sync . foldList)

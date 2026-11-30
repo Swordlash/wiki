@@ -2265,6 +2265,12 @@ pre.numbered > code {
   color: var(--muted);
 }
 
+/* The line is always there, so that the list after it keeps its place,
+   and says something only when the month could not be shown. */
+.calendar-month-failed:empty {
+  display: none;
+}
+
 .calendar-empty {
   color: var(--muted);
 }

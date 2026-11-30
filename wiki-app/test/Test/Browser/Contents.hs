@@ -67,6 +67,8 @@ $( browserJS
      , ("js_calendar_unfail", "wiki_test_calendar_unfail", Safe, [t|IO JSText|])
      , ("js_calendar_focused_date", "wiki_test_calendar_focused_date", Safe, [t|IO JSText|])
      , ("js_calendar_narrowPromise", "wiki_test_calendar_narrow", Safe, [t|JSText -> Int -> Int -> IO (Promise Bool)|])
+     , ("js_calendar_fail_heldPromise", "wiki_test_calendar_fail_held", Safe, [t|IO (Promise ())|])
+     , ("js_calendar_days_twicePromise", "wiki_test_calendar_days_twice", Safe, [t|JSText -> JSText -> IO (Promise ())|])
      ]
  )
 
@@ -75,6 +77,12 @@ js_calendar_release = if inBrowser then wait =<< js_calendar_releasePromise else
 
 js_calendar_narrow :: JSText -> Int -> Int -> IO Bool
 js_calendar_narrow a1 a2 a3 = if inBrowser then wait =<< js_calendar_narrowPromise a1 a2 a3 else pure inert
+
+js_calendar_days_twice :: JSText -> JSText -> IO ()
+js_calendar_days_twice a1 a2 = if inBrowser then wait =<< js_calendar_days_twicePromise a1 a2 else pure inert
+
+js_calendar_fail_held :: IO ()
+js_calendar_fail_held = if inBrowser then wait =<< js_calendar_fail_heldPromise else pure inert
 
 js_history_back_heard :: IO ()
 js_history_back_heard = if inBrowser then wait =<< js_history_back_heardPromise else pure inert
@@ -368,7 +376,7 @@ spec m = do
     unsafeIOToPageM js_calendar_fail_first
     (ui, _) <- startWritten m (writeCalendar [day]) (Just "user-admin") (Page (slugs ["team"]) (slugs ["days"]))
     -- The island tells the page, which says so and keeps the list open.
-    untilFound ".calendar-month-failed"
+    untilFound ".calendar-month-failed:not(:empty)"
     find ui ".calendar-month-failed" >>= textContent >>= (`shouldBe` "The month could not be shown.")
     find ui ".calendar-all-days" >>= (`getAttribute` "open") >>= (`shouldBe` Just "")
     unsafeIOToPageM js_calendar_months `shouldReturn` 0
@@ -381,7 +389,7 @@ spec m = do
     waitQuiet
     untilAttribute ".calendar-all-days" "open" Nothing
     unsafeIOToPageM js_calendar_months `shouldReturn` 1
-    length <$> findAll ui ".calendar-month-failed" `shouldReturn` 0
+    find ui ".calendar-month-failed" >>= textContent >>= (`shouldBe` "")
     imported <- fromMaybe [] . decodeStrict . encodeUtf8 . fromJSText <$> unsafeIOToPageM js_calendar_unfail
     imported `shouldBe` ["islands/calendar.js", "islands/calendar.js?attempt=2" :: Text]
 
@@ -409,7 +417,26 @@ spec m = do
     -- focus. The wait is for that new link, or the watchdog.
     unsafeIOToPageM (js_calendar_narrow (toJSText (linkOf d27)) 360 watchdogMs) `shouldReturn` True
     (fromJSText <$> unsafeIOToPageM js_calendar_focused_date) `shouldReturn` iso d27
+    -- Two changes of the days in one step: the cells are drawn twice in
+    -- one turn, and the focus goes to the link of the 27th left in place.
+    let datesJSON ds = toJSText ("[" <> T.intercalate "," ["\"" <> iso d <> "\"" | d <- ds] <> "]")
+    unsafeIOToPageM (js_calendar_days_twice (datesJSON [d27]) (datesJSON [d12, d27]))
+    (fromJSText <$> unsafeIOToPageM js_calendar_focused_date) `shouldReturn` iso d27
     unsafeIOToPageM (js_calendar_today (toJSText ""))
+
+  it "keeps the focus in the list of days when the month's load fails late, and says it failed" $ runPage $ do
+    let day = fromGregorian 2026 11 27
+    unsafeIOToPageM js_calendar_hold
+    (ui, _) <- startWritten m (writeCalendar [day]) (Just "user-admin") (Page (slugs ["team"]) (slugs ["days"]))
+    unsafeIOToPageM js_calendar_held `shouldReturn` 1
+    find ui ".calendar-day a" >>= focus
+    -- The load fails: the line says so, in its place before the list,
+    -- which keeps its element and the focus.
+    unsafeIOToPageM js_calendar_fail_held
+    waitQuiet
+    find ui ".calendar-month-failed" >>= textContent >>= (`shouldBe` "The month could not be shown.")
+    find ui ".calendar-all-days" >>= (`getAttribute` "open") >>= (`shouldBe` Just "")
+    (fromJSText <$> unsafeIOToPageM js_calendar_focused) `shouldReturn` dayWords day
 
   it "keeps the list of days open when the month is drawn while the focus is in it" $ runPage $ do
     let day = fromGregorian 2026 11 27

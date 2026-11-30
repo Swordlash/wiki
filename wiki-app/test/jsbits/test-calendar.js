@@ -24,7 +24,12 @@ function wiki_test_calendar_hold() {
   hooks.load = () => {
     hooks.load = load;
     test.hosts.push(...document.querySelectorAll(".calendar-month"));
-    return new Promise((resolve, reject) => test.held.push(() => load().then(resolve, reject)));
+    return new Promise((resolve, reject) =>
+      test.held.push({
+        go: () => load().then(resolve, reject),
+        fail: () => reject(new TypeError("Failed to fetch dynamically imported module: islands/calendar.js")),
+      }),
+    );
   };
   console.error = (...args) => {
     test.errors.push(args.map(String).join(" "));
@@ -42,7 +47,17 @@ function wiki_test_calendar_held() {
 // the month put in or not, has run by then.
 async function wiki_test_calendar_release() {
   const test = globalThis.wikiTestCalendar;
-  await Promise.all(test.held.map((go) => go().catch(() => {})));
+  await Promise.all(test.held.map(({ go }) => go().catch(() => {})));
+  await new Promise((nextTask) => setTimeout(nextTask));
+  console.error = test.logError;
+}
+
+// Let the held load fail, as on a network that went down, and give back
+// the console. The promise settles a task later, when every reaction to
+// the failure has run.
+async function wiki_test_calendar_fail_held() {
+  const test = globalThis.wikiTestCalendar;
+  for (const { fail } of test.held) fail();
   await new Promise((nextTask) => setTimeout(nextTask));
   console.error = test.logError;
 }
@@ -162,4 +177,16 @@ function wiki_test_calendar_narrow(selector, width, watchdog) {
     observer.observe(month, { childList: true, subtree: true });
     month.style.width = `${width}px`;
   });
+}
+
+// Give the month two lists of days at once, in one turn, as two changes of
+// the days in one step would: each a JSON array of dates, every day linked
+// to "#" and named with its date. The promise settles a task later, when
+// the month has given the focus back (in a microtask of this turn).
+async function wiki_test_calendar_days_twice(first, second) {
+  const host = document.querySelector(".calendar-month");
+  const days = (list) => JSON.stringify(JSON.parse(list).map((day) => [day, "#", day]));
+  globalThis.wikiIslands.showCalendar(host, days(first));
+  globalThis.wikiIslands.showCalendar(host, days(second));
+  await new Promise((nextTask) => setTimeout(nextTask));
 }

@@ -484,7 +484,12 @@ const showCalendar = (host, days) => {
     .load()
     .then((calendar) => {
       if (!stillWanted()) return;
-      wanted.month = calendar.mount(host, wanted.list, () => calendarHooks.now(), wanted.entries);
+      // The month tells its range as it is drawn, inside `mount`, and the
+      // page may answer at once with the entries of that range, kept here
+      // before the month is: they are handed to it once it is.
+      const given = wanted.entries;
+      wanted.month = calendar.mount(host, wanted.list, () => calendarHooks.now(), given);
+      if (wanted.entries !== given) wanted.month.entries(wanted.entries);
       drawn(host, null);
     })
     .catch((error) => {

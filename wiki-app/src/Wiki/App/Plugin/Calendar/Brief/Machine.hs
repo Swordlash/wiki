@@ -179,22 +179,23 @@ data DayRead = DayRead
   deriving stock (Eq, Show)
 
 -- | 'Writing' is the write of ticks out: its ticket, its page, the base it
--- was made on, the ticks, by task index, and whether its answer is still
+-- was made on, the clicks, each a task's index and the state given it, in
+-- the order they were made, and whether its answer is still
 -- wanted (not when the reader changed since it was sent).
 data Writing = Writing
   { ticket :: Ticket
   , page :: PageId
   , base :: UTCTime
-  , ticks :: Map Int Bool
+  , ticks :: [(Int, Bool)]
   , wanted :: Bool
   }
   deriving stock (Eq, Show)
 
 -- | 'Waiting' is the ticks of one page that wait for the write out: the
--- base they were made on, and the ticks, by task index.
+-- base they were made on, and the clicks, in the order they were made.
 data Waiting = Waiting
   { base :: UTCTime
-  , ticks :: Map Int Bool
+  , ticks :: [(Int, Bool)]
   }
   deriving stock (Eq, Show)
 
@@ -293,7 +294,7 @@ data Effect ref
   | -- | Set these boxes, by task index, on the day's page with this
     -- reference, for this date, on this base, under this ticket: its
     -- answer is 'Wrote'.
-    SetTasks Ticket ref Day UTCTime (Map Int Bool)
+    SetTasks Ticket ref Day UTCTime [(Int, Bool)]
   | -- | Wake under this ticket at this moment, as the calendar's machine
     -- does ("Wiki.App.Plugin.Calendar.Machine"'s @WakeAt@).
     WakeAt Ticket LocalTime NominalDiffTime
@@ -327,20 +328,25 @@ step event m = case event of
     Just asked ->
       let freed = maybe identity withTime time m {out = Map.delete ticket m.out}
           stillListed = any (\c -> ((\l -> (l.page, l.version)) <$> Map.lookup asked.date c.days) == Just (asked.page, asked.version)) (calendars freed)
-       in settle $
-            if stillListed
-              then
-                -- A newer text of the page, or none read: the ticks
-                -- waiting on it were made on an older one.
+          held = Map.lookup asked.page freed.reads
+          keptRead = isLeft answer && maybe False (\r -> r.version == asked.version && r.date == asked.date && isRight r.entries) held
+          taken
+            | not stillListed = freed
+            -- A failed read of a version read before: what was read stays
+            -- shown (a read again after a write that failed).
+            | keptRead = freed
+            -- A newer text of the page, or none read: the ticks waiting on
+            -- it were made on an older one.
+            | otherwise =
                 (either (const (dropWaiting asked.page)) (\got -> rebased asked.page got.base) answer)
                   freed {reads = Map.insert asked.page Read {version = asked.version, date = asked.date, entries = answer} freed.reads}
-              else freed
+       in settle taken
   Tick page base index want -> case tickable page base index m of
     Just True ->
       let earlier = case Map.lookup page m.waiting of
             Just w | w.base == base -> w.ticks
             _ -> mempty
-       in settle m {waiting = Map.insert page Waiting {base, ticks = Map.insert index want earlier} m.waiting, notes = Map.delete page m.notes}
+       in settle m {waiting = Map.insert page Waiting {base, ticks = earlier <> [(index, want)]} m.waiting, notes = Map.delete page m.notes}
     -- A box drawn from a text the page no longer has.
     Just False -> (m {notes = Map.insert page pageChanged m.notes}, [])
     Nothing -> (m, [])
@@ -359,9 +365,11 @@ step event m = case event of
                     -- go.
                     Saved got
                       | isNothing (dayOf w.page freed) -> dropWaiting w.page freed
-                      | otherwise -> (newRead w.page got freed) {waiting = Map.adjust (\x -> if x.base == w.base then Waiting {base = got.base, ticks = x.ticks} else x) w.page freed.waiting}
-                    ChangedTo (Just got) -> rebased w.page got.base (newRead w.page got freed) {notes = Map.insert w.page pageChanged freed.notes}
-                    ChangedTo Nothing -> (dropWaiting w.page freed) {relist = True}
+                      | otherwise -> (newRead w.page w.base got freed) {waiting = Map.adjust (\x -> if x.base == w.base then Waiting {base = got.base, ticks = x.ticks} else x) w.page freed.waiting}
+                    ChangedTo (Just got) -> rebased w.page got.base (newRead w.page w.base got freed) {notes = Map.insert w.page pageChanged freed.notes}
+                    -- The reader's tick went back: they are told to tick
+                    -- again, waiting ticks or not.
+                    ChangedTo Nothing -> (dropWaiting w.page freed) {relist = True, notes = Map.insert w.page pageChanged freed.notes}
                     NotSaved why -> freed {notes = Map.insert w.page why freed.notes, reread = Set.insert w.page freed.reread}
     _ -> (m, [])
   -- The calendars are listed again first, and the days whose reads
@@ -440,15 +448,18 @@ dayOf :: PageId -> Model r -> Maybe (PageId, Calendar r, Day, Listed r)
 dayOf page m = head [(cp, c, d, l) | (cp, _) <- m.input.calendars, Just (Right c) <- [Map.lookup cp m.lists], (d, l) <- Map.toList c.days, l.page == page]
 
 -- | The model with a write's answer as the read of its page, at the version
--- of the text read: its listed day moved to that version, so that it is not
--- read again.
-newRead :: PageId -> DayRead -> Model r -> Model r
-newRead page got m = case dayOf page m of
+-- of the text read. Its listed day moves to that version, so that it is
+-- not read again, only while the list still names the version the write
+-- was made on: a list that answered since with another version (another
+-- editor's save) stays, and that version is read.
+newRead :: PageId -> UTCTime -> DayRead -> Model r -> Model r
+newRead page writtenOn got m = case dayOf page m of
   Nothing -> m
   Just (cp, _, d, _) ->
     let version = Version got.base
+        moved l = if l.version == Version writtenOn then Listed {page = l.page, version, ref = l.ref} else l
      in m
-          { lists = Map.adjust (fmap (\c -> c {days = Map.adjust (\l -> Listed {page = l.page, version, ref = l.ref}) d c.days})) cp m.lists
+          { lists = Map.adjust (fmap (\c -> c {days = Map.adjust moved d c.days})) cp m.lists
           , reads = Map.insert page Read {version, date = d, entries = Right got} m.reads
           }
 
@@ -682,8 +693,9 @@ shown m = case today m of
     notesShown = [((\(_, c, d, _) -> (c.name, d)) <$> dayOf p m, said) | (p, said) <- Map.toList m.notes]
     -- The last state the reader gave a box, waiting or being written.
     pendingOf p i =
-      (Map.lookup p m.waiting >>= \w -> Map.lookup i w.ticks)
-        <|> (m.writing >>= \w -> guard (w.wanted && w.page == p) *> Map.lookup i w.ticks)
+      (Map.lookup p m.waiting >>= \w -> lastClick i w.ticks)
+        <|> (m.writing >>= \w -> guard (w.wanted && w.page == p) *> lastClick i w.ticks)
+    lastClick i clicks = head [v | (j, v) <- reverse clicks, j == i]
     isNotCalendar = \case
       NotCalendar _ -> True
       _ -> False

@@ -13,7 +13,7 @@ import Data.Time (UTCTime (..), addUTCTime, fromGregorian)
 import Protolude
 import Test.Hspec
 import Test.Hspec.QuickCheck (prop)
-import Test.QuickCheck (Gen, Property, arbitrary, chooseInt, counterexample, elements, forAllBlind, frequency, listOf, (.&&.), (===), (==>))
+import Test.QuickCheck (Gen, Property, arbitrary, chooseInt, counterexample, elements, forAll, forAllBlind, frequency, listOf, (.&&.), (===), (==>))
 import Wiki.App.View.Page (takesPage)
 import Wiki.App.View.Ticking
 import Wiki.Core.Id (PageId (..), SpaceId (..))
@@ -124,6 +124,15 @@ spec = do
 
 ticking :: Spec
 ticking = describe "Wiki.App.View.Ticking" $ do
+  -- The start page's "Today" writes its clicks through 'clicksWritten':
+  -- the text is the one the page view shows after the same clicks, in the
+  -- same order, on tasks under tasks.
+  prop "writes a sequence of clicks as the page view's clicks write them, in their order" $
+    forAll (elements nested) $ \body ->
+      forAll (listOf ((,) <$> chooseInt (0, tasksCount body - 1) <*> arbitrary)) $ \clicks ->
+        let viewed = foldl' (\s (i, v) -> step (Clicked i v) s) (step (Offered (pageOf "p" body 0)) unstaged) clicks
+         in clicksWritten body clicks === Right viewed.shown
+
   prop "keeps every tick through any event but a save, a reason to clear and a click, and shows the page with them" $
     forAllBlind (listOf genEvent) $ \events -> forAllBlind genEvent $ \made ->
       let s = after' events
@@ -207,3 +216,15 @@ ticking = describe "Wiki.App.View.Ticking" $ do
     let s = step (Offered (pageOf "p" tasksText 0)) unstaged
     (step (Refused 3) s).drawn `shouldBe` Map.fromList [(3, 1)]
     (step (Clicked 3 True) s).drawn `shouldBe` mempty
+
+-- | Texts with tasks under tasks, at several depths.
+nested :: [Text]
+nested =
+  [ tasksText
+  , "- [ ] a\n  - [ ] b\n    - [ ] c\n    - [x] d\n  - [ ] e\n- [x] f\n  - [x] g\n"
+  , "- [x] a\n  - [x] b\n  - [x] c\n"
+  ]
+
+-- | How many tasks a text has.
+tasksCount :: Text -> Int
+tasksCount = T.count "["

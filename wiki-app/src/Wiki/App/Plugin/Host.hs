@@ -223,7 +223,7 @@ ownList context kind wanted = do
 -- with the page's key this browser holds. A save refused because the page
 -- was saved since is 'Changed' with no page. Clicks that change no box save
 -- nothing, and the answer is the page as read.
-ownSetTasks :: (MonadLoad m) => PageKind -> PageRef -> UTCTime -> Map Int Bool -> m (Either TaskRefusal PageText)
+ownSetTasks :: (MonadLoad m) => PageKind -> PageRef -> UTCTime -> [(Int, Bool)] -> m (Either TaskRefusal PageText)
 ownSetTasks kind r base clicks = do
   endPreload
   attempt (getPage r.space r.path) >>= \case

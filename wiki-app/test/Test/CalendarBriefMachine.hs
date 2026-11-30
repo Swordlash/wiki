@@ -196,6 +196,15 @@ rules server e previous m effects =
        | SetTasks _ page _ base _ <- effects
        , baseOf page m /= Just base
        ]
+    <> [ "a write's answer moved a listing made since"
+       | Wrote t _ _ <- [e]
+       , Just writing' <- [previous.writing]
+       , writing'.ticket == t
+       , let listedOf x = head [l.version | Right c <- Map.elems x.lists, l <- Map.elems c.days, l.page == writing'.page]
+       , Just before' <- [listedOf previous]
+       , before' /= Version writing'.base
+       , listedOf m /= Just before'
+       ]
     <> [ "ticks waiting on a base the page's text read no longer has"
        | (page, waiting') <- Map.toList m.waiting
        , baseOf page m /= Just waiting'.base
@@ -373,7 +382,7 @@ play w = \case
                         | versionTime v /= base -> (if even v then ChangedTo Nothing else ChangedTo (Just (dayRead kept)), w1)
                         | not editable -> (NotSaved "You may not edit this page.", w1)
                         | otherwise ->
-                            let es' = [(e {task = maybe e.task (\k -> Map.lookup k ticks <|> e.task) n} :: DayEntry) | (e, n) <- indexed es]
+                            let es' = [(e {task = maybe e.task (\k -> head [want | (at, want) <- reverse ticks, at == k] <|> e.task) n} :: DayEntry) | (e, n) <- indexed es]
                                 saved = (w1.saves, es')
                              in (Saved (dayRead saved), w1 {server = Map.insert c (KeptDays editable (Map.insert d saved ds)) w1.server, saves = w1.saves + 1, written = w1.written + 1})
                       Nothing -> (ChangedTo Nothing, w1)
@@ -552,15 +561,35 @@ spec = describe "Wiki.App.Plugin.Calendar.Brief.Machine" $ do
         writes w = [(page, ticks) | SetTasks _ page _ _ ticks <- w.asks]
     it "sends one write at a time; two clicks on its page meanwhile go together after it, on the version it saved" $ do
       let w1 = play (readAll (start server)) (Click 0)
-      writes w1 `shouldBe` [(page1, Map.fromList [(0, True)])]
+      writes w1 `shouldBe` [(page1, [(0, True)])]
       let w2 = foldl' play w1 [Click 1, Click 1, Click 1]
-      writes w2 `shouldBe` [(page1, Map.fromList [(0, True)])]
+      writes w2 `shouldBe` [(page1, [(0, True)])]
       let w3 = play w2 (Answer 0 True)
-      writes w3 `shouldBe` [(page1, Map.fromList [(1, True)])]
+      -- The three clicks, in the order made.
+      writes w3 `shouldBe` [(page1, [(1, True), (1, False), (1, True)])]
       [base | SetTasks _ _ _ base _ <- w3.asks] `shouldBe` [versionTime 2]
       let w4 = play w3 (Answer 0 True)
       [l.entry.task | l <- (shown w4.model).today] `shouldBe` [Just True, Just True, Just False]
       w4.faults `shouldBe` []
+    it "says to tick again when the page changed and the host could not read it, ticks waiting or not" $ do
+      -- Version 2 of the page, saved elsewhere: the host answers that it
+      -- changed, without it.
+      let w1 = foldl' play (readAll (start server)) [Click 0, Edit 0 0 [task 0 "a", task 1 "b"], Answer 0 True]
+      Map.toList w1.model.notes `shouldBe` [(page1, "The page changed; tick again.")]
+      w1.faults `shouldBe` []
+    it "keeps the entries read when the read after a failed write fails too" $ do
+      let w1 = foldl' play (readAll (start server)) [Click 0, Answer 0 False]
+      [() | ReadDay {} <- w1.asks] `shouldBe` [()]
+      let w2 = play w1 (Answer 0 False)
+      [l.entry.label | l <- (shown w2.model).today] `shouldBe` ["a", "b", "c"]
+      Map.toList w2.model.notes `shouldBe` [(page1, "down")]
+      w2.faults `shouldBe` []
+    it "keeps a listing of another version that answered while the write was out" $ do
+      -- A save elsewhere (version 2), listed; another (version 3); then the
+      -- write's answer, with the page as it is now.
+      let w1 = foldl' play (readAll (start server)) [Click 0, Edit 0 0 [task 0 "a", task 1 "b"], TryAgain, Answer 1 True, Edit 0 0 [task 0 "a", task 1 "b"], Answer 0 True]
+      [l.version | Right c <- Map.elems w1.model.lists, l <- Map.elems c.days, l.page == page1] `shouldBe` [Version (versionTime 2)]
+      w1.faults `shouldBe` []
     it "takes no click on a calendar the reader may not edit" $ do
       let w = play (readAll (start server)) (Click 2)
       writes w `shouldBe` []

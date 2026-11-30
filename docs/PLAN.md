@@ -2990,7 +2990,25 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   `WIKI_INSECURE=1` in `clients/wiki.sh` (#378); plain HTTP on the
   TLS port is redirected to HTTPS, and HSTS is sent only with
   `--hsts`, off by default because it applies to the host name on
-  every port (#379). **Two of a reader's writes to one comment
+  every port (#379). **`clients/wiki.sh` and a curl that reads no
+  descriptor (#400, 2026-11-27; the owner ran it under MSYS2 with
+  `/clang64/bin/curl`):** curl's config (the sign-in, the proxy,
+  `insecure`, and the request's whole address as its last line) goes
+  to curl's standard input for every request, in place of
+  descriptor 3, which a Windows curl cannot read; no address and no
+  text a user typed is on the command line; a curl that read no
+  config has no address and sends nothing. A failure quotes nothing
+  of curl's text (the owner, the same day: curl echoes a rejected
+  proxy with its password, and no pattern takes that out for
+  certain; `main` already showed it): the script's own words, curl's
+  status number, and how to see curl's own words. A search's query
+  is encoded by the script (a space as `%20`). Left (the owner, nine
+  rounds): the suggested command does not carry the client's own
+  settings; with both `all_proxy` and `ALL_PROXY` set the failure
+  names the second; a wrapper that closes its curl's standard input
+  outright leaves curl waiting; a password with a Ctrl-Z byte ends
+  the config early for a Windows curl. Not tested on Windows by
+  anyone: the owner tries `/clang64/bin/curl`. **Two of a reader's writes to one comment
   (#398, 2026-11-27; found by the comments' own property on #396's
   CI run, seed 1253759430):** two quick edits of a comment could
   show the first edit's text after the second's, because a write's
@@ -3061,17 +3079,86 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   character); a numbered day's list is drawn with bullets; on a
   slide, a `[[!pause]]` inside a day's list ends the join, and a
   day's list revealed in steps shows a group's name a step early;
-  in the preview the lists taken in lose their own line markers. (3) The kind "calendar" (in
+  in the preview the lists taken in lose their own line markers. (3, merged, #401) The kind "calendar" (in
   `knownKinds`, an `OtherKind`, no new constructor) and the
   interface's one new contribution, `pageKind`: "New page" offers
   the kinds of the plugins that are on, the page view mounts the
   plugin's surface, and with the plugin off the page shows as a
   document; the calendar's first surface lists its days, the pages
-  under it titled with a date, as links. (4) The library as a lazy
-  island, after a spike handed back (size, the five-day week, the
-  line of the present time, clicks without the interaction
-  package): month with the highlights, weeks of five and seven
-  days, the day; a click opens a day's page that exists. **One way
+  under it titled with a date, as links. As built: the surface is a
+  component the host mounts after the page's text (not on a
+  version's view), fed the pages under it, each with a `Link` the
+  host built; "New page" offers a plugin's kinds once this
+  session's built-in settings are read, and each submission has a
+  ticket that a change of the form drops; "Presentation" is offered
+  for a document or a presentation only; the check of reserved ids
+  is made where a manifest is uploaded, so a plugin stored under an
+  id the wiki took since is listed, cannot run, and can be removed.
+  Left (the owner, 2026-11-28; four rounds): a plugin turned off
+  between a submission being marked as sent and the request still
+  makes a calendar; a dropped submission's template read is not
+  stopped; a day added in another tab is listed only once this tab
+  reads the space's pages again, as the tree is; a stored "off" for
+  an external plugin once installed under the id `calendar` turns
+  the built-in one off (the fix is a schema step that drops those
+  choices at the upgrade; nobody has such a plugin); the backends
+  take `setPageKind` to a calendar, which the interface never asks
+  for; the adoption of a calendar's page the server rendered is not
+  tested. (4) The library as a lazy island: month with the highlights,
+  weeks of five and seven days, the day; a click opens a day's page
+  that exists. **The spike (2026-11-27, every feature tried in
+  Chromium under the page's CSP):** FullCalendar 7.1.5 (MIT, one
+  package with `temporal-polyfill` as its peer): 81 KB gzip of
+  JavaScript and 3.5 KB of CSS as a lazy file of its own, not
+  precached; no CSP change; month, the two weeks and the day,
+  whole-day entries above, the line of the present time, Monday
+  first, a 24-hour clock, clicks on an entry and on a day's number
+  without the interaction package, the range reported on paging,
+  nothing draggable, colours from our CSS variables, and a month
+  that fits 390 px. FullCalendar 6 (the legacy line) and
+  `@event-calendar/core` are smaller (66 and 55 KB) and both
+  overflow at a phone's width; the second has no licence file and
+  no links on the days' numbers. To do in the build: the month
+  shows highlights only through a refetch when the view changes;
+  the island mounts on a child element of its own; today's cell
+  takes a quiet tint from our tokens, not the library's yellow (the
+  owner disliked a yellow band on #397); Tab passes every day's
+  number before the first entry. Built in two pull requests: (4a)
+  the island, the bundle and the binding, the month alone (merged, #403; left by the owner's word of 2026-11-28, four rounds: today's tint follows the month's own UTC clock, so across the night the clocks change it can stay on yesterday for up to an hour; Tab passes every linked day's number):
+  the days that have a page are links, a click opens one, and the
+  list of days folds under it; the interface gains two functions
+  beside a link's properties (`openLink`, `linkAddress`); (4b) the
+  entries, designed 2026-11-27: the page view gives each page under
+  the calendar a read of its own, built from what the page view has
+  (the host's capabilities stay as they are; a plugin can read only
+  the pages under its page); the plugin parses the text inside the
+  ask's work (no text over 64 KB); the surface becomes a machine
+  (the range the island shows, at most four reads out and never two
+  for one page, a ticket for each, a change of reader or calendar
+  emptying it in the step that takes it, a failed read kept until
+  "Try again"); the island is told every entry and filters by its
+  view; missed follows the page view's clock. In two pull requests:
+  the machine with the month's highlights (merged, #404), then the
+  weeks and the day (being built). As merged, #404 differs from the
+  design in three ways: the clock is not a ticker in the input but
+  the page view's `ReaderClock`, and the machine keeps one wake to
+  the next deadline among the entries the view shows; a read of a
+  day's page always asks the server (the host ends the backend's
+  preload before it), so "Try again" and a page listed at a newer
+  version never get a kept copy; a kept read is drawn only under the
+  date it was read for. An entry at a time alone is drawn one minute
+  long in the month, never past its day. The focus on an entry is
+  given back by its day, time and label, else to the day's link.
+  Left (the owner, 2026-11-30; four rounds): two entries of one day
+  with the same time and label are not told apart for the focus; a
+  deadline in the hour the clocks skip wakes an hour late, as on the
+  day's page; the month is told every entry read since the calendar
+  was opened, not only the range shown (moved to the weeks' pull
+  request); a change made in another tab reaches the calendar only
+  when the page view reads its list again; each visit reads the
+  month again; at a phone's width the cells are tight, and entries
+  wrap; the 64 KB cap is written in two places; `whenShown` polls up
+  to 60 frames for the library to show a new entry. **One way
   to read the entries:** the plugin's capability lists the
   calendar's children and reads each day's page in the range with
   the calls that exist (`getPage` is a read and records nothing),
@@ -3103,8 +3190,31 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   reads there, orange if red does not): on a day's page, in the
   calendar's view and in the brief. This needs the page's date and
   the present time where the list is drawn, which #397's renderer
-  does not have; it is a small pull request of its own after #397
-  for the day's page, and part of (4) and (5). In the brief, a
+  does not have: #402 for the day's page, and part of (4) and (5).
+  **Not by a ticker (the owner, 2026-11-27: "wystarczy odpalić
+  timer z callbackiem zamiast odświeżania"):** nothing re-renders
+  each minute; one timer runs to the next moment at which a mark
+  can change (the earliest deadline of a task not done), the clock
+  is read when it fires, and the next is set; no timer when nothing
+  can change. On the day's page the page view owns it; in the
+  calendar its machine does, which knows the entries read. **On
+  the day's page, merged (#402):** a task not done whose deadline
+  has come (its hour, a span's end, the end of the day for a task of
+  the whole day) is red, and its box is named "Missed: …" for a
+  screen reader; the renderer stays pure (an option with the page's
+  date and the present time, off for the feed and the server); the
+  page view reads the browser's clock when a day's page is shown or
+  its shown text changes, and keeps one timer, killed when replaced,
+  to the next deadline, its pause asked of the browser as a
+  difference of two instants and capped at 12 hours; the first
+  render is the server's. Under `forced-colors` a wavy underline; a
+  task without text of its own has a ring round its box. Left (the
+  owner, 2026-11-28; four rounds): a deadline inside the hour
+  skipped or repeated when the clocks change is resolved one way by
+  the timer and another by the mark, and in the repeated hour a mark
+  can go for that hour; an old version of a day's page and a
+  template titled with a date are marked by the same rule; a fetch
+  of a day's page renders once more than before. In the brief, a
   highlighted task that was missed stays, under the day it belongs
   to, until it is ticked or moved to another day; and a task is
   ticked from the brief, which writes the day's page it is on (a

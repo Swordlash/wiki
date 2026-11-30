@@ -1,22 +1,47 @@
+{-# OPTIONS_GHC -Wno-orphans #-}
+
 -- | An edit of a plugin's options ("Wiki.App.View.Plugins.Machine"'s
 -- @OptionsEdited@), as the calendar's "Subscribe" makes one, over any
 -- order of the tab's clicks, the server's handling, and another device's
 -- changes to the same options: the edit is made on the options the server
 -- keeps when its turn comes, so nothing another device wrote since the tab
 -- read its options is lost, and each of the tab's clicks has its effect.
+--
+-- The machine's runs take an edit's read and write as one step of the
+-- server. The edit's own work ("Wiki.App.Backend.Plugins"'s
+-- 'editPluginOptions') is run apart, over the in-memory backend by the
+-- server's rules, with something done between each of its requests:
+-- another device's change, another account signed in, a read answered from
+-- an old copy (the service worker's, when the network fails).
 module Test.PluginsEdits (spec) where
 
+import Control.Monad.Trans.Reader (ask)
 import Data.Aeson (Value)
+import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
 import Data.Map.Strict qualified as Map
-import Protolude
+import Protolude hiding (ask)
 import Test.Hspec
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
-import Wiki.Api.Plugins (PluginChoice (..), PluginId (..), PluginState (..), Plugins (..))
+import Wiki.Api.Plugins
+  ( PluginChoice (..)
+  , PluginId (..)
+  , PluginOptionsRead (..)
+  , PluginState (..)
+  , Plugins (..)
+  )
 import Wiki.App.Backend (WikiError (..))
+import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
+import Wiki.App.Backend.Mem.State (MemState (..), pluginOptionsReadIn, setPluginOptionsIn)
+import Wiki.App.Backend.Plugins (MonadPlugins (..), anotherAccount, changedElsewhere, editAttempts, editPluginOptions)
+import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Plugin.Calendar.Options (Subscription (..), isSubscribed, subscribe, subscriptions, unsubscribe)
 import Wiki.App.View.Plugins.Machine
-import Wiki.Core.Id (PageId (..), SpaceId (..))
+import Wiki.Core.Id
+  ( PageId (..)
+  , SpaceId (..)
+  , UserId (..)
+  )
 
 calendarId :: PluginId
 calendarId = PluginId "calendar"
@@ -126,8 +151,126 @@ holds r =
           , shownOptions r.model calendarId === r.server
           ]
 
+-- | What happens between two requests of an edit's work.
+data Between
+  = -- | Another device of the editor subscribes to its calendar of this
+    -- number.
+    DeviceAdds Int
+  | -- | Another account signs in in this browser: the requests go with its
+    -- cookie from now on.
+    ReaderSignsIn
+  | -- | The next read is answered from a copy of the options kept when the
+    -- run began (the service worker's, the network failing).
+    OldCopy
+  | -- | Nothing.
+    Quiet
+  deriving stock (Eq, Show)
+
+genBetween :: Gen [Between]
+genBetween = listOf (frequency [(3, DeviceAdds <$> chooseInt (1, 4)), (1, pure ReaderSignsIn), (2, pure OldCopy), (4, pure Quiet)])
+
+-- | The state an edit's work runs over: what happens next between its
+-- requests, the in-memory wiki, the editor's options read as the run began,
+-- and how many reads were made.
+data Bench = Bench
+  { between :: IORef [Between]
+  , wiki :: IORef MemState
+  , oldCopy :: PluginOptionsRead
+  , reads :: IORef Int
+  }
+
+type Interfered = ReaderT Bench (MemWiki IO)
+
+-- | The edit's work over the in-memory backend, with something happening
+-- before each request: its read and its write are separate requests, as
+-- over HTTP. Every other method is the in-memory backend's.
+instance MonadPlugins Interfered where
+  pluginOptionsRead p = do
+    b <- ask
+    liftIO (atomicModifyIORef' b.reads (\n -> (n + 1, ())))
+    happened <- interfere
+    if happened == OldCopy then pure (Right b.oldCopy) else lift (pluginOptionsRead p)
+  setPluginOptionsIfMatch p tag options = interfere >> lift (setPluginOptionsIfMatch p tag options)
+  setPluginOptions p options = interfere >> lift (setPluginOptions p options)
+  clearPluginOptions p = interfere >> lift (clearPluginOptions p)
+
+-- | What happens before a request, done to the wiki.
+interfere :: Interfered Between
+interfere = do
+  b <- ask
+  next <- liftIO (atomicModifyIORef' b.between (\case [] -> ([], Quiet); x : rest -> (rest, x)))
+  liftIO . modifyIORef' b.wiki $ \st -> case next of
+    DeviceAdds k ->
+      let asEditor = st {current = Just editorId}
+          now' = either (const Nothing) (\r -> r.options) (pluginOptionsReadIn calendarId asEditor)
+       in case subscribe Subscription {page = devicePage k, space = SpaceId "s"} now' >>= \o -> first show (setPluginOptionsIn calendarId o asEditor) of
+            Right (st', _) -> st' {current = st.current}
+            Left _ -> st
+    ReaderSignsIn -> st {current = Just readerId}
+    _ -> st
+  pure next
+
+editorId, readerId :: UserId
+editorId = UserId "user-editor"
+readerId = UserId "user-reader"
+
+-- | One edit's work, subscribing the editor to the tab's calendar, with
+-- this happening between its requests, from options the editor's other
+-- device made: its answer, the editor's and the reader's options after it,
+-- and how many reads it made.
+editRun :: [Int] -> [Between] -> IO (Either WikiError PluginChoice, Maybe Value, Maybe Value, Int, [Between])
+editRun earlier happens = do
+  let seed0 = (demoState demoNow) {current = Just editorId}
+      start' = foldl' (\st k -> either (const st) fst (subscribe Subscription {page = devicePage k, space = SpaceId "s"} (either (const Nothing) (\r -> r.options) (pluginOptionsReadIn calendarId st)) >>= \o -> first show (setPluginOptionsIn calendarId o st))) seed0 earlier
+  wiki <- newMemWiki start'
+  between <- newIORef happens
+  readCount <- newIORef 0
+  old <- either (panic . show) pure (pluginOptionsReadIn calendarId start')
+  answer <- runMemWiki wiki (runReaderT (editPluginOptions editorId calendarId (subscribe Subscription {page = tabPage 1, space = SpaceId "s"})) Bench {between, wiki, oldCopy = old, reads = readCount})
+  st <- readIORef wiki
+  let optionsOf u = either (const Nothing) (\r -> r.options) (pluginOptionsReadIn calendarId st {current = Just u})
+  n <- readIORef readCount
+  left <- readIORef between
+  pure (answer, optionsOf editorId, optionsOf readerId, n, take (length happens - length left) happens)
+
 spec :: Spec
 spec = describe "Wiki.App.View.Plugins.Machine, an edit of a plugin's options" $ do
+  prop "makes an edit's work on what the server keeps between its requests: no other device's change lost, nothing written under another account, and at most three tries" $
+    forAll (sublistOf [1, 2]) $ \earlier -> forAll genBetween $ \happens -> ioProperty $ do
+      (answer, mine, theirs, n, happened) <- editRun earlier happens
+      let devices = [k | DeviceAdds k <- happened] <> earlier
+          onMine = map (\x -> x.page) (subscriptions mine)
+      pure
+        $ counterexample (show (answer, mine, theirs, n))
+        $ cover 20 (any (\case DeviceAdds _ -> True; _ -> False) (drop 1 happened)) "another device between the requests"
+        $ cover 10 (ReaderSignsIn `elem` happened) "another account signed in"
+        $ cover 10 (OldCopy `elem` happened) "an old copy read"
+        $ conjoin
+          [ counterexample "the other account's options were written" (subscriptions theirs === [])
+          , counterexample "the attempts did not end" (n <= editAttempts)
+          , case answer of
+              Right _ -> counterexample "the edit is not on the server" (tabPage 1 `elem` onMine)
+              Left (Conflict why) -> counterexample (toS why) (why `elem` [changedElsewhere, anotherAccount])
+              Left e -> counterexample (show e) False
+          , -- Every subscription the editor's other device made is
+            -- kept, whenever it was made.
+            conjoin [counterexample ("device " <> show k <> " lost") (devicePage k `elem` onMine) | k <- devices]
+          ]
+
+  it "ends in the refusal when every read is an old copy, and writes nothing" $ do
+    (answer, mine, _, n, _) <- editRun [1] (concat (replicate 3 [OldCopy, DeviceAdds 2]))
+    answer `shouldBe` Left (Conflict changedElsewhere)
+    n `shouldBe` editAttempts
+    map (\x -> x.page) (subscriptions mine) `shouldBe` [devicePage 1, devicePage 2]
+
+  it "makes no edit for another account signed in before its read, nor after a refusal" $ do
+    (answer, _, theirs, _, _) <- editRun [] [ReaderSignsIn]
+    answer `shouldBe` Left (Conflict anotherAccount)
+    theirs `shouldBe` Nothing
+    (answer', _, theirs', _, _) <- editRun [] [Quiet, DeviceAdds 1, ReaderSignsIn]
+    answer' `shouldBe` Left (Conflict anotherAccount)
+    theirs' `shouldBe` Nothing
+
   modifyMaxSuccess (const 2000) . prop "keeps what another device wrote, and makes each click's change" $
     forAll genSteps $ \steps ->
       let devicesBetween = any isClick (drop 1 (dropWhile (not . isDevice) steps))

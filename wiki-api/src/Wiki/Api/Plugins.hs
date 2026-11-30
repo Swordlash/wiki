@@ -37,6 +37,10 @@ module Wiki.Api.Plugins
   , PluginChoice (..)
   , PluginStateChange (..)
   , PluginOptions (..)
+  , PluginOptionsRead (..)
+  , optionsTag
+  , ifMatchTag
+  , optionsChanged
   , maxOptionsBytes
   , optionsTooLarge
   , optionsNull
@@ -53,16 +57,18 @@ module Wiki.Api.Plugins
 where
 
 import Control.Monad.Fail (fail)
-import Data.Aeson (FromJSON (..), FromJSONKey (..), FromJSONKeyFunction (..), ToJSON (..), ToJSONKey (..), Value (..), eitherDecode, withText)
+import Data.Aeson (FromJSON (..), FromJSONKey (..), FromJSONKeyFunction (..), ToJSON (..), ToJSONKey (..), Value (..), eitherDecode, encode, withText)
 import Data.Aeson.Types (toJSONKeyText)
 import Data.ByteString.Lazy qualified as BSL
 import Data.Char (isAsciiLower)
+import Data.Digest.Pure.SHA (sha256, showDigest)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as T
 import Protolude
 import Servant.API (JSON, MimeUnrender (..))
 import Web.HttpApiData (FromHttpApiData (..), ToHttpApiData (..))
+import Wiki.Core.Id (UserId (..))
 
 --------------------------------------------------------------------------------
 -- A plugin's id
@@ -178,6 +184,43 @@ instance {-# OVERLAPPING #-} MimeUnrender JSON PluginOptions where
         Left e -> Left e
         Right Null -> Left (toS optionsNull)
         Right v -> Right (PluginOptions v)
+
+-- | 'PluginOptionsRead' is a user's options for one plugin as
+-- @GET api\/v1\/account\/plugins\/\<id>\/options@ answers them: whose they
+-- are, the user's state for the plugin, the options ('Nothing' when the
+-- user has none), and their tag ('optionsTag'). A write of the options sent with the tag in @If-Match@
+-- is made only while the options are still these, for this user: so an
+-- edit made on the options read (the calendar's subscriptions) does not
+-- write back over a change made since on another device, and a write
+-- that leaves under another account's cookie is refused.
+data PluginOptionsRead = PluginOptionsRead
+  { user :: UserId
+  , state :: PluginState
+  , options :: Maybe Value
+  , tag :: Text
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON)
+
+-- | The tag of a user's options for a plugin, or of their having none: the
+-- SHA-256, in hex, of the user's id, the plugin's id and the options as
+-- the server writes them out (the keys of an object in order). The same
+-- options under another user, or another plugin, have another tag. It is
+-- opaque to whoever reads it: a browser sends it back as it came.
+optionsTag :: UserId -> PluginId -> Maybe Value -> Text
+optionsTag u p o = toS (showDigest (sha256 (BSL.fromStrict (encodeUtf8 (u.text <> "\n" <> p.text <> "\n")) <> maybe "none" (("some " <>) . encode) o)))
+
+-- | The tag an @If-Match@ header names: the tag between double quotes, as
+-- an entity tag is written, or bare.
+ifMatchTag :: Text -> Text
+ifMatchTag t = fromMaybe stripped (T.stripPrefix "\"" stripped >>= T.stripSuffix "\"")
+  where
+    stripped = T.strip t
+
+-- | Why a write of options with @If-Match@ was refused: the options are
+-- not those of the tag any more (412). Nothing was written.
+optionsChanged :: Text
+optionsChanged = "Your options for this plugin changed since they were read, here or elsewhere: nothing was written."
 
 -- | The most bytes of JSON one plugin's options take: 16 kB (16 × 1024
 -- bytes). Options are a plugin's settings; anything larger is not one.

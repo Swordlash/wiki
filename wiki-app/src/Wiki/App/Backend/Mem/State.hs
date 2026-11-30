@@ -178,6 +178,8 @@ module Wiki.App.Backend.Mem.State
   , setPluginStateIn
   , setPluginOptionsIn
   , setPluginOptionsIfNoneIn
+  , pluginOptionsReadIn
+  , setPluginOptionsIfMatchIn
   , wikiPluginsIn
   , setWikiPluginsIn
   )
@@ -217,7 +219,7 @@ import Wiki.Api.ApiKeys qualified as Key
 import Wiki.Api.Backups (Backups (..), defaultBackupSettings)
 import Wiki.Api.Notifications (NotificationSettings (NotificationSettings), NotificationSettingsChange, Notifications (Notifications), ReadMark)
 import Wiki.Api.Notifications qualified as N
-import Wiki.Api.Plugins (PluginChoice (..), PluginId (..), PluginState (..), Plugins (..), WikiPlugins (..), maxOptionsBytes, maxPluginsOff, maxPluginsPerUser, optionsNull, optionsTooLarge, parsePluginId)
+import Wiki.Api.Plugins (PluginChoice (..), PluginId (..), PluginOptionsRead (..), PluginState (..), Plugins (..), WikiPlugins (..), maxOptionsBytes, maxPluginsOff, maxPluginsPerUser, optionsChanged, optionsNull, optionsTag, optionsTooLarge, parsePluginId)
 import Wiki.Api.Plugins.External (ExternalManifest (..), ExternalPlugin (..), ExternalPlugins (..), ExternalPolicy (..), Owner (..), checkBundle, maxBundleBytes, maxOwnPlugins, maxWikiPlugins, parseManifest)
 import Wiki.Api.ServerSettings (HomePage, MailTestResult, ProviderChange, ProviderCheck (ProviderCheck), ServerSettings, ServerSettingsChange, ServerSettingsOf, applyChange, checkHomePage, checkServerSettings, named, noServerSettings, providerProblems, providerWith, redirectUri, secretState)
 import Wiki.Api.ServerSettings qualified as SS
@@ -2589,6 +2591,29 @@ setPluginOptionsIfNoneIn p options st = do
   case Map.lookup p (Map.findWithDefault mempty u st.pluginChoices) of
     Just before | isJust before.options -> Left (Conflict "You have options for this plugin already, and If-None-Match: * asks to write them only where there are none. Nothing was written.")
     _ -> setPluginOptionsIn p (Just options) st
+
+-- | The signed-in user's options for a plugin as they are now, with their
+-- tag, as the server's @pluginOptionsRead@ answers them
+-- (@GET api\/v1\/account\/plugins\/\<id>\/options@). Nobody signed in is
+-- 'Forbidden'.
+pluginOptionsReadIn :: PluginId -> MemState -> Either WikiError PluginOptionsRead
+pluginOptionsReadIn p st = do
+  u <- signedIn st
+  let choice = Map.lookup p (Map.findWithDefault mempty u st.pluginChoices)
+      options = choice >>= \c -> c.options
+  pure PluginOptionsRead {user = u, state = maybe PluginDefault (\c -> c.state) choice, options, tag = optionsTag u p options}
+
+-- | 'setPluginOptionsIn' only while the signed-in user's options for the
+-- plugin are those of the tag, as the server's @setPluginOptionsIfMatch@
+-- does for @If-Match@: other options are 'Conflict', after the other
+-- checks, and nothing is written.
+setPluginOptionsIfMatchIn :: PluginId -> Text -> Maybe Value -> Write PluginChoice
+setPluginOptionsIfMatchIn p expected options st = do
+  void (setPluginOptionsIn p options st)
+  before <- pluginOptionsReadIn p st
+  if before.tag /= expected
+    then Left (Conflict optionsChanged)
+    else setPluginOptionsIn p options st
 
 -- | Keep a user's choice for a plugin, made from the one kept before, as
 -- the server's @writeColumn@ does: a choice of the default with no

@@ -108,7 +108,7 @@ import Wiki.Api.Import (ImportPlan, ImportSummary)
 import Wiki.Api.Info (ServerInfo)
 import Wiki.Api.Notifications (NotificationsApi (..))
 import Wiki.Api.Opaque (LoginChallenge, LoginFinish, LoginStart, NewAccountRecord, OldPasswordProof, PasswordRecord, PasswordRecordChange, ProofStart, RegistrationChallenge, RegistrationStart)
-import Wiki.Api.Plugins (PluginChoice, PluginId, PluginOptions, PluginStateChange, Plugins, WikiPlugins)
+import Wiki.Api.Plugins (PluginChoice, PluginId, PluginOptions, PluginOptionsRead, PluginStateChange, Plugins, WikiPlugins)
 import Wiki.Api.Plugins.External (ExternalPlugin, ExternalPlugins, ExternalPolicyChange)
 import Wiki.Api.Security (CurrentPassword, EmailChange, EmailState, OneTimeCode, RecoveryCodes, ResetRequest, ResetToken, SecondFactorState, SessionRef, SessionSummary, TotpEnrolment, UnsubscribeToken, VerificationToken)
 import Wiki.Api.ServerSettings (HomePage, MailTest, MailTestResult, ProviderChange, ProviderCheck, ServerSettings, ServerSettingsChange)
@@ -998,7 +998,11 @@ data AccountApi form mode = AccountApi
   -- is not one, or a first choice of a user who has choices for
   -- 'Wiki.Api.Plugins.maxPluginsPerUser' plugins already, is
   -- 'Wiki.Api.Error.Invalid'.
-  , setPluginOptions :: mode :- "plugins" :> Capture "plugin" PluginId :> "options" :> Header "If-None-Match" Text :> ReqBody '[JSON] PluginOptions :> Put '[JSON] PluginChoice
+  , pluginOptions :: mode :- "plugins" :> Capture "plugin" PluginId :> "options" :> Get '[JSON] PluginOptionsRead
+  -- ^ The user's options for a plugin, with whose they are and their tag
+  -- ('Wiki.Api.Plugins.PluginOptionsRead'), as they are now: none is an
+  -- answer too, with a tag of its own.
+  , setPluginOptions :: mode :- "plugins" :> Capture "plugin" PluginId :> "options" :> Header "If-None-Match" Text :> Header "If-Match" Text :> ReqBody '[JSON] PluginOptions :> Put '[JSON] PluginChoice
   -- ^ Replace the user's options for a plugin with the body, a JSON value
   -- other than @null@ of at most 'Wiki.Api.Plugins.maxOptionsBytes'
   -- bytes. The plugin's state is not touched. The response and the other
@@ -1006,10 +1010,15 @@ data AccountApi form mode = AccountApi
   -- are written only if the user has none for the plugin, checked in the
   -- write's own transaction: options there already are 412
   -- ('Wiki.Api.Error.Conflict'), and nothing is written. Any other
-  -- @If-None-Match@ is 'Wiki.Api.Error.Invalid'.
-  , clearPluginOptions :: mode :- "plugins" :> Capture "plugin" PluginId :> "options" :> Delete '[JSON] PluginChoice
+  -- @If-None-Match@ is 'Wiki.Api.Error.Invalid'. With @If-Match@ and the
+  -- tag of the options as 'pluginOptions' read them, the options are
+  -- written only if the user's options are still those, checked in the
+  -- write's own transaction: otherwise 412 ('Wiki.Api.Error.Conflict'),
+  -- and nothing is written. Both headers at once are 'Wiki.Api.Error.Invalid'.
+  , clearPluginOptions :: mode :- "plugins" :> Capture "plugin" PluginId :> "options" :> Header "If-Match" Text :> Delete '[JSON] PluginChoice
   -- ^ Clear the user's options for a plugin. The state is not touched.
-  -- The response is the user's choice for the plugin after it.
+  -- The response is the user's choice for the plugin after it. With
+  -- @If-Match@, as for 'setPluginOptions'.
   , secondFactorState :: mode :- "second-factor" :> Get '[JSON] SecondFactorState
   -- ^ Whether the user has a second factor.
   , enrolTotp :: mode :- "second-factor" :> "totp" :> ReqBody '[JSON] CurrentPassword :> Post '[JSON] TotpEnrolment

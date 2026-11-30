@@ -122,6 +122,18 @@
   white-space: nowrap;
 }
 
+/* A block of the hours is as tall as its time, so its text stays on one
+   line, cut off at the block's edge, where the month's entries wrap: the
+   box and the time keep their width, and the label is what is cut. */
+.calendar-month .calendar-entry-timed > * {
+  flex-wrap: nowrap;
+}
+
+.calendar-month .calendar-entry-timed .calendar-entry-box,
+.calendar-month .calendar-entry-timed .calendar-entry-time {
+  flex-shrink: 0;
+}
+
 .calendar-month .calendar-entry-timed.calendar-entry-missed {
   border-left-color: var(--c-red);
 }
@@ -139,7 +151,8 @@
 /* The buttons of the views (web/src/calendar.js), offered where the
    calendar is wide enough for them, as measured in Chromium: the week of
    seven days from 560 px, where a day's column is about 72 px wide and
-   holds an entry's time and a word of its label, and the week of five
+   holds an entry's time and a few letters of its label (the whole label
+   is in the entry's name, and in the day), and the week of five
    from 420 px, the same. Narrower, as on a phone (the calendar is about
    360 px wide in a window of 390), a day's column holds a time and no
    label, and only the month and the day are offered. The rule follows the

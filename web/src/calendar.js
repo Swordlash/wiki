@@ -1,11 +1,14 @@
 // A calendar's month (WP5.93 of docs/PLAN.md): FullCalendar's month view,
 // in an element the calendar's page (the plugin "calendar",
-// Wiki.App.Plugin.Calendar) holds by ref and never looks inside. The month
-// is read-only: FullCalendar's interaction plugin is not bundled, so
-// nothing in it can be dragged or selected. The number of a day that has a
-// page is a link to the day's page, and so is each of its entries, which
-// the page reads from the days' pages and tells the month (`entries`): in
-// the month view, the highlighted ones only.
+// Wiki.App.Plugin.Calendar) holds by ref and never looks inside, and beside
+// it, chosen in its toolbar, a week of five days (Monday to Friday), a week
+// of seven and a day, FullCalendar's time grid. It always opens on the
+// month. It is read-only: FullCalendar's interaction plugin is not bundled,
+// so nothing in it can be dragged, resized or selected. The number of a day
+// that has a page is a link to the day's page, and so is the day's header
+// in the weeks and the day, and each of its entries, which the page reads
+// from the days' pages and tells the month (`entries`): in the month view,
+// the highlighted ones only, and in the others every one.
 //
 // web/bundle.sh bundles this file, with FullCalendar, into
 // islands/calendar.js, and web/src/calendar.css into islands/calendar.css,
@@ -42,9 +45,9 @@ const plainLeftClick = (event) =>
 // The number of a day, as the cell shows it: 27.
 const numberOf = (day) => String(Number(day.slice(8, 10)));
 
-// The link of a day that has a page: its number, pointing at `address`, the
-// day's page, and named for screen readers with the whole date (`name`,
-// "Friday, 27 November 2026"). A plain click is the application's: its
+// The link of a day that has a page: its number (or `text`, a header's),
+// pointing at `address`, the day's page, and named for screen readers with
+// the whole date (`name`, "Friday, 27 November 2026"). A plain click is the application's: its
 // default is prevented, and `host` is told the day with a
 // `wiki-calendar-day` event.
 const dayLink = (host, day, address, name, text = numberOf(day)) => {
@@ -182,11 +185,12 @@ const entryContent = (arg) => {
 // name in words; and with the entries in `entries` (objects of a date, a
 // start and an end, "09:30" or null, a label, whether it is highlighted,
 // its task box, null, false or true, and whether it is a missed task).
-// `now` gives the time now, which the month reads for today's day and opens
-// on. The month tells `host` the range it shows, when it is drawn and each
-// time the reader pages (`wiki-calendar-range`), and says in `host`'s
-// `data-entries` how many entries it was last told, once it has drawn and
-// shown them. What is returned changes the days marked (`days(list)`), changes
+// `now` gives the time now, which the month reads for today's day and the
+// line of the present time, and opens on. The month tells `host` the range
+// it shows, when it is drawn and each time the reader pages or changes the
+// view (`wiki-calendar-range`), and says in `host`'s `data-entries` how many
+// entries it was last told and in `data-view` the view, once it has drawn
+// and shown them. What is returned changes the days marked (`days(list)`), changes
 // the entries (`entries(list)`), and takes the month out (`destroy()`).
 export const mount = (host, days, now, entries = []) => {
   const byDay = (list) => new Map(list.map(([day, address, name]) => [day, { address, name }]));

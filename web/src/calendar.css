@@ -94,18 +94,16 @@
   }
 }
 
-/* The weeks and the day (web/src/calendar.js): an entry at a time is a
-   block of its hours, drawn on the page's own background with a bar at its
-   left, in the accent, red for a missed task and muted for a done one; its
-   text on one line, as small as the entries of the whole day, and cut off
-   where the block is narrow. A highlighted
-   entry is bold, as in the month, with no colour behind it. */
+/* The weeks and the day (web/src/calendar.js): an entry at a time is
+   text, as in the month, with no colour behind it, and a bar at its left as
+   tall as its hours: in the accent, red for a missed task and muted for a
+   done one. Its text is on one line, as small as the entries of the whole
+   day, and cut off where its column is narrow. */
 .calendar-month .calendar-entry-timed {
   overflow: hidden;
-  border: 1px solid var(--border);
+  border: 0;
   border-left: 3px solid var(--accent);
-  border-radius: 3px;
-  background: var(--background);
+  border-radius: 0;
   font-size: 0.85em;
   white-space: nowrap;
 }

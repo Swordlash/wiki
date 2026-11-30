@@ -44,7 +44,9 @@
 --   renamed in another tab since the list was read counts as a day that
 --   could not be read, until the list is read again.
 -- * A wake is for the entries the view shows ('shownIn'): in the month the
---   highlighted ones, so a hidden task's time wakes nothing.
+--   highlighted ones, so a hidden task's time wakes nothing; in the weeks
+--   and the day every one. A change of view comes as a 'Ranged' with the
+--   new view, and the wake is made again in the step that takes it.
 -- * The month is told the entries of every page read ('Draw'), each time
 --   they change, with the tasks missed at the present time
 --   ('Wiki.Core.Markdown.Day.missed'). The month itself shows those of the

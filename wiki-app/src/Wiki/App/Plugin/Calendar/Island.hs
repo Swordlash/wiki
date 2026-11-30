@@ -1,19 +1,21 @@
 {-# LANGUAGE TemplateHaskell #-}
 
--- | The calendar's month, an island: FullCalendar's month view, which the
--- page's islands put in an element the calendar's surface holds by ref
--- and never looks inside (@web/src/calendar.js@, loaded the first time a
--- calendar's page is shown). The bindings here only forward to the
+-- | The calendar's month, an island: FullCalendar's month view, with a
+-- week of five days, a week of seven and a day beside it, chosen in its
+-- toolbar, which the page's islands put in an element the calendar's
+-- surface holds by ref and never looks inside (@web/src/calendar.js@,
+-- loaded the first time a calendar's page is shown). The bindings here only forward to the
 -- page's islands (@jsbits/calendar.js@).
 --
 -- The island is told the days that have a page ('showMonth') and the
 -- entries of the days read ('showEntries'), and tells the element three
 -- things, in events: that the month is drawn, or that its library could
 -- not be loaded (@wiki-island-drawn@, as a diagram's element is told;
--- 'drawnProblem'); the range of days the month shows, when it is drawn
--- and each time the reader pages (@wiki-calendar-range@; 'shownRange');
--- and that the reader clicked the number of a day that has a page, or one
--- of its entries, a link to its page, with a plain click
+-- 'drawnProblem'); the view and the range of days the month shows, when
+-- it is drawn and each time the reader pages or changes the view
+-- (@wiki-calendar-range@; 'shownRange'); and that the reader clicked the
+-- number of a day that has a page, its header in the weeks and the day,
+-- or one of its entries, a link to its page, with a plain click
 -- (@wiki-calendar-day@; 'clickedDay'). The island decides which clicks
 -- are plain as the application's own links do: the main button and no
 -- modifier key. It prevents the default of those only, and leaves any
@@ -21,8 +23,9 @@
 -- window.
 --
 -- Once it has drawn entries it was told, the month's element says how
--- many it was told, in its @data-entries@ attribute: what the browser
--- suite waits for before it reads the entries drawn.
+-- many it was told, in its @data-entries@ attribute, and for which view,
+-- in its @data-view@ attribute ("month", "work-week", "week" or "day"):
+-- what the browser suite waits for before it reads the entries drawn.
 --
 -- Natively there is no browser: 'showMonth' and 'dropMonth' do nothing,
 -- and a native test dispatches the events itself, made from JSON.

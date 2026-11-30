@@ -40,7 +40,7 @@ import Wiki.App.Plugin qualified as Plugin
 import Wiki.App.Plugin.Calendar (calendar)
 import Wiki.App.Route (Route (..))
 import Wiki.Core.Id (UserId (..))
-import Wiki.Core.Page (Page (body, id, kind, space, template, title, updatedAt), PageSummary (parent, slug))
+import Wiki.Core.Page (Page (body, id, kind, space, template, title, updatedAt), PageSummary (id, parent, slug, title, updatedAt))
 import Wiki.Core.PageKind qualified as Kind
 import Wiki.Core.Space (Space (id))
 
@@ -441,6 +441,24 @@ spec m = do
     untilAttribute ".calendar-month" "data-entries" (Just "2")
     length <$> findAll ui ".calendar-month .calendar-entry" `shouldReturn` 2
     (fromJSText <$> unsafeIOToPageM js_calendar_focused_entry) `shouldReturn` (iso d20 <> ":0")
+    -- An item put before the focused entry on its day's page: the entry is
+    -- second on its day now, and keeps the focus, found by its time and
+    -- label, not by its place.
+    let rewrite d text = unsafeIOToPageM . runMemWiki wiki $ do
+          listed <- either (panic . show) identity <$> listPages before.page.space
+          for_ [c | c <- listed, c.parent == Just before.page.id, c.title == iso d] $ \c ->
+            either (panic . show) (const ()) <$> savePage c.id c.updatedAt c.title text
+        tell' = unsafeIOToPageM (calendarInput router wiki) >>= \i -> void (query ui (H.mkTell (SetInput i)))
+    rewrite d20 "{.day}\n- ! 09:00 First\n- ! 10:00 Review\n"
+    tell'
+    untilAttribute ".calendar-month" "data-entries" (Just "3")
+    (fromJSText <$> unsafeIOToPageM js_calendar_focused_entry) `shouldReturn` (iso d20 <> ":1")
+    -- The focused entry taken out of its day's page: the focus goes to the
+    -- day's link.
+    rewrite d20 "{.day}\n- ! 09:00 First\n"
+    tell'
+    untilAttribute ".calendar-month" "data-entries" (Just "2")
+    (fromJSText <$> unsafeIOToPageM js_calendar_focused_date) `shouldReturn` iso d20
     unsafeIOToPageM (js_calendar_today (toJSText ""))
 
   it "keeps the focus in the list of days when the month's load fails late, and says it failed" $ runPage $ do
@@ -649,7 +667,7 @@ calendarInput router wiki = runMemWiki wiki $ do
       Child
         { page = c
         , link = Plugin.linkTo router (Page (slugs ["team"]) (slugs ["days"] <> [c.slug]))
-        , readText = pure (bimap show (\p -> PageText {id = p.id, title = p.title, body = p.body, updatedAt = p.updatedAt}) read')
+        , readText = \_ -> pure (bimap show (\p -> PageText {id = p.id, title = p.title, body = p.body, updatedAt = p.updatedAt}) read')
         }
   pure KindInput {page = shown, under, options = Nothing, mayEdit = True, reader = 0, clock = Nothing}
 

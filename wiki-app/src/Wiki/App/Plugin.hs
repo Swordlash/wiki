@@ -57,6 +57,7 @@ module Wiki.App.Plugin
   , KindInput (..)
   , Child (..)
   , PageText (..)
+  , ReadFrom (..)
   , ReaderClock (..)
   , KindData (..)
   , ChildData (..)
@@ -363,12 +364,23 @@ kindData (KindInput page under options mayEdit session _clock) = KindData {page,
 -- in this browser in an encrypted space, or what to tell the reader when
 -- it cannot be read. It reads the page at the place it has in the list the
 -- input was made from; a page found there that is another one is refused.
+-- It may be answered from what this tab read before ('AnyCopy'), or must
+-- ask the server ('TheServer'): for a read tried again after it failed.
 -- It waits: call it in 'H.async'. A read records nothing on the server.
 data Child m = Child
   { page :: PageSummary
   , link :: Link
-  , readText :: m (Either Text PageText)
+  , readText :: ReadFrom -> m (Either Text PageText)
   }
+
+-- | 'ReadFrom' is where a read of a page under the page shown may be
+-- answered from: any copy this tab keeps (on the route the page started
+-- at, the backend keeps what it read, a refusal too, so that the program's
+-- first render matches the page the server rendered), or the server
+-- itself, past any such copy: what a read tried again needs, since the
+-- copy holds the answer that failed.
+data ReadFrom = AnyCopy | TheServer
+  deriving stock (Eq, Show)
 
 instance Eq (Child m) where
   a == b = childData a == childData b

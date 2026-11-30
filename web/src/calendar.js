@@ -108,11 +108,19 @@ const timeOf = (start, end) => (start && end ? `${start}\u2013${end}` : (start ?
 // by: "Task" for a task, as its box is named, and "Entry" for the rest.
 const labelOf = (entry) => entry.label || (entry.task === true || entry.task === false ? "Task" : "Entry");
 
-// The selectors of what can hold the focus in the month and is drawn again:
-// a day's link, by its date, and an entry, by its date and its place among
-// its day's entries.
-const dayLinkAt = (day) => `.calendar-day-link[data-date="${day}"]`;
-const entryAt = (key) => `.calendar-entry-label[data-entry="${key}"]`;
+// The end an entry at a time alone is drawn to, in a view. FullCalendar
+// gives an event without an end an hour, which for an entry after 23:00
+// crosses midnight, and the month then draws it across two days. In the
+// month, a minute, never past its day's last second. The weeks and the day
+// will want an entry to show a height there: this is where each view's end
+// is chosen.
+const pointEnd = (viewType, date, start) => {
+  const [hours, minutes] = start.split(":").map(Number);
+  const after = hours * 60 + minutes + 1;
+  if (after >= 24 * 60) return `${date}T23:59:59`;
+  const two = (n) => String(n).padStart(2, "0");
+  return `${date}T${two(Math.floor(after / 60))}:${two(after % 60)}:00`;
+};
 
 // What the month draws inside an entry: its task box, as a sign (with what
 // it means for a screen reader: done, missed or to do), its time, and its
@@ -136,9 +144,14 @@ const entryContent = (arg) => {
   }
   const time = timeOf(start, end);
   if (time) span("calendar-entry-time", time);
-  // The label carries the entry's name too: it is drawn with the entry,
-  // at once, so the focus can be given back to it in the same turn.
-  span("calendar-entry-label", arg.event.title).dataset.entry = arg.event.extendedProps.key;
+  // The label says which entry it is too: its day, its place among its
+  // day's entries, and its time, beside its text. It is drawn with the
+  // entry, at once, so the focus can be given back to the entry in the
+  // same turn ('giveFocusBack').
+  const label = span("calendar-entry-label", arg.event.title);
+  label.dataset.entry = arg.event.extendedProps.key;
+  label.dataset.date = arg.event.extendedProps.date;
+  label.dataset.time = time;
   return { domNodes: nodes };
 };
 
@@ -159,41 +172,57 @@ export const mount = (host, days, now, entries = []) => {
   const place = document.createElement("div");
   place.className = "calendar-month-place";
   host.replaceChildren(place);
-  // What held the focus when FullCalendar began drawing it again (a day's
-  // link, or an entry, by its selector), until the focus is given back
-  // ('giveFocusBack').
+  // What held the focus when FullCalendar began drawing it again, until
+  // the focus is given back ('giveFocusBack'): a day's link, by its date
+  // (`{ date }`), or an entry, by its date, its time and its label as the
+  // month was told them (`{ date, entry: { time, label } }`). An entry is
+  // not kept by its place among its day's entries: an item added or taken
+  // out before it on the day's page moves it.
   let pendingFocus = null;
   // Keep what holds the focus to give it back once the drawing is done.
-  const keepFocus = (selector) => {
+  const keepFocus = (target) => {
     if (pendingFocus === null) queueMicrotask(giveFocusBack);
-    pendingFocus = selector;
+    pendingFocus = target;
   };
-  // The entry that holds the focus, by its date and place, if one does.
+  // The entry that holds the focus, if one does: its day, its time and its
+  // label.
   const focusedEntry = () => {
     const focused = document.activeElement;
-    return focused instanceof HTMLElement && place.contains(focused) ? focused.querySelector(".calendar-entry-label")?.dataset.entry : undefined;
+    const label = focused instanceof HTMLElement && place.contains(focused) ? focused.querySelector(".calendar-entry-label") : null;
+    return label ? { date: label.dataset.date, entry: { time: label.dataset.time, label: label.textContent } } : null;
   };
-  // Give the focus back to what the pending selector finds, as the month
-  // is once FullCalendar's drawing is done: one microtask after the first
-  // drawing that took the focus away, by when every drawing of the same
-  // turn has run. Only if nothing else took the focus meanwhile: it is
-  // then on no element (the page's body), and only if the month still has
-  // that day's link, or that entry. FullCalendar draws a new entry hidden
-  // until it has measured it, a frame or so later, and a hidden link takes
-  // no focus: then the focus is given back when the entries are shown
+  const sameEntry = (a, b) => a !== null && b !== null && a.date === b.date && a.entry.time === b.entry.time && a.entry.label === b.entry.label;
+  // The link the focus goes back to: a day's link by its date; an entry,
+  // when its day has exactly one entry of that time and label, else the
+  // day's link, since which of several it was cannot be told.
+  const linkFor = (target) => {
+    const dayLink = place.querySelector(`.calendar-day-link[data-date="${target.date}"]`);
+    if (!target.entry) return dayLink;
+    const matching = [...place.querySelectorAll(".calendar-entry-label")].filter(
+      (label) => label.dataset.date === target.date && label.dataset.time === target.entry.time && label.textContent === target.entry.label,
+    );
+    return matching.length === 1 ? matching[0].closest("a, [tabindex]") : dayLink;
+  };
+  // Give the focus back to what is pending, as the month is once
+  // FullCalendar's drawing is done: one microtask after the first drawing
+  // that took the focus away, by when every drawing of the same turn has
+  // run. Only if nothing else took the focus meanwhile: it is then on no
+  // element (the page's body). FullCalendar draws a new entry hidden until
+  // it has measured it, a frame or so later, and a hidden link takes no
+  // focus: then the focus is given back when the entries are shown
   // ('whenShown'), unless `shown` says they are.
   const giveFocusBack = (shown = false) => {
-    const selector = pendingFocus;
-    if (selector === null) return;
+    const target = pendingFocus;
+    if (target === null) return;
     const active = document.activeElement;
     if (active !== null && active !== document.body) {
       pendingFocus = null;
       return;
     }
-    const target = place.querySelector(selector)?.closest("a, [tabindex]");
-    if (target && !shown && getComputedStyle(target).visibility === "hidden") return;
+    const link = linkFor(target);
+    if (link && !shown && getComputedStyle(link).visibility === "hidden") return;
     pendingFocus = null;
-    target?.focus({ preventScroll: true });
+    link?.focus({ preventScroll: true });
   };
   // The number of each day, a link when the day has a page. FullCalendar
   // asks for it each time it draws the cell: when the days change (a new
@@ -210,7 +239,7 @@ export const mount = (host, days, now, entries = []) => {
     const page = pages.get(day);
     const node = page ? dayLink(host, day, page.address, page.name) : dayNumber(day);
     const focused = document.activeElement;
-    if (focused instanceof HTMLElement && place.contains(focused) && focused.classList.contains("calendar-day-link") && focused.dataset.date === day) keepFocus(dayLinkAt(day));
+    if (focused instanceof HTMLElement && place.contains(focused) && focused.classList.contains("calendar-day-link") && focused.dataset.date === day) keepFocus({ date: day });
     queueMicrotask(() => oneDateRead(node, Boolean(page)));
     return { domNodes: [node] };
   };
@@ -231,7 +260,9 @@ export const mount = (host, days, now, entries = []) => {
     // the entry that holds the focus is, the focus is given back to the
     // new one once the drawing is done, as for a day's link.
     eventContent: (arg) => {
-      if (focusedEntry() === arg.event.extendedProps.key) keepFocus(entryAt(arg.event.extendedProps.key));
+      const focused = focusedEntry();
+      const { date, start, end } = arg.event.extendedProps;
+      if (sameEntry(focused, { date, entry: { time: timeOf(start, end), label: arg.event.title } })) keepFocus(focused);
       return entryContent(arg);
     },
     // Each entry's element says which entry it is: its date and its place
@@ -261,10 +292,10 @@ export const mount = (host, days, now, entries = []) => {
   // given back to it once the drawing is done ('keepFocus').
   let told = entries;
   let source = null;
-  const eventOf = (entry) => ({
+  const eventOf = (viewType, entry) => ({
     title: labelOf(entry),
     start: entry.start ? `${entry.date}T${entry.start}:00` : entry.date,
-    end: entry.end ? `${entry.date}T${entry.end}:00` : undefined,
+    end: entry.end ? `${entry.date}T${entry.end}:00` : entry.start ? pointEnd(viewType, entry.date, entry.start) : undefined,
     allDay: !entry.start,
     url: pages.get(entry.date)?.address,
     // Drawn as text: no colour behind it, and the text's colour the page's,
@@ -286,7 +317,7 @@ export const mount = (host, days, now, entries = []) => {
   // and the entries in them with them.
   const keepFocusedEntry = () => {
     const entry = focusedEntry();
-    if (entry) keepFocus(entryAt(entry));
+    if (entry) keepFocus(entry);
   };
   // Once the entries drawn are shown (FullCalendar shows a new one a frame
   // or so after it draws it, once measured), give back the focus an entry
@@ -313,7 +344,7 @@ export const mount = (host, days, now, entries = []) => {
     const viewType = calendar.view.type;
     calendar.batchRendering(() => {
       source?.remove();
-      source = calendar.addEventSource(told.filter((entry) => shownIn(viewType, entry)).map(eventOf));
+      source = calendar.addEventSource(told.filter((entry) => shownIn(viewType, entry)).map((entry) => eventOf(viewType, entry)));
     });
     whenShown();
   };

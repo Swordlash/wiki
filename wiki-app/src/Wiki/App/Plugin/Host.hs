@@ -16,7 +16,7 @@ import Wiki.App.Assistant (MonadAssistant (..), closeKeyOwner, openKeyOwner)
 import Wiki.App.Assistant.Sync (MonadVault, Owned, owned)
 import Wiki.App.Backend (MonadLoad (..), MonadWiki (..), Session (..))
 import Wiki.App.Editor.Browser (currentText, focusText, proposeEdit, trackedChanges)
-import Wiki.App.Plugin (Capabilities (..), Document (..), Local (..), Manifest (..), PageText (..), SecretField (..), Secrets (..), Unavailable (..), linkTo)
+import Wiki.App.Plugin (Capabilities (..), Document (..), Local (..), Manifest (..), PageText (..), ReadFrom (..), SecretField (..), Secrets (..), Unavailable (..), linkTo)
 import Wiki.App.Plugin.Capability.Assistant (AssistantCapabilities (..), Models (..))
 import Wiki.App.Plugin.Host.Secrets (loadLocal, putSecret, readSecretsHere, refreshSecrets, removeSecret, saveLocal)
 import Wiki.App.Route (Route (UserSettings), SettingsSection (AssistantSection, SecuritySection))
@@ -103,8 +103,16 @@ documentOf host =
 -- list was read) is refused. What the backend cannot reach is an answer
 -- too ('attempt'), so that the read always answers. A read records nothing
 -- on the server.
-childRead :: (MonadLoad m) => SpaceId -> [Slug] -> PageId -> m (Either Text PageText)
-childRead space path pid =
+--
+-- A read from the server ('TheServer') first tells the backend that the
+-- page the tab started at is no longer what it shows alone ('endPreload'):
+-- the HTTP backend keeps page content, refusals too, only until then, and
+-- reads it from the server from then on, as the live preview does when its
+-- page's attachments change. The tab's first render is long over by the
+-- time a read is tried again.
+childRead :: (MonadLoad m) => SpaceId -> [Slug] -> PageId -> ReadFrom -> m (Either Text PageText)
+childRead space path pid source = do
+  when (source == TheServer) endPreload
   attempt (getPage space path) <&> \case
     Right (Right p)
       | p.id == pid -> Right PageText {id = p.id, title = p.title, body = p.body, updatedAt = p.updatedAt}

@@ -60,7 +60,7 @@ import Data.List.NonEmpty qualified as NE
 import Data.Map.Strict qualified as Map
 import Data.Row (Empty)
 import Data.Text qualified as T
-import Data.Time (Day, defaultTimeLocale, formatTime)
+import Data.Time (Day, LocalTime, NominalDiffTime, defaultTimeLocale, formatTime)
 import Data.Time.Format.ISO8601 (iso8601Show)
 import Halogen qualified as H
 import Halogen.HTML.Events qualified as HE
@@ -70,7 +70,7 @@ import Halogen.TH (hh)
 import Protolude hiding (State)
 import Web.DOM.Internal.Types (Element)
 import Web.Event.Event (EventType (..))
-import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindView (..), Link, LinkClick, Manifest (..), PageText (..), Plugin (..), PluginId, ReaderClock (..), attr, builtin, followLink, kindData, linkAddress, linkProps, openLink)
+import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindView (..), Link, LinkClick, Manifest (..), PageText (..), Plugin (..), PluginId, ReadFrom (..), ReaderClock (..), attr, builtin, followLink, kindData, linkAddress, linkProps, openLink)
 import Wiki.App.Plugin.Calendar.Island (Marked (..), clickedDay, drawnProblem, dropMonth, foldList, showEntries, showMonth, shownRange)
 import Wiki.App.Plugin.Calendar.Machine qualified as M
 import Wiki.Core.Markdown.Day (DayEntry, dayOfTitle)
@@ -328,10 +328,10 @@ surfaceWith island =
 
     carry :: M.Effect -> Machine.Carry () (State m) (Action m) Empty Void m M.Event
     carry = \case
-      M.ReadDay ticket page day ->
+      M.ReadDay ticket page day afresh ->
         Machine.AskWith
           (gets (\st -> (find (\c -> c.page.id == page) st.input.under, st.input.clock)))
-          (\(child, clock) -> Machine.run ((,) <$> readEntries day child <*> liftIO (traverse (\c -> c.readNow) clock)))
+          (\(child, clock) -> Machine.run ((,) <$> readEntries (if afresh then TheServer else AnyCopy) day child <*> liftIO (traverse (\c -> c.readNow) clock)))
           ( \case
               Right (entries, time) -> M.Answered ticket entries time
               Left _ -> M.Answered ticket (Left "The day's page could not be read.") Nothing
@@ -340,8 +340,12 @@ surfaceWith island =
       M.WakeAt ticket at byLocalTime ->
         Machine.AskUnderWith
           ()
-          (gets (\st -> st.input.clock) >>= traverse (\clock -> Sync.sync (liftIO (clock.waitUntil at))))
-          (\left -> Machine.delay (min M.longestPause (maybe byLocalTime (\l -> if l > 0 then l else byLocalTime) left)))
+          (gets (\st -> st.input.clock) >>= traverse (\clock -> Sync.sync (liftIO (pauseUntil clock at byLocalTime))))
+          ( \pause -> case min M.longestPause (fromMaybe byLocalTime pause) of
+              -- A moment passed already: no pause, the time is read at once.
+              left | left <= 0 -> Machine.run (pure ())
+              left -> Machine.delay left
+          )
           (const (M.Woke ticket))
       M.StopWake -> Machine.Cancel ()
       M.ReadClock ticket ->
@@ -349,6 +353,21 @@ surfaceWith island =
           (gets (\st -> st.input.clock))
           (Machine.run . liftIO . traverse (\c -> c.readNow))
           (either (const M.Unclocked) (maybe M.Unclocked (M.Clock (Just ticket))))
+
+-- | How long a wake for a moment waits: what the reader's clock says is
+-- left until it ('waitUntil'). When that is nothing, the clock is read
+-- again: if the moment has passed by then (the time the wake was made
+-- from was read before it, and stepped after: a tab that slept between),
+-- not at all, and the marks are drawn at once; if it has not (the hour
+-- that repeats when the clocks go back, in which the moment comes again),
+-- the time from the present time last read to the moment, which the
+-- machine gives. It does not wait: call it in place.
+pauseUntil :: ReaderClock -> LocalTime -> NominalDiffTime -> IO NominalDiffTime
+pauseUntil clock at byLocalTime = do
+  left <- clock.waitUntil at
+  if left > 0
+    then pure left
+    else clock.readNow <&> \now -> if now >= at then 0 else byLocalTime
 
 -- | What the line under the month says when the entries of some days in
 -- the range shown could not be read.
@@ -361,10 +380,10 @@ failedText = \case
 -- ('M.entriesOfDay': none when the page's title names that date no more),
 -- and evaluated before they are given back, so that the parse is done in
 -- the read's fork, not in the step that takes the answer or in a render.
-readEntries :: (MonadIO m) => Day -> Maybe (Child m) -> m (Either Text [DayEntry])
-readEntries day = \case
+readEntries :: (MonadIO m) => ReadFrom -> Day -> Maybe (Child m) -> m (Either Text [DayEntry])
+readEntries source day = \case
   Nothing -> pure (Left "The day's page is no longer under the calendar.")
-  Just c -> c.readText >>= \answer -> liftIO (evaluate (forced (answer >>= \p -> M.entriesOfDay day p.title p.body)))
+  Just c -> c.readText source >>= \answer -> liftIO (evaluate (forced (answer >>= \p -> M.entriesOfDay day p.title p.body)))
   where
     -- An entry is strict in its fields, so an entry evaluated is
     -- evaluated whole.

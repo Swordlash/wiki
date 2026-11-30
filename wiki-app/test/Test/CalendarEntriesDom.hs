@@ -114,7 +114,7 @@ inputOf w gate who time = do
   pure
     KindInput
       { page = w.calendarPage
-      , under = [Child {page = c, link = linkTo w.router (pageRouteOf w.spaces w.team ps c.id), readText = liftIO (hold gate c.id)} | c <- ps, c.parent == Just w.calendarPage.id]
+      , under = [Child {page = c, link = linkTo w.router (pageRouteOf w.spaces w.team ps c.id), readText = \_ -> liftIO (hold gate c.id)} | c <- ps, c.parent == Just w.calendarPage.id]
       , options = Nothing
       , mayEdit = True
       , reader = who
@@ -340,6 +340,37 @@ spec = describe "the entries in a calendar's month" $ do
         advance clock (minutes 300)
         settleHolding view (holds gate)
         reads' `shouldReturn` 4
+
+  it "marks a task at once when its moment has passed by the time the wake is made, though the time it was made from is older" $
+    withTestClock $ \clock -> withWiki $ \w -> do
+      gate <- newGate
+      told <- newIORef []
+      ds <- dayPages w
+      -- The first three reads of the clock give half past one, as if read
+      -- before a tab slept; the reads after give the time on the test's
+      -- clock, which the clock's waits always follow.
+      let halfPast = LocalTime (fromGregorian 2026 11 24) (TimeOfDay 13 30 0)
+          wall = (`addLocalTime` halfPast) <$> now clock
+      reads' <- newIORef (0 :: Int)
+      let theClock =
+            ReaderClock
+              { readNow = atomicModifyIORef' reads' (\n -> (n + 1, n)) >>= \n -> if n < 3 then pure halfPast else wall
+              , waitUntil = \at -> diffLocalTime at <$> wall
+              }
+          missedNow = fmap (map (\e -> (e.label, e.missed))) <$> lastEntries told
+      input <- inputOf w gate 0 (Just theClock)
+      withView (run w.wiki) (surfaceWith (keeping told)) input $ \view -> do
+        settleHolding view (holds gate)
+        month view >>= N.dispatch "wiki-calendar-range" (object ["detail" .= ("day 2026-11-24 2026-11-25" :: Text)])
+        settleHolding view (holds gate)
+        -- Five past two on the clock when the read answers; its time read
+        -- says half past one, so the wake is made for two o'clock, which
+        -- the clock says has passed: the clock is read again, and the task
+        -- is marked at once, without the half hour the old time would wait.
+        advance clock (minutes 35)
+        held gate >>= traverse_ (\h -> for_ [c | (t, c) <- ds, t == "2026-11-24", c.id == h.asked] (answer gate h . (`textOf'` "{.day}\n- [ ] 14:00 Call the bank\n")))
+        settleHolding view (holds gate)
+        missedNow `shouldReturn` Just [("Call the bank", True)]
 
   it "stops the wake out when the range shown no longer holds its task" $
     withTrace $ \events -> withTestClock $ \clock -> withWiki $ \w -> do

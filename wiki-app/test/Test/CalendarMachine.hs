@@ -71,7 +71,7 @@ spec = describe "Wiki.App.Plugin.Calendar.Machine" $ do
         (m0, e0) = step (Clock Nothing noon) (initial input)
     e0 `shouldBe` []
     let (m1, e1) = step (Ranged (rangeOf Month 0)) m0
-    e1 `shouldBe` [ReadDay (Ticket n) p d | (n, (p, d)) <- zip [0 ..] (take outAtOnce (pagesIn (rangeOf Month 0) input))]
+    e1 `shouldBe` [ReadDay (Ticket n) p d False | (n, (p, d)) <- zip [0 ..] (take outAtOnce (pagesIn (rangeOf Month 0) input))]
     Map.size m1.out `shouldBe` outAtOnce
 
   it "keeps a failed read until the reader tries again, and then reads it once" $ do
@@ -79,13 +79,19 @@ spec = describe "Wiki.App.Plugin.Calendar.Machine" $ do
         dayRange = rangeOf OneDay 2
         (m1, e1) = step (Ranged dayRange) (initial input)
         page = case e1 of
-          [ReadDay _ p _] -> p
+          [ReadDay _ p _ _] -> p
           other -> panic (show other)
         (m2, e2) = step (Answered (Ticket 0) (Left "unreachable") Nothing) m1
     e2 `shouldBe` []
     failedInRange m2 `shouldBe` [dayAt 2]
     step (Ranged (rangeOf Week 2)) m2 `shouldSatisfy` (notElem page . concatMap readOf . snd)
-    snd (step Retry m2) `shouldBe` [ReadDay (Ticket 1) page (dayAt 2)]
+    -- Tried again, the read asks the server, past any copy of the failed
+    -- answer; a read after it, of the same page, may take a copy again.
+    let (m3, e3) = step Retry m2
+    e3 `shouldBe` [ReadDay (Ticket 1) page (dayAt 2) True]
+    let (m4, _) = step (Answered (Ticket 1) (Left "unreachable") Nothing) m3
+    snd (step Retry m4) `shouldBe` [ReadDay (Ticket 2) page (dayAt 2) True]
+    m3.retried `shouldBe` mempty
 
   it "drops what was read when the reader changes, and keeps the reads out for the reader before in flight until they answer" $ do
     let input = inputOf (serverOf startPages) 0 CalB
@@ -98,11 +104,11 @@ spec = describe "Wiki.App.Plugin.Calendar.Machine" $ do
     let (m3, e3) = step (Inputs input {reader = 1}) m2
     (m3.reads, Map.keys m3.out, Map.keys m3.dropped) `shouldBe` (mempty, [Ticket 3], [Ticket 1, Ticket 2])
     e3 `shouldSatisfy` elem (Draw [])
-    [r | r@ReadDay {} <- e3] `shouldBe` [ReadDay (Ticket 3) p d | (p, d) <- take 1 days']
+    [r | r@ReadDay {} <- e3] `shouldBe` [ReadDay (Ticket 3) p d False | (p, d) <- take 1 days']
     -- A dropped read answers: nothing of it is kept, and its page is read
     -- for the reader now.
     let (m4, e4) = step (Answered (Ticket 1) (Right [entryAt]) Nothing) m3
-    (m4.reads, e4) `shouldBe` (mempty, [ReadDay (Ticket 4) p d | (p, d) <- take 1 (drop 1 days')])
+    (m4.reads, e4) `shouldBe` (mempty, [ReadDay (Ticket 4) p d False | (p, d) <- take 1 (drop 1 days')])
 
   it "takes a day's page only while its title names the date it was read for" $ do
     entriesOfDay (dayAt 2) (dateTitle (dayAt 2)) "{.day}\n- ! Birthday\n" `shouldSatisfy` isRight
@@ -279,7 +285,7 @@ pagesIn range input = [(l.page, d) | (d, l) <- Map.toAscList input.days, inRange
 
 readOf :: Effect -> [PageId]
 readOf = \case
-  ReadDay _ p _ -> [p]
+  ReadDay _ p _ _ -> [p]
   _ -> []
 
 noon :: LocalTime
@@ -384,6 +390,9 @@ data Sim = Sim
   , missedByWake :: Int
   , wakesStopped :: Int
   , staleWakes :: Int
+  , again :: Set PageId
+  -- ^ The pages whose failed read the reader tried again, until they are
+  -- read: that read must ask the server.
   , renamedRefused :: Int
   , blockedByDropped :: Int
   }
@@ -421,6 +430,7 @@ start =
       , missedByWake = 0
       , wakesStopped = 0
       , staleWakes = 0
+      , again = mempty
       , renamedRefused = 0
       , blockedByDropped = 0
       }
@@ -490,13 +500,13 @@ play (sim, checks) = \case
     _ -> (sim, checks)
   Again ->
     let failed = [(sim.era, l.page, stampOf l.version) | d <- failedInRange sim.model, Just l <- [Map.lookup d sim.model.input.days]]
-     in stepped sim {allowed = foldl' (\m k -> Map.insertWith (+) k 1 m) sim.allowed failed, retried = sim.retried + length failed} checks Retry
+     in stepped sim {allowed = foldl' (\m k -> Map.insertWith (+) k 1 m) sim.allowed failed, retried = sim.retried + length failed, again = sim.again <> Set.fromList [p | (_, p, _) <- failed]} checks Retry
   where
     -- A new reader or calendar, with the list of the pages as it reads
     -- them: a new epoch when either changed.
     told s cs =
       let epochChanged = s.signedIn /= sim.signedIn || s.shown /= sim.shown
-          s' = if epochChanged then s {era = s.era + 1, epochWithOut = s.epochWithOut + (if null s.pending then 0 else 1)} else s
+          s' = if epochChanged then s {era = s.era + 1, epochWithOut = s.epochWithOut + (if null s.pending then 0 else 1), again = mempty} else s
        in timed s' cs (Inputs (given s'))
 
 -- | Step the machine with an event, carry out its effects on the test's
@@ -510,7 +520,7 @@ stepped sim checks event =
         Clock (Just t) _ | Just t == ((\w -> w.ticket) <$> prior.wake) -> filter (/= t)
         _ -> identity
       sim' = foldl' (carry model) sim {model, live = over sim.live} effects
-      reads' = [ReadDay t p d | ReadDay t p d <- effects]
+      reads' = [ReadDay t p d fresh | ReadDay t p d fresh <- effects]
       changedReads = [(p, r) | (p, r) <- Map.toList model.reads, Map.lookup p prior.reads /= Just r]
       epochChanged = model.input.reader /= prior.input.reader || model.input.calendar /= prior.input.calendar
       when' = "after " <> show event
@@ -531,8 +541,10 @@ stepped sim checks event =
                         && ((\r -> r.version) <$> Map.lookup p model.reads) /= Just l.version
                         && Map.lookup t model.out == Just Asked {page = p, version = l.version}
                   other -> counterexample (show other) False
-              | ReadDay t p asked <- reads'
+              | ReadDay t p asked _ <- reads'
               ]
+        , counterexample ("a read asks the server exactly when it is the first read of a page tried again, " <> when') $
+            conjoin [counterexample (show p) (fresh === Set.member p sim.again) | ReadDay _ p _ fresh <- reads']
         , counterexample ("a page read once at a version under one reader and calendar, and once more for each try again or answer dropped, " <> when') $
             conjoin [counterexample (show k) (n <= 1 + Map.findWithDefault 0 k sim'.allowed) | (k, n) <- Map.toList sim'.readCounts]
         , counterexample ("a read kept only from its own answer, under the reader and calendar of now, at its version, " <> when') $
@@ -545,7 +557,7 @@ stepped sim checks event =
               | (p, r) <- changedReads
               ]
         , counterexample ("nothing kept in the step that changes the reader or the calendar, " <> when') $
-            not epochChanged || (null model.reads && all (`elem` [t | ReadDay t _ _ <- reads']) (Map.keys model.out))
+            not epochChanged || (null model.reads && all (`elem` [t | ReadDay t _ _ _ <- reads']) (Map.keys model.out))
         , counterexample ("the month told the entries when they change, and only then, " <> when') $
             ([d | Draw d <- effects], sim'.lastDraw) === ([model.drawn | model.drawn /= prior.drawn], model.drawn)
         , counterexample ("each entry drawn missed as of the time last read, " <> when') $
@@ -596,11 +608,12 @@ stepped sim checks event =
 -- the entries told to the month.
 carry :: Model -> Sim -> Effect -> Sim
 carry model sim = \case
-  ReadDay t p d ->
+  ReadDay t p d _ ->
     let version = maybe (Version (UTCTime day0 0)) (\a -> a.version) (Map.lookup t model.out)
         sent = Sent {sentEra = sim.era, sentBy = sim.signedIn, page = p, day = d, version}
      in sim
           { pending = sim.pending <> [(t, sent)]
+          , again = Set.delete p sim.again
           , sentLog = Map.insert t sent sim.sentLog
           , readCounts = Map.insertWith (+) (sim.era, p, stampOf version) 1 sim.readCounts
           }

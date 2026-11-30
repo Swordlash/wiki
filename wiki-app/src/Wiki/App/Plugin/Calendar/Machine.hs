@@ -210,6 +210,10 @@ data Model = Model
   -- ticket, with their pages, until they answer. They are still in
   -- flight, so they count among the 'outAtOnce' reads out, and a page of
   -- theirs is not read again until it answers; their answers are dropped.
+  , retried :: Set PageId
+  -- ^ The pages whose failed read the reader asked to try again
+  -- ('Retry'), until they are read: that read must ask the server, past
+  -- any copy of the failed answer the backend keeps.
   , next :: Ticket
   , drawn :: [Entry]
   , present :: Maybe LocalTime
@@ -220,7 +224,7 @@ data Model = Model
 -- | The model of a surface that has read nothing, and whose month has not
 -- been drawn.
 initial :: Input -> Model
-initial input = Model {input, range = Nothing, reads = mempty, out = mempty, dropped = mempty, next = Ticket 0, drawn = [], present = Nothing, wake = Nothing}
+initial input = Model {input, range = Nothing, reads = mempty, out = mempty, dropped = mempty, retried = mempty, next = Ticket 0, drawn = [], present = Nothing, wake = Nothing}
 
 -- | How many reads are out at most. A month shows six weeks, so up to 42
 -- days with a page; one read at a time would wait for 42 answers in turn.
@@ -266,8 +270,10 @@ data Event
 
 data Effect
   = -- | Read the day's page with this id, under this ticket, for this
-    -- date, and parse it ('entriesOfDay'): its answer is 'Answered'.
-    ReadDay Ticket PageId Day
+    -- date, and parse it ('entriesOfDay'): its answer is 'Answered'. The
+    -- last field says whether the read must ask the server, past any copy
+    -- the backend keeps: a read tried again.
+    ReadDay Ticket PageId Day Bool
   | -- | Tell the month to draw these entries, in the place of those it
     -- drew.
     Draw [Entry]
@@ -293,7 +299,7 @@ step event model = case event of
     -- Another reader, or another calendar: nothing read or asked before
     -- is theirs. The reads out are dropped, but still in flight.
     | input.reader /= model.input.reader || input.calendar /= model.input.calendar ->
-        settle model {input, reads = mempty, out = mempty, dropped = model.dropped <> map (\a -> a.page) model.out}
+        settle model {input, reads = mempty, out = mempty, dropped = model.dropped <> map (\a -> a.page) model.out, retried = mempty}
     -- What was read stays, of pages no longer among the days too: such a
     -- page that comes back at the same version is not read again. A page
     -- listed at another version is read again.
@@ -314,7 +320,7 @@ step event model = case event of
               else freed
   Retry ->
     let failed = Set.fromList [l.page | (_, l) <- failedListed model]
-     in settle model {reads = Map.withoutKeys model.reads failed}
+     in settle model {reads = Map.withoutKeys model.reads failed, retried = model.retried <> failed}
   Clock which time -> case which of
     Nothing -> settle model {present = Just time}
     -- The time read after the wake out: the wake is over.
@@ -406,7 +412,9 @@ fill model = case model.range of
   where
     send (m, effects) (d, l) =
       let Ticket n = m.next
-       in (m {next = Ticket (n + 1), out = Map.insert m.next Asked {page = l.page, version = l.version} m.out}, effects <> [ReadDay m.next l.page d])
+       in ( m {next = Ticket (n + 1), out = Map.insert m.next Asked {page = l.page, version = l.version} m.out, retried = Set.delete l.page m.retried}
+          , effects <> [ReadDay m.next l.page d (Set.member l.page m.retried)]
+          )
 
 -- | The version the input lists a page at, if the page is one of its days.
 listedVersion :: Input -> PageId -> Maybe Version

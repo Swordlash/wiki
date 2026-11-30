@@ -65,6 +65,8 @@ import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Backend.Notifications (MonadNotifications (..))
 import Wiki.App.Backend.Stars (MonadStars (..))
 import Wiki.App.Demo (demoNow, demoState)
+import Wiki.App.Plugin (PageText (..), ReadFrom (..))
+import Wiki.App.Plugin.Host (childRead)
 import Wiki.App.Security (MonadSecurity (..))
 import Wiki.App.Vault (changeOwnPassword)
 import Wiki.Core.Assistant.Vault (Sealed (..), Vault (..), VaultTag (..), vaultFormat, withSealed)
@@ -531,6 +533,24 @@ caching = describe "what it keeps" $ do
     runHttpWiki env (getPage hello.space (slugs "hello-world")) `shouldReturn` Right hello
     runHttpWiki env (atOnce (getPage hello.space (slugs "hello-world"))) `shouldReturn` Just (Right hello)
     length <$> readIORef asked `shouldReturn` 2
+
+  -- Codex's second round on #404: a calendar's day read again after it
+  -- failed was answered with the refusal the first route keeps.
+  it "answers a kind's read of a page under it from the server when the read must ask it, past the refusal the first route keeps" $ do
+    reads' <- newIORef (0 :: Int)
+    let respond r
+          | "/pages/at/" `T.isInfixOf` requestUrl r = atomicModifyIORef' reads' (\n -> (n + 1, n)) <&> \n -> if n == 0 then status 404 "{\"error\":\"NotFound\"}" else ok hello
+          | otherwise = pure (ok (Map.elems demo.spaces))
+    env <- newHttpEnv (Transport respond)
+    let readOf source = runHttpWiki env (childRead hello.space (slugs "hello-world") hello.id source)
+    readOf AnyCopy >>= (`shouldSatisfy` isLeft)
+    -- Taken from what the first route keeps, the read is the refusal
+    -- again, and the server is not asked: what "Try again" got before.
+    readOf AnyCopy >>= (`shouldSatisfy` isLeft)
+    readIORef reads' `shouldReturn` 1
+    -- A read from the server asks it, and has the page.
+    fmap (\p -> p.body) <$> readOf TheServer `shouldReturn` Right hello.body
+    readIORef reads' `shouldReturn` 2
 
   it "caches page content until the route changes, and fetches it on every read after that" $ do
     (env, asked) <- backend answering

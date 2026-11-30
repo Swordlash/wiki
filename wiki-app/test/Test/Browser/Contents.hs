@@ -502,11 +502,11 @@ spec m = do
         other = fromGregorian 2026 11 20
     unsafeIOToPageM (js_calendar_today (toJSText (iso today)))
     (ui, wiki) <- startWritten m (writeDays [(past, pastText), (other, otherText)]) (Just "user-admin") (Page (slugs ["team"]) (slugs ["days"]))
-    -- The month is drawn, then the island says it has drawn the seven
-    -- entries it was told, of which the month view shows the highlighted
-    -- five. Read once.
+    -- The month is drawn, then the island says it has drawn the entries
+    -- it was told for the month: the five highlighted of the seven. Read
+    -- once.
     untilAttribute ".calendar-all-days" "open" Nothing
-    untilAttribute ".calendar-month" "data-entries" (Just "7")
+    untilAttribute ".calendar-month" "data-entries" (Just "5")
     -- In each day, the entries for the whole day first, then by their
     -- time. A highlighted entry without text is named "Entry", as a day's
     -- page names it.
@@ -535,7 +535,7 @@ spec m = do
     -- read again: the task is done, and no task is missed.
     unsafeIOToPageM js_history_back_heard
     waitQuiet
-    untilAttribute ".calendar-month" "data-entries" (Just "7")
+    untilAttribute ".calendar-month" "data-entries" (Just "5")
     length <$> findAll ui ".calendar-month .calendar-entry-missed" `shouldReturn` 0
     (findAll ui ".calendar-month .calendar-entry-done .calendar-entry-label" >>= traverse textContent) `shouldReturn` ["Pay the invoice", "Call the bank"]
     -- The month as narrow as a phone shows it (390 px): each entry, its
@@ -566,9 +566,9 @@ spec m = do
           click button
           untilAttribute ".calendar-month" "data-view" (Just name)
           (fromJSText <$> unsafeIOToPageM js_calendar_focused) `shouldReturn` label
-    -- The month, once the seven entries are read and drawn: the two
-    -- highlighted ones only.
-    untilAttribute ".calendar-month" "data-entries" (Just "7")
+    -- The month, once the entries are read and drawn: the two highlighted
+    -- of the seven only.
+    untilAttribute ".calendar-month" "data-entries" (Just "2")
     find ui ".calendar-month" >>= (`getAttribute` "data-view") >>= (`shouldBe` Just "month")
     labels `shouldReturn` ["Birthday", "Standup"]
     -- The week: every entry of its days. One at a time at its hour, one of
@@ -596,7 +596,7 @@ spec m = do
     -- of today's page.
     unsafeIOToPageM js_history_back_heard
     waitQuiet
-    untilAttribute ".calendar-month" "data-entries" (Just "7")
+    untilAttribute ".calendar-month" "data-entries" (Just "2")
     find ui ".calendar-month" >>= (`getAttribute` "data-view") >>= (`shouldBe` Just "month")
     switchTo "day" "Day"
     labels `shouldReturn` ["Birthday", "Run"]

@@ -269,9 +269,9 @@ spec m = readsOnce Quiet $ do
     serveDemo
     answerWith "GET" "api/v1/session" 200 =<< sessionOf "user-admin"
     ui <- startServer m (R.Page [secretSlug] [days.slug])
-    -- The island says it has drawn the six entries it was told; the month
-    -- view shows the three highlighted. Read once.
-    untilAttribute ".calendar-month" "data-entries" (Just "6")
+    -- The island says it has drawn the entries it was told for the month:
+    -- the three highlighted of the six. Read once.
+    untilAttribute ".calendar-month" "data-entries" (Just "3")
     (findAll ui ".calendar-month .calendar-entry .calendar-entry-label" >>= traverse textContent) `shouldReturn` map snd dated
     stored <- unsafeIOToPageM (fromJSText <$> js_stored)
     filter (`T.isInfixOf` stored) ["Kick-off", "Launch days", "Notes of the day"] `shouldBe` []

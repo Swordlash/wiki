@@ -477,7 +477,7 @@ const showCalendar = (host, days) => {
     kept.month?.days(list);
     return Promise.resolve();
   }
-  const wanted = { list, entries: [], month: null };
+  const wanted = { list, entries: { range: null, entries: [] }, month: null };
   host.wikiCalendar = wanted;
   const stillWanted = () => host.isConnected && host.wikiCalendar === wanted;
   return calendarHooks
@@ -495,9 +495,10 @@ const showCalendar = (host, days) => {
     });
 };
 
-// The entries of a calendar's days in the month in `host`: a JSON array
-// of objects (date, start, end, label, highlight, task, missed), in the
-// place of those it had. Kept on the element with the days while the
+// The entries of a calendar's days in the month in `host`: a JSON object
+// of the range they are for ("week 2026-11-23 2026-11-30") and the entries
+// that range shows, an array of objects (date, place, start, end, label,
+// highlight, task, missed), in the place of those it had. Kept on the element with the days while the
 // month loads, and drawn once it is in; nothing for an element no month
 // was asked into.
 const calendarEntries = (host, entries) => {

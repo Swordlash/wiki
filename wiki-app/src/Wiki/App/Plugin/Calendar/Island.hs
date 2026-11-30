@@ -38,6 +38,7 @@ module Wiki.App.Plugin.Calendar.Island
   , drawnProblem
   , clickedDay
   , shownRange
+  , rangeText
   )
 where
 
@@ -75,17 +76,35 @@ $( browserJS
 showMonth :: (MonadIO m) => Element -> [Marked] -> m ()
 showMonth host days = liftIO (js_show host (toJSText (decodeUtf8 (BSL.toStrict (encode [(iso8601Show m.day, m.address, m.name) | m <- days])))))
 
--- | Tell the month these entries, in the place of those it was told: a
--- JSON array of objects, each with its date (2026-11-27), its place among
+-- | Tell the month these entries of a range (its view and its days), in
+-- the place of those it was told: a JSON object of the range, as
+-- @wiki-calendar-range@ names one ('rangeText'), and the entries, an array
+-- of objects, each with its date (2026-11-27), its place among
 -- its day's entries (which with the date names it from one drawing to the
 -- next, so that one that has the focus keeps it), its start and
 -- end ("09:30", or null), its label, whether it is highlighted, its task
 -- box (null, false for to do, true for done), and whether it is a missed
--- task. The month draws those of the days it shows, and in the month view
--- the highlighted ones only. Before the month is drawn they are kept for
--- it. It returns at once: call it in @H.sync@.
-showEntries :: (MonadIO m) => Element -> [Entry] -> m ()
-showEntries host entries = liftIO (js_entries host (toJSText (decodeUtf8 (BSL.toStrict (encode (map entryJson entries))))))
+-- task. The month draws them as they are: which entries a view shows is
+-- the machine's to decide ("Wiki.App.Plugin.Calendar.Machine"'s
+-- 'Wiki.App.Plugin.Calendar.Machine.shownIn'). Once it has drawn them for
+-- the range it shows, it says so (its @data-entries@ and @data-view@
+-- attributes). Before
+-- the month is drawn they are kept for it. It returns at once: call it in
+-- @H.sync@.
+showEntries :: (MonadIO m) => Element -> Range -> [Entry] -> m ()
+showEntries host range entries = liftIO (js_entries host (toJSText (decodeUtf8 (BSL.toStrict (encode (object ["range" .= rangeText range, "entries" .= map entryJson entries]))))))
+
+-- | A range as @wiki-calendar-range@ names it ('shownRange'): the view's
+-- name, the first day shown and the day after the last, separated by
+-- spaces: @week 2026-11-23 2026-11-30@.
+rangeText :: Range -> Text
+rangeText range = T.unwords [viewName range.view, toS (iso8601Show range.start), toS (iso8601Show range.end)]
+  where
+    viewName = \case
+      Month -> "month"
+      WorkWeek -> "work-week"
+      Week -> "week"
+      OneDay -> "day"
 
 -- | An entry as the month is told it ('showEntries').
 entryJson :: Entry -> Value

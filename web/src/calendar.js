@@ -8,7 +8,8 @@
 // that has a page is a link to the day's page, and so is the day's header
 // in the weeks and the day, and each of its entries, which the page reads
 // from the days' pages and tells the month (`entries`): in the month view,
-// the highlighted ones only, and in the others every one.
+// the highlighted ones only, and in the others every one: the page decides
+// which, and the month draws those it is told.
 //
 // web/bundle.sh bundles this file, with FullCalendar, into
 // islands/calendar.js, and web/src/calendar.css into islands/calendar.css,
@@ -98,12 +99,6 @@ const oneDateRead = (node, linked) => {
 // week of five days (Monday to Friday), the week of seven, and the day.
 const viewNames = { dayGridMonth: "month", timeGridWorkWeek: "work-week", timeGridWeek: "week", timeGridDay: "day" };
 
-// Whether the month shows an entry in a view: in the month view, only a
-// highlighted one, and in the others every one. The machine that tells the
-// entries keeps to the same rule for the times it wakes at
-// (Wiki.App.Plugin.Calendar.Machine's shownIn): the two change together.
-const shownIn = (viewType, entry) => viewType !== "dayGridMonth" || entry.highlight;
-
 // The time an entry shows: its start, or for a span its start and its end
 // (09:00–10:00), as its day's list says them; nothing for a whole day.
 const timeOf = (start, end) => (start && end ? `${start}\u2013${end}` : (start ?? ""));
@@ -182,7 +177,8 @@ const entryContent = (arg) => {
 
 // Put a month in `host`, in an element of its own, with the days in `days`
 // marked: triples of a date (2026-11-27), the address of its page, and its
-// name in words; and with the entries in `entries` (objects of a date, a
+// name in words; and with the entries in `entries` (with their range, as
+// below; each an object of a date, its place among its day's entries, a
 // start and an end, "09:30" or null, a label, whether it is highlighted,
 // its task box, null, false or true, and whether it is a missed task).
 // `now` gives the time now, which the month reads for today's day and the
@@ -191,8 +187,18 @@ const entryContent = (arg) => {
 // view (`wiki-calendar-range`), and says in `host`'s `data-entries` how many
 // entries it was last told and in `data-view` the view, once it has drawn
 // and shown them. What is returned changes the days marked (`days(list)`), changes
-// the entries (`entries(list)`), and takes the month out (`destroy()`).
-export const mount = (host, days, now, entries = []) => {
+// the entries (`entries(told)`), and takes the month out (`destroy()`).
+//
+// The entries come with the range they are for (`{ range, entries }`, the
+// range as `wiki-calendar-range` names it: "week 2026-11-23 2026-11-30"),
+// and are those that range shows: which entries a view shows (in the month
+// the highlighted ones only) is the page's to decide
+// (Wiki.App.Plugin.Calendar.Machine's shownIn), and the month draws what it
+// is told. After the reader pages or changes the view, the month draws the
+// entries it has until the page tells it those of the new range; in
+// another view than theirs, none. `data-entries` and `data-view` are there
+// only while the entries drawn are those of the range shown.
+export const mount = (host, days, now, entries = { range: null, entries: [] }) => {
   const byDay = (list) => new Map(list.map(([day, address, name]) => [day, { address, name }]));
   let pages = byDay(days);
   const place = document.createElement("div");
@@ -351,12 +357,15 @@ export const mount = (host, days, now, entries = []) => {
       host.dispatchEvent(new CustomEvent("wiki-calendar-day", { detail: info.event.extendedProps.date }));
     },
     // The range shown, told to the page when it is drawn, when the reader
-    // pages, and when the reader changes the view. A new view shows other
-    // entries, drawn to other ends: they are given again ('drawEntries').
+    // pages, and when the reader changes the view. The entries are given
+    // again ('drawEntries'): a new view draws them to other ends, and
+    // until the page tells the entries of the new range, the month does
+    // not say it has drawn them.
     datesSet: (info) => {
       const name = viewNames[info.view.type];
-      if (name) host.dispatchEvent(new CustomEvent("wiki-calendar-range", { detail: `${name} ${isoDay(info.start)} ${isoDay(info.end)}` }));
-      if (drawnView !== null && info.view.type !== drawnView) drawEntries();
+      shownRange = `${name} ${isoDay(info.start)} ${isoDay(info.end)}`;
+      if (name) host.dispatchEvent(new CustomEvent("wiki-calendar-range", { detail: shownRange }));
+      if (drawnView !== null) drawEntries();
     },
   });
   // The entries as FullCalendar's events: those the view shows, each a
@@ -368,9 +377,10 @@ export const mount = (host, days, now, entries = []) => {
   // given back to it once the drawing is done ('keepFocus').
   let told = entries;
   let source = null;
-  // The view the entries were last given for: a change of view gives them
-  // again ('datesSet').
+  // The view the entries were last given for, null before the first
+  // drawing; and the range shown, as `wiki-calendar-range` names it.
   let drawnView = null;
+  let shownRange = null;
   const eventOf = (viewType, entry) => ({
     title: labelOf(entry),
     start: entry.start ? (entry.end ? `${entry.date}T${entry.start}:00` : pointStart(viewType, entry.date, entry.start)) : entry.date,
@@ -402,9 +412,10 @@ export const mount = (host, days, now, entries = []) => {
   // Once the entries drawn are shown (FullCalendar shows a new one a frame
   // or so after it draws it, once measured), give back the focus an entry
   // held, and say in `data-entries` how many entries the month was told,
-  // and in `data-view` the view they were drawn for ("week"): what the
-  // browser suite waits for. A later drawing watches in the place of this
-  // one's; it waits a second at most, then gives up waiting.
+  // and in `data-view` the view they were drawn for ("week"), when they
+  // are those of the range shown; else neither: what the browser suite
+  // waits for. A later drawing watches in the place of this one's; it
+  // waits a second at most, then gives up waiting.
   let watching = 0;
   const whenShown = (viewType) => {
     const watch = ++watching;
@@ -417,17 +428,24 @@ export const mount = (host, days, now, entries = []) => {
         return;
       }
       giveFocusBack(true);
-      host.dataset.entries = String(told.length);
-      host.dataset.view = viewNames[viewType] ?? viewType;
+      if (told.range !== null && told.range === shownRange) {
+        host.dataset.entries = String(told.entries.length);
+        host.dataset.view = viewNames[viewType] ?? viewType;
+      } else {
+        delete host.dataset.entries;
+        delete host.dataset.view;
+      }
     };
     check();
   };
   const drawEntries = () => {
     const viewType = calendar.view.type;
     drawnView = viewType;
+    // The entries told for this view, or none for another's.
+    const shown = told.range?.split(" ")[0] === viewNames[viewType] ? told.entries : [];
     calendar.batchRendering(() => {
       source?.remove();
-      source = calendar.addEventSource(told.filter((entry) => shownIn(viewType, entry)).map((entry) => eventOf(viewType, entry)));
+      source = calendar.addEventSource(shown.map((entry) => eventOf(viewType, entry)));
     });
     whenShown(viewType);
   };
@@ -441,9 +459,9 @@ export const mount = (host, days, now, entries = []) => {
       calendar.setOption("dayHeaderContent", headerContent());
       drawEntries();
     },
-    entries: (list) => {
+    entries: (given) => {
       keepFocusedEntry();
-      told = list;
+      told = given;
       drawEntries();
     },
     destroy: () => {

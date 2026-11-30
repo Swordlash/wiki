@@ -307,7 +307,7 @@ type Slots =
      , "reset" :-> H.Slot (Const Void) ResetView.Output ()
      , "signIn" :-> H.Slot SignInView.Query SignInView.Output ()
      , "signInMethods" :-> H.Slot SignInMethodsView.Query SignInMethodsView.Output (Maybe UserId)
-     , "start" :-> H.Slot (Const Void) OptionsChange PluginId
+     , "start" :-> H.Slot (Const Void) OptionsChange (PluginId, Int)
      , "view" :-> H.Slot ViewQuery ViewOutput ViewSlot
      , "wikiPlugins" :-> H.Slot (Const Void) PluginsMachine.Event (Maybe UserId)
      ]
@@ -530,12 +530,16 @@ data State m = State
   -- ("Wiki.App.View.Migration.Machine"). The shell runs it, so that a run
   -- goes on whatever view is shown, and gives the options it finds to
   -- the plugins' state.
-  , startShut :: Bool
-  -- ^ Whether the start page's sections are taken out: from the step that
-  -- starts a sign-out, or hears another tab's ('sealScreen'), until the
-  -- next answer about who is signed in. A section shows what it read in
-  -- encrypted spaces, decrypted; taken out, it goes with what it showed,
-  -- and the answers it waits for go nowhere.
+  , startShut :: Maybe Asks
+  -- ^ Whether the start page's sections are taken out, with the loads of
+  -- the world asked by then: from the step that starts a sign-out, hears
+  -- another tab's, or finds the session ended ('shutStart'), until the
+  -- answer of a load of the world asked after it. A section shows what it
+  -- read in encrypted spaces, decrypted; taken out, it goes with what it
+  -- showed, and the answers it waits for go nowhere. A load asked before
+  -- answers with the session as it was, and opens nothing. A gate closed
+  -- by a route followed shuts nothing: the start page leaves every gate,
+  -- so no section holds anything of a space behind one.
   , edits :: Map Int (UserId, Maybe Value -> Either Text (Maybe Value))
   -- ^ The edits of plugins' options asked for and not carried out yet, by
   -- the number the plugins' state knows them by
@@ -695,7 +699,7 @@ component =
                   , droppedUnsaved = False
                   , pluginState = Machine.new (PluginsMachine.initialRead readPlugins readInstalled 0)
                   , assistantMove = MigrationMachine.initial
-                  , startShut = False
+                  , startShut = Nothing
                   , edits = mempty
                   , nextEdit = 0
                   , optionsLearnt = Nothing
@@ -1598,25 +1602,28 @@ component =
       let ctx = context st
        in HH.div
             [HP.class_ "start-sections"]
-            [ HH.slot
-                "start"
-                manifest.id
-                sec.surface
-                StartInput
-                  { -- A user of the wiki: not the server's operator, who
-                    -- has no account to keep options for ('notified').
-                    user = guard (notified ctx) *> ((\u -> u.id) <$> st.session.user)
-                  , reader = st.sessionNumber
-                  , options = optionsFor manifest.id ctx.plugins
-                  , refused = refusalFor manifest.id ctx.optionsRefused
-                  , writingOptions = Set.member manifest.id ctx.optionsWriting
-                  , settingsRead = ctx.settingsRead
-                  , pageSettled = st.settled
-                  , clock = readerClock
-                  , own = ownPages ctx kind
-                  }
-                (FromStart manifest.id)
-            | not st.startShut
+            [ -- Under the reader's session: another reader's section is
+            -- another, mounted new, and the forks of the one before end
+            -- with it.
+            HH.slot
+              "start"
+              (manifest.id, st.sessionNumber)
+              sec.surface
+              StartInput
+                { -- A user of the wiki: not the server's operator, who
+                  -- has no account to keep options for ('notified').
+                  user = guard (notified ctx) *> ((\u -> u.id) <$> st.session.user)
+                , reader = st.sessionNumber
+                , options = optionsFor manifest.id ctx.plugins
+                , refused = refusalFor manifest.id ctx.optionsRefused
+                , writingOptions = Set.member manifest.id ctx.optionsWriting
+                , settingsRead = ctx.settingsRead
+                , pageSettled = st.settled
+                , clock = readerClock
+                , own = ownPages ctx kind
+                }
+              (FromStart manifest.id)
+            | isNothing st.startShut
             , (manifest, sec, kind) <- (contributed (pluginsOn ctx) plugins).startSections
             ]
 
@@ -1738,6 +1745,7 @@ component =
       -- or not (offline, it does not).
       SigningOut -> do
         H.async forgetEncrypted
+        shutStart
         sealScreen
       Online False -> modify (\st -> st {offline = True})
       -- Back online: whatever failed to load because the server could not
@@ -1766,6 +1774,7 @@ component =
       KeysDropped -> do
         readerChanging
         H.async forgetEncrypted
+        shutStart
         sealScreen
         reload Nothing
       Arrived r -> do
@@ -1980,6 +1989,7 @@ component =
     -- in again is shown, saying why.
     sessionEnded :: Session -> H.HalogenM (State m) Action Slots output m ()
     sessionEnded s = do
+      shutStart
       sealScreen
       takeSession s
       restartFeed
@@ -2095,6 +2105,11 @@ component =
         let nearest p = listToMaybe [x.id | n <- reverse [1 .. length p], Just chain <- [findSpace spaces (take n p)], Just x <- [lastMay chain]]
         H.async (readerAt spaces (path >>= nearest))
 
+    -- The start page's sections taken out, with what they showed, in this
+    -- step: until a load of the world asked from now on answers.
+    shutStart :: H.HalogenM (State m) Action Slots output m ()
+    shutStart = modify (\s -> s {startShut = Just (worldAsksOf s)})
+
     -- Take what is shown of an encrypted space off the screen, at once,
     -- before anything waits: the keys were let go (a sign-out, here or in
     -- another tab, the session ended or changed user). The space shown, if
@@ -2108,8 +2123,6 @@ component =
     -- then fails.
     sealScreen :: H.HalogenM (State m) Action Slots output m ()
     sealScreen = do
-      -- The start page's sections go with what they showed, in this step.
-      modify (\s -> s {startShut = True})
       st <- get
       let encrypted path = maybe False (any (\x -> isJust x.encryption)) (findSpace st.spaces path)
       case st.here of
@@ -2160,7 +2173,7 @@ component =
       demo <- gets (\st -> st.demo)
       ticket <- Latest.asking worldAsksOf setWorldAsks
       H.async (attempt (fetchWorld False demo)) >>= \case
-        Right w -> whenM (Latest.answered worldAsksOf setWorldAsks ticket (\st -> st {session = w.asking, sessionNumber = if sameUser st.session w.asking then st.sessionNumber else st.sessionNumber + 1, users = w.users, spaces = w.spaces, home = w.home, icons = w.icons, avatars = w.avatars, kept = w.kept, world = WorldReady, stale = Nothing, startShut = False})) $ do
+        Right w -> whenM (Latest.answered worldAsksOf setWorldAsks ticket (\st -> st {session = w.asking, sessionNumber = if sameUser st.session w.asking then st.sessionNumber else st.sessionNumber + 1, users = w.users, spaces = w.spaces, home = w.home, icons = w.icons, avatars = w.avatars, kept = w.kept, world = WorldReady, stale = Nothing, startShut = mfilter (not . Latest.madeAfter ticket) st.startShut})) $ do
           -- The server may have answered with another user. What is on is
           -- read with the session, as one more ask of the plugins' state,
           -- in its turn; a closed wiki refuses it to nobody.

@@ -129,6 +129,9 @@ export const openingDay = (viewType, first, after, today) => {
   return day;
 };
 
+// The hour the weeks and the day open at, scrolled to it.
+const openingTime = "07:00:00";
+
 // A time of day as FullCalendar reads it, from minutes after midnight:
 // 570 is 09:30:00; 1440, the end of the day, is its last second, 23:59:59.
 const clockOf = (minutes) => {
@@ -201,7 +204,7 @@ const nameOf = (event) => {
 // highlighted, struck through where it is a done task and red where it is
 // a missed one.
 const entryContent = (arg) => {
-  const { task, missed, start, end, timeHidden } = arg.event.extendedProps;
+  const { task, missed, start, end, timeHidden, block, moved } = arg.event.extendedProps;
   const nodes = [];
   const span = (className, text) => {
     const node = document.createElement("span");
@@ -224,7 +227,19 @@ const entryContent = (arg) => {
   label.dataset.entry = arg.event.extendedProps.key;
   label.dataset.date = arg.event.extendedProps.date;
   label.dataset.time = time;
-  return { domNodes: nodes };
+  if (!block) return { domNodes: nodes };
+  // A block of the hours is one element of the wiki's, laid out by the
+  // stylesheet, not by FullCalendar, which stacks what it is given: a
+  // block shorter than an hour on one line, the label taking the room
+  // left; a longer one with the box and the time on a line, the label
+  // under them.
+  const body = document.createElement("span");
+  body.className = `calendar-entry-body calendar-entry-${block}${moved ? " calendar-entry-moved" : ""}`;
+  const line = document.createElement("span");
+  line.className = "calendar-entry-line";
+  line.append(...nodes.slice(0, -1));
+  body.append(line, label);
+  return { domNodes: [body] };
 };
 
 // The entries as the month is told them. A tab opened before pull request
@@ -303,7 +318,16 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
   // it has measured it, a frame or so later, and a hidden link takes no
   // focus: then the focus is given back when the entries are shown
   // ('whenShown'), unless `shown` says they are.
+  //
+  // The weeks and the day have boxes that scroll by themselves, the hours
+  // and the row of whole days ('scrollers'), and FullCalendar moves them
+  // when it draws the entries again: their scroll is kept when the entries
+  // are given again for the same range and view ('keepScroll'), and put
+  // back here, before the focus. A link given the focus back is scrolled
+  // into the view of its own box, that box alone: the page does not move.
   const giveFocusBack = (shown = false) => {
+    if (pendingScroll !== null) scrollers().forEach((box, i) => i < pendingScroll.length && (box.scrollTop = pendingScroll[i]));
+    if (shown) pendingScroll = null;
     const target = pendingFocus;
     if (target === null) return;
     const active = document.activeElement;
@@ -315,7 +339,40 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
     if (link && !shown && getComputedStyle(link).visibility === "hidden") return;
     pendingFocus = null;
     link?.focus({ preventScroll: true });
+    const box = link && scrollers().find((scroller) => scroller.contains(link));
+    if (box) {
+      const view = box.getBoundingClientRect();
+      const at = link.getBoundingClientRect();
+      if (at.top < view.top) box.scrollTop -= view.top - at.top;
+      else if (at.bottom > view.bottom) box.scrollTop += at.bottom - view.bottom;
+    }
   };
+  // The boxes of the weeks and the day that scroll by themselves, in the
+  // order of the page: those directly in the grid's groups of rows whose
+  // overflow scrolls, the row of whole days (calendar.css) and the hours.
+  // None in the month.
+  const scrollers = () =>
+    [...place.querySelectorAll('[role="rowgroup"] > *')].filter((box) => ["auto", "scroll"].includes(getComputedStyle(box).overflowY));
+  // The scrolls to put back once the entries are drawn again, one a box,
+  // or null; and the range and view the entries were last drawn for.
+  let pendingScroll = null;
+  let drawnFor = null;
+  // Keep the boxes' scrolls before the entries are given again, when they
+  // are for the range and the view drawn: a change of range or view starts
+  // afresh. A second drawing before the first is shown keeps the scrolls
+  // kept first.
+  const keepScroll = () => {
+    const now = `${calendar.view.type} ${shownRange}`;
+    if (now !== drawnFor) pendingScroll = null;
+    else if (pendingScroll === null) pendingScroll = scrollers().map((box) => box.scrollTop);
+    drawnFor = now;
+  };
+  // The range and view the hours were last opened at seven for: once the
+  // first entries of a new range or view are drawn, and only then
+  // ('whenShown'). FullCalendar scrolls to `scrollTime` when it draws the
+  // grid, before the row of whole days and the rows of the hours have
+  // their heights, and the hours then open later in the day.
+  let openedFor = null;
   // The number of each day, a link when the day has a page. FullCalendar
   // asks for it each time it draws the cell: when the days change (a new
   // function is a changed option, and the cells are drawn again with it,
@@ -418,7 +475,12 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
     slotHeaderFormat: { hour: "2-digit", minute: "2-digit", hour12: false },
     allDayText: "All day",
     nowIndicator: true,
-    scrollTime: "07:00:00",
+    scrollTime: openingTime,
+    // A row of the hours, half an hour, at least as tall as a line of an
+    // entry's text with the block's padding: FullCalendar makes the rows
+    // lower in a narrow grid, and a block of half an hour then cuts the
+    // bottoms of its letters.
+    slotMinHeight: 24,
     dayHeaderContent: headerContent(),
     dayCellTopContent: topContent(),
     eventDisplay: "block",
@@ -454,6 +516,9 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
     datesSet: (info) => {
       const name = viewNames[info.view.type];
       shownRange = `${name} ${isoDay(info.start)} ${isoDay(info.end)}`;
+      // A time grid shown again after the month is a new one: it opens at
+      // seven again ('openedFor').
+      if (info.view.type === "dayGridMonth") openedFor = null;
       if (name) host.dispatchEvent(new CustomEvent("wiki-calendar-range", { detail: shownRange }));
       if (drawnView !== null) drawEntries();
     },
@@ -499,6 +564,12 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
       start: entry.start,
       end: entry.end,
       timeHidden: timeHiddenIn(viewType, entry),
+      // How a block of the hours is laid out ('entryContent'): on one line
+      // when it is shorter than an hour, else on two.
+      block: viewType !== "dayGridMonth" && entry.start ? (drawnTimes(viewType, entry).length < 60 ? "short" : "tall") : null,
+      // Whether the block is drawn from another time than the entry's: its
+      // clock, which says so, then keeps its width ('entryContent').
+      moved: viewType !== "dayGridMonth" && Boolean(entry.start) && drawnTimes(viewType, entry).moved,
       titled: inWeek(viewType, entry),
     },
   });
@@ -527,6 +598,14 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
         requestAnimationFrame(check);
         return;
       }
+      const now = `${viewType} ${shownRange}`;
+      if (viewType !== "dayGridMonth" && openedFor !== now && (told.older || told.range === shownRange)) {
+        // The scrolls kept from a drawing of this range's entries before
+        // it are FullCalendar's first, not the reader's.
+        pendingScroll = null;
+        calendar.scrollToTime(openingTime);
+        openedFor = now;
+      }
       giveFocusBack(true);
       if (told.older || (told.range !== null && told.range === shownRange)) {
         host.dataset.entries = String(told.entries.length);
@@ -547,6 +626,7 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
       : told.range?.split(" ")[0] === viewNames[viewType]
         ? told.entries
         : [];
+    keepScroll();
     calendar.batchRendering(() => {
       source?.remove();
       source = calendar.addEventSource(shown.map((entry) => eventOf(viewType, entry)));

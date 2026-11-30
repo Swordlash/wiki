@@ -3079,13 +3079,32 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   character); a numbered day's list is drawn with bullets; on a
   slide, a `[[!pause]]` inside a day's list ends the join, and a
   day's list revealed in steps shows a group's name a step early;
-  in the preview the lists taken in lose their own line markers. (3) The kind "calendar" (in
+  in the preview the lists taken in lose their own line markers. (3, merged, #401) The kind "calendar" (in
   `knownKinds`, an `OtherKind`, no new constructor) and the
   interface's one new contribution, `pageKind`: "New page" offers
   the kinds of the plugins that are on, the page view mounts the
   plugin's surface, and with the plugin off the page shows as a
   document; the calendar's first surface lists its days, the pages
-  under it titled with a date, as links. (4) The library as a lazy island: month with the highlights,
+  under it titled with a date, as links. As built: the surface is a
+  component the host mounts after the page's text (not on a
+  version's view), fed the pages under it, each with a `Link` the
+  host built; "New page" offers a plugin's kinds once this
+  session's built-in settings are read, and each submission has a
+  ticket that a change of the form drops; "Presentation" is offered
+  for a document or a presentation only; the check of reserved ids
+  is made where a manifest is uploaded, so a plugin stored under an
+  id the wiki took since is listed, cannot run, and can be removed.
+  Left (the owner, 2026-11-28; four rounds): a plugin turned off
+  between a submission being marked as sent and the request still
+  makes a calendar; a dropped submission's template read is not
+  stopped; a day added in another tab is listed only once this tab
+  reads the space's pages again, as the tree is; a stored "off" for
+  an external plugin once installed under the id `calendar` turns
+  the built-in one off (the fix is a schema step that drops those
+  choices at the upgrade; nobody has such a plugin); the backends
+  take `setPageKind` to a calendar, which the interface never asks
+  for; the adoption of a calendar's page the server rendered is not
+  tested. (4) The library as a lazy island: month with the highlights,
   weeks of five and seven days, the day; a click opens a day's page
   that exists. **The spike (2026-11-27, every feature tried in
   Chromium under the page's CSP):** FullCalendar 7.1.5 (MIT, one

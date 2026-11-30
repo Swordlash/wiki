@@ -2359,20 +2359,38 @@ pre.numbered > code {
   list-style: none;
 }
 
+/* An entry's row: its task's box, then its link, a box of its own that
+   wraps inside itself, so that all of the link's box is the link however
+   narrow the row or wide the font. A control scrolled to stops below the
+   sticky header. */
 .start-brief-entry {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4em;
   padding: 0.15rem 0;
 }
 
 .start-brief-entry > a {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--text);
   text-decoration: none;
+}
+
+.start-brief-entry > :is(a, button) {
+  scroll-margin-top: calc(var(--header-height) + 0.75rem);
+}
+
+.start-brief-entry > .start-brief-box {
+  flex: none;
 }
 
 .start-brief-entry > a:hover .start-brief-label {
   text-decoration: underline;
 }
 
-.start-brief-box,
 .start-brief-time {
   margin-right: 0.4em;
   font-variant-numeric: tabular-nums;

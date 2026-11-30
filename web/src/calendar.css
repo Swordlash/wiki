@@ -124,22 +124,23 @@
 
 /* The buttons of the views (web/src/calendar.js), offered where the
    calendar is wide enough for them, as measured in Chromium: the week of
-   seven days from 700 px, where a day's column holds about 90 px, and the
-   week of five from 520 px, the same. Narrower, as on a phone, a day's
-   column holds a few letters of an entry, and only the month and the day
-   are offered. The rule follows the calendar's own width, not the
-   window's. */
+   seven days from 560 px, where a day's column is about 72 px wide and
+   holds an entry's time and a word of its label, and the week of five
+   from 420 px, the same. Narrower, as on a phone (the calendar is about
+   360 px wide in a window of 390), a day's column holds a time and no
+   label, and only the month and the day are offered. The rule follows the
+   calendar's own width, not the window's. */
 .calendar-month {
   container-type: inline-size;
 }
 
-@container (max-width: 699px) {
+@container (max-width: 559px) {
   .calendar-month .calendar-view-week {
     display: none;
   }
 }
 
-@container (max-width: 519px) {
+@container (max-width: 419px) {
   .calendar-month .calendar-view-work-week {
     display: none;
   }

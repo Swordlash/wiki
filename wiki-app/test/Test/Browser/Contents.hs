@@ -539,7 +539,7 @@ spec m = do
     (findAll ui ".calendar-month .calendar-entry-done .calendar-entry-label" >>= traverse textContent) `shouldReturn` ["Pay the invoice", "Call the bank"]
     unsafeIOToPageM (js_calendar_today (toJSText ""))
 
-  it "shows every entry of the days in the weeks and the day, at its hour, and the highlights only in the month" $ runPage $ do
+  it "shows every entry of a calendar's days in the weeks and the day, at its hour, and the highlights only in the month" $ runPage $ do
     -- The calendar's today is fixed at noon of Friday 27 November 2026,
     -- and its week is Monday the 23rd to Sunday the 29th. The page view's
     -- clock is the browser's, later than that week whenever the suite

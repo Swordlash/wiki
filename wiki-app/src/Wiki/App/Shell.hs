@@ -157,7 +157,7 @@ import Web.Event.Event (Event)
 import Web.Storage.Storage (StorageKind (..))
 import Web.Storage.Storage qualified as Storage
 import Wiki.Api.Links (archiveExportUrl)
-import Wiki.Api.Plugins (PluginId, Plugins (..), WikiPlugins (..))
+import Wiki.Api.Plugins (PluginId (..), Plugins (..), WikiPlugins (..))
 import Wiki.Api.Plugins.External (ExternalPlugins)
 import Wiki.Api.ServerSettings (HomePage (showAnonymous, title))
 import Wiki.App.Account (Accounts (..), SignInError (..))
@@ -181,8 +181,8 @@ import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Islands qualified as Islands
 import Wiki.App.Live (Feed (..), Live (..))
 import Wiki.App.Offline (browserOnline, install, installAvailable, installChanges, offlineCopy)
-import Wiki.App.Plugin (Manifest (..), Options (..), OptionsChange (..), OptionsInput (..), OptionsOutput (..), Plugin (..), StartInput (..), StartSection (..))
-import Wiki.App.Plugin.Host (capabilities, ownPages)
+import Wiki.App.Plugin (KindView (..), Manifest (..), Options (..), OptionsChange (..), OptionsInput (..), OptionsOutput (..), Plugin (..), StartInput (..), StartSection (..))
+import Wiki.App.Plugin.Host (capabilities, ownPages, ownPersonal)
 import Wiki.App.Plugin.Registry (Contributed (..), assistantId, contributed, optionsFor, plugins, pluginsOn, refusalFor)
 import Wiki.App.Recent (rememberVisit)
 import Wiki.App.Route (AdminSection, Route (..), SettingsSection (..), adminSections, locationRoute, sectionName, sectionTitle, settingsName, settingsSections, settingsTitle, settledRoute)
@@ -1102,10 +1102,17 @@ component =
             {{ HH.slot_ "part" (ApiKeysSlot who) ApiKeysView.component ApiKeysView.Input {session = st.sessionNumber, administers = isAdministrator st, address = ApiKeysView.programAddress st.origin st.router, demo = isJust st.demo} }}
           </div>
         |]
+      -- The list of plugins, then the options of each built-in plugin that
+      -- has some, but the assistant's, which have a section of their own.
       PluginsSection ->
         [hh|
           <div class="settings-sections">
             {{ HH.slot "plugins" who PluginsView.component PluginsView.Input {model = Machine.current st.pluginState, router = st.router, demo = isJust st.demo} FromPlugins }}
+            {% for (p, Options options) in [(p, o) | p <- plugins, Just o <- [p.options], p.manifest.id /= assistantId] %}
+              <div class="settings-plugin-options" {{ [HP.attr (HH.AttrName "data-plugin") p.manifest.id.text] }}>
+                {{ HH.slot "pluginOptions" (p.manifest.id, who) options (optionsInputOf st p) (FromPluginOptions p.manifest.id) }}
+              </div>
+            {% end %}
           </div>
         |]
       NotificationsSection ->
@@ -1116,19 +1123,38 @@ component =
         |]
       -- The writing assistant's settings are its plugin's options, which
       -- are there whether the plugin is on or off.
-      AssistantSection -> case head [(p.manifest, o) | p <- plugins, Just o <- [p.options], p.manifest.id == assistantId] of
-        Just (manifest, Options options) ->
+      AssistantSection -> case head [(p, o) | p <- plugins, Just o <- [p.options], p.manifest.id == assistantId] of
+        Just (assistantPlugin, Options options) ->
           [hh|
             <div class="settings-plugin-options">
               {% for why in maybeToList st.assistantMove.problem %}
                 <p class="error settings-migration-problem" role="alert">{{ "Your writing assistant's settings from before could not all be moved: " <> why }}</p>
               {% end %}
-              {{ HH.slot "pluginOptions" (assistantId, who) options OptionsInput {user = who, options = optionsFor assistantId (context st).plugins, refused = refusalFor assistantId (context st).optionsRefused, adopted = not st.preloadEnded, can = capabilities (context st) manifest} (FromPluginOptions assistantId) }}
+              {{ HH.slot "pluginOptions" (assistantId, who) options (optionsInputOf st assistantPlugin) (FromPluginOptions assistantId) }}
             </div>
           |]
         Nothing -> HH.text ""
       where
         who = (\u -> u.id) <$> st.session.user
+
+    -- What a plugin's options are given in the settings.
+    optionsInputOf :: State m -> Plugin m -> OptionsInput m
+    optionsInputOf st p =
+      let ctx = context st
+          kind = (\k -> k.kind) <$> p.pageKind
+       in OptionsInput
+            { user = guard (notified ctx) *> ((\u -> u.id) <$> st.session.user)
+            , options = optionsFor p.manifest.id ctx.plugins
+            , refused = refusalFor p.manifest.id ctx.optionsRefused
+            , adopted = not st.preloadEnded
+            , can = capabilities ctx p.manifest
+            , reader = st.sessionNumber
+            , writingOptions = Set.member p.manifest.id ctx.optionsWriting
+            , settingsRead = ctx.settingsRead
+            , pageSettled = st.settled
+            , own = Just (ownPages ctx kind)
+            , personal = ownPersonal ctx kind
+            }
 
     -- What can be done with the wiki's data: the demo's, or the server's.
     dataControls :: State m -> H.ComponentHTML Action Slots m
@@ -1885,6 +1911,7 @@ component =
       FromView (PluginOptionsEdit p edit) -> editOptionsOf p edit
       FromStart p (ChangeOptions edit) -> editOptionsOf p edit
       FromPluginOptions p (SaveOptions o) -> Machine.happen pluginsSpec (PluginsMachine.OptionsChosen p o)
+      FromPluginOptions p (EditOptions (ChangeOptions edit)) -> editOptionsOf p edit
       FromView Entered -> do
         now <- H.liftEffect historyEntry
         modify (\st -> st {entry = now})

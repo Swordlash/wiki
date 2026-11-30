@@ -8,6 +8,7 @@ module Wiki.App.Plugin.Host
   , childRead
   , ownPages
   , ownSetTasks
+  , ownPersonal
   , unreachedOf
   )
 where
@@ -17,17 +18,18 @@ import Data.Map.Strict qualified as Map
 import Data.Time (UTCTime)
 import Protolude
 import Web.DOM.Internal.Types (Element)
+import Wiki.Api.Plugins (PluginId (..))
 import Wiki.App.Assistant (MonadAssistant (..), closeKeyOwner, openKeyOwner)
 import Wiki.App.Assistant.Sync (MonadVault, Owned, owned)
 import Wiki.App.Backend (MonadLoad (..), MonadWiki (..), Session (..), WikiError (..))
 import Wiki.App.Backend.Encrypted (KeyState (..), keyStateText)
 import Wiki.App.Editor.Browser (currentText, focusText, proposeEdit, trackedChanges)
-import Wiki.App.Plugin (Capabilities (..), Document (..), Local (..), Manifest (..), OwnPage (..), OwnPages (..), PageText (..), SecretField (..), Secrets (..), TaskRefusal (..), Unavailable (..), Unreached (..), linkTo)
+import Wiki.App.Plugin (Capabilities (..), Document (..), Link, Local (..), Manifest (..), OwnPage (..), OwnPages (..), PageText (..), Personal (..), SecretField (..), Secrets (..), TaskRefusal (..), Unavailable (..), Unreached (..), linkTo)
 import Wiki.App.Plugin.Capability.Assistant (AssistantCapabilities (..), Models (..))
 import Wiki.App.Plugin.Host.Ref (PageRef (..))
 import Wiki.App.Plugin.Host.Secrets (loadLocal, putSecret, readSecretsHere, refreshSecrets, removeSecret, saveLocal)
-import Wiki.App.Route (Route (PermanentLink, UserSettings), SettingsSection (AssistantSection, SecuritySection), pageRoute)
-import Wiki.App.View.Common (Context (..), errorMessage, findSpace, mayEdit, spacePathOf)
+import Wiki.App.Route (Route (PermanentLink, UserSettings), SettingsSection (AssistantSection, PluginsSection, ProfileSection, SecuritySection), pageRoute)
+import Wiki.App.View.Common (Context (..), errorMessage, findSpace, mayEdit, ownSpace, spacePathOf)
 import Wiki.App.View.SecretField qualified as SecretField
 import Wiki.App.View.Ticking (clicksWritten)
 import Wiki.Core.Id (PageId, SpaceId, UserId)
@@ -35,12 +37,13 @@ import Wiki.Core.Notification (PageLocation (..))
 import Wiki.Core.Page (Page (..), PageSummary (..))
 import Wiki.Core.PageKind (PageKind)
 import Wiki.Core.Slug (Slug)
-import Wiki.Core.Space (Space (..), pagePath)
+import Wiki.Core.Space (Space (..), pagePath, parentOrRoot)
 import Wiki.Core.User (User (..))
 
 -- | The capabilities of one plugin, by its manifest, in a view with this
--- context. A plugin's settings are the writing assistant's section: the
--- assistant is the one plugin with settings.
+-- context. A plugin's settings are the writing assistant's own section
+-- for the assistant, and the section "Plugins" for every other plugin,
+-- which shows each one's options after its list.
 --
 -- The plugin's secrets and its cache are the reader's: the user signed in
 -- in the context, closed over with the plugin's manifest. The field of a
@@ -52,7 +55,9 @@ capabilities context manifest =
   Capabilities
     { here = assistantHere
     , secure = secureContext
-    , optionsLink = linkTo context.router (UserSettings AssistantSection)
+    , -- The assistant's settings have a section of their own; every other
+      -- plugin's options are under "Plugins".
+      optionsLink = linkTo context.router (UserSettings (if manifest.id == PluginId "assistant" then AssistantSection else PluginsSection))
     , secrets =
         Secrets
           { get = maybe (pure (Left NoUser)) (\u -> ownedFor u (readSecretsHere u manifest)) user
@@ -179,7 +184,7 @@ ownList context kind wanted = do
     -- 'pageLocation' a page, and its space listed, asked of the server
     -- when this tab does not list it.
     findOne (known, found) (p, hint) = case hint >>= \sid -> (sid,) <$> Map.lookup sid known of
-      Just (sid, Right ps) | any (\x -> x.id == p) ps, Just space <- find (\x -> x.id == sid) context.spaces -> pure (known, found <> [(p, ownIn space (spacePathOf context.spaces sid) ps p)])
+      Just (sid, Right ps) | any (\x -> x.id == p) ps, Just space <- find (\x -> x.id == sid) context.spaces -> pure (known, found <> [(p, ownPageIn context kind space (spacePathOf context.spaces sid) ps p)])
       _ ->
         join <$> attempt (pageLocation p) >>= \case
           Left e -> pure (known, found <> [(p, Left (if gone e then Gone else unreachedOf e))])
@@ -193,20 +198,56 @@ ownList context kind wanted = do
                 known' <- listOnce known s.id
                 pure
                   ( known'
-                  , found <> [(p, maybe (Left Gone) (either (\e -> Left (if gone e then Gone else unreachedOf e)) (\ps -> ownIn s at.space ps p)) (Map.lookup s.id known'))]
+                  , found <> [(p, maybe (Left Gone) (either (\e -> Left (if gone e then Gone else unreachedOf e)) (\ps -> ownPageIn context kind s at.space ps p)) (Map.lookup s.id known'))]
                   )
     gone e = e == NotFound || e == Forbidden
-    -- The page in its space's list, if it is there and of the kind.
-    ownIn space spacePath ps p = case find (\x -> x.id == p) ps of
-      Just page
-        | page.kind /= kind -> Left (NotOwnKind page.title)
-        | otherwise ->
-            let index = Map.fromList [(x.id, x) | x <- ps]
-                refOf pid =
-                  let path = fromMaybe [] (pagePath space (`Map.lookup` index) pid)
-                   in PageRef {space = space.id, path, page = pid, route = pageRoute spacePath path}
-             in Right OwnPage {page, ref = refOf page.id, mayEdit = mayEdit context space.id, under = [(c, refOf c.id) | c <- ps, c.parent == Just page.id]}
-      Nothing -> Left Gone
+
+-- | A page of the kind in its space's list ('ps'), as 'OwnPages''s @list@
+-- gives it, if it is there and of the kind: with its reference, whether
+-- the reader may edit the space, and the pages directly under it.
+ownPageIn :: Context -> PageKind -> Space -> [Slug] -> [PageSummary] -> PageId -> Either Unreached OwnPage
+ownPageIn context kind space spacePath ps p = case find (\x -> x.id == p) ps of
+  Just page
+    | page.kind /= kind -> Left (NotOwnKind page.title)
+    | otherwise ->
+        let index = Map.fromList [(x.id, x) | x <- ps]
+            refOf pid =
+              let path = fromMaybe [] (pagePath space (`Map.lookup` index) pid)
+               in PageRef {space = space.id, path, page = pid, route = pageRoute spacePath path}
+         in Right OwnPage {page, ref = refOf page.id, mayEdit = mayEdit context space.id, under = [(c, refOf c.id) | c <- ps, c.parent == Just page.id]}
+  Nothing -> Left Gone
+
+-- | What a plugin of this kind may make in the reader's personal space
+-- ("Wiki.App.Plugin"'s 'Personal'), in a view with this context; or, for a
+-- plugin that brings no kind of page or while the reader has no personal
+-- space enabled ('ownSpace'), the link to the settings' "Profile", where
+-- the reader enables it.
+--
+-- 'make' is the call "New page" makes ('createPageOf'), with the kind,
+-- the space and the parent (none: the top of the space) chosen here, and
+-- the backend's checks of a page made. The page made is then found in the
+-- space's list, as 'pages' finds them.
+ownPersonal :: (MonadLoad m) => Context -> Maybe PageKind -> Either Link (Personal m)
+ownPersonal context kind = maybeToRight (linkTo context.router (UserSettings ProfileSection)) $ do
+  k <- kind
+  space <- ownSpace context
+  let spacePath = spacePathOf context.spaces space.id
+      listed = join <$> attempt (listPages space.id)
+      -- The top of the space: where a page made with no parent goes, under
+      -- the space's home page ('parentOrRoot').
+      tops ps = [o | x <- ps, x.parent == parentOrRoot space Nothing, x.kind == k, Right o <- [ownPageIn context k space spacePath ps x.id]]
+  pure
+    Personal
+      { pages = endPreload >> (bimap errorMessage tops <$> listed)
+      , make = \title body -> do
+          endPreload
+          join <$> attempt (createPageOf k space.id Nothing title body) >>= \case
+            Left e -> pure (Left (errorMessage e))
+            Right made ->
+              listed <&> \case
+                Left e -> Left (errorMessage e)
+                Right ps -> first (const "The page was made, but could not be found in your space's pages.") (ownPageIn context k space spacePath ps made.id)
+      }
 
 -- | 'OwnPages''s @setTasks@ for a plugin of this kind: the boxes of tasks
 -- set on a page directly under a page of the kind, on the version the

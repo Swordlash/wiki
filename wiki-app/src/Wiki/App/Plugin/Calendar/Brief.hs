@@ -47,11 +47,12 @@ import Halogen.Machine qualified as Machine
 import Halogen.Sync qualified as Sync
 import Halogen.TH (hh)
 import Protolude hiding (State)
-import Wiki.App.Plugin (Link, LinkClick, OptionsChange (..), OwnPage (..), OwnPages (..), PageRef, PageText (..), ReaderClock (..), StartData (..), StartInput (..), TaskRefusal (..), Unreached (..), attr, followLink, linkProps, startData)
+import Wiki.App.Plugin (Link, LinkClick, OptionsChange (..), OwnPage (..), OwnPages (..), PageRef, PageText (..), ReaderClock (..), StartData (..), StartInput (..), TaskRefusal (..), attr, followLink, linkProps, startData)
 import Wiki.App.Plugin.Calendar.Brief.Machine qualified as M
 import Wiki.App.Plugin.Calendar.Clock (pauseUntil)
 import Wiki.App.Plugin.Calendar.Machine (Version (..), longestDay, longestPause)
 import Wiki.App.Plugin.Calendar.Options (Subscription (..), subscriptions, unsubscribe)
+import Wiki.App.Plugin.Calendar.Rows qualified as Rows
 import Wiki.Core.Id (PageId (..))
 import Wiki.Core.Markdown.Ast (parseMarkdown)
 import Wiki.Core.Markdown.Day (DayEntry (..), EntryTime (..), dayOfTitle, pageDayTasks)
@@ -177,27 +178,7 @@ section =
                   | l.mayTick ->
                       [hh|<button type="button" role="checkbox" class="start-brief-box" {{ [attr "aria-checked" checked, attr "aria-label" name] }} {{ [attr "aria-busy" "true" | isJust l.pending] }} onClick={{ const (Ticked l.dayPage l.base i (not state')) }}><span aria-hidden="true">{{ sign }}</span></button>|]
                 _ -> [hh|<span role="checkbox" class="start-brief-box" aria-disabled="true" {{ [attr "aria-checked" checked, attr "aria-label" name] }}><span aria-hidden="true">{{ sign }}</span></span>|]
-        unlistedRow (p, u) = case u of
-          M.Gone -> gone "A calendar you subscribed to is gone, or no longer one you may read."
-          M.NotCalendar title -> gone ("“" <> title <> "” is no longer a calendar.")
-          M.Locked _ ->
-            let opening = st.input.own.permanent p
-             in [hh|<p class="start-brief-locked">An encrypted calendar: <a {{ linkProps opening (Followed opening) }}>open it</a> to read it here.</p>|]
-          -- A space that asks each time it is opened is never opened from
-          -- the start page: its entries are on the calendar's own page.
-          M.Gated ->
-            let opening = st.input.own.permanent p
-             in [hh|<p class="start-brief-locked">An encrypted calendar that asks for your passkey or password each time: its entries are shown on <a {{ linkProps opening (Followed opening) }}>its own page</a>.</p>|]
-          M.Failed _ -> HH.text ""
-          where
-            gone :: Text -> H.ComponentHTML (Action m) Empty m
-            gone what =
-              [hh|
-                <p class="start-brief-gone">
-                  {{ what }}
-                  <button type="button" class="start-brief-unsubscribe" {{ [attr "aria-busy" "true" | busy] }} {{ [attr "aria-disabled" "true" | busy] }} onClick={{ const (Unsubscribe p) }}>Unsubscribe</button>
-                </p>
-              |]
+        unlistedRow (p, u) = Rows.unlistedRow st.input.own.permanent busy Unsubscribe Followed p u
         -- The failures, with "Try again": the days whose pages could not
         -- be read, the calendars that could not be listed, and why the last
         -- change of the subscriptions was not made. Its place is always
@@ -268,7 +249,7 @@ section =
           (gets (\st -> st.input.own))
           (\own -> Machine.run (own.list wanted))
           ( \case
-              Right answer -> M.Lists ticket (Map.map (bimap unlistedOf listedOf) answer)
+              Right answer -> M.Lists ticket (Map.map (bimap Rows.unlistedOf listedOf) answer)
               Left _ -> M.Lists ticket (Map.fromList [(p, Left (M.Failed "The calendars could not be listed.")) | (p, _) <- wanted])
           )
       M.ReadDay ticket ref day ->
@@ -304,15 +285,6 @@ section =
           (gets (\st -> st.input.clock))
           (Machine.run . liftIO . traverse (\c -> c.readNow))
           (either (const M.Unclocked) (maybe M.Unclocked (M.Clock (Just ticket))))
-
--- | Why the host gave no calendar, as the machine knows it.
-unlistedOf :: Unreached -> M.Unlisted
-unlistedOf = \case
-  Gone -> M.Gone
-  NotOwnKind title -> M.NotCalendar title
-  Gated -> M.Gated
-  KeyNeeded why -> M.Locked why
-  Unlisted why -> M.Failed why
 
 -- | A calendar as the host listed it, as the machine knows it: its title,
 -- its reference, whether the reader may edit its days, and the pages under

@@ -79,6 +79,7 @@ module Wiki.App.Plugin
   , Options (..)
   , OptionsInput (..)
   , OptionsOutput (..)
+  , Personal (..)
 
     -- * Capabilities
   , Capabilities (..)
@@ -588,7 +589,13 @@ newtype Options m = Options {surface :: H.Component (Const Void) (OptionsInput m
 -- | 'OptionsInput' is what the settings page gives a plugin's options: who
 -- is signed in, the plugin's options and why their last write was refused
 -- ('AgentInput''s @options@ and @refused@), whether the page was adopted,
--- and the capabilities.
+-- the capabilities; and, as a start section's input has them
+-- ('StartInput'): the number of the reader's session, whether an edit of
+-- the options is being written, whether the reader's settings are read,
+-- whether the page has settled, the reads of the pages of the plugin's own
+-- kind ('Nothing' where the host gives none), and the reader's personal
+-- space: what the plugin may make there ('Personal'), or, while the space
+-- is not enabled, the link to where the reader enables it.
 data OptionsInput m = OptionsInput
   { user :: Maybe UserId
   , options :: Maybe Value
@@ -602,13 +609,40 @@ data OptionsInput m = OptionsInput
   -- open ('Secrets''s @refresh@), since the copy this browser holds can be
   -- older than the vault.
   , can :: Capabilities m
+  , reader :: Int
+  , writingOptions :: Bool
+  , settingsRead :: Bool
+  , pageSettled :: Bool
+  , own :: Maybe (OwnPages m)
+  , personal :: Either Link (Personal m)
   }
 
 -- | 'OptionsOutput' is what a plugin's settings tell the host: the
 -- plugin's options as they are to be kept from now on ('Nothing' clears
--- them).
-newtype OptionsOutput = SaveOptions (Maybe Value)
-  deriving stock (Eq, Show)
+-- them); or an edit of the options as the server keeps them, as a kind's
+-- view asks one ('OptionsChange').
+data OptionsOutput = SaveOptions (Maybe Value) | EditOptions OptionsChange
+
+-- | 'Personal' is what a plugin may make in the reader's personal space,
+-- given to its options while that space is enabled ('OptionsInput''s
+-- @personal@; before, the options are given the link to where the reader
+-- enables it).
+--
+-- 'pages' lists the pages of the plugin's own kind ('KindView''s @kind@)
+-- at the top of the reader's personal space, as 'OwnPages''s @list@ gives
+-- a page. 'make' makes one page of the plugin's own kind at the top of
+-- that space, with this title and this first text, and answers it as
+-- 'pages' would. The host chooses the kind, the space and the parent; the
+-- plugin gives the title and the text only. So what a plugin can make
+-- through it is exactly this: pages of its own kind, in the reader's own
+-- personal space, as that reader, through the call and the checks "New
+-- page" makes them with.
+--
+-- 'pages' and 'make' wait: call them in 'H.async'.
+data Personal m = Personal
+  { pages :: m (Either Text [OwnPage])
+  , make :: Text -> Text -> m (Either Text OwnPage)
+  }
 
 --------------------------------------------------------------------------------
 -- Capabilities

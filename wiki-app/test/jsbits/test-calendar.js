@@ -196,3 +196,28 @@ async function wiki_test_calendar_days_twice(first, second) {
 function wiki_test_calendar_focused_entry() {
   return document.activeElement?.dataset?.entry ?? "";
 }
+
+// Where an entry of the calendar's weeks or day is drawn, found by its date
+// and its place among its day's entries ("2026-11-23:0"): the date of the
+// column it is in; the time of the hours its top is at, to the quarter
+// hour ("09:00"), or "all-day" in the row of whole days above the hours;
+// and whether it lies inside that column. "" when no such entry is drawn.
+// A day's hours are the tallest of the cells of its date.
+function wiki_test_calendar_entry_at(key) {
+  const entry = document.querySelector(`.calendar-month .calendar-entry[data-entry="${key}"]`);
+  const column = entry?.closest("[role=cell][data-date]");
+  if (!column) return "";
+  const date = column.dataset.date;
+  const height = (cell) => cell.getBoundingClientRect().height;
+  const cells = [...document.querySelectorAll(`.calendar-month [role=cell][data-date="${date}"]`)];
+  const hours = cells.reduce((tallest, cell) => (height(cell) > height(tallest) ? cell : tallest));
+  const box = entry.getBoundingClientRect();
+  const within = column.getBoundingClientRect();
+  const inside = box.left >= within.left - 1 && box.right <= within.right + 1 && box.top >= within.top - 1 && box.bottom <= within.bottom + 1;
+  let at = "all-day";
+  if (column === hours) {
+    const minutes = Math.round((((box.top - within.top) / within.height) * 24 * 60) / 15) * 15;
+    at = `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+  }
+  return `${date} ${at} ${inside}`;
+}

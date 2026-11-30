@@ -12,7 +12,9 @@
 -- read when the surface starts, when the range is told and with each
 -- answer, then not again until the moment a task shown turns missed,
 -- when it is read once and the task drawn missed; the page view reads
--- none for a calendar and runs no ticker.
+-- none for a calendar and runs no ticker. A change of view the island
+-- tells reaches the machine: a task that is not highlighted wakes nothing
+-- in the month, and once a week shows it, it is marked missed at its hour.
 --
 -- The rules over every order of answers and changes are the machine's
 -- properties ("Test.CalendarMachine").
@@ -398,6 +400,47 @@ spec = describe "the entries in a calendar's month" $ do
         advance clock (minutes 60)
         settleHolding view (holds gate)
         reads' `shouldReturn` sofar
+
+  it "marks a plain task missed once the island tells a week that shows it, and not in the month" $
+    withTrace $ \events -> withTestClock $ \clock -> withWiki $ \w -> do
+      gate <- newGate
+      told <- newIORef []
+      ds <- dayPages w
+      (theClock, _) <- counting clock (LocalTime (fromGregorian 2026 11 24) (TimeOfDay 13 30 0))
+      input <- inputOf w gate 0 (Just theClock)
+      let missedNow = fmap (map (\e -> (e.label, e.missed))) <$> lastEntries told
+      withView (run w.wiki) (surfaceWith (keeping told)) input $ \view -> do
+        -- Every read held is answered, the 24th with a task to do at two
+        -- that is not highlighted, the others with no entry, until none is
+        -- held.
+        let answered = do
+              heldNow <- held gate
+              unless (null heldNow) $ do
+                for_ heldNow $ \h -> for_ [(t, c) | (t, c) <- ds, c.id == h.asked] $ \(t, c) ->
+                  answer gate h (textOf' c (if t == "2026-11-24" then "{.day}\n- [ ] 14:00 Call the bank\n" else "A day."))
+                settleHolding view (holds gate)
+                answered
+        settleHolding view (holds gate)
+        month view >>= N.dispatch "wiki-calendar-range" (object ["detail" .= november])
+        settleHolding view (holds gate)
+        answered
+        -- The month shows highlighted entries only: the task is told, not
+        -- missed, and no wake is out for it.
+        missedNow `shouldReturn` Just [("Call the bank", False)]
+        liveForks events view `shouldReturn` 0
+        advance clock (minutes 10)
+        settleHolding view (holds gate)
+        -- The island tells the week of the 23rd: the week shows the task,
+        -- and a wake is out for two o'clock, which marks it missed. (The
+        -- check can fail: the month above has none.)
+        month view >>= N.dispatch "wiki-calendar-range" (object ["detail" .= ("week 2026-11-23 2026-11-30" :: Text)])
+        settleHolding view (holds gate)
+        answered
+        liveForks events view `shouldReturn` 1
+        missedNow `shouldReturn` Just [("Call the bank", False)]
+        advance clock (minutes 21)
+        settleHolding view (holds gate)
+        missedNow `shouldReturn` Just [("Call the bank", True)]
 
   it "reads no clock in the page view for a calendar, and runs no ticker for it" $
     withTestClock $ \clock -> withWiki $ \w -> do

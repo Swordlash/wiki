@@ -64,6 +64,8 @@ spec = describe "Wiki.App.Plugin.Calendar.Machine" $ do
             . cover 10 (sim.staleWakes > 0) "a stopped wake's answer dropped"
             . cover 2 (sim.renamedRefused > 0) "a page renamed since the list was read, its read refused"
             . cover 2 (sim.blockedByDropped > 0) "a read waiting for a dropped read of the same page"
+            . cover 30 (sim.viewChanges > 0) "the view changed"
+            . cover 10 (sim.wakeByView > 0) "a wake made, moved or stopped by a change of view"
             $ conjoin (reverse checks)
 
   it "reads nothing before the month is drawn, then the days of its range in their order, four at a time" $ do
@@ -144,6 +146,29 @@ spec = describe "Wiki.App.Plugin.Calendar.Machine" $ do
     let (m3, _) = step (Woke (Ticket 1)) m2
         (_, e4) = step (Clock (Just (Ticket 1)) evening) m3
     e4 `shouldBe` [WakeAt (Ticket 2) midnight' (diffLocalTime midnight' evening)]
+
+  it "wakes for a plain task once a week shows it, and stops the wake back in the month" $ do
+    let input = inputOf (serverOf startPages) 0 CalA
+        halfPast = LocalTime (dayAt 2) (TimeOfDay 13 30 0)
+        call = either (panic . show) identity (entriesOf "{.day}\n- [ ] 14:00 Call the bank\n")
+        wakes = filter (\case WakeAt {} -> True; StopWake -> True; _ -> False)
+        (m1, _) = step (Ranged (rangeOf Month 2)) (fst (step (Clock Nothing halfPast) (initial input)))
+        ticket = case [t | (t, a) <- Map.toList m1.out, Just a.page == ((\l -> l.page) <$> Map.lookup (dayAt 2) input.days)] of
+          [t] -> t
+          other -> panic (show other)
+        (m2, e2) = step (Answered ticket (Right call) (Just halfPast)) m1
+    -- The month shows highlighted entries only: the task is drawn, not
+    -- missed, and wakes nothing.
+    [e.missed | Draw es <- e2, e <- es] `shouldBe` [False]
+    (wakes e2, m2.wake) `shouldBe` ([], Nothing)
+    -- The week shows it: in the step that takes the week, a wake for two.
+    let (m3, e3) = step (Ranged (rangeOf Week 2)) m2
+        two = LocalTime (dayAt 2) (TimeOfDay 14 0 0)
+    [(at, pause) | WakeAt _ at pause <- e3] `shouldBe` [(two, 30 * 60)]
+    (\w -> w.at) <$> m3.wake `shouldBe` Just two
+    -- Back in the month, the wake is stopped.
+    let (m4, e4) = step (Ranged (rangeOf Month 2)) m3
+    (wakes e4, m4.wake) `shouldBe` ([StopWake], Nothing)
 
   it "keeps no wake when no task shown can turn missed" $ do
     let input = inputOf (serverOf startPages) 0 CalA
@@ -395,6 +420,10 @@ data Sim = Sim
   -- read: that read must ask the server.
   , renamedRefused :: Int
   , blockedByDropped :: Int
+  , viewChanges :: Int
+  , wakeByView :: Int
+  -- ^ The steps that changed the view, and those of them that made, moved
+  -- or stopped the wake.
   }
 
 -- | The test's start: the surface reads the clock as it starts.
@@ -433,6 +462,8 @@ start =
       , again = mempty
       , renamedRefused = 0
       , blockedByDropped = 0
+      , viewChanges = 0
+      , wakeByView = 0
       }
     []
     (Clock Nothing (LocalTime (dayAt 8) (TimeOfDay 9 0 0)))
@@ -577,6 +608,10 @@ stepped sim checks event =
             conjoin [(event, (\w -> w.ticket) <$> prior.wake) === (Woke t, Just t) | ReadClock t <- effects]
               .&&. all (<= 1) sim'.readsAfterWake
         ]
+      -- Whether the step changed the view.
+      viewChanged = case (event, prior.range) of
+        (Ranged r, Just shownBefore) -> r.view /= shownBefore.view
+        _ -> False
       -- An answer dropped for a version the list no longer gives lets the
       -- page be read once more at that version, should the list give it
       -- again.
@@ -596,6 +631,8 @@ stepped sim checks event =
           , missedByWake = sim'.missedByWake + (case event of Clock (Just _) _ | or [e.missed && not (e `elem` prior.drawn) | Draw es <- effects, e <- es] -> 1; _ -> 0)
           , staleWakes = sim'.staleWakes + (case event of Woke t | Just t /= ((\w -> w.ticket) <$> prior.wake) -> 1; _ -> 0)
           , renamedRefused = sim'.renamedRefused + length [() | (_, Read {entries = Left e}) <- changedReads, "another title" `T.isInfixOf` e]
+          , viewChanges = sim'.viewChanges + (if viewChanged then 1 else 0)
+          , wakeByView = sim'.wakeByView + (if viewChanged && ((\w -> w.at) <$> model.wake) /= ((\w -> w.at) <$> prior.wake) then 1 else 0)
           , blockedByDropped =
               sim'.blockedByDropped
                 + length [() | Just range <- [model.range], (d, l) <- Map.toList model.input.days, inRange range d, l.page `elem` Map.elems model.dropped, Map.notMember l.page model.reads]

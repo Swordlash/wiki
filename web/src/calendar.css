@@ -172,9 +172,11 @@
    one element of the wiki's, laid out here, whatever FullCalendar does
    with what it is given. A block shorter than an hour holds one line: the
    box, the time where it is shown, and the label, which takes the room
-   left and ends in an ellipsis. A longer one holds the box and the time on
-   a line, the time ending in an ellipsis where the column is narrow, and
-   the label under them, wrapping, cut off at the block's end. */
+   left and ends in an ellipsis; where the column is narrow, the time ends
+   in an ellipsis before the label is narrower than three letters. A longer
+   one holds the box and the time on a line, the time ending in an ellipsis
+   where the column is narrow, and the label under them, wrapping, cut off
+   at the block's end. */
 .calendar-month .calendar-entry-body {
   display: block;
   flex: 1 1 auto;
@@ -190,26 +192,27 @@
 }
 
 .calendar-month .calendar-entry-short .calendar-entry-line {
-  flex: none;
+  flex: 0 1 auto;
 }
 
 .calendar-month .calendar-entry-short .calendar-entry-label {
   flex: 1 1 0;
-  min-width: 0;
+  min-width: 3em;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.calendar-month .calendar-entry-tall .calendar-entry-line {
+.calendar-month .calendar-entry-body .calendar-entry-line {
   display: flex;
   min-width: 0;
+  overflow: hidden;
 }
 
-.calendar-month .calendar-entry-tall .calendar-entry-box {
+.calendar-month .calendar-entry-body .calendar-entry-box {
   flex: none;
 }
 
-.calendar-month .calendar-entry-tall .calendar-entry-time {
+.calendar-month .calendar-entry-body .calendar-entry-time {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

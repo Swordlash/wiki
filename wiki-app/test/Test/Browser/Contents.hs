@@ -77,7 +77,8 @@ $( browserJS
      , ("js_calendar_entry_at", "wiki_test_calendar_entry_at", Safe, [t|JSText -> IO JSText|])
      , ("js_calendar_hours_height", "wiki_test_calendar_hours_height", Safe, [t|IO Int|])
      , ("js_calendar_redraw", "wiki_test_calendar_redraw", Safe, [t|IO ()|])
-     , ("js_calendar_row_view", "wiki_test_calendar_row_view", Safe, [t|IO JSText|])
+     , ("js_calendar_scroll_view", "wiki_test_calendar_scroll_view", Safe, [t|IO JSText|])
+     , ("js_calendar_first_hour", "wiki_test_calendar_first_hour", Safe, [t|IO JSText|])
      , ("js_calendar_label_box", "wiki_test_calendar_label_box", Safe, [t|JSText -> IO JSText|])
      ]
  )
@@ -585,16 +586,26 @@ spec m = do
     -- them scrolls by itself.
     switchTo "week" "Week" 28
     unsafeIOToPageM js_calendar_hours_height >>= (`shouldSatisfy` (> 300))
-    -- The row of whole days scrolled to Wednesday's last entry, which has
-    -- the focus, keeps its scroll and the focus in its view when the
-    -- entries are drawn again for the same week, as a wake draws them.
-    find ui (".calendar-month .calendar-entry[data-entry='" <> key wednesday 19 <> "']") >>= focus
-    scrolled <- fromJSText <$> unsafeIOToPageM js_calendar_row_view
-    scrolled `shouldSatisfy` (\v -> v /= "0 true" && "true" `T.isSuffixOf` v)
-    unsafeIOToPageM js_calendar_redraw
-    untilAttribute ".calendar-month" "data-entries" (Just "28")
-    (fromJSText <$> unsafeIOToPageM js_calendar_row_view) `shouldReturn` scrolled
-    (fromJSText <$> unsafeIOToPageM js_calendar_focused_entry) `shouldReturn` key wednesday 19
+    -- The hours open at seven, though the row above them is full.
+    (fromJSText <$> unsafeIOToPageM js_calendar_first_hour) `shouldReturn` "07:00:00"
+    -- Each box that scrolls by itself keeps its scroll, and an entry that
+    -- has the focus stays in its box's view, when the entries are drawn
+    -- again for the same week, as a wake draws them: the row of whole days
+    -- scrolled to Wednesday's last entry, and the hours to Tuesday's at
+    -- 23:59. Focusing each entry scrolls its box, which shows the check
+    -- reads a scroll that a redraw could lose.
+    let scrollView = fromJSText <$> unsafeIOToPageM js_calendar_scroll_view
+        keptAcrossRedraw k = do
+          before <- scrollView
+          find ui (".calendar-month .calendar-entry[data-entry='" <> k <> "']") >>= focus
+          scrolled <- scrollView
+          (take 2 (T.words scrolled), lastMay (T.words scrolled)) `shouldSatisfy` (\(s', inBox) -> s' /= take 2 (T.words before) && inBox == Just "true")
+          unsafeIOToPageM js_calendar_redraw
+          untilAttribute ".calendar-month" "data-entries" (Just "28")
+          scrollView `shouldReturn` scrolled
+          (fromJSText <$> unsafeIOToPageM js_calendar_focused_entry) `shouldReturn` k
+    keptAcrossRedraw (key wednesday 19)
+    keptAcrossRedraw (key tuesday 0)
     labels `shouldReturn` ["Birthday", "Call the bank", "Last minute", "Late call", "Lunch", "Read the meeting notes", "Run", "Standup"]
     drawnAt (key monday 0) `shouldReturn` (iso monday <> " 09:00 true")
     drawnAt (key monday 1) `shouldReturn` (iso monday <> " all-day true")

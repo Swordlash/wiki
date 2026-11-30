@@ -39,8 +39,9 @@ const packages = ["build-native", "test-native"].includes(target) ? [] : [
   // HPKE over WebCrypto for the keys sealed to a user (web/src/hpke.js),
   // bundled as islands/hpke.js.
   ["@hpke/core", ["@hpke/core"]],
-  // A calendar's month (web/src/calendar.js and calendar.css), bundled as
-  // islands/calendar.js and islands/calendar.css: every entry point and
+  // A calendar's month, weeks and day (web/src/calendar.js and
+  // calendar.css), bundled as islands/calendar.js and islands/calendar.css:
+  // every entry point and
   // stylesheet they import, and those of the Temporal polyfill that
   // FullCalendar, which takes it as a peer, imports.
   [
@@ -48,6 +49,7 @@ const packages = ["build-native", "test-native"].includes(target) ? [] : [
     [
       "fullcalendar",
       "fullcalendar/daygrid",
+      "fullcalendar/timegrid",
       "fullcalendar/themes/classic",
       "fullcalendar/skeleton.css",
       "fullcalendar/themes/classic/theme.css",

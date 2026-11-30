@@ -259,14 +259,36 @@ function wiki_test_calendar_redraw() {
   globalThis.wikiIslands.calendarEntries(host, JSON.stringify(host.wikiCalendar.entries));
 }
 
-// The scroll of the row of whole days, and whether the element that has
-// the focus lies inside the row's box: "499 true".
-function wiki_test_calendar_row_view() {
-  const row = document.querySelector('.calendar-month [role="rowgroup"] > [role="row"]:has(> [role="rowheader"])');
-  if (!row) return "";
-  const box = row.getBoundingClientRect();
-  const at = document.activeElement.getBoundingClientRect();
-  return `${Math.round(row.scrollTop)} ${at.top >= box.top - 1 && at.bottom <= box.bottom + 1}`;
+// The boxes of the calendar's weeks or day that scroll by themselves, the
+// row of whole days and the hours, in the order of the page.
+function calendarScrollers() {
+  return [...document.querySelectorAll('.calendar-month [role="rowgroup"] > *')].filter((box) => ["auto", "scroll"].includes(getComputedStyle(box).overflowY));
+}
+
+// The scroll of each box of the weeks or the day that scrolls by itself,
+// and whether the element that has the focus lies inside the view of the
+// box it is in: "499 351 true".
+function wiki_test_calendar_scroll_view() {
+  const boxes = calendarScrollers();
+  const focused = document.activeElement;
+  const box = boxes.find((b) => b.contains(focused));
+  const inside = (() => {
+    if (!box) return false;
+    const view = box.getBoundingClientRect();
+    const at = focused.getBoundingClientRect();
+    return at.top >= view.top - 1 && at.bottom <= view.bottom + 1;
+  })();
+  return `${boxes.map((b) => Math.round(b.scrollTop)).join(" ")} ${inside}`;
+}
+
+// The first hour in view in the weeks or the day, as the hours' rows name
+// it: "07:00:00". The hours are the last box that scrolls by itself.
+function wiki_test_calendar_first_hour() {
+  const hours = calendarScrollers().at(-1);
+  if (!hours) return "";
+  const top = hours.getBoundingClientRect().top;
+  const lane = [...hours.querySelectorAll("[data-time]")].find((e) => /^\d\d:\d\d:\d\d$/.test(e.dataset.time) && e.getBoundingClientRect().top >= top - 1);
+  return lane?.dataset.time ?? "";
 }
 
 // The label of a timed entry, found by its date and place ("2026-11-27:2"),

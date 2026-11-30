@@ -3139,7 +3139,7 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   "Try again"); the island is told every entry and filters by its
   view; missed follows the page view's clock. In two pull requests:
   the machine with the month's highlights (merged, #404), then the
-  weeks and the day (being built). As merged, #404 differs from the
+  weeks and the day (merged, #405). As merged, #404 differs from the
   design in three ways: the clock is not a ticker in the input but
   the page view's `ReaderClock`, and the machine keeps one wake to
   the next deadline among the entries the view shows; a read of a
@@ -3152,13 +3152,45 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   Left (the owner, 2026-11-30; four rounds): two entries of one day
   with the same time and label are not told apart for the focus; a
   deadline in the hour the clocks skip wakes an hour late, as on the
-  day's page; the month is told every entry read since the calendar
-  was opened, not only the range shown (moved to the weeks' pull
-  request); a change made in another tab reaches the calendar only
+  day's page; a change made in another tab reaches the calendar only
   when the page view reads its list again; each visit reads the
   month again; at a phone's width the cells are tight, and entries
   wrap; the 64 KB cap is written in two places; `whenShown` polls up
-  to 60 frames for the library to show a new entry. **One way
+  to 60 frames for the library to show a new entry. **The weeks
+  and the day, as merged (#405):** "5 days", "Week" and "Day" beside
+  the month, FullCalendar's time grid in the same lazy file (71 to
+  84 KB gzip); the calendar opens on the month each time. The
+  machine tells the island the range shown and only the entries
+  that range and its view show (`Draw Range [Entry]`), and the rule
+  of which entries a view shows is the machine's alone. A timed
+  entry's content is one element with a layout of the wiki's own (a
+  block under an hour is one line; in the weeks such a block shows
+  its label without its time, which is in its title). A block is at
+  least half an hour and ends within its day, its start moving up
+  when it must, and then it shows its own time. The whole-day row is
+  at most 145 px and scrolls by itself (named in the stylesheet by
+  its place in the library's markup, which the pinned version
+  fixes); every scrolling box keeps its position across a redraw of
+  the same range; the hours open at 07:00. A view opened from the
+  month is anchored to a day of that month. The weeks are offered
+  only where a column holds a box, a clock and about four letters,
+  measured in DejaVu Sans with room to spare: "Week" from 800 px of
+  the calendar's own width, "5 days" from 600 px; the suite checks
+  the layout at those widths in that font (the first numbers were
+  measured in this machine's narrower font and failed on CI's).
+  Entries of one day follow their time, then their place on the
+  day's page. Left (the owner, 2026-11-30; eight rounds): several
+  entries within the same half hour in a narrow column stand side
+  by side too narrow to read, in a week and in a phone's day; a task
+  with a span just before midnight at a week's least width shows no
+  label; a tab that loaded this program and first opens a calendar
+  after a rollback to a release before it gets the old island,
+  which fails on the new shape until the page is loaded again (no
+  lazy file of the wiki carries a build's id, and nothing tells an
+  old tab to reload: a gap of every lazy island, not only this
+  one); after a change of view no entries show for a moment; no
+  Codex round ran on the last commit (the two widths and the test's
+  font), which the usage limit stopped. **One way
   to read the entries:** the plugin's capability lists the
   calendar's children and reads each day's page in the range with
   the calls that exist (`getPage` is a read and records nothing),

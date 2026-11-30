@@ -356,3 +356,21 @@ function wiki_test_calendar_width(px) {
   const host = document.querySelector(".calendar-month");
   if (host) host.style.width = px > 0 ? `${px}px` : "";
 }
+
+// Draw the calendar in this font, whatever the page's is, or in the page's
+// again with "". The layout's rules are checked in a font the test names,
+// so that a machine's own default font changes nothing: DejaVu Sans, the
+// sans-serif of a stock Ubuntu (GitHub's runners), wider than most.
+function wiki_test_calendar_font(name) {
+  let style = document.getElementById("wiki-test-calendar-font");
+  if (!name) {
+    style?.remove();
+    return;
+  }
+  if (!style) {
+    style = document.createElement("style");
+    style.id = "wiki-test-calendar-font";
+    document.head.append(style);
+  }
+  style.textContent = `.calendar-month, .calendar-month * { font-family: "${name}" !important; }`;
+}

@@ -81,6 +81,7 @@ $( browserJS
      , ("js_calendar_first_hour", "wiki_test_calendar_first_hour", Safe, [t|IO JSText|])
      , ("js_calendar_width", "wiki_test_calendar_width", Safe, [t|Int -> IO ()|])
      , ("js_calendar_layout_problems", "wiki_test_calendar_layout_problems", Safe, [t|IO JSText|])
+     , ("js_calendar_font", "wiki_test_calendar_font", Safe, [t|JSText -> IO ()|])
      , ("js_calendar_label_box", "wiki_test_calendar_label_box", Safe, [t|JSText -> IO JSText|])
      ]
  )
@@ -647,25 +648,29 @@ spec m = do
     -- week's entries keep the layout's rules: a line not taller than its
     -- block, a few letters of each label, the whole clock of the 23:59
     -- task drawn from 23:30, nothing outside its block or column. The
-    -- week at 720 px opens at seven, and again after the month; the five
-    -- days at 540 px; the day at 358 px, a phone's.
+    -- week at 800 px opens at seven, and again after the month; the five
+    -- days at 600 px; the day at 358 px, a phone's. In DejaVu Sans, the
+    -- widest font the thresholds were measured with, so that the machine's
+    -- own default font changes nothing.
     let atWidth px = unsafeIOToPageM (js_calendar_width px)
         layoutKept = (fromJSText <$> unsafeIOToPageM js_calendar_layout_problems) `shouldReturn` "[]"
         firstHour = fromJSText <$> unsafeIOToPageM js_calendar_first_hour
-    atWidth 720
+    unsafeIOToPageM (js_calendar_font (toJSText ("DejaVu Sans" :: Text)))
+    atWidth 800
     switchTo "week" "Week" 29
     layoutKept
     firstHour `shouldReturn` "07:00:00"
     switchTo "month" "Month" 2
     switchTo "week" "Week" 29
     firstHour `shouldReturn` "07:00:00"
-    atWidth 540
+    atWidth 600
     switchTo "work-week" "5 days" 29
     layoutKept
     atWidth 358
     switchTo "day" "Day" 3
     layoutKept
     atWidth 0
+    unsafeIOToPageM (js_calendar_font (toJSText ("" :: Text)))
     switchTo "month" "Month" 2
     -- Today a Sunday, the month's first day: the five days open on the
     -- week after it, the month's first working days, not on the week

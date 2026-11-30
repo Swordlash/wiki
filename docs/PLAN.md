@@ -3219,9 +3219,20 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   to, until it is ticked or moved to another day; and a task is
   ticked from the brief, which writes the day's page it is on (a
   write from the plugin's surface: a capability, behind the guard
-  of a plain write). To settle in (5)'s design stage: how far back
-  the brief reads for missed tasks (a read per day's page; 30 days
-  proposed).
+  of a plain write). **Settled for (5) and (6) (the owner,
+  2026-11-30, from the design stage):** the brief reads 14 days back
+  for missed highlighted tasks, after today's entries are drawn (a
+  read per day's page that exists: about 50 requests a visit for
+  three calendars with a page every day, four out at a time; 30 days
+  was about 100); "Today" stands above the start page's document.
+  Decided by the session: nothing is shown on the start page
+  without a subscription; the subscriptions keep page and space ids
+  only (the options are stored in the clear, and a title would tell
+  an encrypted calendar's name); the brief does not offer to make
+  today's page; a tick on a page changed since the brief read it
+  says so and needs a second click; "Add calendar" is under the
+  settings' "Plugins" and subscribes to a calendar already in the
+  personal space before it makes one.
   **Later, each when something needs it:** making
   a day's page that does not exist from a click; `pageAction` and
   `sidebar` contributions (the days folded in the tree); dragging

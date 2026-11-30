@@ -26,7 +26,7 @@ import Protolude hiding (find)
 import Test.Harness.MemDom
 import Test.Hspec hiding (pending)
 import Wiki.Api.Plugins (PluginChoice (..), PluginId (..), PluginState (..), Plugins (..), noPlugins)
-import Wiki.App.Backend (MonadWiki (..), Session, WikiError (..), anonymousIn, session)
+import Wiki.App.Backend (MonadWiki (..), Session (..), WikiError (..), anonymousIn, session)
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki, switchUser)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
@@ -43,6 +43,7 @@ import Wiki.Core.Page qualified as P
 import Wiki.Core.PageKind (PageKind (..), calendarKind)
 import Wiki.Core.Slug (Slug, mkSlug)
 import Wiki.Core.Space (Space (..))
+import Wiki.Core.User (Standing (..))
 
 slugs :: [Text] -> [Slug]
 slugs = mapMaybe (rightToMaybe . mkSlug)
@@ -434,6 +435,15 @@ spec = describe "the calendar, a plugin's kind of page" $ do
     it "shows no button to someone not signed in" $ withWiki $ \w -> do
       ps <- pagesOf w w.team
       withView (run w.wiki) Page.component (pageInput w (anonymousIn Open) noPlugins w.team ps ["days"]) $ \view -> do
+        settle view
+        listedDays view `shouldReturn` ["Friday, 27 November 2026", "Wednesday, 25 November 2026"]
+        isJust <$> find view ".calendar-subscribe" `shouldReturn` False
+
+    -- The operator on the server's admin listener has a session whose user
+    -- is no account: the server refuses an account's options to it.
+    it "shows no button to the server's operator" $ withWiki $ \w -> do
+      ps <- pagesOf w w.team
+      withView (run w.wiki) Page.component (pageInput w w.admin {standing = Operator} noPlugins w.team ps ["days"]) $ \view -> do
         settle view
         listedDays view `shouldReturn` ["Friday, 27 November 2026", "Wednesday, 25 November 2026"]
         isJust <$> find view ".calendar-subscribe" `shouldReturn` False

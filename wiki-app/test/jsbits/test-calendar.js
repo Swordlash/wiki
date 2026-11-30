@@ -264,3 +264,128 @@ function wiki_test_calendar_hours_height() {
   const hours = [...document.querySelectorAll(".calendar-month [role=table] div")].find((d) => d !== row && getComputedStyle(d).overflowY === "auto");
   return hours ? Math.round(hours.getBoundingClientRect().height) : 0;
 }
+
+// Tell the month again the entries it was last told, as a wake's drawing
+// does, its `data-entries` taken off first, so that the suite waits for
+// the drawing by its coming back.
+function wiki_test_calendar_redraw() {
+  const host = document.querySelector(".calendar-month");
+  delete host.dataset.entries;
+  globalThis.wikiIslands.calendarEntries(host, JSON.stringify(host.wikiCalendar.entries));
+}
+
+// The boxes of the calendar's weeks or day that scroll by themselves, the
+// row of whole days and the hours, in the order of the page.
+function calendarScrollers() {
+  return [...document.querySelectorAll('.calendar-month [role="rowgroup"] > *')].filter((box) => ["auto", "scroll"].includes(getComputedStyle(box).overflowY));
+}
+
+// The scroll of each box of the weeks or the day that scrolls by itself,
+// and whether the element that has the focus lies inside the view of the
+// box it is in: "499 351 true".
+function wiki_test_calendar_scroll_view() {
+  const boxes = calendarScrollers();
+  const focused = document.activeElement;
+  const box = boxes.find((b) => b.contains(focused));
+  const inside = (() => {
+    if (!box) return false;
+    const view = box.getBoundingClientRect();
+    const at = focused.getBoundingClientRect();
+    return at.top >= view.top - 1 && at.bottom <= view.bottom + 1;
+  })();
+  return `${boxes.map((b) => Math.round(b.scrollTop)).join(" ")} ${inside}`;
+}
+
+// The first hour in view in the weeks or the day, as the hours' rows name
+// it: "07:00:00". The hours are the last box that scrolls by itself.
+function wiki_test_calendar_first_hour() {
+  const hours = calendarScrollers().at(-1);
+  if (!hours) return "";
+  const top = hours.getBoundingClientRect().top;
+  const lane = [...hours.querySelectorAll("[data-time]")].find((e) => /^\d\d:\d\d:\d\d$/.test(e.dataset.time) && e.getBoundingClientRect().top >= top - 1);
+  return lane?.dataset.time ?? "";
+}
+
+// The label of a timed entry, found by its date and place ("2026-11-27:2"),
+// against its block: the width and the height of the label's part inside
+// the block, and whether the label lies inside it, as "120 20 true".
+function wiki_test_calendar_label_box(key) {
+  const block = document.querySelector(`.calendar-month .calendar-entry[data-entry="${key}"]`);
+  const label = block?.querySelector(".calendar-entry-label");
+  if (!label) return "";
+  const b = block.getBoundingClientRect();
+  const l = label.getBoundingClientRect();
+  const width = Math.max(0, Math.min(l.right, b.right) - Math.max(l.left, b.left));
+  const height = Math.max(0, Math.min(l.bottom, b.bottom) - Math.max(l.top, b.top));
+  const inside = l.left >= b.left - 0.5 && l.right <= b.right + 0.5 && l.top >= b.top - 0.5 && l.bottom <= b.bottom + 0.5;
+  return `${Math.round(width)} ${Math.round(height)} ${inside}`;
+}
+
+// What fails in the layout of the timed entries of the calendar's weeks or
+// day, as a JSON list of "<entry> <rule>" (empty when all is well), by the
+// rules the calendar keeps at its least supported widths:
+// - its text's line is not taller than its block ("line taller");
+// - its label shows at least a few letters, two of its font's ems,
+//   about four letters ("label narrow");
+// - an entry drawn from another time than its own shows its whole clock
+//   ("clock cut");
+// - nothing of it is outside its block, nor its block outside its day's
+//   column ("outside").
+function wiki_test_calendar_layout_problems() {
+  const problems = [];
+  const r = (e) => e.getBoundingClientRect();
+  for (const block of document.querySelectorAll(".calendar-month a.calendar-entry-timed")) {
+    const key = block.dataset.entry;
+    const b = r(block);
+    const body = block.querySelector(".calendar-entry-body");
+    const label = block.querySelector(".calendar-entry-label");
+    const line = body?.classList.contains("calendar-entry-short") ? body : body?.querySelector(".calendar-entry-line");
+    if (!body || !label || !line) {
+      problems.push(`${key} no body`);
+      continue;
+    }
+    if (r(line).height > b.height + 0.5) problems.push(`${key} line taller`);
+    const em = parseFloat(getComputedStyle(label).fontSize);
+    const shown = Math.min(r(label).right, b.right) - Math.max(r(label).left, b.left);
+    if (shown < 2 * em) problems.push(`${key} label narrow`);
+    // Drawn from another time than its own: the block's top, as minutes of
+    // its day's column, is not the time its label names.
+    const column = block.closest("[role=cell][data-date]");
+    const [hours, minutes] = (label.dataset.time ?? "").split(/[:\u2013]/).map(Number);
+    const drawnAt = column ? ((b.top - r(column).top) / r(column).height) * 24 * 60 : NaN;
+    const moved = Math.abs(drawnAt - (hours * 60 + minutes)) > 2;
+    const time = block.querySelector(".calendar-entry-time:not(.visually-hidden)");
+    const clockCut = !time || time.scrollWidth > time.clientWidth + 0.5 || r(time).right > b.right + 0.5;
+    if (moved && clockCut) problems.push(`${key} clock cut`);
+    const parts = [...block.querySelectorAll(".calendar-entry-box, .calendar-entry-time:not(.visually-hidden), .calendar-entry-label")];
+    const outside = (q, box) => q.left < box.left - 0.5 || q.right > box.right + 0.5;
+    if ((column && outside(b, r(column))) || parts.some((p) => outside(r(p), b))) problems.push(`${key} outside`);
+  }
+  return JSON.stringify(problems);
+}
+
+// Make the calendar's element this many pixels wide, as a window of that
+// width would leave it, or with 0 as the page makes it. The browser suite
+// changes the view after it, and waits for the island's drawing.
+function wiki_test_calendar_width(px) {
+  const host = document.querySelector(".calendar-month");
+  if (host) host.style.width = px > 0 ? `${px}px` : "";
+}
+
+// Draw the calendar in this font, whatever the page's is, or in the page's
+// again with "". The layout's rules are checked in a font the test names,
+// so that a machine's own default font changes nothing: DejaVu Sans, the
+// sans-serif of a stock Ubuntu (GitHub's runners), wider than most.
+function wiki_test_calendar_font(name) {
+  let style = document.getElementById("wiki-test-calendar-font");
+  if (!name) {
+    style?.remove();
+    return;
+  }
+  if (!style) {
+    style = document.createElement("style");
+    style.id = "wiki-test-calendar-font";
+    document.head.append(style);
+  }
+  style.textContent = `.calendar-month, .calendar-month * { font-family: "${name}" !important; }`;
+}

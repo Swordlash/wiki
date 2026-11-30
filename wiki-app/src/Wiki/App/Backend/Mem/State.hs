@@ -2574,11 +2574,18 @@ setPluginStateIn p wanted st = do
 -- choice for the plugin after it.
 setPluginOptionsIn :: PluginId -> Maybe Value -> Write PluginChoice
 setPluginOptionsIn p options st = do
+  u <- optionsAsked p options st
+  choiceIn u p (\before -> PluginChoice {state = maybe PluginDefault (\c -> c.state) before, options}) st
+
+-- | The checks of a write of a plugin's options that come before anything
+-- kept is looked at, in the server's order: the id, the size, @null@, and
+-- someone signed in, who is the result.
+optionsAsked :: PluginId -> Maybe Value -> MemState -> Either WikiError UserId
+optionsAsked p options st = do
   void (first Invalid (parsePluginId p.text))
   when (maybe False (\v -> BSL.length (encode v) > fromIntegral maxOptionsBytes) options) (Left (Invalid optionsTooLarge))
   when (options == Just Null) (Left (Invalid optionsNull))
-  u <- signedIn st
-  choiceIn u p (\before -> PluginChoice {state = maybe PluginDefault (\c -> c.state) before, options}) st
+  signedIn st
 
 -- | 'setPluginOptionsIn' with a value, only if the signed-in user has no
 -- options for the plugin, as the server's @setPluginOptionsIfNone@ does
@@ -2607,11 +2614,12 @@ pluginOptionsReadIn p st = do
 
 -- | 'setPluginOptionsIn' only while the signed-in user's options for the
 -- plugin are those of the tag, as the server's @setPluginOptionsIfMatch@
--- does for @If-Match@: other options are 'Conflict', after the other
--- checks, and nothing is written.
+-- does for @If-Match@: other options are 'Conflict', after the checks of
+-- the request and before the most choices a user keeps is counted, and
+-- nothing is written.
 setPluginOptionsIfMatchIn :: PluginId -> Text -> Maybe Value -> Write PluginChoice
 setPluginOptionsIfMatchIn p expected options st = do
-  void (setPluginOptionsIn p options st)
+  void (optionsAsked p options st)
   before <- pluginOptionsReadIn p st
   if before.tag /= expected
     then Left (Conflict optionsChanged)

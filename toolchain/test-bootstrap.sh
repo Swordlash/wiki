@@ -1023,6 +1023,7 @@ readiness_fixture() {
     "$case_dir/repo/node_modules/@drgrice1/tikzjax/dist" "$case_dir/repo/node_modules/fullcalendar/themes/classic" \
     "$case_dir/repo/node_modules/temporal-polyfill/fns"
   touch "$case_dir/repo/node_modules/fullcalendar/daygrid.js" \
+    "$case_dir/repo/node_modules/fullcalendar/timegrid.js" \
     "$case_dir/repo/node_modules/fullcalendar/skeleton.css" \
     "$case_dir/repo/node_modules/fullcalendar/themes/classic/index.js" \
     "$case_dir/repo/node_modules/fullcalendar/themes/classic/theme.css" \
@@ -1202,6 +1203,14 @@ if npm_command build >"$case_dir/partial" 2>&1; then fail 'a package without an 
 assert_contains "$case_dir/partial" 'npm package fullcalendar'
 [ ! -s "$EVENTS" ] || fail 'a partial npm package reached build'
 pass 'a package missing an entry point the bundle imports fails with npm ci instructions'
+
+# The same for FullCalendar's time grid, the calendar's weeks and day.
+readiness_fixture partial-npm-timegrid
+rm "$case_dir/repo/node_modules/fullcalendar/timegrid.js"
+if npm_command build >"$case_dir/partial" 2>&1; then fail 'a package without its time grid passed'; fi
+assert_contains "$case_dir/partial" 'npm package fullcalendar'
+[ ! -s "$EVENTS" ] || fail 'a package without its time grid reached build'
+pass 'a package missing the time grid the bundle imports fails with npm ci instructions'
 
 readiness_fixture pins
 rm "$CACHE/chrome-headless-shell-linux64/$CHROMIUM_NAME"

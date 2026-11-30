@@ -679,7 +679,9 @@ component =
           KindInput
             { page
             , under
-            , user = (\u -> u.id) <$> input.context.session.user
+            , -- A user of the wiki: not the server's operator, who has no
+              -- account to keep options for, as Watch and Star tell.
+              user = guard (notified input.context) *> ((\u -> u.id) <$> input.context.session.user)
             , options = optionsFor owner.id input.context.plugins
             , refused = refusalFor owner.id input.context.optionsRefused
             , writingOptions = Set.member owner.id input.context.optionsWriting

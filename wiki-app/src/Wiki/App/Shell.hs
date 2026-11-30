@@ -133,6 +133,7 @@ where
 
 import Control.Monad.IO.Unlift (MonadUnliftIO, withRunInIO)
 import Control.Monad.UUID (MonadUUID)
+import Data.Aeson (Value)
 import Data.Map.Strict qualified as Map
 import Data.Row.Internal (LT (..), Row (R))
 import Data.Set qualified as Set
@@ -156,7 +157,7 @@ import Web.Event.Event (Event)
 import Web.Storage.Storage (StorageKind (..))
 import Web.Storage.Storage qualified as Storage
 import Wiki.Api.Links (archiveExportUrl)
-import Wiki.Api.Plugins (PluginId, Plugins (..), WikiPlugins (..))
+import Wiki.Api.Plugins (PluginChoice (..), PluginId, PluginState (..), Plugins (..), WikiPlugins (..))
 import Wiki.Api.Plugins.External (ExternalPlugins)
 import Wiki.Api.ServerSettings (HomePage (showAnonymous, title))
 import Wiki.App.Account (Accounts (..), SignInError (..))
@@ -528,6 +529,14 @@ data State m = State
   -- ("Wiki.App.View.Migration.Machine"). The shell runs it, so that a run
   -- goes on whatever view is shown, and gives the options it finds to
   -- the plugins' state.
+  , edits :: Map Int (Maybe Value -> Either Text (Maybe Value))
+  -- ^ The edits of plugins' options asked for and not carried out yet, by
+  -- the number the plugins' state knows them by
+  -- ("Wiki.App.View.Plugins.Machine"'s @OptionsEdited@): a function cannot
+  -- be in the machine's model. Taken out when the edit's write goes.
+  , nextEdit :: Int
+  -- ^ The number the next edit gets: never reset, so that no two edits of
+  -- the tab have the same.
   , optionsLearnt :: Maybe (HS.Listener IO ())
   -- ^ Where a step of the plugins' state tells the shell that what it
   -- knows of the assistant's options changed
@@ -678,6 +687,8 @@ component =
                   , droppedUnsaved = False
                   , pluginState = Machine.new (PluginsMachine.initialRead readPlugins readInstalled 0)
                   , assistantMove = MigrationMachine.initial
+                  , edits = mempty
+                  , nextEdit = 0
                   , optionsLearnt = Nothing
                   , worldAsks = noAsks
                   , hereAsks = noAsks
@@ -1828,6 +1839,14 @@ component =
       -- cut the write off, and gives them to the plugin while the write is
       -- out ('PluginsMachine.held').
       FromView (PluginOptions p o) -> Machine.happen pluginsSpec (PluginsMachine.OptionsChosen p o)
+      -- An edit is kept by its number in the step that numbers it, and the
+      -- plugin is given meanwhile the edit applied to the options it has.
+      FromView (PluginOptionsEdit p edit) -> do
+        (n, given') <- state $ \st ->
+          let n = st.nextEdit
+              now' = optionsFor p (context st).plugins
+           in ((n, either (const now') identity (edit now')), st {edits = Map.insert n edit st.edits, nextEdit = n + 1})
+        Machine.happen pluginsSpec (PluginsMachine.OptionsEdited p n given')
       FromPluginOptions p (SaveOptions o) -> Machine.happen pluginsSpec (PluginsMachine.OptionsChosen p o)
       FromView Entered -> do
         now <- H.liftEffect historyEntry
@@ -2190,6 +2209,15 @@ component =
       PluginsMachine.LoadInstalled asked -> Machine.Ask (Machine.run externalPluginsNow) (PluginsMachine.LoadedInstalled asked . answerOf)
       PluginsMachine.WriteState asked p s -> Machine.Ask (Machine.run (setPluginState p s)) (PluginsMachine.Written asked p . answerOf)
       PluginsMachine.WriteOptions asked p o -> Machine.Ask (Machine.run (maybe (clearPluginOptions p) (setPluginOptions p) o)) (PluginsMachine.OptionsWritten asked p . answerOf)
+      -- The edit taken out of the shell's state as its write goes, applied
+      -- to the plugin's options as the server keeps them now, and the
+      -- result written; a refusal of the edit, or of the read, is the
+      -- write's answer, and nothing is written.
+      PluginsMachine.EditOptions asked p n ->
+        Machine.AskWith
+          (state (\st -> (Map.lookup n st.edits, st {edits = Map.delete n st.edits})))
+          (Machine.run . maybe (pure (Left (Invalid "The change was dropped before it could be made."))) (editOptions p))
+          (PluginsMachine.OptionsWritten asked p . answerOf)
       PluginsMachine.WriteOptionsIfNone asked p v -> Machine.Ask (Machine.run (setPluginOptionsIfNone p v)) (PluginsMachine.AdoptWritten asked p . answerOf)
       PluginsMachine.SaveOff asked off -> Machine.Ask (Machine.run (setWikiPluginsOff WikiPlugins {off})) (PluginsMachine.Saved asked . answerOf)
       PluginsMachine.SetPolicy asked policy -> Machine.Ask (Machine.run (setExternalPolicy policy)) (PluginsMachine.PolicySaved asked . answerOf)
@@ -2819,5 +2847,23 @@ conversionNotice st = case st.here of
 -- | The answer of the backend, as a machine takes it. The backend gives
 -- what went wrong as a 'Left' and does not throw for it; what it throws
 -- all the same is taken as the failure it is, or as 'Unreachable'.
+-- | An edit of a plugin's options for the reader, made on the options the
+-- server keeps now ('pluginsFresh', never a copy the tab kept): the result
+-- written, or cleared for none. When the edit leaves the options as they
+-- are, nothing is written, and the answer is the choice as read. A refusal
+-- of the edit is 'Invalid', in its words.
+editOptions :: (MonadPlugins n) => PluginId -> (Maybe Value -> Either Text (Maybe Value)) -> n (Either WikiError PluginChoice)
+editOptions p edit =
+  pluginsFresh >>= \case
+    Left e -> pure (Left e)
+    Right known ->
+      let choice = Map.lookup p known.mine
+          before = choice >>= \c -> c.options
+       in case edit before of
+            Left why -> pure (Left (Invalid why))
+            Right after
+              | after == before -> pure (Right PluginChoice {state = maybe PluginDefault (\c -> c.state) choice, options = before})
+              | otherwise -> maybe (clearPluginOptions p) (setPluginOptions p) after
+
 answerOf :: Either SomeException (Either WikiError a) -> Either WikiError a
 answerOf = either (\e -> Left (fromMaybe (Unreachable (toS (displayException e))) (fromException e))) identity

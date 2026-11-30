@@ -421,6 +421,7 @@ test-suite wiki-app-test
       Test.PluginSecrets
         Test.Plugins
         Test.PluginsDom
+        Test.PluginsEdits
         Test.PluginsExternal
         Test.PluginsExternalDom
         Test.PluginsSettings

@@ -190,9 +190,8 @@ data State m = State
   -- the input has not shown yet. Until it does, the button takes no other
   -- click.
   , problem :: Maybe Text
-  -- ^ Why the last click of the button changed nothing (too many
-  -- subscriptions), until the options change or the button is clicked
-  -- again.
+  -- ^ Why the last click of the button changed nothing (the reader's
+  -- options are not read yet), until the input changes.
   }
 
 -- | Where the month is: not drawn yet (the page the server rendered, the
@@ -253,18 +252,19 @@ surfaceWith island =
         -- its name or of the line beside it moves nothing else. The name
         -- follows the options the input holds, which the host changes when
         -- it takes the click. While the host writes them the button is busy
-        -- and takes no click. Why the last write was refused, or why the
-        -- click changed nothing, is said in the line at its left, whose
-        -- place is always there.
+        -- and takes no click; so it is until the reader's options have been
+        -- read, since a change made from none would replace theirs. Why the
+        -- last write was refused, or why the click changed nothing, is said
+        -- in the line at its left, whose place is always there.
         subscription = case st.input.user of
           Nothing -> []
           Just _ ->
             let subscribed = isSubscribed st.input.page.id st.input.options
-                busy = st.sent || st.input.writingOptions
+                busy = st.sent || st.input.writingOptions || not st.input.settingsRead
              in [ [hh|
                     <div class="calendar-subscription">
                       <p class="calendar-subscription-problem" role="alert">{% for why in maybeToList (st.problem <|> st.input.refused) %}{{ why }}{% end %}</p>
-                      <button type="button" class="calendar-subscribe" {{ [attr "title" subscribeHint] }} {{ [attr "aria-busy" "true" | busy] }} {{ [attr "aria-disabled" "true" | busy] }} onClick={{ const ToggleSubscription }}>{{ if subscribed then "Unsubscribe" else "Subscribe" :: Text }}</button>
+                      <button type="button" class="calendar-subscribe" {{ [attr "title" (if st.input.settingsRead then subscribeHint else notRead)] }} {{ [attr "aria-busy" "true" | busy] }} {{ [attr "aria-disabled" "true" | busy] }} onClick={{ const ToggleSubscription }}>{{ if subscribed then "Unsubscribe" else "Subscribe" :: Text }}</button>
                     </div>
                   |]
                 ]
@@ -324,7 +324,7 @@ surfaceWith island =
               listOpen = if null st.marks && not (null marks) then st.month /= Drawn else st.listOpen
           -- The click's change is shown once the options or their write
           -- change; another reader starts with nothing sent or said.
-          let moved = input.options /= st.input.options || input.writingOptions /= st.input.writingOptions || input.reader /= st.input.reader
+          let moved = input.options /= st.input.options || input.writingOptions /= st.input.writingOptions || input.settingsRead /= st.input.settingsRead || input.reader /= st.input.reader
           put st {input, marks, listOpen, sent = st.sent && not moved, problem = if moved then Nothing else st.problem}
           when (marks /= st.marks) $
             for_ st.shown (\el -> H.sync (liftIO (island.showDays el marks)))
@@ -340,20 +340,25 @@ surfaceWith island =
       MonthDrawn (Just _) -> modify (\st -> st {month = Failed})
       RangeShown range -> tellTime >> happen (M.Ranged range)
       TryAgain -> happen M.Retry
-      -- The options with this calendar added or taken out, from the
-      -- options of the input as they are in this step, told to the host,
-      -- which writes them. Nothing while a change is under way.
+      -- The calendar taken out of the options, when the options of the
+      -- input as they are in this step hold it, or else put in: told to
+      -- the host as an edit, which it applies to the options as the
+      -- server keeps them when it writes them (a subscription made on
+      -- another device since this tab read them stays). Nothing while a
+      -- change is under way, and nothing before the reader's options are
+      -- read: the line says why.
       ToggleSubscription -> do
         st <- get
         let here = st.input.page
-            change
-              | isSubscribed here.id st.input.options = Right (unsubscribe here.id st.input.options)
-              | otherwise = subscribe Subscription {page = here.id, space = here.space} st.input.options
-        when (isJust st.input.user && not st.sent && not st.input.writingOptions) $ case change of
-          Left why -> modify (\s -> s {problem = Just why})
-          Right options -> do
-            modify (\s -> s {sent = True, problem = Nothing})
-            H.raise (ChangeOptions options)
+            edit
+              | isSubscribed here.id st.input.options = Right . unsubscribe here.id
+              | otherwise = subscribe Subscription {page = here.id, space = here.space}
+        when (isJust st.input.user && not st.sent && not st.input.writingOptions) $
+          if st.input.settingsRead
+            then do
+              modify (\s -> s {sent = True, problem = Nothing})
+              H.raise (ChangeOptions edit)
+            else modify (\s -> s {problem = Just notRead})
       DayClicked d -> gets (\st -> dayLink st.input.under d) >>= traverse_ openLink
       Followed l click -> followLink l click
       Finalize -> gets (\st -> st.shown) >>= traverse_ (H.sync . liftIO . island.dropDays)
@@ -428,7 +433,14 @@ pauseUntil clock at byLocalTime = do
 
 -- | What the button's title says it does.
 subscribeHint :: Text
-subscribeHint = "Show this calendar's entries under “Today” on the start page, or stop showing them."
+subscribeHint = "Keep this calendar among your subscriptions, with your account, or take it out."
+
+-- | What the button says, in its title and when it is clicked, before the
+-- reader's options are read. The shell reads them with the session, and
+-- again when the page is reloaded or the settings' "Plugins" are opened;
+-- it does not try again by itself after a read that failed.
+notRead :: Text
+notRead = "Your settings are still being read. If this lasts, reload the page."
 
 -- | What the line under the month says when the entries of some days in
 -- the range shown could not be read.

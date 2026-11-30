@@ -46,6 +46,13 @@ class (Monad m) => MonadPlugins m where
   default pluginsNow :: (MonadTrans t, m ~ t n, MonadPlugins n) => m (Either WikiError Plugins)
   pluginsNow = lift pluginsNow
 
+  -- | 'pluginsNow' as the server answers it at this moment, never a copy
+  -- this tab kept: what an edit of a plugin's options is applied to
+  -- ("Wiki.App.View.Plugins.Machine"'s @EditOptions@).
+  pluginsFresh :: m (Either WikiError Plugins)
+  default pluginsFresh :: (MonadTrans t, m ~ t n, MonadPlugins n) => m (Either WikiError Plugins)
+  pluginsFresh = lift pluginsFresh
+
   -- | Turn a plugin on or off for the signed-in user, or give it back to
   -- its default. The result is the user's choice for the plugin after it.
   -- Nobody signed in is 'Forbidden'; an id that is not one, the server's
@@ -134,6 +141,7 @@ class (Monad m) => MonadPlugins m where
 -- of the tree goes on meanwhile.
 instance (MonadPlugins m) => MonadPlugins (HalogenM st act slots output m) where
   pluginsNow = H.async pluginsNow
+  pluginsFresh = H.async pluginsFresh
   setPluginState p = H.async . setPluginState p
   setPluginOptions p = H.async . setPluginOptions p
   setPluginOptionsIfNone p = H.async . setPluginOptionsIfNone p
@@ -148,6 +156,7 @@ instance (MonadPlugins m) => MonadPlugins (HalogenM st act slots output m) where
 -- | The demo's instance: the in-memory state, by the server's rules.
 instance (MonadIO m) => MonadPlugins (MemWiki m) where
   pluginsNow = memQuery pluginsIn
+  pluginsFresh = memQuery pluginsIn
   setPluginState p = memWrite . setPluginStateIn p
   setPluginOptions p = memWrite . setPluginOptionsIn p . Just
   setPluginOptionsIfNone p = memWrite . setPluginOptionsIfNoneIn p

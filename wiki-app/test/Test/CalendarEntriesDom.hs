@@ -129,6 +129,7 @@ inputOf w gate who time = do
       , options = Nothing
       , refused = Nothing
       , writingOptions = False
+      , settingsRead = True
       , mayEdit = True
       , reader = who
       , clock = time

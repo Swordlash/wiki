@@ -78,10 +78,17 @@ spec = describe "Wiki.App.Plugin.Calendar.Options" $ do
       let subscribed = subscribe s options
           subscribedTo = either (const options) identity subscribed
           unreadable o = [v | Just (Object m) <- [o], Just (Array a) <- [KM.lookup "subscriptions" m], v <- toList a, v `notElem` [object ["page" .= x.page, "space" .= x.space] | x <- subscriptions o]]
+          -- A subscription adds an entry only for a page not listed, under
+          -- any space: then the list read is the one before with it at the
+          -- end; else the options are as they were.
+          inserted = not (isSubscribed s.page options) && length (subscriptions options) < maxSubscriptions
        in conjoin
             [ othersOf subscribedTo === othersOf options
             , othersOf (unsubscribe s.page subscribedTo) === othersOf options
-            , filter (`notElem` [object ["page" .= s.page, "space" .= s.space]]) (unreadable subscribedTo) === unreadable options
+            , unreadable subscribedTo === unreadable options
+            , if inserted
+                then subscriptions subscribedTo === subscriptions options <> [s]
+                else subscribedTo === options
             ]
 
   prop "gives the options back when a subscription made is taken back, but for the key of an empty list" $
@@ -103,6 +110,11 @@ spec = describe "Wiki.App.Plugin.Calendar.Options" $ do
           options = Just (object ["subscriptions" .= entries, "theme" .= ("dark" :: Text)])
           firsts = foldl' (\found s -> if any (\f -> f.page == s.page) found then found else found <> [s]) [] ss
        in subscriptions options === firsts
+
+  it "changes nothing for a page listed already under another space" $ do
+    let listed = Just (object ["subscriptions" .= [object ["page" .= ("p" :: Text), "space" .= ("space-a" :: Text)], object ["page" .= ("p" :: Text), "space" .= ("space-b" :: Text)]]])
+    subscribe Subscription {page = PageId "p", space = SpaceId "space-b"} listed `shouldBe` Right listed
+    subscriptions listed `shouldBe` [Subscription {page = PageId "p", space = SpaceId "space-a"}]
 
   it "lists a page once, however often it is subscribed to" $ do
     let s = Subscription {page = PageId "p", space = SpaceId "s"}

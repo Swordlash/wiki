@@ -1287,6 +1287,7 @@ instance (MonadIO m) => MonadWhatsNew (HttpWiki m) where
 -- it.
 instance (MonadIO m) => MonadPlugins (HttpWiki m) where
   pluginsNow = cached (\c -> c.plugins) endpoints.plugins (\a c -> c {Cache.plugins = Just a})
+  pluginsFresh = send endpoints.plugins
 
   -- Cached as the plugins that are on are: a page the server prerendered
   -- carries both, read with the first load, and asks for neither as it is

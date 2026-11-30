@@ -683,6 +683,7 @@ component =
             , options = optionsFor owner.id input.context.plugins
             , refused = refusalFor owner.id input.context.optionsRefused
             , writingOptions = Set.member owner.id input.context.optionsWriting
+            , settingsRead = input.context.settingsRead
             , mayEdit = mayEdit input.context page.space
             , reader = input.context.sessionNumber
             , clock = input.clock
@@ -1161,9 +1162,10 @@ component =
         stage (Ticking.Clear ReloadConfirmed)
         H.raise (Changed Nothing)
       DismissTickNote -> stage Ticking.Dismissed
-      -- The surface of the page's kind changed the plugin's options for
-      -- the reader (the calendar's "Subscribe"): the shell writes them.
-      KindOptions owner (ChangeOptions options) -> H.raise (PluginOptions owner options)
+      -- The surface of the page's kind asked for an edit of the plugin's
+      -- options for the reader (the calendar's "Subscribe"): the shell
+      -- makes it.
+      KindOptions owner (ChangeOptions edit) -> H.raise (PluginOptionsEdit owner edit)
       -- A write that makes the shell reload, so, as a form, only without
       -- unsaved ticks.
       SetTemplate template -> withPage $ \page ->

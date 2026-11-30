@@ -19,7 +19,7 @@ import Test.Hspec
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
 import Wiki.App.Plugin.Calendar.Brief.Machine
-import Wiki.App.Plugin.Calendar.Machine (Version (..), Wake (..), outAtOnce)
+import Wiki.App.Plugin.Calendar.Machine (Ticket (..), Version (..), Wake (..), outAtOnce)
 import Wiki.Core.Id (PageId (..), SpaceId (..))
 import Wiki.Core.Markdown.Day (DayEntry (..), EntryTime (..), missed)
 
@@ -131,12 +131,18 @@ data World = World
   -- ^ How many writes were answered that the page changed, without it.
   , waitedBehind :: Int
   -- ^ How many ticks waited behind a write out.
+  , retried :: Map PageId Ticket
+  -- ^ The days whose failed reads "Try again" put back, each with the
+  -- first ticket a list asked after it can have: they are read only once
+  -- such a list answered.
+  , retriedWhileListing :: Bool
+  -- ^ Whether "Try again" came while a list was out.
   }
 
 start :: Map PageId Kept -> World
 start server =
   let input = Input {reader = 0, settled = False, calendars = [(c, Just (SpaceId "s")) | c <- calendarIds]}
-      w = World {model = initial input, server, now = LocalTime day0 (TimeOfDay 8 0 0), asks = [], faults = [], saves = 2, stepper = step, written = 0, failedWrites = 0, changedAway = 0, waitedBehind = 0}
+      w = World {model = initial input, server, now = LocalTime day0 (TimeOfDay 8 0 0), asks = [], faults = [], saves = 2, stepper = step, written = 0, failedWrites = 0, changedAway = 0, waitedBehind = 0, retried = mempty, retriedWhileListing = False}
    in stepWith (Clock Nothing w.now) w
 
 -- | The machine stepped, its effects kept or done, and its rules checked.
@@ -147,13 +153,19 @@ stepWith e w =
       asksNow = [x | x <- w.asks <> effects, isAsk x]
       stopped = StopWake `elem` effects
       asks' = if stopped then [x | x <- asksNow, not (isWake x)] <> [x | x@(WakeAt {}) <- effects] else asksNow
-      w' = w {model = m, asks = asks'}
+      retried' = case e of
+        Retry -> Map.union w.retried (Map.fromSet (const previous.next) (Map.keysSet (Map.filter (isLeft . (\r -> r.entries)) previous.reads)))
+        Lists t _ -> Map.filter (> t) w.retried
+        Inputs i _ | i.reader /= previous.input.reader -> mempty
+        _ -> w.retried
+      w' = w {model = m, asks = asks', retried = retried', retriedWhileListing = w.retriedWhileListing || (e == Retry && isJust previous.listing)}
+      held = [p | ReadDay _ p _ <- effects, Map.member p retried']
       counted = case e of
         Wrote _ (NotSaved _) _ -> w' {failedWrites = w'.failedWrites + 1}
         Wrote _ (ChangedTo Nothing) _ -> w' {changedAway = w'.changedAway + 1}
         Tick {} | isJust previous.writing, m.waiting /= previous.waiting -> w' {waitedBehind = w'.waitedBehind + 1}
         _ -> w'
-   in counted {faults = w.faults <> rules w.server e previous m effects}
+   in counted {faults = w.faults <> rules w.server e previous m effects <> ["a day put back by Try again read before a list asked after it answered" | not (null held)]}
   where
     isAsk = \case
       StopWake -> False
@@ -216,6 +228,14 @@ rules server e previous m effects =
        , not (Map.null m.waiting) || any (\x -> x.wanted) m.writing
        ]
     <> ["more than one wake asked in a step" | length [() | WakeAt {} <- effects] > 1]
+    -- Today's pages first: no day before is read while one of today's is
+    -- out or not read at its version.
+    <> [ "a day before today read while one of today's is out or owed"
+       | Just t <- [localDay <$> m.present]
+       , any (\d -> d < t) [d | ReadDay _ _ d <- effects]
+       , any (\a -> a.date == t) (Map.elems m.out)
+           || any (\c -> maybe False (\l -> ((\r -> r.version) <$> Map.lookup l.page m.reads) /= Just l.version) (Map.lookup t c.days)) [c | (p, _) <- m.input.calendars, Just (Right c) <- [Map.lookup p m.lists]]
+       ]
     -- A new day, from whatever brought the time, lists the calendars again.
     <> [ "a new day and no list asked or waiting"
        | Just before' <- [previous.present]
@@ -485,6 +505,7 @@ spec = describe "Wiki.App.Plugin.Calendar.Brief.Machine" $ do
               . cover 1 (w.changedAway > 0) "a write answered that its page changed, without it"
               . cover 5 (w.waitedBehind > 0) "a tick waiting behind a write"
               . cover 1 (any (\(_, said) -> said == "The page changed; tick again.") (Map.toList quietWorld.model.notes) || "The page changed; tick again." `elem` Map.elems w.model.notes) "ticks dropped for a changed page"
+              . cover 5 w.retriedWhileListing "Try again while a list is out"
               $ counterexample (toS (unlines w.faults))
               $ (w.faults === [])
                 .&&. counterexample "shown once quiet" (actual quietWorld.model === expected quietWorld)
@@ -494,12 +515,18 @@ spec = describe "Wiki.App.Plugin.Calendar.Brief.Machine" $ do
     let w = foldl' play (start (Map.fromList [(c, KeptDays True (Map.singleton day0 (1, []))) | c <- calendarIds])) []
     w.asks `shouldSatisfy` all (\case List {} -> False; ReadDay {} -> False; _ -> True)
 
-  it "lists once, then reads today's pages first and the days before newest first, four at a time" $ do
+  it "lists once, then reads today's pages, and the days before newest first, four at a time, once today's are read" $ do
     let days c = KeptDays True (Map.fromList [(addDays (negate b) day0, (1, [])) | b <- [0 .. 3], c /= PageId "cal-3" || b == 0])
         w = play (start (Map.fromList [(c, days c) | c <- calendarIds])) Settle
+        reads' x = [(page, d) | ReadDay _ page d <- x.asks]
+        back b c = (pageOf (PageId c) (addDays (negate b) day0), addDays (negate b) day0)
     [() | List {} <- w.asks] `shouldBe` [()]
     let listed = play w (Answer 0 True)
-    [(page, d) | ReadDay _ page d <- listed.asks] `shouldBe` [(pageOf c day0, day0) | c <- calendarIds] <> [(pageOf (PageId "cal-1") (addDays (-1) day0), addDays (-1) day0)]
+    reads' listed `shouldBe` [(pageOf c day0, day0) | c <- calendarIds]
+    -- One of today's still out: no day before is read.
+    let twoRead = play (play listed (Answer 0 True)) (Answer 0 True)
+    reads' twoRead `shouldBe` [(pageOf (PageId "cal-3") day0, day0)]
+    reads' (play twoRead (Answer 0 True)) `shouldBe` [back 1 "cal-1", back 1 "cal-2", back 2 "cal-1", back 2 "cal-2"]
 
   it "keeps a failed read until the reader tries again, and then reads it once" $ do
     let w0 = play (play (start (Map.fromList [(PageId "cal-1", KeptDays True (Map.singleton day0 (1, [])))])) Settle) (Answer 0 True)

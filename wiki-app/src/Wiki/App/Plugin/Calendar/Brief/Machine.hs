@@ -23,7 +23,8 @@
 --   day changed, "Try again") is asked when that one answers.
 -- * The days' pages are read after the lists: today's page of every
 --   calendar first, in the order of the subscriptions, then the days before
---   today, newest first. Only days that have a page are read. At most
+--   today, newest first, none of them while one of today's is out or not
+--   read yet. Only days that have a page are read. At most
 --   'outAtOnce' asks are out, the list among them, and never two reads of
 --   one page.
 -- * A read is matched to its answer by its 'Ticket', and kept by page with
@@ -308,7 +309,9 @@ step event m = case event of
   Lists ticket answer -> case m.listing of
     Just (t, asked, stillWanted)
       | t == ticket ->
-          let freed = m {listing = Nothing, afterList = mempty}
+          -- The days held back by "Try again" wait for a list asked after
+          -- it: not this one, when another is wanted.
+          let freed = m {listing = Nothing, afterList = if m.relist then m.afterList else mempty}
               -- Only the calendars the list asked for, and still
               -- subscribed: one subscribed since waits for its own list.
               wanted' = Set.intersection (Set.fromList asked) (Set.fromList (map fst m.input.calendars))
@@ -538,8 +541,15 @@ fill m
   | not (ready m) = (m, [])
   | otherwise =
       let busy = Set.fromList (map (\a -> a.page) (Map.elems m.out) <> Map.elems m.dropped <> map (\w -> w.page) (maybeToList m.writing)) <> m.afterList
-          todo = [(d, l) | (d, l) <- ordNubOn (\(_, l) -> l.page) (wanted m), not (Set.member l.page busy), Set.member l.page m.reread || ((\r -> r.version) <$> Map.lookup l.page m.reads) /= Just l.version]
-       in foldl' send (m, []) (take (outAtOnce - inFlight m) todo)
+          owed l = Set.member l.page m.reread || ((\r -> r.version) <$> Map.lookup l.page m.reads) /= Just l.version
+          todo = [(d, l) | (d, l) <- ordNubOn (\(_, l) -> l.page) (wanted m), not (Set.member l.page busy), owed l]
+          -- Today's pages first, all of them: no day before is read while
+          -- one of today's is out or not read at its version (a failed
+          -- read is a read).
+          isToday d = Just d == today m
+          todayOwed = any (\(d, l) -> isToday d && owed l) (wanted m) || any (\a -> isToday a.date) (Map.elems m.out)
+          sendable = if todayOwed then filter (isToday . fst) todo else todo
+       in foldl' send (m, []) (take (outAtOnce - inFlight m) sendable)
   where
     send (x, effects) (d, l) =
       let Ticket n = x.next

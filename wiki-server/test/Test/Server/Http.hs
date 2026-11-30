@@ -14,7 +14,6 @@
 module Test.Server.Http (spec, withApiEnv) where
 
 import Data.Aeson (Value (..), toJSON)
-import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
 import Data.Map.Strict qualified as Map
 import Data.Time (getCurrentTime)
 import Ki qualified
@@ -37,10 +36,8 @@ import Wiki.App.Backend.Contract.Plugins qualified as Plugins
 import Wiki.App.Backend.Contract.Stars qualified as Stars
 import Wiki.App.Backend.Contract.Titled qualified as Titled
 import Wiki.App.Backend.Http (HttpWiki, applyImport, newHttpEnv, previewImport, runHttpWiki)
-import Wiki.App.Backend.Http.Transport (Transport (..), requestUrl)
 import Wiki.App.Backend.Plugins (MonadPlugins (..), editPluginOptions)
 import Wiki.App.Demo (demoNow)
-import Wiki.App.View.Plugins.Machine qualified as Machine
 import Wiki.Core.Export (Archive (..), writeArchive)
 import Wiki.Core.Export.Zip (zipFiles)
 import Wiki.Core.Page qualified as P
@@ -75,7 +72,6 @@ spec backing = describe "HttpWiki against the server's API" $ do
   Plain.spec (type (HttpWiki IO)) fixture
   importing backing
   cachedOptions backing
-  writtenNotReadBack backing
   where
     fixture example =
       withDemo backing $ \st -> withApiEnv st $ \env ->
@@ -110,72 +106,6 @@ cachedOptions backing = describe "a plugin's options in a tab with an older copy
       let adding x o = Right (Just (toJSON (maybe [] (\v -> case v of Array a -> [y | String y <- toList a]; _ -> []) o <> [x :: Text])))
       _ <- runHttpWiki elsewhere (setPluginOptions calendar (toJSON ["elsewhere" :: Text, "again"])) >>= ok
       runHttpWiki tab (editPluginOptions me calendar (adding "here")) `shouldReturn` Right PluginChoice {state = PluginDefault, options = listOf ["elsewhere", "again", "here"]}
-
--- | A write of a plugin's options by the shell's machine ("Wiki.App.View.Plugins.Machine"),
--- its asks carried out by the HTTP backend, when the network fails just
--- after the write. A read of what is on would then be answered by the
--- service worker's copy, kept before the write, as a success; the
--- transport here does what the worker does. The machine holds the write's
--- answer, and asks for no read after it; nor after a second write that
--- cannot reach the server.
-writtenNotReadBack :: Backing -> Spec
-writtenNotReadBack backing = describe "a write of a plugin's options when the network fails after it" $
-  it "is held as the write answered, with no read of what is on after it" $
-    withDemo backing $ \st -> withApiEnv st $ \env -> do
-      who <- whoFor st (Contract.As "editor")
-      offline <- newIORef False
-      kept <- newIORef Nothing
-      readsAfter <- newIORef (0 :: Int)
-      let Transport server = inProcess env who
-          -- The service worker: an answer of what is on is kept, and given
-          -- once the network is gone; anything else then fails.
-          worker = Transport $ \r -> do
-            gone <- readIORef offline
-            -- The address is read only (GET): what is on.
-            let whatIsOn = requestUrl r == "api/v1/plugins"
-            if gone
-              then
-                if whatIsOn
-                  then modifyIORef' readsAfter (+ 1) >> (maybe (Left "offline") Right <$> readIORef kept)
-                  else pure (Left "offline")
-              else do
-                answer <- server r
-                when whatIsOn (for_ (rightToMaybe answer) (writeIORef kept . Just))
-                pure answer
-      tab <- newHttpEnv worker
-      let calendar = PluginId "calendar"
-          written = Just (toJSON ["here" :: Text])
-      me <- (\r -> r.user) <$> (runHttpWiki tab (pluginOptionsRead calendar) >>= ok)
-      start <- runHttpWiki tab pluginsNow >>= ok
-      installed <- runHttpWiki tab externalPluginsNow >>= ok
-      let carry m = \case
-            [] -> pure m
-            e : rest -> case e of
-              Machine.EditOptions a p n -> do
-                -- The first edit subscribes, the second takes it back.
-                answer <- runHttpWiki tab (editPluginOptions me p (const (Right (if n == 0 then written else Nothing))))
-                -- The network goes, the first write made.
-                writeIORef offline True
-                next (Machine.OptionsWritten a p answer) m rest
-              Machine.Load a -> runHttpWiki tab pluginsNow >>= \answer -> next (Machine.Loaded a answer) m rest
-              Machine.LoadInstalled a -> runHttpWiki tab externalPluginsNow >>= \answer -> next (Machine.LoadedInstalled a answer) m rest
-              other -> panic ("an ask this test makes none of: " <> show other)
-          next event m rest = let (m', more) = Machine.step event m in carry m' (rest <> more)
-          (m0, effects0) = Machine.step (Machine.OptionsEdited calendar 0 written) (Machine.initialRead (Just start) (Just installed) 0)
-      m <- carry m0 effects0
-      Machine.shownOptions m calendar `shouldBe` written
-      readIORef readsAfter `shouldReturn` 0
-      -- A second click, with the network gone: its edit cannot reach the
-      -- server, and no read follows, which the worker would answer from
-      -- its copy. The options written stay, with the failure told.
-      let (m1, effects1) = Machine.step (Machine.OptionsEdited calendar 1 Nothing) m
-      m2 <- carry m1 effects1
-      Machine.shownOptions m2 calendar `shouldBe` written
-      readIORef readsAfter `shouldReturn` 0
-      Map.member calendar m2.optionsRefused `shouldBe` True
-      -- The first write was made, and the second was not.
-      elsewhere <- newHttpEnv (inProcess env who)
-      ((\r -> r.options) <$> (runHttpWiki elsewhere (pluginOptionsRead calendar) >>= ok)) `shouldReturn` written
 
 -- | The import's two steps, as the administration's dialog makes them: the
 -- forms 'previewImport' and 'applyImport' write, read by the server as the

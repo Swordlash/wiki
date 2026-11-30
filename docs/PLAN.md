@@ -3138,9 +3138,27 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   emptying it in the step that takes it, a failed read kept until
   "Try again"); the island is told every entry and filters by its
   view; missed follows the page view's clock. In two pull requests:
-  the machine with the month's highlights, then the weeks and the
-  day. Not opened before #400 and #401 are merged: review, not
-  building, is the limit. **One way
+  the machine with the month's highlights (merged, #404), then the
+  weeks and the day (being built). As merged, #404 differs from the
+  design in three ways: the clock is not a ticker in the input but
+  the page view's `ReaderClock`, and the machine keeps one wake to
+  the next deadline among the entries the view shows; a read of a
+  day's page always asks the server (the host ends the backend's
+  preload before it), so "Try again" and a page listed at a newer
+  version never get a kept copy; a kept read is drawn only under the
+  date it was read for. An entry at a time alone is drawn one minute
+  long in the month, never past its day. The focus on an entry is
+  given back by its day, time and label, else to the day's link.
+  Left (the owner, 2026-11-30; four rounds): two entries of one day
+  with the same time and label are not told apart for the focus; a
+  deadline in the hour the clocks skip wakes an hour late, as on the
+  day's page; the month is told every entry read since the calendar
+  was opened, not only the range shown (moved to the weeks' pull
+  request); a change made in another tab reaches the calendar only
+  when the page view reads its list again; each visit reads the
+  month again; at a phone's width the cells are tight, and entries
+  wrap; the 64 KB cap is written in two places; `whenShown` polls up
+  to 60 frames for the library to show a new entry. **One way
   to read the entries:** the plugin's capability lists the
   calendar's children and reads each day's page in the range with
   the calls that exist (`getPage` is a read and records nothing),

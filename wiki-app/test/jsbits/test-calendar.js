@@ -305,3 +305,54 @@ function wiki_test_calendar_label_box(key) {
   const inside = l.left >= b.left - 0.5 && l.right <= b.right + 0.5 && l.top >= b.top - 0.5 && l.bottom <= b.bottom + 0.5;
   return `${Math.round(width)} ${Math.round(height)} ${inside}`;
 }
+
+// What fails in the layout of the timed entries of the calendar's weeks or
+// day, as a JSON list of "<entry> <rule>" (empty when all is well), by the
+// rules the calendar keeps at its least supported widths:
+// - its text's line is not taller than its block ("line taller");
+// - its label shows at least a few letters, two of its font's ems,
+//   about four letters ("label narrow");
+// - an entry drawn from another time than its own shows its whole clock
+//   ("clock cut");
+// - nothing of it is outside its block, nor its block outside its day's
+//   column ("outside").
+function wiki_test_calendar_layout_problems() {
+  const problems = [];
+  const r = (e) => e.getBoundingClientRect();
+  for (const block of document.querySelectorAll(".calendar-month a.calendar-entry-timed")) {
+    const key = block.dataset.entry;
+    const b = r(block);
+    const body = block.querySelector(".calendar-entry-body");
+    const label = block.querySelector(".calendar-entry-label");
+    const line = body?.classList.contains("calendar-entry-short") ? body : body?.querySelector(".calendar-entry-line");
+    if (!body || !label || !line) {
+      problems.push(`${key} no body`);
+      continue;
+    }
+    if (r(line).height > b.height + 0.5) problems.push(`${key} line taller`);
+    const em = parseFloat(getComputedStyle(label).fontSize);
+    const shown = Math.min(r(label).right, b.right) - Math.max(r(label).left, b.left);
+    if (shown < 2 * em) problems.push(`${key} label narrow`);
+    // Drawn from another time than its own: the block's top, as minutes of
+    // its day's column, is not the time its label names.
+    const column = block.closest("[role=cell][data-date]");
+    const [hours, minutes] = (label.dataset.time ?? "").split(/[:\u2013]/).map(Number);
+    const drawnAt = column ? ((b.top - r(column).top) / r(column).height) * 24 * 60 : NaN;
+    const moved = Math.abs(drawnAt - (hours * 60 + minutes)) > 2;
+    const time = block.querySelector(".calendar-entry-time:not(.visually-hidden)");
+    const clockCut = !time || time.scrollWidth > time.clientWidth + 0.5 || r(time).right > b.right + 0.5;
+    if (moved && clockCut) problems.push(`${key} clock cut`);
+    const parts = [...block.querySelectorAll(".calendar-entry-box, .calendar-entry-time:not(.visually-hidden), .calendar-entry-label")];
+    const outside = (q, box) => q.left < box.left - 0.5 || q.right > box.right + 0.5;
+    if ((column && outside(b, r(column))) || parts.some((p) => outside(r(p), b))) problems.push(`${key} outside`);
+  }
+  return JSON.stringify(problems);
+}
+
+// Make the calendar's element this many pixels wide, as a window of that
+// width would leave it, or with 0 as the page makes it. The browser suite
+// changes the view after it, and waits for the island's drawing.
+function wiki_test_calendar_width(px) {
+  const host = document.querySelector(".calendar-month");
+  if (host) host.style.width = px > 0 ? `${px}px` : "";
+}

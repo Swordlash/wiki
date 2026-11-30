@@ -204,7 +204,7 @@ const nameOf = (event) => {
 // highlighted, struck through where it is a done task and red where it is
 // a missed one.
 const entryContent = (arg) => {
-  const { task, missed, start, end, timeHidden, block } = arg.event.extendedProps;
+  const { task, missed, start, end, timeHidden, block, moved } = arg.event.extendedProps;
   const nodes = [];
   const span = (className, text) => {
     const node = document.createElement("span");
@@ -234,7 +234,7 @@ const entryContent = (arg) => {
   // left; a longer one with the box and the time on a line, the label
   // under them.
   const body = document.createElement("span");
-  body.className = `calendar-entry-body calendar-entry-${block}`;
+  body.className = `calendar-entry-body calendar-entry-${block}${moved ? " calendar-entry-moved" : ""}`;
   const line = document.createElement("span");
   line.className = "calendar-entry-line";
   line.append(...nodes.slice(0, -1));
@@ -476,6 +476,11 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
     allDayText: "All day",
     nowIndicator: true,
     scrollTime: openingTime,
+    // A row of the hours, half an hour, at least as tall as a line of an
+    // entry's text with the block's padding: FullCalendar makes the rows
+    // lower in a narrow grid, and a block of half an hour then cuts the
+    // bottoms of its letters.
+    slotMinHeight: 24,
     dayHeaderContent: headerContent(),
     dayCellTopContent: topContent(),
     eventDisplay: "block",
@@ -511,6 +516,9 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
     datesSet: (info) => {
       const name = viewNames[info.view.type];
       shownRange = `${name} ${isoDay(info.start)} ${isoDay(info.end)}`;
+      // A time grid shown again after the month is a new one: it opens at
+      // seven again ('openedFor').
+      if (info.view.type === "dayGridMonth") openedFor = null;
       if (name) host.dispatchEvent(new CustomEvent("wiki-calendar-range", { detail: shownRange }));
       if (drawnView !== null) drawEntries();
     },
@@ -559,6 +567,9 @@ export const mount = (host, days, now, entries = { range: null, entries: [] }) =
       // How a block of the hours is laid out ('entryContent'): on one line
       // when it is shorter than an hour, else on two.
       block: viewType !== "dayGridMonth" && entry.start ? (drawnTimes(viewType, entry).length < 60 ? "short" : "tall") : null,
+      // Whether the block is drawn from another time than the entry's: its
+      // clock, which says so, then keeps its width ('entryContent').
+      moved: viewType !== "dayGridMonth" && Boolean(entry.start) && drawnTimes(viewType, entry).moved,
       titled: inWeek(viewType, entry),
     },
   });

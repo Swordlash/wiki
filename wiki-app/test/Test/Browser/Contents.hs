@@ -79,6 +79,8 @@ $( browserJS
      , ("js_calendar_redraw", "wiki_test_calendar_redraw", Safe, [t|IO ()|])
      , ("js_calendar_scroll_view", "wiki_test_calendar_scroll_view", Safe, [t|IO JSText|])
      , ("js_calendar_first_hour", "wiki_test_calendar_first_hour", Safe, [t|IO JSText|])
+     , ("js_calendar_width", "wiki_test_calendar_width", Safe, [t|Int -> IO ()|])
+     , ("js_calendar_layout_problems", "wiki_test_calendar_layout_problems", Safe, [t|IO JSText|])
      , ("js_calendar_label_box", "wiki_test_calendar_label_box", Safe, [t|JSText -> IO JSText|])
      ]
  )
@@ -584,7 +586,7 @@ spec m = do
     -- the whole day in the row above the hours. Wednesday's twenty entries
     -- of the whole day leave the hours most of the height: the row above
     -- them scrolls by itself.
-    switchTo "week" "Week" 28
+    switchTo "week" "Week" 29
     unsafeIOToPageM js_calendar_hours_height >>= (`shouldSatisfy` (> 300))
     -- The hours open at seven, though the row above them is full.
     (fromJSText <$> unsafeIOToPageM js_calendar_first_hour) `shouldReturn` "07:00:00"
@@ -601,12 +603,12 @@ spec m = do
           scrolled <- scrollView
           (take 2 (T.words scrolled), lastMay (T.words scrolled)) `shouldSatisfy` (\(s', inBox) -> s' /= take 2 (T.words before) && inBox == Just "true")
           unsafeIOToPageM js_calendar_redraw
-          untilAttribute ".calendar-month" "data-entries" (Just "28")
+          untilAttribute ".calendar-month" "data-entries" (Just "29")
           scrollView `shouldReturn` scrolled
           (fromJSText <$> unsafeIOToPageM js_calendar_focused_entry) `shouldReturn` k
     keptAcrossRedraw (key wednesday 19)
     keptAcrossRedraw (key tuesday 0)
-    labels `shouldReturn` ["Birthday", "Call the bank", "Last minute", "Late call", "Lunch", "Read the meeting notes", "Run", "Standup"]
+    labels `shouldReturn` ["Birthday", "Call the bank", "Last minute", "Late call", "Lunch", "Planning", "Read the meeting notes", "Run", "Standup"]
     drawnAt (key monday 0) `shouldReturn` (iso monday <> " 09:00 true")
     drawnAt (key monday 1) `shouldReturn` (iso monday <> " all-day true")
     -- Late entries: one block each, inside its own day's column. The one
@@ -616,7 +618,7 @@ spec m = do
     drawnAt (key monday 3) `shouldReturn` (iso monday <> " 23:30 true")
     drawnAt (key tuesday 0) `shouldReturn` (iso tuesday <> " 23:30 true")
     length <$> findAll ui (".calendar-month .calendar-entry[data-entry='" <> key tuesday 0 <> "']") `shouldReturn` 1
-    find ui (".calendar-month .calendar-entry[data-entry='" <> key tuesday 0 <> "']") >>= (`getAttribute` "title") >>= (`shouldBe` Just "23:59 Last minute")
+    find ui (".calendar-month .calendar-entry[data-entry='" <> key tuesday 0 <> "']") >>= (`getAttribute` "title") >>= (`shouldBe` Just "Done: 23:59 Last minute")
     -- The task to do of the 23rd is missed, and red.
     (findAll ui ".calendar-month .calendar-entry-missed" >>= traverse (`getAttribute` "data-entry")) `shouldReturn` [Just (key monday 2)]
     computed ".calendar-month .calendar-entry-missed .calendar-entry-label" "color" `shouldReturn` "rgb(180, 34, 40)"
@@ -641,6 +643,30 @@ spec m = do
     -- Back in the month, the highlights only.
     switchTo "month" "Month" 2
     labels `shouldReturn` ["Birthday", "Standup"]
+    -- At the least width each view is offered at (calendar.css), the
+    -- week's entries keep the layout's rules: a line not taller than its
+    -- block, a few letters of each label, the whole clock of the 23:59
+    -- task drawn from 23:30, nothing outside its block or column. The
+    -- week at 720 px opens at seven, and again after the month; the five
+    -- days at 540 px; the day at 358 px, a phone's.
+    let atWidth px = unsafeIOToPageM (js_calendar_width px)
+        layoutKept = (fromJSText <$> unsafeIOToPageM js_calendar_layout_problems) `shouldReturn` "[]"
+        firstHour = fromJSText <$> unsafeIOToPageM js_calendar_first_hour
+    atWidth 720
+    switchTo "week" "Week" 29
+    layoutKept
+    firstHour `shouldReturn` "07:00:00"
+    switchTo "month" "Month" 2
+    switchTo "week" "Week" 29
+    firstHour `shouldReturn` "07:00:00"
+    atWidth 540
+    switchTo "work-week" "5 days" 29
+    layoutKept
+    atWidth 358
+    switchTo "day" "Day" 3
+    layoutKept
+    atWidth 0
+    switchTo "month" "Month" 2
     -- Today a Sunday, the month's first day: the five days open on the
     -- week after it, the month's first working days, not on the week
     -- before, of October.
@@ -737,9 +763,10 @@ otherText :: Text
 otherText = "{.day}\n- 08:00 Run\n- ! 09:00-10:00 Review\n- !\n"
 
 -- | The entries of a Monday: a highlighted one at nine, one of the whole
--- day, a task to do at ten, and one at half past eleven at night.
+-- day, a task to do at ten, one at half past eleven at night, and an
+-- hour's span in the afternoon.
 mondayText :: Text
-mondayText = "{.day}\n- ! 09:00 Standup\n- Lunch\n- [ ] 10:00 Call the bank\n- 23:30 Late call\n"
+mondayText = "{.day}\n- ! 09:00 Standup\n- Lunch\n- [ ] 10:00 Call the bank\n- 23:30 Late call\n- 14:00-15:00 Planning\n"
 
 -- | What @wiki_test_calendar_label_box@ says of a label: the width and the
 -- height of its part inside its block, and whether it lies inside the
@@ -753,9 +780,9 @@ parseBox t = case T.words t of
 wednesdayText :: Text
 wednesdayText = "{.day}\n" <> T.concat ["- Whole day " <> show n <> "\n" | n <- [1 .. 20 :: Int]]
 
--- | The entry of a Tuesday: one at a minute before midnight.
+-- | The entry of a Tuesday: a task done, at a minute before midnight.
 tuesdayText :: Text
-tuesdayText = "{.day}\n- 23:59 Last minute\n"
+tuesdayText = "{.day}\n- [x] 23:59 Last minute\n"
 
 -- | The entries of a Friday: one at eight, a highlighted one of the whole
 -- day, and a task done, of 45 minutes.

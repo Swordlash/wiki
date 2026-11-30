@@ -58,10 +58,12 @@ spec = describe "Wiki.App.Plugin.Calendar.Machine" $ do
             . cover 20 (sim.rangeWithOut > 0) "the range changed while reads were out"
             . cover 10 (sim.epochWithOut > 0) "the reader or the calendar changed while reads were out"
             . cover 20 (any (\e -> e.missed) sim.lastDraw) "a missed task drawn"
-            . cover 10 (sim.wakesFired > 0) "a wake's time read, and its marks drawn"
-            . cover 5 (sim.missedByWake > 0) "a task drawn missed after a wake"
+            . cover 4 (sim.wakesFired > 0) "a wake's time read, and its marks drawn"
+            . cover 4 (sim.missedByWake > 0) "a task drawn missed after a wake"
             . cover 10 (sim.wakesStopped > 0) "a wake stopped for another"
             . cover 10 (sim.staleWakes > 0) "a stopped wake's answer dropped"
+            . cover 2 (sim.renamedRefused > 0) "a page renamed since the list was read, its read refused"
+            . cover 2 (sim.blockedByDropped > 0) "a read waiting for a dropped read of the same page"
             $ conjoin (reverse checks)
 
   it "reads nothing before the month is drawn, then the days of its range in their order, four at a time" $ do
@@ -69,7 +71,7 @@ spec = describe "Wiki.App.Plugin.Calendar.Machine" $ do
         (m0, e0) = step (Clock Nothing noon) (initial input)
     e0 `shouldBe` []
     let (m1, e1) = step (Ranged (rangeOf Month 0)) m0
-    e1 `shouldBe` [ReadDay (Ticket n) p | (n, p) <- zip [0 ..] (take outAtOnce (pagesIn (rangeOf Month 0) input))]
+    e1 `shouldBe` [ReadDay (Ticket n) p d | (n, (p, d)) <- zip [0 ..] (take outAtOnce (pagesIn (rangeOf Month 0) input))]
     Map.size m1.out `shouldBe` outAtOnce
 
   it "keeps a failed read until the reader tries again, and then reads it once" $ do
@@ -77,23 +79,35 @@ spec = describe "Wiki.App.Plugin.Calendar.Machine" $ do
         dayRange = rangeOf OneDay 2
         (m1, e1) = step (Ranged dayRange) (initial input)
         page = case e1 of
-          [ReadDay _ p] -> p
+          [ReadDay _ p _] -> p
           other -> panic (show other)
         (m2, e2) = step (Answered (Ticket 0) (Left "unreachable") Nothing) m1
     e2 `shouldBe` []
     failedInRange m2 `shouldBe` [dayAt 2]
     step (Ranged (rangeOf Week 2)) m2 `shouldSatisfy` (notElem page . concatMap readOf . snd)
-    snd (step Retry m2) `shouldBe` [ReadDay (Ticket 1) page]
+    snd (step Retry m2) `shouldBe` [ReadDay (Ticket 1) page (dayAt 2)]
 
-  it "drops what was read and what is out when the reader changes, and an answer for the reader before" $ do
+  it "drops what was read when the reader changes, and keeps the reads out for the reader before in flight until they answer" $ do
     let input = inputOf (serverOf startPages) 0 CalB
         (m1, _) = step (Ranged (rangeOf Month 0)) (initial input)
         (m2, _) = step (Answered (Ticket 0) (Right [entryAt]) Nothing) m1
+        days' = pagesIn (rangeOf Month 0) input
     m2.drawn `shouldSatisfy` (not . null)
+    -- The reads of the 2nd and the 3rd are still out: dropped, but in
+    -- flight, their pages not read again; the 1st is read at once.
     let (m3, e3) = step (Inputs input {reader = 1}) m2
-    (m3.reads, Map.keys m3.out) `shouldBe` (mempty, [Ticket 3, Ticket 4, Ticket 5])
+    (m3.reads, Map.keys m3.out, Map.keys m3.dropped) `shouldBe` (mempty, [Ticket 3], [Ticket 1, Ticket 2])
     e3 `shouldSatisfy` elem (Draw [])
-    snd (step (Answered (Ticket 1) (Right [entryAt]) Nothing) m3) `shouldBe` []
+    [r | r@ReadDay {} <- e3] `shouldBe` [ReadDay (Ticket 3) p d | (p, d) <- take 1 days']
+    -- A dropped read answers: nothing of it is kept, and its page is read
+    -- for the reader now.
+    let (m4, e4) = step (Answered (Ticket 1) (Right [entryAt]) Nothing) m3
+    (m4.reads, e4) `shouldBe` (mempty, [ReadDay (Ticket 4) p d | (p, d) <- take 1 (drop 1 days')])
+
+  it "takes a day's page only while its title names the date it was read for" $ do
+    entriesOfDay (dayAt 2) (dateTitle (dayAt 2)) "{.day}\n- ! Birthday\n" `shouldSatisfy` isRight
+    entriesOfDay (dayAt 2) (dateTitle (dayAt 3)) "{.day}\n- ! Birthday\n" `shouldBe` Left "The day's page has another title now."
+    entriesOfDay (dayAt 2) "Notes" "{.day}\n- ! Birthday\n" `shouldBe` Left "The day's page has another title now."
 
   it "wakes when a task shown turns missed, draws it missed then, and drops a stopped wake's answer" $ do
     let input = inputOf (serverOf startPages) 0 CalA
@@ -102,14 +116,14 @@ spec = describe "Wiki.App.Plugin.Calendar.Machine" $ do
         (m1, _) = step (Ranged (rangeOf OneDay 2)) (fst (step (Clock Nothing halfPast) (initial input)))
         at = LocalTime (dayAt 2) (TimeOfDay 14 0 0)
         (m2, e2) = step (Answered (Ticket 0) (Right call) (Just halfPast)) m1
-    e2 `shouldBe` [Draw [Entry {date = dayAt 2, time = At (TimeOfDay 14 0 0), label = "Call the bank", highlight = False, task = Just False, missed = False}], WakeAt (Ticket 1) at (30 * 60)]
+    e2 `shouldBe` [Draw [Entry {date = dayAt 2, place = 0, time = At (TimeOfDay 14 0 0), label = "Call the bank", highlight = False, task = Just False, missed = False}], WakeAt (Ticket 1) at (30 * 60)]
     -- An answer for no wake out changes nothing.
     step (Woke (Ticket 0)) m2 `shouldBe` (m2, [])
     let (m3, e3) = step (Woke (Ticket 1)) m2
     e3 `shouldBe` [ReadClock (Ticket 1)]
     step (Clock (Just (Ticket 0)) at) m3 `shouldBe` (m3, [])
     let (m4, e4) = step (Clock (Just (Ticket 1)) at) m3
-    e4 `shouldBe` [Draw [Entry {date = dayAt 2, time = At (TimeOfDay 14 0 0), label = "Call the bank", highlight = False, task = Just False, missed = True}]]
+    e4 `shouldBe` [Draw [Entry {date = dayAt 2, place = 0, time = At (TimeOfDay 14 0 0), label = "Call the bank", highlight = False, task = Just False, missed = True}]]
     m4.wake `shouldBe` Nothing
 
   it "ends a wake for a moment further than the longest pause early, and makes it again for the rest" $ do
@@ -208,15 +222,17 @@ texts = [(t, entriesOf t) | t <- sources]
       , "# Long\n\n" <> T.replicate 9000 "word word\n"
       ]
 
--- | What the server answers a read of a page under a reader: the page's
--- entries, or a refusal for a page deleted, or under the first calendar
--- for the second reader, who may not view it.
-answerOf :: Server -> Int -> PageId -> Either Text [DayEntry]
-answerOf server who page = case Map.lookup page server.pages of
+-- | What a read of a page for a date under a reader answers, as the
+-- surface makes it of the server's answer: the page's entries, or a
+-- refusal for a page deleted, or under the first calendar for the second
+-- reader, who may not view it; and none when the page's title names
+-- another date now ('entriesOfDay').
+answerOf :: Server -> Int -> PageId -> Day -> Either Text [DayEntry]
+answerOf server who page day = case Map.lookup page server.pages of
   Nothing -> Left "not found"
   Just p
     | who == 1 && p.cal == CalA -> Left "not found"
-    | otherwise -> maybe (Left "no text") snd (atMay texts p.body)
+    | otherwise -> maybe (Left "no text") (\(text, _) -> entriesOfDay day p.title text) (atMay texts p.body)
 
 -- | The time a version holds, to count reads by: the machine compares
 -- versions for equality only.
@@ -256,13 +272,14 @@ rangeOf view offset = case view of
     anchor = dayAt offset
     monday d = addDays (negate (fromIntegral ((fromEnum (dayOfWeek d) + 6) `mod` 7))) d
 
--- | The pages of the days of a range, in the order of the days.
-pagesIn :: Range -> Input -> [PageId]
-pagesIn range input = [l.page | (d, l) <- Map.toAscList input.days, inRange range d]
+-- | The pages of the days of a range, with their dates, in the order of
+-- the days.
+pagesIn :: Range -> Input -> [(PageId, Day)]
+pagesIn range input = [(l.page, d) | (d, l) <- Map.toAscList input.days, inRange range d]
 
 readOf :: Effect -> [PageId]
 readOf = \case
-  ReadDay _ p -> [p]
+  ReadDay _ p _ -> [p]
   _ -> []
 
 noon :: LocalTime
@@ -324,6 +341,7 @@ data Sent = Sent
   { sentEra :: Int
   , sentBy :: Int
   , page :: PageId
+  , day :: Day
   , version :: Version
   }
   deriving stock (Show)
@@ -366,6 +384,8 @@ data Sim = Sim
   , missedByWake :: Int
   , wakesStopped :: Int
   , staleWakes :: Int
+  , renamedRefused :: Int
+  , blockedByDropped :: Int
   }
 
 -- | The test's start: the surface reads the clock as it starts.
@@ -401,6 +421,8 @@ start =
       , missedByWake = 0
       , wakesStopped = 0
       , staleWakes = 0
+      , renamedRefused = 0
+      , blockedByDropped = 0
       }
     []
     (Clock Nothing (LocalTime (dayAt 8) (TimeOfDay 9 0 0)))
@@ -433,7 +455,7 @@ play (sim, checks) = \case
      in timed sim {rangeWithOut = sim.rangeWithOut + (if Just r /= sim.model.range && not (null sim.pending) then 1 else 0)} checks (Ranged r)
   Answer n ok -> case splitAt (n `mod` max 1 (length sim.pending)) sim.pending of
     (earlier, (ticket, sent) : later) ->
-      let answer = if ok then answerOf sim.server sent.sentBy sent.page else Left "unreachable"
+      let answer = if ok then answerOf sim.server sent.sentBy sent.page sent.day else Left "unreachable"
           listed = [l.version | l <- Map.elems sim.model.input.days, l.page == sent.page]
           counted =
             sim
@@ -488,23 +510,28 @@ stepped sim checks event =
         Clock (Just t) _ | Just t == ((\w -> w.ticket) <$> prior.wake) -> filter (/= t)
         _ -> identity
       sim' = foldl' (carry model) sim {model, live = over sim.live} effects
-      reads' = [ReadDay t p | ReadDay t p <- effects]
+      reads' = [ReadDay t p d | ReadDay t p d <- effects]
       changedReads = [(p, r) | (p, r) <- Map.toList model.reads, Map.lookup p prior.reads /= Just r]
       epochChanged = model.input.reader /= prior.input.reader || model.input.calendar /= prior.input.calendar
       when' = "after " <> show event
       newChecks =
         [ counterexample ("at most " <> show outAtOnce <> " reads out, never two of one page, " <> when') $
             let pages = map (\a -> a.page) (Map.elems model.out) in Map.size model.out <= outAtOnce && length pages == Set.size (Set.fromList pages)
+        , counterexample ("at most " <> show outAtOnce <> " reads in flight, of every reader and calendar, never two of one page, the model's out and dropped, " <> when') $
+            let pages = map (\(_, sent) -> sent.page) sim'.pending
+             in (length sim'.pending <= outAtOnce && length pages == Set.size (Set.fromList pages))
+                  .&&. (Set.fromList (map fst sim'.pending) === (Map.keysSet model.out <> Map.keysSet model.dropped))
         , counterexample ("each read of a listed day in the range shown, not read at its version, out under its ticket, " <> when') $
             conjoin
               [ case [(d, l) | (d, l) <- Map.toList model.input.days, l.page == p] of
                   [(d, l)] ->
                     counterexample (show (d, l, model.range)) $
-                      maybe False (`inRange` d) model.range
+                      asked == d
+                        && maybe False (`inRange` d) model.range
                         && ((\r -> r.version) <$> Map.lookup p model.reads) /= Just l.version
                         && Map.lookup t model.out == Just Asked {page = p, version = l.version}
                   other -> counterexample (show other) False
-              | ReadDay t p <- reads'
+              | ReadDay t p asked <- reads'
               ]
         , counterexample ("a page read once at a version under one reader and calendar, and once more for each try again or answer dropped, " <> when') $
             conjoin [counterexample (show k) (n <= 1 + Map.findWithDefault 0 k sim'.allowed) | (k, n) <- Map.toList sim'.readCounts]
@@ -518,7 +545,7 @@ stepped sim checks event =
               | (p, r) <- changedReads
               ]
         , counterexample ("nothing kept in the step that changes the reader or the calendar, " <> when') $
-            not epochChanged || (null model.reads && all (`elem` [t | ReadDay t _ <- reads']) (Map.keys model.out))
+            not epochChanged || (null model.reads && all (`elem` [t | ReadDay t _ _ <- reads']) (Map.keys model.out))
         , counterexample ("the month told the entries when they change, and only then, " <> when') $
             ([d | Draw d <- effects], sim'.lastDraw) === ([model.drawn | model.drawn /= prior.drawn], model.drawn)
         , counterexample ("each entry drawn missed as of the time last read, " <> when') $
@@ -556,6 +583,10 @@ stepped sim checks event =
           , wakesFired = sim'.wakesFired + (case event of Clock (Just t) _ | Just t == ((\w -> w.ticket) <$> prior.wake) -> 1; _ -> 0)
           , missedByWake = sim'.missedByWake + (case event of Clock (Just _) _ | or [e.missed && not (e `elem` prior.drawn) | Draw es <- effects, e <- es] -> 1; _ -> 0)
           , staleWakes = sim'.staleWakes + (case event of Woke t | Just t /= ((\w -> w.ticket) <$> prior.wake) -> 1; _ -> 0)
+          , renamedRefused = sim'.renamedRefused + length [() | (_, Read {entries = Left e}) <- changedReads, "another title" `T.isInfixOf` e]
+          , blockedByDropped =
+              sim'.blockedByDropped
+                + length [() | Just range <- [model.range], (d, l) <- Map.toList model.input.days, inRange range d, l.page `elem` Map.elems model.dropped, Map.notMember l.page model.reads]
           }
       , newChecks <> checks
       )
@@ -565,9 +596,9 @@ stepped sim checks event =
 -- the entries told to the month.
 carry :: Model -> Sim -> Effect -> Sim
 carry model sim = \case
-  ReadDay t p ->
+  ReadDay t p d ->
     let version = maybe (Version (UTCTime day0 0)) (\a -> a.version) (Map.lookup t model.out)
-        sent = Sent {sentEra = sim.era, sentBy = sim.signedIn, page = p, version}
+        sent = Sent {sentEra = sim.era, sentBy = sim.signedIn, page = p, day = d, version}
      in sim
           { pending = sim.pending <> [(t, sent)]
           , sentLog = Map.insert t sent sim.sentLog
@@ -591,12 +622,12 @@ drain played =
       readsAfter p = sum [n | ((e, q, _), n) <- Map.toList sim.readCounts, e == sim.era, q == p] - sum [n | ((e, q, _), n) <- Map.toList countsBefore, e == sim.era, q == p]
       input = sim.model.input
       inRangeDays = [(d, l) | Just r <- [sim.model.range], (d, l) <- Map.toAscList input.days, inRange r d]
-      expected = Map.fromList [(l.page, Read {version = l.version, entries = answerOf sim.server sim.signedIn l.page}) | (_, l) <- inRangeDays]
+      expected = Map.fromList [(l.page, Read {version = l.version, entries = answerOf sim.server sim.signedIn l.page d}) | (d, l) <- inRangeDays]
       expectedDrawn =
-        [ Entry {date = d, time = e.time, label = e.label, highlight = e.highlight, task = e.task, missed = maybe False (\now -> missed d now e) sim.model.present}
+        [ Entry {date = d, place, time = e.time, label = e.label, highlight = e.highlight, task = e.task, missed = maybe False (\now -> missed d now e) sim.model.present}
         | (d, l) <- inRangeDays
-        , Right es <- [answerOf sim.server sim.signedIn l.page]
-        , e <- es
+        , Right es <- [answerOf sim.server sim.signedIn l.page d]
+        , (place, e) <- zip [0 ..] es
         ]
       final =
         [ counterexample "each failed day in the range read exactly once more after trying again" $
@@ -616,9 +647,10 @@ drain played =
 dayEntryOf :: Entry -> DayEntry
 dayEntryOf e = DayEntry {place = 0, task = e.task, highlight = e.highlight, time = e.time, label = e.label}
 
--- | The earliest moment after the time last read at which a task of the
--- range shown turns missed, by 'missed' itself: of the tasks' deadlines,
--- the first at which a task is missed and is not now.
+-- | The earliest moment after the time last read at which a task the
+-- range shows turns missed (in the month, a highlighted one), by 'missed'
+-- itself: of the tasks' deadlines, the first at which a task is missed and
+-- is not now.
 nextTurn :: Model -> Maybe LocalTime
 nextTurn model = do
   now <- model.present
@@ -629,6 +661,7 @@ nextTurn model = do
     , inRange range d
     , Just Read {entries = Right es} <- [Map.lookup l.page model.reads]
     , e <- es
+    , range.view /= Month || e.highlight
     , Just c <- [deadline d e]
     , c > now
     , missed d c e

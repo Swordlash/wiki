@@ -68,6 +68,7 @@ $( browserJS
      , ("js_calendar_fail_first", "wiki_test_calendar_fail_first", Safe, [t|IO ()|])
      , ("js_calendar_unfail", "wiki_test_calendar_unfail", Safe, [t|IO JSText|])
      , ("js_calendar_focused_date", "wiki_test_calendar_focused_date", Safe, [t|IO JSText|])
+     , ("js_calendar_focused_entry", "wiki_test_calendar_focused_entry", Safe, [t|IO JSText|])
      , ("js_calendar_narrowPromise", "wiki_test_calendar_narrow", Safe, [t|JSText -> Int -> Int -> IO (Promise Bool)|])
      , ("js_calendar_fail_heldPromise", "wiki_test_calendar_fail_held", Safe, [t|IO (Promise ())|])
      , ("js_calendar_days_twicePromise", "wiki_test_calendar_days_twice", Safe, [t|JSText -> JSText -> IO (Promise ())|])
@@ -397,7 +398,7 @@ spec m = do
 
   it "keeps the focus on a day's link in the month when the days change, and when the month narrows" $ runPage $ do
     let linkOf d = ".calendar-day-link[data-date='" <> iso d <> "']"
-        (d12, d20, d27) = (fromGregorian 2026 11 12, fromGregorian 2026 11 20, fromGregorian 2026 11 27)
+        (d12, d13, d20, d27) = (fromGregorian 2026 11 12, fromGregorian 2026 11 13, fromGregorian 2026 11 20, fromGregorian 2026 11 27)
     unsafeIOToPageM (js_calendar_today (toJSText (iso d27)))
     wiki <- unsafeIOToPageM (newMemWiki ((demoState demoNow) {current = Just (UserId "user-admin")}))
     router <- unsafeIOToPageM testRouter
@@ -429,6 +430,17 @@ spec m = do
     let datesJSON ds = toJSText ("[" <> T.intercalate "," ["\"" <> iso d <> "\"" | d <- ds] <> "]")
     unsafeIOToPageM (js_calendar_days_twice (datesJSON [d27]) (datesJSON [d12, d27]))
     (fromJSText <$> unsafeIOToPageM js_calendar_focused_date) `shouldReturn` iso d27
+    -- An entry holds the focus when another day's entries arrive: the
+    -- month makes every entry's element anew, and the focus goes to the
+    -- same entry, the 20th's first.
+    find ui ".calendar-month .calendar-entry" >>= focus
+    (fromJSText <$> unsafeIOToPageM js_calendar_focused_entry) `shouldReturn` (iso d20 <> ":0")
+    unsafeIOToPageM . runMemWiki wiki $ either (panic . show) (const ()) <$> createPage before.page.space (Just before.page.id) (iso d13) "{.day}\n- ! 08:00 Early\n"
+    later <- unsafeIOToPageM (calendarInput router wiki)
+    void (query ui (H.mkTell (SetInput later)))
+    untilAttribute ".calendar-month" "data-entries" (Just "2")
+    length <$> findAll ui ".calendar-month .calendar-entry" `shouldReturn` 2
+    (fromJSText <$> unsafeIOToPageM js_calendar_focused_entry) `shouldReturn` (iso d20 <> ":0")
     unsafeIOToPageM (js_calendar_today (toJSText ""))
 
   it "keeps the focus in the list of days when the month's load fails late, and says it failed" $ runPage $ do
@@ -468,17 +480,21 @@ spec m = do
         past = fromGregorian 2026 11 15
         other = fromGregorian 2026 11 20
     unsafeIOToPageM (js_calendar_today (toJSText (iso today)))
-    (ui, wiki) <- startWritten m (writeDays [(past, pastText), (other, "{.day}\n- 08:00 Run\n")]) (Just "user-admin") (Page (slugs ["team"]) (slugs ["days"]))
-    -- The month is drawn, then the island says it has drawn the five
+    (ui, wiki) <- startWritten m (writeDays [(past, pastText), (other, otherText)]) (Just "user-admin") (Page (slugs ["team"]) (slugs ["days"]))
+    -- The month is drawn, then the island says it has drawn the seven
     -- entries it was told, of which the month view shows the highlighted
-    -- three. Read once.
+    -- five. Read once.
     untilAttribute ".calendar-all-days" "open" Nothing
-    untilAttribute ".calendar-month" "data-entries" (Just "5")
-    -- In each day, the entries for the whole day first, then by their time.
-    (findAll ui ".calendar-month .calendar-entry .calendar-entry-label" >>= traverse textContent) `shouldReturn` ["Pay the invoice", "Standup", "Call the bank"]
+    untilAttribute ".calendar-month" "data-entries" (Just "7")
+    -- In each day, the entries for the whole day first, then by their
+    -- time. A highlighted entry without text is named "Entry", as a day's
+    -- page names it.
+    (findAll ui ".calendar-month .calendar-entry .calendar-entry-label" >>= traverse textContent) `shouldReturn` ["Pay the invoice", "Standup", "Call the bank", "Entry", "Review"]
+    -- A span shows both its ends; a start alone, one time.
+    (findAll ui ".calendar-month .calendar-entry .calendar-entry-time" >>= traverse textContent) `shouldReturn` ["09:00", "10:00", "09:00\x2013\&10:00"]
     -- Each a link to its day's page, as the day's number is.
     dayHref <- find ui (".calendar-day-link[data-date='" <> iso past <> "']") >>= (`getAttribute` "href")
-    (findAll ui ".calendar-month .calendar-entry" >>= traverse (`getAttribute` "href")) `shouldReturn` replicate 3 dayHref
+    (findAll ui (".calendar-month .calendar-entry[data-entry^='" <> iso past <> "']") >>= traverse (`getAttribute` "href")) `shouldReturn` replicate 3 dayHref
     -- Bold, a done task struck through, a missed task red; a highlighted
     -- entry that is no task neither struck through nor red.
     computed ".calendar-month .calendar-entry-highlight .calendar-entry-label" "font-weight" `shouldReturn` "600"
@@ -498,7 +514,7 @@ spec m = do
     -- read again: the task is done, and no task is missed.
     unsafeIOToPageM js_history_back_heard
     waitQuiet
-    untilAttribute ".calendar-month" "data-entries" (Just "5")
+    untilAttribute ".calendar-month" "data-entries" (Just "7")
     length <$> findAll ui ".calendar-month .calendar-entry-missed" `shouldReturn` 0
     (findAll ui ".calendar-month .calendar-entry-done .calendar-entry-label" >>= traverse textContent) `shouldReturn` ["Pay the invoice", "Call the bank"]
     unsafeIOToPageM (js_calendar_today (toJSText ""))
@@ -584,6 +600,11 @@ writeDays ds wiki = runMemWiki wiki $ do
 -- a highlighted task done, and a highlighted task to do at ten.
 pastText :: Text
 pastText = "{.day}\n- ! 09:00 Standup\n- Lunch\n- [x] ! Pay the invoice\n- [ ] ! 10:00 Call the bank\n"
+
+-- | A day's list of three entries: a plain one, a highlighted span and a
+-- highlighted entry without text.
+otherText :: Text
+otherText = "{.day}\n- 08:00 Run\n- ! 09:00-10:00 Review\n- !\n"
 
 -- | How the style sheet draws the first element a selector finds: the
 -- computed value of a property.

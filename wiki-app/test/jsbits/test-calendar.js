@@ -190,3 +190,9 @@ async function wiki_test_calendar_days_twice(first, second) {
   globalThis.wikiIslands.showCalendar(host, days(second));
   await new Promise((nextTask) => setTimeout(nextTask));
 }
+
+// Which entry of the month has the focus, by its date and its place among
+// its day's entries ("2026-11-20:0"), or "".
+function wiki_test_calendar_focused_entry() {
+  return document.activeElement?.dataset?.entry ?? "";
+}

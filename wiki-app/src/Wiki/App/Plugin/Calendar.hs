@@ -328,10 +328,10 @@ surfaceWith island =
 
     carry :: M.Effect -> Machine.Carry () (State m) (Action m) Empty Void m M.Event
     carry = \case
-      M.ReadDay ticket page ->
+      M.ReadDay ticket page day ->
         Machine.AskWith
           (gets (\st -> (find (\c -> c.page.id == page) st.input.under, st.input.clock)))
-          (\(child, clock) -> Machine.run ((,) <$> readEntries child <*> liftIO (traverse (\c -> c.readNow) clock)))
+          (\(child, clock) -> Machine.run ((,) <$> readEntries day child <*> liftIO (traverse (\c -> c.readNow) clock)))
           ( \case
               Right (entries, time) -> M.Answered ticket entries time
               Left _ -> M.Answered ticket (Left "The day's page could not be read.") Nothing
@@ -357,13 +357,14 @@ failedText = \case
   1 -> "The entries of 1 day could not be read."
   n -> "The entries of " <> show n <> " days could not be read."
 
--- | The entries of a day's page, read and parsed ('M.entriesOf'), and
--- evaluated before they are given back, so that the parse is done in the
--- read's fork, not in the step that takes the answer or in a render.
-readEntries :: (MonadIO m) => Maybe (Child m) -> m (Either Text [DayEntry])
-readEntries = \case
+-- | The entries of a day's page, read for a date and parsed
+-- ('M.entriesOfDay': none when the page's title names that date no more),
+-- and evaluated before they are given back, so that the parse is done in
+-- the read's fork, not in the step that takes the answer or in a render.
+readEntries :: (MonadIO m) => Day -> Maybe (Child m) -> m (Either Text [DayEntry])
+readEntries day = \case
   Nothing -> pure (Left "The day's page is no longer under the calendar.")
-  Just c -> c.readText >>= \answer -> liftIO (evaluate (forced (answer >>= \p -> M.entriesOf p.body)))
+  Just c -> c.readText >>= \answer -> liftIO (evaluate (forced (answer >>= \p -> M.entriesOfDay day p.title p.body)))
   where
     -- An entry is strict in its fields, so an entry evaluated is
     -- evaluated whole.

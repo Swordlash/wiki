@@ -36,7 +36,15 @@
 --   at the same version, until the reader asks to try again ('Retry').
 -- * A change of the reader or of the calendar empties what was read and
 --   what is out, in the step that takes it ('Inputs'): an answer still out
---   then matches no read.
+--   then matches no read. Those reads are still in flight, though: until
+--   they answer they count among the 'outAtOnce', and their pages are not
+--   read again ('dropped').
+-- * A page is read for the date it was listed under, and its answer taken
+--   only while its title still names that date ('entriesOfDay'): a page
+--   renamed in another tab since the list was read counts as a day that
+--   could not be read, until the list is read again.
+-- * A wake is for the entries the view shows ('shownIn'): in the month the
+--   highlighted ones, so a hidden task's time wakes nothing.
 -- * The month is told the entries of every page read ('Draw'), each time
 --   they change, with the tasks missed at the present time
 --   ('Wiki.Core.Markdown.Day.missed'). The month itself shows those of the
@@ -81,12 +89,14 @@ module Wiki.App.Plugin.Calendar.Machine
   , step
 
     -- * A day's page read
+  , entriesOfDay
   , entriesOf
   , longestDay
 
     -- * When a task turns missed
   , nextMissed
   , shownEntries
+  , shownIn
   )
 where
 
@@ -97,7 +107,7 @@ import Data.Time (Day, LocalTime, NominalDiffTime, UTCTime, diffLocalTime)
 import Protolude hiding (Read)
 import Wiki.Core.Id (PageId)
 import Wiki.Core.Markdown.Ast (parseMarkdown)
-import Wiki.Core.Markdown.Day (DayEntry (..), EntryTime, missed, nextChange, pageDayEntries)
+import Wiki.Core.Markdown.Day (DayEntry (..), EntryTime, dayOfTitle, missed, nextChange, pageDayEntries)
 
 -- | 'Version' is the version of a page a read was asked for: the time of
 -- the page's latest version, as the list of the space's pages gives it.
@@ -161,11 +171,14 @@ data Asked = Asked
   }
   deriving stock (Eq, Show)
 
--- | 'Entry' is an entry as the month draws it: its date, its time, its
--- label, whether it is highlighted, its task box, and whether it is a
--- missed task.
+-- | 'Entry' is an entry as the month draws it: its date, its place among
+-- the entries of its day (from 0, in the order of the page's text: with
+-- the date, what the month knows the entry by from one drawing to the
+-- next), its time, its label, whether it is highlighted, its task box, and
+-- whether it is a missed task.
 data Entry = Entry
   { date :: Day
+  , place :: Int
   , time :: EntryTime
   , label :: Text
   , highlight :: Bool
@@ -185,12 +198,18 @@ data Wake = Wake
 -- shows, once it has told one; what was read, by page; the reads out, by
 -- ticket; the next ticket; the entries the month was last told to draw;
 -- the present time last read ('Nothing' before the first read, and
--- always where there is no clock); and the wake out, if one is.
+-- always where there is no clock); the wake out, if one is; and the reads
+-- of a reader or a calendar before, still out ('dropped').
 data Model = Model
   { input :: Input
   , range :: Maybe Range
   , reads :: Map PageId Read
   , out :: Map Ticket Asked
+  , dropped :: Map Ticket PageId
+  -- ^ The reads asked for a reader or a calendar before this one, by
+  -- ticket, with their pages, until they answer. They are still in
+  -- flight, so they count among the 'outAtOnce' reads out, and a page of
+  -- theirs is not read again until it answers; their answers are dropped.
   , next :: Ticket
   , drawn :: [Entry]
   , present :: Maybe LocalTime
@@ -201,7 +220,7 @@ data Model = Model
 -- | The model of a surface that has read nothing, and whose month has not
 -- been drawn.
 initial :: Input -> Model
-initial input = Model {input, range = Nothing, reads = mempty, out = mempty, next = Ticket 0, drawn = [], present = Nothing, wake = Nothing}
+initial input = Model {input, range = Nothing, reads = mempty, out = mempty, dropped = mempty, next = Ticket 0, drawn = [], present = Nothing, wake = Nothing}
 
 -- | How many reads are out at most. A month shows six weeks, so up to 42
 -- days with a page; one read at a time would wait for 42 answers in turn.
@@ -246,9 +265,9 @@ data Event
   deriving stock (Eq, Show)
 
 data Effect
-  = -- | Read the day's page with this id, under this ticket, and parse it
-    -- ('entriesOf'): its answer is 'Answered'.
-    ReadDay Ticket PageId
+  = -- | Read the day's page with this id, under this ticket, for this
+    -- date, and parse it ('entriesOfDay'): its answer is 'Answered'.
+    ReadDay Ticket PageId Day
   | -- | Tell the month to draw these entries, in the place of those it
     -- drew.
     Draw [Entry]
@@ -272,9 +291,9 @@ step event model = case event of
   Inputs input
     | input == model.input -> (model, [])
     -- Another reader, or another calendar: nothing read or asked before
-    -- is theirs.
+    -- is theirs. The reads out are dropped, but still in flight.
     | input.reader /= model.input.reader || input.calendar /= model.input.calendar ->
-        settle model {input, reads = mempty, out = mempty}
+        settle model {input, reads = mempty, out = mempty, dropped = model.dropped <> map (\a -> a.page) model.out}
     -- What was read stays, of pages no longer among the days too: such a
     -- page that comes back at the same version is not read again. A page
     -- listed at another version is read again.
@@ -283,7 +302,10 @@ step event model = case event of
     | Just range == model.range -> (model, [])
     | otherwise -> settle model {range = Just range}
   Answered ticket answer time -> case Map.lookup ticket model.out of
-    Nothing -> (model, [])
+    -- A read of a reader or a calendar before: its turn is free again.
+    Nothing
+      | Map.member ticket model.dropped -> settle model {dropped = Map.delete ticket model.dropped}
+      | otherwise -> (model, [])
     Just asked ->
       let freed = model {out = Map.delete ticket model.out, present = time <|> model.present}
        in settle $
@@ -332,7 +354,8 @@ rewake model = case (model.present, model.present >>= \now -> nextMissed now (sh
   _ -> (model {wake = Nothing}, [StopWake | isJust model.wake])
 
 -- | The entries of the days in the range shown whose pages were read, with
--- their dates: those whose marks the month shows.
+-- their dates, which the view shows ('shownIn'): those whose marks the
+-- month shows.
 shownEntries :: Model -> [(Day, DayEntry)]
 shownEntries model =
   [ (d, e)
@@ -342,7 +365,19 @@ shownEntries model =
   , Just r <- [Map.lookup l.page model.reads]
   , Right es <- [r.entries]
   , e <- es
+  , shownIn range.view e
   ]
+
+-- | Whether a view shows an entry: the month its highlighted entries only,
+-- the weeks and the day every entry. The month is told every entry
+-- ('Draw') and keeps to the same rule itself (@shownIn@ in
+-- @web/src/calendar.js@, which the browser suite's walk checks); this is
+-- the machine's side of it, for the entries whose time can change a mark
+-- the month shows.
+shownIn :: View -> DayEntry -> Bool
+shownIn view e = case view of
+  Month -> e.highlight
+  _ -> True
 
 -- | The earliest moment after @now@ at which one of these entries, of
 -- several days, turns missed: the earliest of each entry's next change, as
@@ -352,25 +387,26 @@ nextMissed :: LocalTime -> [(Day, DayEntry)] -> Maybe LocalTime
 nextMissed now entries = minimumMay [at | (d, e) <- entries, Just at <- [nextChange d now [e]]]
 
 -- | Send the reads wanted, in the order of the days, while fewer than
--- 'outAtOnce' are out: of each day in the range shown whose page is not
--- out and has not been read at the version listed.
+-- 'outAtOnce' are in flight (out, or dropped and not answered yet): of
+-- each day in the range shown whose page is not in flight and has not
+-- been read at the version listed.
 fill :: Model -> (Model, [Effect])
 fill model = case model.range of
   Nothing -> (model, [])
   Just range ->
-    let busy = Set.fromList (map (\a -> a.page) (Map.elems model.out))
+    let busy = Set.fromList (map (\a -> a.page) (Map.elems model.out) <> Map.elems model.dropped)
         wanted =
-          [ l
+          [ (d, l)
           | (d, l) <- Map.toAscList model.input.days
           , inRange range d
           , not (Set.member l.page busy)
           , ((\r -> r.version) <$> Map.lookup l.page model.reads) /= Just l.version
           ]
-     in foldl' send (model, []) (take (outAtOnce - Map.size model.out) wanted)
+     in foldl' send (model, []) (take (outAtOnce - Map.size model.out - Map.size model.dropped) wanted)
   where
-    send (m, effects) l =
+    send (m, effects) (d, l) =
       let Ticket n = m.next
-       in (m {next = Ticket (n + 1), out = Map.insert m.next Asked {page = l.page, version = l.version} m.out}, effects <> [ReadDay m.next l.page])
+       in (m {next = Ticket (n + 1), out = Map.insert m.next Asked {page = l.page, version = l.version} m.out}, effects <> [ReadDay m.next l.page d])
 
 -- | The version the input lists a page at, if the page is one of its days.
 listedVersion :: Input -> PageId -> Maybe Version
@@ -382,11 +418,11 @@ listedVersion input page = head [l.version | l <- Map.elems input.days, l.page =
 -- one answers.
 drawnOf :: Model -> [Entry]
 drawnOf model =
-  [ Entry {date = d, time = e.time, label = e.label, highlight = e.highlight, task = e.task, missed = maybe False (\now -> missed d now e) model.present}
+  [ Entry {date = d, place, time = e.time, label = e.label, highlight = e.highlight, task = e.task, missed = maybe False (\now -> missed d now e) model.present}
   | (d, l) <- Map.toAscList model.input.days
   , Just r <- [Map.lookup l.page model.reads]
   , Right es <- [r.entries]
-  , e <- es
+  , (place, e) <- zip [0 ..] es
   ]
 
 -- | Whether a day is in a range.
@@ -415,6 +451,16 @@ failedInRange = map fst . failedListed
 -- page does not respond: a longer page is not read for its entries.
 longestDay :: Int
 longestDay = 64 * 1024
+
+-- | The entries of a day's page read for a date, from its title and text:
+-- none, and the reason, when its title names that date no more (the page
+-- was renamed since the calendar's list of pages was read: its entries are
+-- not of that day; the line under the month counts it until the list is
+-- read again); else its entries ('entriesOf').
+entriesOfDay :: Day -> Text -> Text -> Either Text [DayEntry]
+entriesOfDay day title body
+  | dayOfTitle title /= Just day = Left "The day's page has another title now."
+  | otherwise = entriesOf body
 
 -- | The entries of a day's page, from its text: those of its day's lists
 -- ('pageDayEntries'). A text longer than 'longestDay' is not parsed.

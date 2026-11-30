@@ -73,7 +73,9 @@ showMonth :: (MonadIO m) => Element -> [Marked] -> m ()
 showMonth host days = liftIO (js_show host (toJSText (decodeUtf8 (BSL.toStrict (encode [(iso8601Show m.day, m.address, m.name) | m <- days])))))
 
 -- | Tell the month these entries, in the place of those it was told: a
--- JSON array of objects, each with its date (2026-11-27), its start and
+-- JSON array of objects, each with its date (2026-11-27), its place among
+-- its day's entries (which with the date names it from one drawing to the
+-- next, so that one that has the focus keeps it), its start and
 -- end ("09:30", or null), its label, whether it is highlighted, its task
 -- box (null, false for to do, true for done), and whether it is a missed
 -- task. The month draws those of the days it shows, and in the month view
@@ -87,6 +89,7 @@ entryJson :: Entry -> Value
 entryJson e =
   object
     [ "date" .= iso8601Show e.date
+    , "place" .= e.place
     , "start" .= (clock <$> start)
     , "end" .= (clock <$> end)
     , "label" .= e.label

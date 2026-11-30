@@ -204,10 +204,10 @@ spec = describe "the entries in a calendar's month" $ do
       settleHolding view (holds gate)
       lastEntries told
         `shouldReturn` Just
-          [ Entry {date = fromGregorian 2026 11 20, time = At (TimeOfDay 9 0 0), label = "Standup", highlight = True, task = Nothing, missed = False}
-          , Entry {date = fromGregorian 2026 11 20, time = AllDay, label = "Lunch", highlight = False, task = Nothing, missed = False}
-          , Entry {date = fromGregorian 2026 11 20, time = AllDay, label = "Pay the invoice", highlight = True, task = Just True, missed = False}
-          , Entry {date = fromGregorian 2026 11 20, time = At (TimeOfDay 10 0 0), label = "Call the bank", highlight = True, task = Just False, missed = True}
+          [ Entry {date = fromGregorian 2026 11 20, place = 0, time = At (TimeOfDay 9 0 0), label = "Standup", highlight = True, task = Nothing, missed = False}
+          , Entry {date = fromGregorian 2026 11 20, place = 1, time = AllDay, label = "Lunch", highlight = False, task = Nothing, missed = False}
+          , Entry {date = fromGregorian 2026 11 20, place = 2, time = AllDay, label = "Pay the invoice", highlight = True, task = Just True, missed = False}
+          , Entry {date = fromGregorian 2026 11 20, place = 3, time = At (TimeOfDay 10 0 0), label = "Call the bank", highlight = True, task = Just False, missed = True}
           ]
       held gate >>= (`shouldBe` ["2026-11-21", "2026-11-22", "2026-11-23", "2026-11-24"]) . sort . heldDates ds
 
@@ -233,6 +233,30 @@ spec = describe "the entries in a calendar's month" $ do
       again <- held gate
       heldDates ds again `shouldBe` ["2026-11-22"]
       textOf view ".calendar-entries-failed" `shouldReturn` ""
+      for_ (find' "2026-11-22" ds again) $ \(h, c) -> answer gate h (textOf' c dayText)
+      settleHolding view (holds gate)
+      fmap length <$> lastEntries told `shouldReturn` Just 4
+
+  it "counts a day whose page was renamed since the list was read as one that could not be read" $ withWiki $ \w -> do
+    gate <- newGate
+    told <- newIORef []
+    ds <- dayPages w
+    input <- inputOf w gate 0 (Just (stopped noon))
+    withView (run w.wiki) (surfaceWith (keeping told)) input $ \view -> do
+      settleHolding view (holds gate)
+      month view >>= N.dispatch "wiki-calendar-range" (object ["detail" .= ("day 2026-11-22 2026-11-23" :: Text)])
+      settleHolding view (holds gate)
+      -- The page asked for the 22nd answers under another title: its
+      -- entries are not the 22nd's, and nothing of them is drawn.
+      heldNow <- held gate
+      for_ (find' "2026-11-22" ds heldNow) $ \(h, c) -> answer gate h (Right PageText {id = c.id, title = "Notes", body = dayText, updatedAt = c.updatedAt})
+      settleHolding view (holds gate)
+      textOf view ".calendar-entries-failed p" `shouldReturn` "The entries of 1 day could not be read."
+      lastEntries told `shouldReturn` Nothing
+      -- The check can fail: the same page under its date is taken.
+      click view ".calendar-entries-failed button"
+      settleHolding view (holds gate)
+      again <- held gate
       for_ (find' "2026-11-22" ds again) $ \(h, c) -> answer gate h (textOf' c dayText)
       settleHolding view (holds gate)
       fmap length <$> lastEntries told `shouldReturn` Just 4

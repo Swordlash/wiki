@@ -178,7 +178,8 @@ spec = describe "Wiki.Core.Budget.Sums" $ do
                 .&&. (s.total === sum [e.amount | e <- inThe c])
                 .&&. (map fst s.byStretch === stretchesOf c.period)
     prop "are the same without the rows that cannot be read" $
-      forAll genCase $ \c -> sums c.settings c.period c.readings === sums c.settings c.period (filter isRight c.readings)
+      forAll genCase $
+        \c -> sums c.settings c.period c.readings === sums c.settings c.period (filter isRight c.readings)
     prop "count each expense under its category, by a name or a former one, and other names under themselves, each name once" $
       forAll genCase $ \c ->
         let s = sums c.settings c.period c.readings

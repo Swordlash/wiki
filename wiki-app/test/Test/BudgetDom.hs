@@ -215,7 +215,8 @@ spec = describe "a budget's sheet" $ do
         textOf view ".budget-reading" `shouldReturn` "Reading…"
         findAll view ".budget-views button" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["Week", "Month", "Year"])
         findAll view ".budget-month" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["December 2026", "November 2026", "November 2026", "October 2026"])
-        findAll view ".budget-settings dd" >>= traverse (fmap T.strip . N.textContent)
+        findAll view ".budget-settings dd"
+          >>= traverse (fmap T.strip . N.textContent)
           >>= (`shouldBe` ["PLN", "On: the sheet shows who paid each expense", "home, transport, food (was groceries), pets"])
         isJust <$> find view ".budget-expenses" `shouldReturn` False
 
@@ -281,9 +282,11 @@ spec = describe "a budget's sheet" $ do
         heldOf w gate `shouldReturn` ["2026-10"]
         answerHeld w gate
         settleHolding view (holds gate)
-        findAll view ".budget-unreadable" >>= traverse (fmap T.strip . N.textContent)
+        findAll view ".budget-unreadable"
+          >>= traverse (fmap T.strip . N.textContent)
           >>= (`shouldBe` ["| 2026-11-01 | pets | 1.00 |  | wrong month | 2026-11-01 is not a day of October 2026. October 2026"])
-        findAll view ".budget-outside" >>= traverse (fmap T.strip . N.textContent)
+        findAll view ".budget-outside"
+          >>= traverse (fmap T.strip . N.textContent)
           >>= (`shouldBe` ["| 2026-10-09 | pets | 3.00 |  | cut off | Line 6 is outside the table: a blank line or a line of text before it ends the table. October 2026"])
         lastMay <$> summaryRows view `shouldReturn` Just ("Total", "2356.80 PLN")
         -- The link of a row not counted opens its month's page.
@@ -348,7 +351,8 @@ spec = describe "a budget's sheet" $ do
         textOf view ".budget-empty" `shouldReturn` "No expenses yet. To add some, make a page under this sheet titled with the month, such as 2026-12, holding a table with the columns Day, Category, Amount, Paid by and Note."
         heldOf w gate `shouldReturn` []
         -- The defaults: no currency, settlement off, the seven categories.
-        findAll view ".budget-settings dd" >>= traverse (fmap T.strip . N.textContent)
+        findAll view ".budget-settings dd"
+          >>= traverse (fmap T.strip . N.textContent)
           >>= (`shouldBe` ["None named", "Off", "home, transport, food, health, entertainment, pets, other"])
         setInput view input {mayEdit = False}
         settle view

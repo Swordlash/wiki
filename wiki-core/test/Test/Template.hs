@@ -8,9 +8,9 @@ import Protolude
 import Test.Hspec
 import Test.Hspec.QuickCheck (prop)
 import Test.QuickCheck (elements, forAll, listOf, (===), (==>))
-import Wiki.Core.Markdown.Ast (Block (..), parseMarkdown)
 import Wiki.Core.Budget (Settings (..), defaultSettings, readSettings)
 import Wiki.Core.Budget.Amount (currencyCode)
+import Wiki.Core.Markdown.Ast (Block (..), parseMarkdown)
 import Wiki.Core.PageKind (PageKind (..), budgetKind)
 import Wiki.Core.Template
 

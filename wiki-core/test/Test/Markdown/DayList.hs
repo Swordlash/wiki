@@ -1,16 +1,21 @@
--- | A page's day lists ('joinDayLists', 'dayListOf', 'pageDayEntries'),
+-- | A page's day lists ('joinDayLists', 'dayListOf', 'pageDayEntries',
+-- 'pageDayTasks'),
 -- an item without its mark ('unmarked'), and the groups the page view
 -- shows a day's entries in ('dayGroups'). The pages are parsed by the
 -- real parser. These run on both backends.
 module Test.Markdown.DayList (spec) where
 
+import Data.Map.Strict qualified as Map
+import Data.Text qualified as T
 import Data.Time (TimeOfDay (..))
 import Protolude
+import Test.Cases (coverage)
 import Test.Hspec
 import Test.Hspec.QuickCheck (prop)
 import Test.QuickCheck hiding (label)
 import Wiki.Core.Markdown.Ast
 import Wiki.Core.Markdown.Day
+import Wiki.Core.Markdown.Tasks (applyTicks)
 
 -- | A text's blocks, which must parse.
 blocksOf :: Text -> [Block]
@@ -149,6 +154,30 @@ spec = describe "Wiki.Core.Markdown.Day's lists" $ do
       shown (pageDayEntries (blocksOf "# 2026-11-27\n\n{.day}\n- ! 09:00 Standup\n- 10:00-11:30 Review of the plan\n- [ ] 15:00 Call the bank\n- Buy milk\n"))
         `shouldBe` [("All day", [3]), ("Morning", [0, 1]), ("Afternoon", [2])]
 
+    it "gives a day's entry the index of its task among the page's, nested tasks and tasks outside the day counted" $
+      map snd (pageDayTasks (blocksOf "- [ ] before\n\n{.day}\n- [ ] a\n    - [ ] under a\n- b\n- [x] c\n"))
+        `shouldBe` [Just 1, Nothing, Just 3]
+
+    -- Its coverage checked natively only ("Test.Cases").
+    prop "names, for each entry that is a task, the task a tick of that index changes, and that entry alone" . coverage $
+      forAll genDayPage $ \source ->
+        let doc = blocksOf source
+            got = pageDayTasks doc
+            tasksOfEntries = map (\(e, _) -> e.task) got
+            flips k i done = case applyTicks (Map.singleton i (not done)) source of
+              Left e -> counterexample ("not written: " <> show e) False
+              Right ticked ->
+                counterexample (toS ticked) $
+                  map (\(e, _) -> e.task) (pageDayTasks (blocksOf ticked)) === [if j == k then not <$> t else t | (j, t) <- zip [0 :: Int ..] tasksOfEntries]
+         in cover 30 (any (\(_, i) -> maybe False (> 0) i) got) "an entry's task after another task"
+              . cover 10 ("[^" `T.isInfixOf` source && any (isJust . snd) got) "a footnote on the page"
+              . cover 10 ("    {.day}" `T.isInfixOf` source) "a day's list in an item"
+              $ conjoin
+                [ counterexample "the entries of pageDayEntries" (map fst got === pageDayEntries doc)
+                , counterexample "an index for each task, and only for a task" (map (isJust . snd) got === map isJust tasksOfEntries)
+                , conjoin [flips k i done | (k, (e, Just i)) <- zip [0 ..] got, Just done <- [e.task]]
+                ]
+
     prop "puts every entry in one group, in the clock's order, equal starts as in the source" $
       forAll genEntries $ \entries ->
         let groups = dayGroups entries
@@ -181,6 +210,34 @@ spec = describe "Wiki.Core.Markdown.Day's lists" $ do
       | s.todHour < 18 = During Afternoon
       | s.todHour < 21 = During Evening
       | otherwise = LateNight
+
+-- | A day's page: day lists with tasks, marks and times, lists and day
+-- lists nested in items, tasks outside any day's list, quotations and
+-- footnotes, each part apart from the next.
+genDayPage :: Gen Text
+genDayPage = do
+  parts <- resize 4 (listOf1 genDayPart)
+  pure (T.intercalate "\n\n" (map T.unlines parts))
+  where
+    genDayPart =
+      frequency
+        [ (4, ("{.day}" :) <$> items 1)
+        , (2, items 1)
+        , (1, map ("> " <>) . ("{.day}" :) <$> items 0)
+        , (1, (\ls -> ["See[^n].", "", "[^n]: A note.", ""] <> map ("    " <>) ("{.day}" : ls)) <$> items 0)
+        ]
+    items :: Int -> Gen [Text]
+    items depth = concat <$> resize 3 (listOf1 (item depth))
+    item depth = do
+      box <- elements ["[ ] ", "[x] ", ""]
+      mark <- elements ["", "! "]
+      time <- elements ["", "09:00 ", "14:00-15:30 "]
+      label <- elements ["call", "plan **it**", "buy milk"]
+      nested <-
+        if depth > 0
+          then frequency [(3, pure []), (1, items (depth - 1)), (1, (\ls -> ["", "{.day}"] <> ls) <$> items (depth - 1))]
+          else pure []
+      pure (("- " <> box <> mark <> time <> label) : map ("    " <>) nested)
 
 -- | Entries at their places, each for the whole day, at a time or over a
 -- span. The times are on the quarter hour, so that equal starts are

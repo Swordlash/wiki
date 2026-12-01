@@ -69,6 +69,7 @@ module Wiki.Core.Markdown.Day
   , joinDayLists
   , dayListOf
   , pageDayEntries
+  , pageDayTasks
   , unmarked
 
     -- * Groups
@@ -359,6 +360,41 @@ pageDayEntries = concatMap run . joinDayLists . map ((),)
       Spoiler _ bs -> pageDayEntries bs
       Footnotes notes -> concat [pageDayEntries bs | Footnote _ _ bs <- notes]
       _ -> []
+
+-- | The entries of every day's list in some blocks, as 'pageDayEntries'
+-- gives them and in its order, each with the index of its task among the
+-- blocks' tasks ("Wiki.Core.Markdown.Tasks"'s 'Wiki.Core.Markdown.Tasks.tasksOf'), or
+-- 'Nothing' for an entry that is no task. An entry's 'place' is its place
+-- in its own list; the index is what ticking a box names, counted as the
+-- page view counts it: every task of the blocks, in the order of the
+-- tree, each item before the items in it, whether in a day's list or not.
+pageDayTasks :: [Block] -> [(DayEntry, Maybe Int)]
+pageDayTasks doc = evalState (inBlocks doc) 0
+  where
+    inBlocks :: [Block] -> State Int [(DayEntry, Maybe Int)]
+    inBlocks = fmap concat . traverse run . joinDayLists . map ((),)
+    -- A day's list: its items' entries, then the entries of the day's
+    -- lists inside its items, as 'pageDayEntries' orders them. The tasks
+    -- are counted item by item, an item before the items in it, as the
+    -- tree orders them.
+    run ((), bs) = case dayListOf bs of
+      Just (_, items) -> do
+        counted <- for items $ \(ListItem box inner) -> do
+          index <- traverse (const counted1) box
+          entries <- inBlocks inner
+          pure (index, entries)
+        pure (zip (dayEntries items) (map fst counted) <> concatMap snd counted)
+      Nothing -> concat <$> traverse inside bs
+    -- Every block that holds tasks, as 'Wiki.Core.Markdown.Tasks.tasksOf' walks them.
+    inside = \case
+      BlockQuote bs -> inBlocks bs
+      List _ items -> concat <$> for items (\(ListItem box inner) -> traverse_ (const counted1) box >> inBlocks inner)
+      Div _ bs -> inBlocks bs
+      Alert _ _ bs -> inBlocks bs
+      Spoiler _ bs -> inBlocks bs
+      Footnotes notes -> concat <$> for notes (\(Footnote _ _ bs) -> inBlocks bs)
+      _ -> pure []
+    counted1 = state (\n -> (n, n + 1))
 
 -- | An item without its highlight's mark: what the page shows of a
 -- highlighted entry, which a class marks instead. An item that has no

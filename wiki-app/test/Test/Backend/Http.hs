@@ -256,6 +256,14 @@ requests = describe "its requests" $ do
                  ]
     bodyOf r `shouldBe` Just ("application/json;charset=utf-8", "{\"body\":\"New body\",\"title\":\"New title\"}")
 
+  it "saves keeping the draft with the same request, and keepDraft in the edit" $ do
+    (env, asked) <- plainBackend (const (ok hello))
+    _ <- runHttpWiki env (savePageKeepingDraft hello.id hello.updatedAt "New title" "New body")
+    [r] <- asked
+    (methodOf r, requestUrl r) `shouldBe` ("PUT", "api/v1/pages/" <> hello.id.text)
+    lookup "If-Match" (headersOf r) `shouldBe` Just "\"2026-09-01T12:00:00Z\""
+    snd <$> bodyOf r `shouldBe` Just "{\"body\":\"New body\",\"keepDraft\":true,\"title\":\"New title\"}"
+
   it "sends no plain write or search for a space the server says is encrypted now, though the cached list says it is plain" $ do
     let blog = fromMaybe (panic "no blog") (Map.lookup hello.space demo.spaces)
         nowEncrypted = blog {encryption = Just (KeyId "a-key")}

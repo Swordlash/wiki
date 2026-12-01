@@ -42,7 +42,7 @@ module Wiki.Api.Types
   )
 where
 
-import Data.Aeson (FromJSON (..), ToJSON, withObject, (.!=), (.:), (.:?))
+import Data.Aeson (FromJSON (..), ToJSON (..), defaultOptions, genericToJSON, omitNothingFields, withObject, (.!=), (.:), (.:?))
 import Data.Time (UTCTime)
 import Protolude
 import Wiki.Api.Export (ExportFormat)
@@ -211,9 +211,17 @@ data NewPage = NewPage
 data PageEdit = PageEdit
   { title :: Text
   , body :: Text
+  , keepDraft :: Maybe Bool
+  -- ^ Whether the saver's draft of the page stays as it is
+  -- (@savePageKeepingDraft@): the start page's ticks save so. Optional:
+  -- a request without it, as an older client sends, deletes the draft,
+  -- as every save did before. Written only when given.
   }
   deriving stock (Eq, Show, Generic)
-  deriving anyclass (FromJSON, ToJSON)
+  deriving anyclass (FromJSON)
+
+instance ToJSON PageEdit where
+  toJSON = genericToJSON defaultOptions {omitNothingFields = True}
 
 -- | 'PageMove': where to move a page, @movePage@.
 data PageMove = PageMove

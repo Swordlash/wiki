@@ -7,12 +7,14 @@ module Wiki.App.Plugin.Host
   , documentOf
   , childRead
   , ownPages
+  , ownSetTasks
   , unreachedOf
   )
 where
 
 import Control.Monad.IO.Unlift (MonadUnliftIO, withRunInIO)
 import Data.Map.Strict qualified as Map
+import Data.Time (UTCTime)
 import Protolude
 import Web.DOM.Internal.Types (Element)
 import Wiki.App.Assistant (MonadAssistant (..), closeKeyOwner, openKeyOwner)
@@ -20,13 +22,14 @@ import Wiki.App.Assistant.Sync (MonadVault, Owned, owned)
 import Wiki.App.Backend (MonadLoad (..), MonadWiki (..), Session (..), WikiError (..))
 import Wiki.App.Backend.Encrypted (KeyState (..), keyStateText)
 import Wiki.App.Editor.Browser (currentText, focusText, proposeEdit, trackedChanges)
-import Wiki.App.Plugin (Capabilities (..), Document (..), Local (..), Manifest (..), OwnPage (..), OwnPages (..), PageText (..), SecretField (..), Secrets (..), Unavailable (..), Unreached (..), linkTo)
+import Wiki.App.Plugin (Capabilities (..), Document (..), Local (..), Manifest (..), OwnPage (..), OwnPages (..), PageText (..), SecretField (..), Secrets (..), TaskRefusal (..), Unavailable (..), Unreached (..), linkTo)
 import Wiki.App.Plugin.Capability.Assistant (AssistantCapabilities (..), Models (..))
 import Wiki.App.Plugin.Host.Ref (PageRef (..))
 import Wiki.App.Plugin.Host.Secrets (loadLocal, putSecret, readSecretsHere, refreshSecrets, removeSecret, saveLocal)
 import Wiki.App.Route (Route (PermanentLink, UserSettings), SettingsSection (AssistantSection, SecuritySection), pageRoute)
-import Wiki.App.View.Common (Context (..), errorMessage, findSpace, spacePathOf)
+import Wiki.App.View.Common (Context (..), errorMessage, findSpace, mayEdit, spacePathOf)
 import Wiki.App.View.SecretField qualified as SecretField
+import Wiki.App.View.Ticking (clicksWritten)
 import Wiki.Core.Id (PageId, SpaceId, UserId)
 import Wiki.Core.Notification (PageLocation (..))
 import Wiki.Core.Page (Page (..), PageSummary (..))
@@ -153,6 +156,7 @@ ownPages context kind =
   OwnPages
     { list = \wanted -> maybe (pure (Map.fromList [(p, Left Gone) | (p, _) <- wanted])) (\k -> ownList context k wanted) kind
     , readPage = \r -> childRead r.space r.path r.page
+    , setTasks = \r base clicks -> maybe (pure (Left (NotSaved "This plugin brings no kind of page."))) (\k -> ownSetTasks k r base clicks) kind
     , link = \r -> linkTo context.router r.route
     , permanent = \p -> linkTo context.router (PermanentLink p Nothing)
     }
@@ -201,8 +205,60 @@ ownList context kind wanted = do
                 refOf pid =
                   let path = fromMaybe [] (pagePath space (`Map.lookup` index) pid)
                    in PageRef {space = space.id, path, page = pid, route = pageRoute spacePath path}
-             in Right OwnPage {page, ref = refOf page.id, under = [(c, refOf c.id) | c <- ps, c.parent == Just page.id]}
+             in Right OwnPage {page, ref = refOf page.id, mayEdit = mayEdit context space.id, under = [(c, refOf c.id) | c <- ps, c.parent == Just page.id]}
       Nothing -> Left Gone
+
+-- | 'OwnPages''s @setTasks@ for a plugin of this kind: the boxes of tasks
+-- set on a page directly under a page of the kind, on the version the
+-- ticks were made on, and nothing else.
+--
+-- The page is read again at its reference. A page no longer there, or
+-- another page at its address, is 'Changed' with no page. A page saved
+-- since the version named is 'Changed' with the page as it is. A page that
+-- is not directly under a page of the kind (its parent read at the path
+-- above) is refused. The clicks are written as the page view writes them
+-- ("Wiki.App.View.Ticking"'s 'clicksWritten'), and the text is saved on
+-- that version with 'savePageKeepingDraft', the page view's own save but
+-- for the draft: in a plain space through the guard of a plain write, in
+-- an encrypted space sealed with the page's key this browser holds. A save refused because the page
+-- was saved since is 'Changed' with no page. Clicks that change no box save
+-- nothing, and the answer is the page as read. The save leaves the
+-- reader's draft of the page as it is ('savePageKeepingDraft'), which the
+-- editor then offers, as after anyone's save.
+ownSetTasks :: (MonadLoad m) => PageKind -> PageRef -> UTCTime -> [(Int, Bool)] -> m (Either TaskRefusal PageText)
+ownSetTasks kind r base clicks = do
+  endPreload
+  attempt (getPage r.space r.path) >>= \case
+    Right (Right p)
+      | p.id /= r.page -> pure (Left (Changed Nothing))
+      | p.updatedAt /= base -> pure (Left (Changed (Just (textOf p))))
+      | otherwise ->
+          underOwnKind p >>= \case
+            False -> pure (Left (NotSaved "This page is not directly under a page of this plugin's kind."))
+            True -> case clicksWritten p.body clicks of
+              Left why -> pure (Left (NotSaved why))
+              Right body
+                | body == p.body -> pure (Right (textOf p))
+                -- The reader's draft of the page stays as it is: the
+                -- server keeps it in the save's transaction.
+                | otherwise ->
+                    attempt (savePageKeepingDraft p.id base p.title body) <&> \case
+                      Right (Right saved) -> Right (textOf saved)
+                      Right (Left (Conflict _)) -> Left (Changed Nothing)
+                      Right (Left e) -> Left (NotSaved (errorMessage e))
+                      Left e -> Left (NotSaved (errorMessage e))
+    Right (Left NotFound) -> pure (Left (Changed Nothing))
+    Right (Left e) -> pure (Left (NotSaved (errorMessage e)))
+    Left e -> pure (Left (NotSaved (errorMessage e)))
+  where
+    textOf p = PageText {id = p.id, title = p.title, body = p.body, updatedAt = p.updatedAt}
+    -- The page's parent, at the path above it, is of the kind.
+    underOwnKind p = case (p.parent, initMay r.path) of
+      (Just parent, Just above) ->
+        attempt (getPage r.space above) <&> \case
+          Right (Right q) -> q.id == parent && q.kind == kind
+          _ -> False
+      _ -> pure False
 
 -- | Why a list of a space failed, as 'OwnPages' says it: 'Gated' for an
 -- encrypted space that asks each time it is opened; 'KeyNeeded' for an

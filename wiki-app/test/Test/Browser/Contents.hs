@@ -44,6 +44,7 @@ import Wiki.Core.Id (UserId (..))
 import Wiki.Core.Page (Page (body, id, kind, space, template, title, updatedAt), PageSummary (id, parent, slug, title, updatedAt))
 import Wiki.Core.PageKind qualified as Kind
 import Wiki.Core.Space (Space (id))
+import Wiki.Core.Version (VersionsQuery (..))
 
 -- Where things are in the window (test/jsbits/test-layout.js); a
 -- calendar's month held and read (test/jsbits/test-calendar.js); the
@@ -66,6 +67,7 @@ $( browserJS
      , ("js_reader_now", "wiki_test_reader_now", Safe, [t|JSText -> JSText -> IO ()|])
      , ("js_calendar_focused", "wiki_test_calendar_focused", Safe, [t|IO JSText|])
      , ("js_history_back_heardPromise", "wiki_test_history_back_heard", Safe, [t|IO (Promise ())|])
+     , ("js_history_forward_heardPromise", "wiki_test_history_forward_heard", Safe, [t|IO (Promise ())|])
      , ("js_calendar_click", "wiki_test_calendar_click", Safe, [t|JSText -> Bool -> IO Bool|])
      , ("js_calendar_fail_first", "wiki_test_calendar_fail_first", Safe, [t|IO ()|])
      , ("js_calendar_unfail", "wiki_test_calendar_unfail", Safe, [t|IO JSText|])
@@ -101,6 +103,9 @@ js_calendar_fail_held = if inBrowser then wait =<< js_calendar_fail_heldPromise 
 
 js_history_back_heard :: IO ()
 js_history_back_heard = if inBrowser then wait =<< js_history_back_heardPromise else pure inert
+
+js_history_forward_heard :: IO ()
+js_history_forward_heard = if inBrowser then wait =<< js_history_forward_heardPromise else pure inert
 
 js_scroll_to :: Int -> IO ()
 js_scroll_to a1 = if inBrowser then wait =<< js_scroll_toPromise a1 else pure inert
@@ -502,7 +507,7 @@ spec m = do
     find ui ".calendar-all-days" >>= (`getAttribute` "open") >>= (`shouldBe` Just "")
     (fromJSText <$> unsafeIOToPageM js_calendar_focused) `shouldReturn` dayWords day
 
-  it "subscribes to a calendar, and shows its entries of today under Today on the start page, with an earlier day's missed task, each a link to its day's page" $ runPage $ do
+  it "subscribes to a calendar, and shows its entries of today under Today on the start page, with an earlier day's missed task, each a link to its day's page, and ticks them there" $ runPage $ do
     -- The month's today and the reader's clock fixed at noon of 27
     -- November 2026: the task of nine that day is missed, as is the task
     -- of the 24th.
@@ -510,7 +515,7 @@ spec m = do
         earlier = fromGregorian 2026 11 24
     unsafeIOToPageM (js_calendar_today (toJSText (iso today)))
     unsafeIOToPageM (js_reader_now (toJSText (iso today)) (toJSText ("12:00" :: Text)))
-    (ui, _) <- startWritten m (writeDays [(today, "{.day}\n- ! Standup\n- [ ] ! 09:00 Call the bank\n"), (earlier, "{.day}\n- [ ] ! Send the invoice\n- Lunch\n")]) (Just "user-admin") (Page (slugs ["team"]) (slugs ["days"]))
+    (ui, wiki) <- startWritten m (writeDays [(today, "{.day}\n- ! Standup\n- [ ] ! 09:00 Call the bank\n"), (earlier, "{.day}\n- [ ] ! Send the invoice\n- Lunch\n")]) (Just "user-admin") (Page (slugs ["team"]) (slugs ["days"]))
     untilAttribute ".calendar-all-days" "open" Nothing
     find ui ".calendar-subscribe" >>= click
     waitQuiet
@@ -529,6 +534,31 @@ spec m = do
     find ui ".start-brief-earlier .start-brief-entry a" >>= click
     waitQuiet
     (find ui ".page-view h1" >>= textContent) `shouldReturn` iso earlier
+    -- Back on the start page, today's task ticked from the keyboard: the
+    -- box keeps the focus through the drawing the answer brings.
+    unsafeIOToPageM js_history_back_heard
+    waitQuiet
+    untilAttribute ".start-brief" "data-drawn" (Just "true")
+    find ui ".start-brief-body > .start-brief-list button.start-brief-box" >>= focus
+    press "Space"
+    waitQuiet
+    untilAttribute ".start-brief" "data-drawn" (Just "true")
+    (find ui ".start-brief-body > .start-brief-list button.start-brief-box" >>= (`getAttribute` "aria-checked")) `shouldReturn` Just "true"
+    (fromJSText <$> unsafeIOToPageM js_calendar_focused) `shouldReturn` "\x2611"
+    -- The earlier day's missed task ticked: it leaves "Still to do" once
+    -- its tick is saved, and its day's page has it ticked, in one more
+    -- version.
+    versionsBefore <- versionsOf wiki earlier
+    find ui ".start-brief-earlier button.start-brief-box" >>= click
+    waitQuiet
+    untilAttribute ".start-brief" "data-drawn" (Just "true")
+    length <$> findAll ui ".start-brief-earlier" `shouldReturn` 0
+    versionsOf wiki earlier `shouldReturn` versionsBefore + 1
+    unsafeIOToPageM js_history_forward_heard
+    waitQuiet
+    (find ui ".page-view h1" >>= textContent) `shouldReturn` iso earlier
+    (find ui ".page-body input[data-task='0']" >>= (`getProperty` "checked")) `shouldReturn` "true"
+    (\p -> p.body) <$> readPage wiki ["team"] ["days", iso earlier] `shouldReturn` "{.day}\n- [x] ! Send the invoice\n- Lunch\n"
     unsafeIOToPageM (js_calendar_today (toJSText ""))
     unsafeIOToPageM (js_reader_now (toJSText "") (toJSText ""))
 
@@ -765,6 +795,12 @@ spec m = do
       case labelled of
         c : _ -> findIn c "input" >>= click
         [] -> expectationFailure ("no choice says " <> toS label)
+
+-- | How many versions the day's page of this date under "Days" has.
+versionsOf :: IORef MemState -> Day -> PageM s Int
+versionsOf wiki d = do
+  p <- readPage wiki ["team"] ["days", iso d]
+  unsafeIOToPageM . runMemWiki wiki $ either (panic . show) length <$> listVersions p.id VersionsQuery {before = Nothing, limit = 100}
 
 readPage :: IORef MemState -> [Text] -> [Text] -> PageM s Page
 readPage wiki space path =

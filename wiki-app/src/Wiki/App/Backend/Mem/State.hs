@@ -87,6 +87,7 @@ module Wiki.App.Backend.Mem.State
   , createPageIn
   , createPageOfIn
   , savePageIn
+  , savePageKeepingDraftIn
   , movePageIn
   , deletePageIn
   , uploadAttachmentIn
@@ -1539,7 +1540,16 @@ createPageOfIn kind sid asked title body now st = do
 -- | Save a page's title and body, if nobody has saved it since the version
 -- given.
 savePageIn :: PageId -> UTCTime -> Text -> Text -> UTCTime -> Write Page
-savePageIn pid base title body now st = do
+savePageIn = savingPageIn True
+
+-- | 'savePageIn', with the saver's draft of the page left as it is, as the
+-- server's save leaves it when told to keep it ('PageEdit''s @keepDraft@).
+savePageKeepingDraftIn :: PageId -> UTCTime -> Text -> Text -> UTCTime -> Write Page
+savePageKeepingDraftIn = savingPageIn False
+
+-- | A save of a page, which deletes the saver's draft of it or not.
+savingPageIn :: Bool -> PageId -> UTCTime -> Text -> Text -> UTCTime -> Write Page
+savingPageIn dropDraft pid base title body now st = do
   p <- findPage st pid
   requireEditPage st (chainOf st p.space) pid
   t <- nonBlank "A page's title" title
@@ -1550,8 +1560,9 @@ savePageIn pid base title body now st = do
   -- two versions of a page have the same time.
   let updatedAt = if now > p.updatedAt then now else addUTCTime 0.000001 p.updatedAt
       p' = p {title = t, body, updatedAt}
-      -- The draft's unsaved changes are now saved, so the draft goes.
-      drafts = maybe identity (\u -> Map.delete (pid, u)) (currentUserId st) st.drafts
+      -- The draft's unsaved changes are now saved, so the draft goes,
+      -- unless the save was told to keep it.
+      drafts = if dropDraft then maybe identity (\u -> Map.delete (pid, u)) (currentUserId st) st.drafts else st.drafts
       home = st.server.homePage
       server = if Home.isHomePage home pid then st.server {SS.homePage = home {Home.title = t, Home.body = body}} else st.server
       saved = recordVersion (currentUserId st) p' st {pages = Map.insert pid p' st.pages, drafts, searchText = Map.insert pid (prepare p') st.searchText, server}

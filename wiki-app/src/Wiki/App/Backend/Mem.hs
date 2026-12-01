@@ -262,6 +262,7 @@ instance (MonadIO m) => MonadWiki (MemWiki m) where
   createPage = createPageOf Document
   createPageOf kind sid parent title body = writeAt (createPageOfIn kind sid parent title body) >>= withWritersRead
   savePage pid base title body = needFirstVersion pid >> writeAt (savePageIn pid base title body) >>= withWritersRead
+  savePageKeepingDraft pid base title body = needFirstVersion pid >> writeAt (savePageKeepingDraftIn pid base title body) >>= withWritersRead
   movePage pid sid parent = write (movePageIn pid sid parent) >>= withWritersRead
   setPageTemplate pid template = write (setPageTemplateIn pid template) >>= withWritersRead
   setPageKind pid kind = write (setPageKindIn pid kind) >>= withWritersRead

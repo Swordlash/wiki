@@ -404,7 +404,7 @@ live backing = describe "the live channel" $ do
     let p = page.id
     channel r [] $ \watching -> do
       subscribe watching p
-      reply <- send r methodPut (onPublic r (links.pages.save p)) [(hContentType, "application/json"), people.editor, ("If-Match", encodeUtf8 (toUrlPiece (pageVersion page)))] (encode PageEdit {title = page.title, body = "Saved again."})
+      reply <- send r methodPut (onPublic r (links.pages.save p)) [(hContentType, "application/json"), people.editor, ("If-Match", encodeUtf8 (toUrlPiece (pageVersion page)))] (encode PageEdit {title = page.title, body = "Saved again.", keepDraft = Nothing})
       saved :: Page <- jsonAs 200 reply
       hear watching `shouldReturn` Event p (PageChanged saved.updatedAt)
 

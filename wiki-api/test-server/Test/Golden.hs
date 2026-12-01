@@ -172,7 +172,7 @@ spec = describe "golden JSON" $ do
     golden "space-order" SpaceOrder {children = ChildPages, order = NewestFirst}
     golden "space-move" SpaceMove {parent = Nothing}
     golden "new-page" NewPage {parent = Nothing, title = "Tour", body = "# Tour", kind = Kind.Document}
-    golden "page-edit" PageEdit {title = "Tour", body = "# Tour, again"}
+    golden "page-edit" PageEdit {title = "Tour", body = "# Tour, again", keepDraft = Nothing}
     golden "page-move" PageMove {space = SpaceId "s2", parent = Just (PageId "p9")}
     golden "page-template" PageTemplate {template = True}
     golden "new-thread" NewThread {anchor = Just Anchor {exact = "a diagram", prefix = "Here is ", suffix = " of the wiki."}, body = "Which **diagram**?"}

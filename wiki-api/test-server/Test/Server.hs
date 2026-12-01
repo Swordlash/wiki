@@ -772,18 +772,18 @@ spec = describe "a server of the API's type" $ do
       header "ETag" r `shouldBe` Just (encodeUtf8 etag)
 
     it "saves one against the version in If-Match, answering with the new version" $ do
-      r <- request methodPut (links.pages.save p) [(hContentType, "application/json"), ("If-Match", encodeUtf8 etag)] (encode PageEdit {title = "Tour", body = "# Saved"})
+      r <- request methodPut (links.pages.save p) [(hContentType, "application/json"), ("If-Match", encodeUtf8 etag)] (encode PageEdit {title = "Tour", body = "# Saved", keepDraft = Nothing})
       status r `shouldBe` 200
       header "ETag" r `shouldBe` Just (encodeUtf8 (toUrlPiece (PageVersion Sample.later)))
 
     it "passes an older version to the handler, which refuses it as a conflict" $ do
-      r <- request methodPut (links.pages.save p) [(hContentType, "application/json"), ("If-Match", "\"2020-01-01T00:00:00Z\"")] (encode PageEdit {title = "Tour", body = "# Saved"})
+      r <- request methodPut (links.pages.save p) [(hContentType, "application/json"), ("If-Match", "\"2020-01-01T00:00:00Z\"")] (encode PageEdit {title = "Tour", body = "# Saved", keepDraft = Nothing})
       (status r, jsonBody r) `shouldBe` (409, Just (Conflict "The page has been saved since."))
 
     it "refuses a save without If-Match, or with one that is not a version, before the handler" $ do
-      without <- sendJson methodPut (links.pages.save p) PageEdit {title = "Tour", body = "# Saved"}
+      without <- sendJson methodPut (links.pages.save p) PageEdit {title = "Tour", body = "# Saved", keepDraft = Nothing}
       status without `shouldBe` 400
-      weak <- request methodPut (links.pages.save p) [(hContentType, "application/json"), ("If-Match", "W/" <> encodeUtf8 etag)] (encode PageEdit {title = "Tour", body = "# Saved"})
+      weak <- request methodPut (links.pages.save p) [(hContentType, "application/json"), ("If-Match", "W/" <> encodeUtf8 etag)] (encode PageEdit {title = "Tour", body = "# Saved", keepDraft = Nothing})
       status weak `shouldBe` 400
 
     it "moves one, moves it among its siblings, and deletes it" $ do

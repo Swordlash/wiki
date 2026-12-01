@@ -889,7 +889,9 @@ handlers env caller =
         addHeader "private, no-store" <$> wiki (findPagesByTitle (titleQueryOf q except limit))
     , pages =
         PagesApi
-          { save = \p version edit -> versioned <$> wiki (savePage p version.time edit.title edit.body)
+          { -- A request without @keepDraft@, as an older client sends,
+            -- saves as every save did: the saver's draft goes.
+            save = \p version edit -> versioned <$> wiki ((if edit.keepDraft == Just True then savePageKeepingDraft else savePage) p version.time edit.title edit.body)
           , move = \p body -> wiki (movePage p body.space body.parent)
           , location = wiki . pageLocation
           , -- Kept by no cache: a copy kept would answer for a space as it

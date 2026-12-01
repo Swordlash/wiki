@@ -20,6 +20,13 @@
 -- list, at least as tall as a few lines. Nothing is read before the start
 -- page has settled and the reader's clock is given.
 --
+-- A task's box is a control for a reader who may edit the calendar's days:
+-- a click sets the box on the day's page, through the host
+-- ('OwnPages''s @setTasks@), which changes nothing but boxes. From the
+-- click to the answer the box shows its new state and is busy; a failure
+-- puts it back, with a note. For a reader who may not edit, the box shows
+-- the state and is no control.
+--
 -- The section says it has drawn what the reads gave in its attribute
 -- @data-drawn@, for whoever waits for it (a test).
 module Wiki.App.Plugin.Calendar.Brief
@@ -28,10 +35,11 @@ module Wiki.App.Plugin.Calendar.Brief
 where
 
 import Control.Monad.UUID (MonadUUID)
+import DOM.HTML.Indexed qualified as I
 import Data.Map.Strict qualified as Map
 import Data.Row (Empty)
 import Data.Text qualified as T
-import Data.Time (Day, defaultTimeLocale, formatTime)
+import Data.Time (Day, UTCTime, defaultTimeLocale, formatTime)
 import Data.Time.Format.ISO8601 (iso8601Show)
 import Halogen qualified as H
 import Halogen.HTML qualified as HH
@@ -39,13 +47,14 @@ import Halogen.Machine qualified as Machine
 import Halogen.Sync qualified as Sync
 import Halogen.TH (hh)
 import Protolude hiding (State)
-import Wiki.App.Plugin (Link, LinkClick, OptionsChange (..), OwnPage (..), OwnPages (..), PageRef, PageText (..), ReaderClock (..), StartData (..), StartInput (..), Unreached (..), attr, followLink, linkProps, startData)
+import Wiki.App.Plugin (Link, LinkClick, OptionsChange (..), OwnPage (..), OwnPages (..), PageRef, PageText (..), ReaderClock (..), StartData (..), StartInput (..), TaskRefusal (..), Unreached (..), attr, followLink, linkProps, startData)
 import Wiki.App.Plugin.Calendar.Brief.Machine qualified as M
 import Wiki.App.Plugin.Calendar.Clock (pauseUntil)
-import Wiki.App.Plugin.Calendar.Machine (Version (..), entriesOfDay, longestPause)
+import Wiki.App.Plugin.Calendar.Machine (Version (..), longestDay, longestPause)
 import Wiki.App.Plugin.Calendar.Options (Subscription (..), subscriptions, unsubscribe)
-import Wiki.Core.Id (PageId)
-import Wiki.Core.Markdown.Day (DayEntry (..), EntryTime (..))
+import Wiki.Core.Id (PageId (..))
+import Wiki.Core.Markdown.Ast (parseMarkdown)
+import Wiki.Core.Markdown.Day (DayEntry (..), EntryTime (..), dayOfTitle, pageDayTasks)
 import Wiki.Core.Page (PageSummary (..))
 
 data State m = State
@@ -65,6 +74,9 @@ data Action m
   | TryAgain
   | Unsubscribe PageId
   | Followed Link LinkClick
+  | -- | The box of the task with this index, on this day's page as read
+    -- with this base, set to this state.
+    Ticked PageId UTCTime Int Bool
 
 -- | What the machine is told of the section's input: the reader's session,
 -- whether the start page has settled, and the calendars subscribed to.
@@ -108,7 +120,7 @@ section =
         -- reader (a failure, a calendar this browser cannot open), whose
         -- rows say so.
         todayList
-          | not (null seen.today) = [[hh|<ul class="start-brief-list">{% for l in seen.today %}{{ line l }}{% end %}</ul>|]]
+          | not (null seen.today) = [entryList seen.today]
           | otherwise = case seen.todayKnown of
               M.AllKnown -> [[hh|<p class="start-brief-empty">Nothing for today.</p>|]]
               M.Pending -> [[hh|<p class="start-brief-status">Reading your calendars…</p>|]]
@@ -125,20 +137,25 @@ section =
                         <h3 class="start-brief-subtitle">Still to do</h3>
                         {% for (d, ls) in seen.earlier %}
                           <h4 class="start-brief-date"><time {{ [attr "datetime" (toS (iso8601Show d))] }}>{{ dateName d }}</time></h4>
-                          <ul class="start-brief-list">{% for l in ls %}{{ line l }}{% end %}</ul>
+                          {{ entryList ls }}
                         {% end %}
                       </div>
                     |]
                | not (null seen.earlier)
                ]
+        -- A list of lines, each keyed by its day's page and its place in
+        -- it, so that a box keeps its element, and the focus, when the
+        -- list is drawn again.
+        entryList :: [M.Line PageRef] -> H.ComponentHTML (Action m) Empty m
+        entryList ls = HH.keyed @I.HTMLul (HH.ElemName "ul") [attr "class" "start-brief-list"] [(l.dayPage.text <> ":" <> show l.place, line l) | l <- ls]
         line :: M.Line PageRef -> H.ComponentHTML (Action m) Empty m
         line l =
           let dayLink = st.input.own.link l.dayRef
               classes = T.unwords (["start-brief-entry"] <> ["start-brief-highlight" | l.entry.highlight] <> ["start-brief-done" | l.entry.task == Just True] <> ["start-brief-missed" | l.missedNow])
            in [hh|
                 <li {{ [attr "class" classes] }}>
+                  {% for done in maybeToList l.entry.task %}{{ box l done }}{% end %}
                   <a {{ linkProps dayLink (Followed dayLink) }}>
-                    {% for done in maybeToList l.entry.task %}<span class="start-brief-box" aria-hidden="true">{{ if done then "\x2611" else "\x2610" :: Text }}</span>{% end %}
                     {% for named in maybeToList (taskName l) %}<span class="visually-hidden">{{ named }}</span>{% end %}
                     {% for t in maybeToList (timeText l.entry.time) %}<span class="start-brief-time">{{ t }}</span>{% end %}
                     <span class="start-brief-label">{{ if T.null l.entry.label then "Entry" else l.entry.label }}</span>
@@ -146,6 +163,20 @@ section =
                   </a>
                 </li>
               |]
+        -- A task's box, beside its link: a checkbox named by the task for a
+        -- reader who may tick it, showing a tick not answered yet as busy;
+        -- otherwise its state, disabled.
+        box :: M.Line PageRef -> Bool -> H.ComponentHTML (Action m) Empty m
+        box l done =
+          let state' = fromMaybe done l.pending
+              name = if T.null l.entry.label then "Entry" else l.entry.label
+              sign = if state' then "\x2611" else "\x2610" :: Text
+              checked = if state' then "true" else "false" :: Text
+           in case l.index of
+                Just i
+                  | l.mayTick ->
+                      [hh|<button type="button" role="checkbox" class="start-brief-box" {{ [attr "aria-checked" checked, attr "aria-label" name] }} {{ [attr "aria-busy" "true" | isJust l.pending] }} onClick={{ const (Ticked l.dayPage l.base i (not state')) }}><span aria-hidden="true">{{ sign }}</span></button>|]
+                _ -> [hh|<span role="checkbox" class="start-brief-box" aria-disabled="true" {{ [attr "aria-checked" checked, attr "aria-label" name] }}><span aria-hidden="true">{{ sign }}</span></span>|]
         unlistedRow (p, u) = case u of
           M.Gone -> gone "A calendar you subscribed to is gone, or no longer one you may read."
           M.NotCalendar title -> gone ("“" <> title <> "” is no longer a calendar.")
@@ -175,6 +206,9 @@ section =
           let listsFailed = [why | (_, M.Failed why) <- seen.unlisted]
               said = maybeToList (st.problem <|> st.input.refused)
            in [[hh|<p class="start-brief-problem">{{ why }}</p>|] | why <- said]
+                <> [ [hh|<p class="start-brief-note">{{ maybe "" (\(c, d) -> c <> ", " <> dateName d <> ": ") at }}{{ noted }}</p>|]
+                   | (at, noted) <- seen.tickNotes
+                   ]
                 <> [ [hh|
                       <div class="error stale-reload">
                         <p>{{ failedText seen.unread (length listsFailed) }}</p>
@@ -210,6 +244,7 @@ section =
               H.raise (ChangeOptions (Right . unsubscribe p))
             else modify (\s -> s {problem = Just notRead})
       Followed l click -> followLink l click
+      Ticked page base index want -> happen (M.Tick page base index want)
 
     happen :: M.Event PageRef -> H.HalogenM (State m) (Action m) Empty OptionsChange m ()
     happen = Machine.happen machineSpec
@@ -239,10 +274,20 @@ section =
       M.ReadDay ticket ref day ->
         Machine.AskWith
           (gets (\st -> (st.input.own, st.input.clock)))
-          (\(own, clock) -> Machine.run ((,) <$> readEntries own ref day <*> liftIO (traverse (\c -> c.readNow) clock)))
+          (\(own, clock) -> Machine.run ((,) <$> (own.readPage ref >>= \answer -> forced (answer >>= dayReadOf day)) <*> liftIO (traverse (\c -> c.readNow) clock)))
           ( \case
               Right (entries, time) -> M.Answered ticket entries time
               Left _ -> M.Answered ticket (Left "The day's page could not be read.") Nothing
+          )
+      -- The boxes set by the host; the page it answers with is read as the
+      -- day's page, in the write's fork.
+      M.SetTasks ticket ref day base ticks ->
+        Machine.AskWith
+          (gets (\st -> (st.input.own, st.input.clock)))
+          (\(own, clock) -> Machine.run ((,) <$> (own.setTasks ref base ticks >>= outcomeOf day) <*> liftIO (traverse (\c -> c.readNow) clock)))
+          ( \case
+              Right (outcome, time) -> M.Wrote ticket outcome time
+              Left _ -> M.Wrote ticket (M.NotSaved "The tick could not be saved.") Nothing
           )
       M.WakeAt ticket at byLocalTime ->
         Machine.AskUnderWith
@@ -270,18 +315,37 @@ unlistedOf = \case
   Unlisted why -> M.Failed why
 
 -- | A calendar as the host listed it, as the machine knows it: its title,
--- its reference, and the pages under it with their versions.
-listedOf :: OwnPage -> (Text, PageRef, [M.Under PageRef])
-listedOf o = (o.page.title, o.ref, [M.Under {page = c.id, title = c.title, template = c.template, version = Version c.updatedAt, ref = r} | (c, r) <- o.under])
+-- its reference, whether the reader may edit its days, and the pages under
+-- it with their versions.
+listedOf :: OwnPage -> (Text, PageRef, Bool, [M.Under PageRef])
+listedOf o = (o.page.title, o.ref, o.mayEdit, [M.Under {page = c.id, title = c.title, template = c.template, version = Version c.updatedAt, ref = r} | (c, r) <- o.under])
 
--- | The entries of a day's page, read for a date and parsed, evaluated in
--- the read's fork, as the calendar's month reads them.
-readEntries :: (MonadIO m) => OwnPages m -> PageRef -> Day -> m (Either Text [DayEntry])
-readEntries own ref day = own.readPage ref >>= \answer -> liftIO (evaluate (forced (answer >>= \p -> entriesOfDay day p.title p.body)))
-  where
-    forced r = case r of
-      Left why -> T.length why `seq` r
-      Right es -> foldl' (flip seq) () es `seq` r
+-- | A day's page read for a date: its entries with their tasks' indices,
+-- and the version of its text. A page whose title names that date no more,
+-- or too long to read, has no entries, as the calendar's month says
+-- ("Wiki.App.Plugin.Calendar.Machine"'s @entriesOfDay@).
+dayReadOf :: Day -> PageText -> Either Text M.DayRead
+dayReadOf day p
+  | dayOfTitle p.title /= Just day = Left "The day's page has another title now."
+  | T.length p.body > longestDay = Left "The day's page is too long to read for the calendar."
+  | otherwise = bimap (const "The day's page could not be read.") (\doc -> M.DayRead {base = p.updatedAt, entries = pageDayTasks doc}) (parseMarkdown p.body)
+
+-- | A read evaluated in the fork that made it, so that the step that takes
+-- it parses nothing.
+forced :: (MonadIO m) => Either Text M.DayRead -> m (Either Text M.DayRead)
+forced r = liftIO . evaluate $ case r of
+  Left why -> T.length why `seq` r
+  Right got -> foldl' (\acc (e, i) -> e `seq` i `seq` acc) () got.entries `seq` r
+
+-- | A write's answer as the machine takes it. The page saved, or as it is
+-- now, is read as the day's page; one that cannot be read so lists the
+-- calendars again.
+outcomeOf :: (MonadIO m) => Day -> Either TaskRefusal PageText -> m M.Outcome
+outcomeOf day = \case
+  Right p -> forced (dayReadOf day p) <&> either (const (M.ChangedTo Nothing)) M.Saved
+  Left (Changed (Just p)) -> forced (dayReadOf day p) <&> M.ChangedTo . rightToMaybe
+  Left (Changed Nothing) -> pure (M.ChangedTo Nothing)
+  Left (NotSaved why) -> pure (M.NotSaved why)
 
 -- | What a screen reader hears before a task, as the calendar's month
 -- names it: done, missed, or to do; nothing for an entry that is no task.

@@ -736,6 +736,17 @@ class (Monad m) => MonadWiki m where
   default savePage :: (MonadTrans t, m ~ t n, MonadWiki n) => PageId -> UTCTime -> Text -> Text -> m (Either WikiError Page)
   savePage p v t = lift . savePage p v t
 
+  -- | 'savePage', but the saver's draft of the page stays as it is: a save
+  -- of the page that is not the draft's work (a tick from the start page,
+  -- "Wiki.App.Plugin.Host"'s @ownSetTasks@). The server decides it in the
+  -- save's own transaction, so a draft saved by another tab meanwhile is
+  -- kept too. The editor then offers the draft, as after anyone's save,
+  -- since its version is older than the page's. A page of an encrypted
+  -- space keeps no draft: its save is 'savePage''s.
+  savePageKeepingDraft :: PageId -> UTCTime -> Text -> Text -> m (Either WikiError Page)
+  default savePageKeepingDraft :: (MonadTrans t, m ~ t n, MonadWiki n) => PageId -> UTCTime -> Text -> Text -> m (Either WikiError Page)
+  savePageKeepingDraft p v t = lift . savePageKeepingDraft p v t
+
   -- | Move a page, with the pages under it, to the top level of a space or
   -- under another page of it; the space may be another one. Moved to
   -- another parent, it goes last among its new siblings. A move under the
@@ -995,6 +1006,7 @@ instance (MonadWiki m) => MonadWiki (HalogenM st act slots output m) where
   createPage s p t = H.async . createPage s p t
   createPageOf k s p t = H.async . createPageOf k s p t
   savePage p v t = H.async . savePage p v t
+  savePageKeepingDraft p v t = H.async . savePageKeepingDraft p v t
   movePage p s = H.async . movePage p s
   setPageTemplate p = H.async . setPageTemplate p
   setPageKind p = H.async . setPageKind p

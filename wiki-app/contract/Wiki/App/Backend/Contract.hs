@@ -1555,6 +1555,16 @@ drafts = describe "getDraft, saveDraft and discardDraft" $ do
     -- The admin's draft is still there, from a version saved over since.
     (fmap (fmap (\d -> (d.body, d.base))) <$> run admin (getDraft hello.id)) `shouldReturn` Right (Just ("The admin's", hello.updatedAt))
 
+  it "stay when their author saves the page keeping them, and go with an ordinary save after" $ \(Fixture run) -> do
+    hello <- pageAt run admin "blog" "hello-world"
+    kept <- run editor (saveDraft hello.id hello.updatedAt "Hello" "The editor's") >>= ok
+    saved <- run editor (savePageKeepingDraft hello.id hello.updatedAt "Hello" "Ticked.") >>= ok
+    saved.body `shouldBe` "Ticked."
+    -- The draft as it was, of the version before: the editor offers it.
+    run editor (getDraft hello.id) `shouldReturn` Right (Just kept)
+    _ <- run editor (savePage hello.id saved.updatedAt "Hello" "Saved.") >>= ok
+    run editor (getDraft hello.id) `shouldReturn` Right Nothing
+
   it "stay with a page that is moved, and go with one that is deleted" $ \(Fixture run) -> do
     blog <- spaceAt run admin "blog"
     hello <- pageAt run admin "blog" "hello-world"

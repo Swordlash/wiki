@@ -5,8 +5,10 @@
 --
 -- The backend is wrapped ('Racing') so that a test can put a save of
 -- someone else's, or an answer of its own, between the host's read of a
--- page and its save, or a change of someone else's just after the host's
--- list of the space, and can see which calls the host made.
+-- page and its save or create, or a change of someone else's just after
+-- the host's list of the space; can make a create or a save happen and
+-- its answer be lost; can make a read or a list fail as the network
+-- fails; and can see which calls the host made.
 --
 -- The in-memory backend has no encrypted space ("Wiki.App.Backend.Mem"'s
 -- 'Wiki.App.Backend.Encrypted.MonadEncryption' instance), so the sealed
@@ -30,7 +32,7 @@ import Wiki.App.Backend (MonadLoad (..), MonadWiki (..), Session (..), WikiError
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki, switchUser)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
-import Wiki.App.Plugin (Child (..), KindInput (..), PageText (..), PageWrite (..), Target (..), linkTo)
+import Wiki.App.Plugin (Child (..), KindInput (..), PageText (..), PageWrite (..), Target (..), WriteFailure (..), linkTo)
 import Wiki.App.Plugin.Host (ownWrite, writeTries)
 import Wiki.App.Plugin.Host.Ref (PageRef (..))
 import Wiki.App.Route (Route (..), pageRoute, route)
@@ -54,18 +56,23 @@ orPanic = either (panic . show) identity
 --------------------------------------------------------------------------------
 -- The backend, raced
 
--- | 'Before' is what happens at a save of the host's, before the backend
--- saves: someone else's save of the wiki ('Meanwhile'), or an answer of
--- the test's own in place of the save ('Answer').
-data Before = Meanwhile (IO ()) | Answer WikiError
+-- | 'Before' is what happens at a write of the host's (a create or a
+-- save): someone else's save of the wiki before the backend writes
+-- ('Meanwhile'); an answer of the test's own in place of the write, which
+-- writes nothing ('Answer'); or the backend's write, whose answer is then
+-- lost and replaced by the test's ('Lost'), as when the connection drops
+-- after the server committed.
+data Before = Meanwhile (IO ()) | Answer WikiError | Lost WikiError
 
 -- | 'Race' is what the wrapped backend is given: what happens at each of
--- the host's saves, in order; what someone else does just after each of
--- the host's lists, before the host's next call, in order; and the names
--- of the calls the host made.
+-- the host's writes, in order; what someone else does just after each of
+-- the host's lists, before the host's next call, in order; the reads and
+-- lists answered 'Unreachable' ('cuts': the call's name, and which call of
+-- that name, from 1); and the names of the calls the host made.
 data Race = Race
   { before :: IORef [Before]
   , afterList :: IORef [IO ()]
+  , cuts :: [(Text, Int)]
   , calls :: IORef [Text]
   }
 
@@ -77,47 +84,66 @@ newtype Racing m a = Racing (ReaderT Race m a)
 instance MonadTrans Racing where
   lift = Racing . lift
 
-noted :: (MonadIO m) => Text -> Racing m ()
-noted name = Racing ask >>= \r -> liftIO (modifyIORef' r.calls (<> [name]))
+-- | Note a call of this name, and say whether it is cut: answered
+-- 'Unreachable' in place of the backend's answer.
+noted :: (MonadIO m) => Text -> Racing m Bool
+noted name = do
+  r <- Racing ask
+  n <- liftIO (atomicModifyIORef' r.calls (\cs -> (cs <> [name], count name cs + 1)))
+  pure ((name, n) `elem` r.cuts)
+
+-- | A read or a list: the backend's answer, or 'Unreachable' when the call
+-- is cut.
+readNoted :: (MonadIO m) => Text -> Racing m (Either WikiError a) -> Racing m (Either WikiError a)
+readNoted name act = noted name >>= bool act (pure (Left dropped))
+
+-- | A create or a save, with what happens at it ('Before').
+writeNoted :: (MonadIO m) => Text -> Racing m (Either WikiError a) -> Racing m (Either WikiError a)
+writeNoted name act = do
+  _ <- noted name
+  r <- Racing ask
+  next <- liftIO (atomicModifyIORef' r.before (\bs -> (drop 1 bs, head bs)))
+  case next of
+    Just (Answer e) -> pure (Left e)
+    Just (Lost e) -> act $> Left e
+    Just (Meanwhile other) -> liftIO other >> act
+    Nothing -> act
+
+-- | The error of the HTTP backend for a request whose answer did not
+-- arrive.
+dropped :: WikiError
+dropped = Unreachable "the network or the server is down"
 
 instance (MonadWiki m, MonadIO m) => MonadWiki (Racing m) where
-  getPage s path = noted "read" >> lift (getPage s path)
+  getPage s path = readNoted "read" (lift (getPage s path))
   listPages s = do
-    noted "list"
-    listed <- lift (listPages s)
+    listed <- readNoted "list" (lift (listPages s))
     r <- Racing ask
     liftIO (atomicModifyIORef' r.afterList (\as -> (drop 1 as, head as)) >>= sequence_)
     pure listed
-  createPageOf k s parent title body = noted "create" >> lift (createPageOf k s parent title body)
-  savePageKeepingDraft p v title body = do
-    noted "save"
-    r <- Racing ask
-    next <- liftIO (atomicModifyIORef' r.before (\bs -> (drop 1 bs, head bs)))
-    case next of
-      Just (Answer e) -> pure (Left e)
-      Just (Meanwhile act) -> liftIO act >> lift (savePageKeepingDraft p v title body)
-      Nothing -> lift (savePageKeepingDraft p v title body)
+  createPageOf k s parent title body = writeNoted "create" (lift (createPageOf k s parent title body))
+  savePageKeepingDraft p v title body = writeNoted "save" (lift (savePageKeepingDraft p v title body))
 
 instance (MonadWiki m, MonadIO m) => MonadLoad (Racing m) where
   atOnce = fmap Just
   attempt = fmap Right
-  endPreload = noted "endPreload"
+  endPreload = void (noted "endPreload")
 
 type Raced = Racing (MemWiki IO)
 
--- | Run a program over the wiki with what happens at its saves, and give
+-- | Run a program over the wiki with what happens at its writes, and give
 -- the calls it made.
 raced :: Wiki -> [Before] -> Raced a -> IO (a, [Text])
-raced w befores = racedWith w befores []
+raced w befores = racedWith w befores [] []
 
 -- | 'raced', with what someone else does just after each of the program's
--- lists.
-racedWith :: Wiki -> [Before] -> [IO ()] -> Raced a -> IO (a, [Text])
-racedWith w befores afterLists (Racing program) = do
-  atSaves <- newIORef befores
+-- lists, and the reads and lists cut.
+racedWith :: Wiki -> [Before] -> [IO ()] -> [(Text, Int)] -> Raced a -> IO (a, [Text])
+racedWith w befores afterLists cuts (Racing program) = do
+  atWrites <- newIORef befores
   afterList <- newIORef afterLists
   calls <- newIORef []
-  a <- runMemWiki w.wiki (runReaderT program Race {before = atSaves, afterList, calls})
+  a <- runMemWiki w.wiki (runReaderT program Race {before = atWrites, afterList, cuts, calls})
   (a,) <$> readIORef calls
 
 --------------------------------------------------------------------------------
@@ -172,16 +198,20 @@ refOf w s p = do
   pure PageRef {space = s.id, path, page = p.id, route = pageRoute (spacePathOf w.spaces s.id) path}
 
 -- | The write, by the host, under the sheet of the wiki, with what happens
--- at its saves.
-writeUnderSheet :: Wiki -> [Before] -> PageWrite -> IO (Either Text (Child Raced), [Text])
+-- at its writes.
+writeUnderSheet :: Wiki -> [Before] -> PageWrite -> IO (Either WriteFailure (Child Raced), [Text])
 writeUnderSheet w befores = writeUnderSheetWith w befores []
 
 -- | 'writeUnderSheet', with what someone else does just after each of the
 -- host's lists.
-writeUnderSheetWith :: Wiki -> [Before] -> [IO ()] -> PageWrite -> IO (Either Text (Child Raced), [Text])
-writeUnderSheetWith w befores afterLists pw = do
+writeUnderSheetWith :: Wiki -> [Before] -> [IO ()] -> PageWrite -> IO (Either WriteFailure (Child Raced), [Text])
+writeUnderSheetWith w befores afterLists = writeUnderSheetCut w befores afterLists []
+
+-- | 'writeUnderSheetWith', with the reads and lists cut.
+writeUnderSheetCut :: Wiki -> [Before] -> [IO ()] -> [(Text, Int)] -> PageWrite -> IO (Either WriteFailure (Child Raced), [Text])
+writeUnderSheetCut w befores afterLists cuts pw = do
   ref <- refOf w w.team w.sheet
-  racedWith w befores afterLists (ownWrite (contextOf w) budgetKind ref pw)
+  racedWith w befores afterLists cuts (ownWrite (contextOf w) budgetKind ref pw)
 
 -- | A change that appends a row naming the first line of the sheet's text
 -- as read when the write runs.
@@ -223,6 +253,12 @@ titledUnderSheet w title = do
 editOf :: PageId -> PageWrite
 editOf pid = PageWrite {title = "2026-11", target = Exactly pid, change = \_ m -> Right (fromMaybe "" m <> "| edited |\n")}
 
+-- | Whether a write's answer is 'Unconfirmed'.
+unconfirmed :: Either WriteFailure a -> Bool
+unconfirmed = \case
+  Left (Unconfirmed _) -> True
+  _ -> False
+
 count :: Text -> [Text] -> Int
 count name = length . filter (== name)
 
@@ -242,7 +278,7 @@ spec = describe "the host's write of a page under a page of a plugin's kind" $ d
           c.page.updatedAt `shouldSatisfy` (> w.november.updatedAt)
           read' <- fst <$> raced w [] c.readText
           (\t -> t.body) <$> read' `shouldBe` Right expected
-        Left why -> expectationFailure ("refused: " <> toS why)
+        Left why -> expectationFailure ("refused: " <> show why)
       bodyOf w w.november.id `shouldReturn` Just expected
       ((\d -> d.body) <$>) <$> runMemWiki w.wiki (orPanic <$> getDraft w.november.id) `shouldReturn` Just "Unpublished words."
       (count "save" calls, count "create" calls, count "endPreload" calls) `shouldBe` (1, 0, 1)
@@ -263,7 +299,7 @@ spec = describe "the host's write of a page under a page of a plugin's kind" $ d
           (c.link == linkTo w.router (pageRoute (slugs ["team"]) (sheetPath <> [made.slug]))) `shouldBe` True
           read' <- fst <$> raced w [] c.readText
           (\t -> t.body) <$> read' `shouldBe` Right made.body
-        Left why -> expectationFailure ("refused: " <> toS why)
+        Left why -> expectationFailure ("refused: " <> show why)
       (count "create" calls, count "save" calls) `shouldBe` (1, 0)
       bodyOf w elsewhere.id `shouldReturn` Just "Not under the sheet.\n"
       bodyOf w underNovember.id `shouldReturn` Just "Under a month.\n"
@@ -282,7 +318,7 @@ spec = describe "the host's write of a page under a page of a plugin's kind" $ d
 
     it "writes exactly the page named, and refuses it when it was moved away or deleted, making nothing" $ withWiki $ \w -> do
       let edit pid = PageWrite {title = "2026-11", target = Exactly pid, change = \_ m -> Right (maybe "" (T.replace "Bread" "Rolls") m)}
-          gone = Left "The page moved or was deleted, so nothing was written."
+          gone = Left (Refused "The page moved or was deleted, so nothing was written.")
       -- A page under the sheet is written.
       (written, _) <- writeUnderSheet w [] (edit w.november.id)
       ((\c -> c.page.id) <$> written) `shouldBe` Right w.november.id
@@ -305,7 +341,7 @@ spec = describe "the host's write of a page under a page of a plugin's kind" $ d
       _ <- runMemWiki w.wiki (orPanic <$> setPageKind w.sheet.id Document)
       (added, calls) <- writeUnderSheet w [] (addTo "2026-11" "milk")
       (made, calls') <- writeUnderSheet w [] (addTo "2026-12" "rent")
-      for_ [added, made] $ \a -> (const () <$> a) `shouldBe` Left "This page is no longer of this plugin's kind, so nothing was written under it."
+      for_ [added, made] $ \a -> (const () <$> a) `shouldBe` Left (Refused "This page is no longer of this plugin's kind, so nothing was written under it.")
       (count "save" (calls <> calls'), count "create" (calls <> calls')) `shouldBe` (0, 0)
       bodyOf w w.november.id `shouldReturn` Just novemberText
       length <$> childrenOf w w.sheet.id `shouldReturn` 1
@@ -316,7 +352,7 @@ spec = describe "the host's write of a page under a page of a plugin's kind" $ d
 
     it "refuses when another page is at the kind's page's path, or none, and writes nothing" $ withWiki $ \w -> do
       ref <- refOf w w.team w.sheet
-      let moved = Left "This page was moved or deleted since it was shown, so nothing was written under it."
+      let moved = Left (Refused "This page was moved or deleted since it was shown, so nothing was written under it.")
       -- The sheet's path, with the id of another sheet: what the page view
       -- holds after the sheet was moved and another took its address.
       other <- runMemWiki w.wiki (orPanic <$> createPageOf budgetKind w.team.id Nothing "Other sheet" sheetText)
@@ -343,7 +379,7 @@ spec = describe "the host's write of a page under a page of a plugin's kind" $ d
             raced w [] (ownWrite (contextOf w) budgetKind ref pw)
       (appended, _) <- writeAs "user-reader" (addTo "2026-11" "milk")
       (made, _) <- writeAs "user-reader" (addTo "2026-12" "rent")
-      for_ [appended, made] $ \a -> (const () <$> a) `shouldBe` Left (errorMessage Forbidden)
+      for_ [appended, made] $ \a -> (const () <$> a) `shouldBe` Left (Refused (errorMessage Forbidden))
       bodyOf w month.id `shouldReturn` Just novemberText
       length <$> childrenOf w plans.id `shouldReturn` 1
       (appended', _) <- writeAs "user-admin" (addTo "2026-11" "milk")
@@ -355,7 +391,7 @@ spec = describe "the host's write of a page under a page of a plugin's kind" $ d
       let refusing month = PageWrite {title = month, target = FirstTitled, change = \_ _ -> Left "The amount is not a number."}
       (appended, calls) <- writeUnderSheet w [] (refusing "2026-11")
       (made, calls') <- writeUnderSheet w [] (refusing "2026-12")
-      for_ [appended, made] $ \a -> (const () <$> a) `shouldBe` Left "The amount is not a number."
+      for_ [appended, made] $ \a -> (const () <$> a) `shouldBe` Left (Refused "The amount is not a number.")
       (count "save" (calls <> calls'), count "create" (calls <> calls')) `shouldBe` (0, 0)
       length <$> childrenOf w w.sheet.id `shouldReturn` 1
 
@@ -378,21 +414,61 @@ spec = describe "the host's write of a page under a page of a plugin's kind" $ d
     it "is refused at the bound, saying the page kept changing, and nothing of the reader's is written" $ withWiki $ \w -> do
       let others = [Meanwhile (savedByOther w w.november.id ("| other " <> show n <> " |\n")) | n <- [1 .. writeTries]]
       (answer, calls) <- writeUnderSheet w others (addTo "2026-11" "milk")
-      (const () <$> answer) `shouldBe` Left "The page “2026-11” kept changing while this was written, so nothing was written."
+      (const () <$> answer) `shouldBe` Left (Refused "The page “2026-11” kept changing while this was written, so nothing was written.")
       count "save" calls `shouldBe` writeTries
       bodyOf w w.november.id `shouldReturn` Just (novemberText <> mconcat ["| other " <> show n <> " |\n" | n <- [1 .. writeTries :: Int]])
 
     it "is refused at once, with the conflict's words, when the page's version did not change, and a stale answer is never sent again" $ withWiki $ \w -> do
       (conflict, calls) <- writeUnderSheet w [Answer (Conflict "This page has no key.")] (addTo "2026-11" "milk")
-      (const () <$> conflict) `shouldBe` Left "This page has no key."
+      (const () <$> conflict) `shouldBe` Left (Refused "This page has no key.")
       count "save" calls `shouldBe` 1
       (stale, calls') <- writeUnderSheet w [Answer (Stale SpaceIsEncrypted "This space is encrypted now.")] (addTo "2026-11" "milk")
-      (const () <$> stale) `shouldBe` Left "This space is encrypted now."
+      (const () <$> stale) `shouldBe` Left (Refused "This space is encrypted now.")
       count "save" calls' `shouldBe` 1
       bodyOf w w.november.id `shouldReturn` Just novemberText
 
+  describe "a write whose create or save failed to answer" $ do
+    it "is unconfirmed when the save was made and its answer was lost, and the page holds the change" $ withWiki $ \w -> do
+      (answer, calls) <- writeUnderSheet w [Lost dropped] (addTo "2026-11" "milk")
+      (const () <$> answer) `shouldSatisfy` unconfirmed
+      bodyOf w w.november.id `shouldReturn` Just (novemberText <> "| milk | Our household. |\n")
+      (count "save" calls, count "create" calls) `shouldBe` (1, 0)
+
+    it "is unconfirmed when the create was made and its answer was lost, and the page is there" $ withWiki $ \w -> do
+      (answer, calls) <- writeUnderSheet w [Lost dropped] (addTo "2026-12" "rent")
+      (const () <$> answer) `shouldSatisfy` unconfirmed
+      december <- titledUnderSheet w "2026-12"
+      length december `shouldBe` 1
+      traverse (bodyOf w) december `shouldReturn` [Just "| rent | Our household. |\n"]
+      (count "save" calls, count "create" calls) `shouldBe` (0, 1)
+
+    it "is unconfirmed when the network failed and nothing was written, since the backend cannot tell the two apart" $ withWiki $ \w -> do
+      (saved, calls) <- writeUnderSheet w [Answer dropped] (addTo "2026-11" "milk")
+      (made, calls') <- writeUnderSheet w [Answer dropped] (addTo "2026-12" "rent")
+      for_ [saved, made] $ \a -> (const () <$> a) `shouldSatisfy` unconfirmed
+      (count "save" (calls <> calls'), count "create" (calls <> calls')) `shouldBe` (1, 1)
+      bodyOf w w.november.id `shouldReturn` Just novemberText
+      length <$> childrenOf w w.sheet.id `shouldReturn` 1
+
+    it "is refused, with the server's words, when the server refused the create" $ withWiki $ \w -> do
+      (forbidden, _) <- writeUnderSheet w [Answer Forbidden] (addTo "2026-12" "rent")
+      (invalid, _) <- writeUnderSheet w [Answer (Invalid "Too many requests: wait a minute.")] (addTo "2026-12" "rent")
+      (const () <$> forbidden) `shouldBe` Left (Refused (errorMessage Forbidden))
+      (const () <$> invalid) `shouldBe` Left (Refused "Too many requests: wait a minute.")
+      length <$> childrenOf w w.sheet.id `shouldReturn` 1
+
+    it "is refused when a read before it failed to answer: the kind's page, the list or the target; nothing is sent to write" $ withWiki $ \w -> do
+      -- The reads of an add to November: the sheet, the list, November.
+      -- The add of December reads the sheet and the list, then creates.
+      for_ [(addTo "2026-11" "milk", ("read", 1)), (addTo "2026-11" "milk", ("list", 1)), (addTo "2026-11" "milk", ("read", 2)), (addTo "2026-12" "rent", ("list", 1))] $ \(pw, cut) -> do
+        (answer, calls) <- writeUnderSheetCut w [] [] [cut] pw
+        (const () <$> answer) `shouldBe` Left (Refused (errorMessage dropped))
+        (count "save" calls, count "create" calls) `shouldBe` (0, 0)
+      bodyOf w w.november.id `shouldReturn` Just novemberText
+      length <$> childrenOf w w.sheet.id `shouldReturn` 1
+
   describe "the pages a write may target" $ do
-    let template = Left "The page is a template, so nothing was written."
+    let template = Left (Refused "The page is a template, so nothing was written.")
     it "passes over a template of the title and makes the page, and refuses a template named exactly" $ withWiki $ \w -> do
       _ <- runMemWiki w.wiki (orPanic <$> setPageTemplate w.november.id True)
       (added, calls) <- writeUnderSheet w [] (addTo "2026-11" "milk")
@@ -435,7 +511,7 @@ spec = describe "the host's write of a page under a page of a plugin's kind" $ d
       others <- for [2 .. writeTries] $ \n -> runMemWiki w.wiki (orPanic <$> createPage w.team.id (Just w.sheet.id) "2026-11" ("Page " <> show n <> ".\n"))
       let renameFirst n = titledUnderSheet w "2026-11" >>= traverse_ (\pid -> renamedByOther w pid ("Renamed " <> show n)) . head
       (answer, calls) <- writeUnderSheetWith w [] [renameFirst n | n <- [1 .. writeTries]] (addTo "2026-11" "milk")
-      (const () <$> answer) `shouldBe` Left "The page “2026-11” kept changing while this was written, so nothing was written."
+      (const () <$> answer) `shouldBe` Left (Refused "The page “2026-11” kept changing while this was written, so nothing was written.")
       (count "list" calls, count "save" calls, count "create" calls) `shouldBe` (writeTries, 0, 0)
       titledUnderSheet w "2026-11" `shouldReturn` []
       bodyOf w w.november.id `shouldReturn` Just novemberText
@@ -454,10 +530,22 @@ spec = describe "the host's write of a page under a page of a plugin's kind" $ d
       (count "save" calls', count "create" calls') `shouldBe` (1, 0)
       traverse (bodyOf w) december `shouldReturn` [Just "| rent | Our household. |\n| water | Our household. |\n"]
 
+    it "takes a page whose stored title has blanks around it, as an import stores one, as the page of the title, and makes no second one" $ withWiki $ \w -> do
+      -- An import stores an archive's title as it is; the in-memory
+      -- backend's save trims, so the title is set in its state.
+      modifyIORef' w.wiki (\st -> st {pages = Map.adjust (\p -> P.savedAs p.updatedAt " 2026-11 " p.body p) w.november.id st.pages})
+      listed <- runMemWiki w.wiki (orPanic <$> listPages w.team.id)
+      [p.title | p <- listed, p.id == w.november.id] `shouldBe` [" 2026-11 "]
+      (answer, calls) <- writeUnderSheet w [] (addTo "2026-11" "milk")
+      ((\c -> c.page.id) <$> answer) `shouldBe` Right w.november.id
+      (count "list" calls, count "save" calls, count "create" calls) `shouldBe` (1, 1, 0)
+      bodyOf w w.november.id `shouldReturn` Just (novemberText <> "| milk | Our household. |\n")
+      length <$> childrenOf w w.sheet.id `shouldReturn` 1
+
     it "refuses a title that is blank once trimmed before it reads anything" $ withWiki $ \w -> do
       (added, calls) <- writeUnderSheet w [] (addTo " \t " "milk")
       (edited, calls') <- writeUnderSheet w [] PageWrite {title = "  ", target = Exactly w.november.id, change = \_ m -> Right (fromMaybe "" m <> "| edited |\n")}
-      for_ [added, edited] $ \a -> (const () <$> a) `shouldBe` Left "A page's title cannot be blank."
+      for_ [added, edited] $ \a -> (const () <$> a) `shouldBe` Left (Refused "A page's title cannot be blank.")
       (calls, calls') `shouldBe` ([], [])
       bodyOf w w.november.id `shouldReturn` Just novemberText
       length <$> childrenOf w w.sheet.id `shouldReturn` 1

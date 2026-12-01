@@ -39,7 +39,7 @@ import Wiki.App.Backend (MonadWiki (..), Session, session)
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
-import Wiki.App.Plugin (Child (..), KindInput (..), PageText (..), ReaderClock (..), linkTo)
+import Wiki.App.Plugin (Child (..), KindInput (..), PageText (..), ReaderClock (..), WriteFailure (..), linkTo)
 import Wiki.App.Plugin.Budget (noteShown, surface)
 import Wiki.App.Route (Route (..), route)
 import Wiki.App.View.Common (Context (..), pageRouteOf)
@@ -176,7 +176,7 @@ inputOf w gate time = do
     KindInput
       { page = w.sheet
       , under = [Child {page = c, link = linkTo w.router (pageRouteOf w.spaces w.team ps c.id), readText = liftIO (hold gate c.id)} | c <- ps, c.parent == Just w.sheet.id]
-      , write = \_ -> pure (Left "No write in this test.")
+      , write = \_ -> pure (Left (Refused "No write in this test."))
       , user = Nothing
       , login = Nothing
       , displayName = Nothing

@@ -1813,6 +1813,47 @@ confirms it against reality and the plan is amended if it does not hold.
     and WebSocket, the service worker. The browser suite's existing
     examples of the first kind move as their views are worked on
     (WP5.121), not all at once.
+84. **The calendar is a plugin: a kind of page whose days are the
+    pages under it (WP5.92, WP5.93; #204's second and third parts; #396
+    to #409, 2026-11-27 to 2026-12-01).** A day's page is an ordinary
+    page titled with a date. In a list marked `{.day}` an item that
+    starts with a time or a span (`- 09:00 Standup`, `- 09:00-10:30
+    Review`) is an entry at that time, an item without one is an entry
+    of the whole day, `!` before it highlights it (`- ! 09:00 Demo`),
+    and an item with a task box is an entry and a task at once. The
+    time belongs to the entry, not to a place on the page (the owner
+    first thought of fixed sections and agreed to this). The page view
+    shows such a list under "All day" and the parts of the day (Dawn
+    6-9, Morning 9-12, Noon 12-15, Afternoon 15-18, Evening 18-21,
+    Night), a highlighted entry bold at its time; nothing is moved in
+    the source, and exports, the feed and search show the list as
+    written. A task not done whose time has passed is missed and red,
+    on the day's page, in the calendar and in "Today"; one timer runs
+    to the next deadline, nothing re-renders each minute. A page of
+    the kind "calendar" shows the month with the highlighted entries,
+    weeks of five and seven days and the day (FullCalendar 7 as a lazy
+    island); a click opens a day's page that exists. The plugin reads
+    the days' pages with the calls that exist and parses them in the
+    browser, so an encrypted space works as a plain one and the server
+    has no route for a range of dates (WP5.93's single request is a
+    later optimisation for plain spaces). A reader subscribes to
+    calendars ("Subscribe" on the calendar's page; page and space ids
+    in the plugin's options, at most 50); the start page shows "Today"
+    above its document: today's entries of every subscribed calendar
+    by the hour, and under "Still to do" the highlighted tasks missed
+    in the 14 days before. A task is ticked from "Today"; the save
+    keeps the saver's draft. The settings' "Plugins" has "Add
+    calendar", which subscribes to a calendar of the reader's personal
+    space or makes one there; without a personal space the button is
+    disabled and says why. What the interface gained for it:
+    `pageKind`, `start` (a section of the start page), `openLink` and
+    `linkAddress`, `OwnPages` and `ownSetTasks` (a plugin reads and
+    ticks only pages under a page of its own kind), `Personal` (a
+    page of its own kind in the reader's personal space), and an edit
+    of the options as a function of the stored value, checked on the
+    server with `If-Match`. With the plugin off a calendar shows as a
+    document. Not built: making a day's page from a click, dragging
+    an entry, notifications for tasks.
 
 ## Repository layout
 
@@ -1919,7 +1960,7 @@ decision 58); #188 (emojis: the
 done and closed: WP5.86, #236; the owner, 2026-11-11: Slack's names that
 GitHub's list does not have are not needed); #189 (backlinks, done: decision 71, #239); #196 (done: decision 72, #238); #200 (done: decision 73, #249: an interactive SVG in a frame
 that runs scripts and shares no origin, the frame the plugins will run
-in); #204's TODO lists (done: decision 74, #243; its day's page and calendar, WP5.92 and WP5.93, wait for the plugins' interface and are built as a plugin); #213 (WP5.74b3), started 2026-11-11 at night, with the editor's folding (WP5.96) and #191 (WP5.97) beside it by the owner's word, ahead of #187. WP5.96 is done (#252); #213's first part is done (#251, decision 76) and its second part is open; #191 is done (#253, decision 77). Then the three large ones, in the owner's order of
+in); #204's TODO lists (done: decision 74, #243; its day's page and calendar are built as a plugin: decision 84); #213 (WP5.74b3), started 2026-11-11 at night, with the editor's folding (WP5.96) and #191 (WP5.97) beside it by the owner's word, ahead of #187. WP5.96 is done (#252); #213's first part is done (#251, decision 76) and its second part is open; #191 is done (#253, decision 77). Then the three large ones, in the owner's order of
 2026-11-11: #187 (autocompletion); #191 (presentations, which bring the
 notion of a kind of page); and last #186 (plugins: decision 69, WP5.84
 first), with #190 (table views) and #204's calendar after it as plugins.
@@ -2704,48 +2745,30 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   that a load clears while a write is out are a small fault beside it.
   And: a comment's event applied while a list of the threads is out
   can be overwritten by that list's answer.
-- **WP5.92 A day's page: entries with a time, all-day entries, highlights
-  (#204, the second of three; after the plugins' interface, see WP5.93).** As other tools do it (Obsidian's Day
-  Planner, Logseq's journal), the time belongs to the entry, not to a
-  place on the page: the owner first thought of fixed sections for the
-  parts of the day and agreed to this instead. A day's page is an
-  ordinary page from a template, its title the date, with a list: an item
-  that starts with a time (`- 09:00 Standup`, `- 09:00-10:30 Review`) is
-  an entry at that time, an item without one is an entry for the whole
-  day, and a mark at the start of an item highlights it. The page view
-  shows the entries in the order of their times under the parts of the
-  day (the owner's: Dawn 6-9, Morning 9-12, Noon 12-15, Afternoon 15-18,
-  Evening 18-21, Night 21-6), with "Highlights" above them, all read from
-  the list; nothing is moved in the source. A pure function in wiki-core
-  reads a text's entries. Settled (the owner, 2026-11-27): an
-  exclamation mark at the start of an item highlights it (`- ! 09:00
-  Demo`, `- ! Ania's birthday`); an item with a task box and a time
-  (`- [ ] 09:00 Call the bank`) is an entry and a task at once, ticked
-  as in a TODO list and shown as done in the calendar. The same day he
-  asked for the calendar next ("Może kalendarz byśmy zrobili"); its
-  cut into pull requests is under "Open work".
-- **WP5.93 The calendar, a kind of page (#204, the third of three).** The
-  owner, 2026-11-11: "the calendar is a nice next example of a plugin".
-  So the day's page and the calendar are not built before the plugins'
-  interface (WP5.84): they become the third built-in plugin, after the
-  assistant and the errors, and show what the interface must give a
-  plugin that contributes a kind of page and a view of it, as #190's
-  table views will. Only the TODO lists of #204 (WP5.91) are built before
-  the plugins. A
-  page of the kind "calendar" (a kind of page as presentations are, so
-  one calendar a page; the owner asked what two calendars on one page
-  would mean) shows its days, which are the pages under it. Views as in
-  Outlook, from a library (FullCalendar, if its licence and size hold up
-  when checked): the month, with the highlighted entries only; the working
-  week of five days and the week of seven, with the entries at their
-  hours and the all-day ones above; the day, with all of them. Today is
-  marked, with the line of the present time. The server answers the
-  entries of a range of dates read from the days' pages, so that a month
-  is one request. Read-only at first: a click on an entry or a day opens
-  the day's page, and makes it from the template when there is none;
-  entries are edited in the day's Markdown. Dragging an entry to another
-  time is a later package, since it rewrites a page's text. Notifications
-  for tasks: later, as the issue says.
+- **WP5.142 Budgets, sheets of expenses as a kind of page (#399; the
+  owner, 2026-11-27; next after the calendar, the owner, 2026-12-01:
+  "chcę przejść do budżetu").** The second plugin written as one, on
+  the calendar's `pageKind`: one page a named sheet, expenses with a
+  day, a category and an amount, views by week, month and year with
+  sums per category or stretch of time, and an option "Settlement"
+  that adds who paid. The data is in the wiki's pages (a month's page
+  under the sheet, a Markdown table), not in a table of the plugin's
+  own: no plugin reaches the database, and a host-owned store of
+  records would have to learn sealing, rotation, conversion, archives
+  and import again. The issue holds the design and what is assumed.
+  **A design stage first, nothing built in it:** the written format
+  of a month's page and of the sheet's settings, read by one pure
+  function of wiki-core; what the interface must gain (the calendar
+  left a plugin able to read the pages under its page, tick a task
+  and make a page in the personal space: a budget must make a
+  month's page under its sheet and rewrite one, behind the guard of
+  a plain write and sealed in an encrypted space); the form as a
+  machine, with the stale save read again and appended again; the
+  parser's time on a month's table in the browser and what a year of
+  expenses costs in page versions, both measured; the cut into pull
+  requests. To ask the owner: who may enter an expense for another
+  person (the space's administrators only, or the page's author
+  too).
 - **WP5.84 is started (the owner, 2026-11-24: "myślę że można zacząć
   pluginy").** Cut into three pull requests, each leaving `main` whole:
   **A**, the application only: the interface, with the assistant and
@@ -3051,9 +3074,330 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   switch counts, and in exports, the feed and search, where it does
   not. A `block` contribution is designed when an external plugin
   brings a drawing of its own (PlantUML, Graphviz). **The calendar
-  (WP5.92/93) is next (the owner, 2026-11-27), as the first plugin
-  written as one, cut into four pull requests from a read of the
-  code that day.** (1)
+  (WP5.92/93) is done (decision 84; #396 to #409, the last merged
+  2026-12-01),** the first plugin written as one. How each pull
+  request was built and what each left is under "Known gaps and
+  notes".
+  **Decided by the session (small, reversible):** built-in features
+  moved behind the interface show no origin in grey in the completion
+  list (only external plugins will); the `html` frame stays the
+  host's (it is the wiki's own Markdown and its security model,
+  decision 72); the tree's `Mermaid` and `Tikz` constructors stay.
+  **External plugins, designed (2026-11-24; tried in Chromium 153, the
+  scripts in the session's scratchpad):** a frame loaded from the
+  wiki's own address with `Content-Security-Policy: sandbox
+  allow-scripts; … connect-src <approved hosts>` has an opaque origin
+  (no cookie, storage, IndexedDB or parent's DOM; `fetch` only to the
+  listed hosts, with `Origin: null`; no WebSocket, popups or
+  navigation), over plain HTTP too. **A gap in decision 69:**
+  `RTCPeerConnection` in such a frame reaches any host (STUN packets
+  were received; `webrtc 'block'` is ignored), while a dedicated
+  worker inside the frame has no WebRTC and keeps to `connect-src`;
+  an endless loop on the frame's main thread freezes the page unless
+  the browser isolates the frame, while in a worker it does not. So
+  `diagnostics` runs the plugin's code in a worker (fully confined),
+  and an `agent` panel, which needs a DOM, cannot be confined from
+  WebRTC: asked of the owner whether v1 ships `diagnostics` only. The
+  bundle is one JavaScript file, pinned by its SHA-256, served inline
+  under a hash in `script-src`; a manifest checked by one pure
+  function; the administrator sets a policy (off, the wiki's only,
+  users may add their own); schema step 26; four pull requests
+  (E1 server and frame, E2 the bridge and `diagnostics`, E3 the
+  settings, E4 `agent`). **E1 merged (#375):** the manifest and the
+  bundle's checks, the policy, the endpoints, step 26 and the frame
+  with the runtime that starts the code in a worker. The read is its
+  own `GET api/v1/external-plugins`, not fields on `GET
+  api/v1/plugins`. Left for E2: the application's read in both
+  backends, the editor's frame and the `MessagePort` protocol mapped
+  onto `diagnostics`, a test that the server's reserved ids hold
+  every id of the registry, and a browser test that the service
+  worker leaves `plugin-frame/` to the network (written, not yet
+  tested: the smoke context turns service workers off).
+  **The owner's decisions (2026-11-24, "Ok" to the session's three
+  proposals):** (1) a plugin's secrets go into the vault whenever the
+  user has one, so they follow the user across devices, sealed, and
+  "sync off" goes away for them; (2) "ask each time" covers the
+  assistant too (an unlock once a visit before it uses a key); (3) the
+  first version of external plugins has `diagnostics` only, run in a
+  worker; an external `agent` panel waits until it can be confined. **D, after A2 and B (the owner, 2026-11-24: "asystent mógłby
+  requestować jakieś named keys per plugin z vaulta"):** named
+  secrets per plugin in the vault as a general capability (get, put
+  and remove by a name under the plugin's id, the names declared in
+  the manifest, the host drawing the form and the unlock); the
+  assistant moves to it: its API keys become named secrets, its
+  provider, model and effort become the plugin's options on the
+  server, in the clear, as decision 69 has it (so the server then
+  sees which provider and model a user chose, which today it does
+  not: said to the owner); the one sealed record of today is migrated
+  at the first unlock; managing the vault itself (password, passkeys,
+  "ask each time") leaves the assistant's view for the host's.
+- **WP5.139 A kept copy told from a fresh answer (found by #406 and
+  #407, 2026-12-01; on `main` before them).** `web/src/sw.js`
+  answers an API `GET` with the copy it kept when the network fails
+  (`answer`; a kept answer carries `X-Wiki-Kept-At`). The HTTP
+  backend does not pass that on, so no view can tell a kept copy
+  from a fresh answer: the read after a write of a plugin's options
+  can show the state before the write, and the brief can hold an
+  older copy of a day's page as the version the list named. To
+  settle in its design: which reads must fail rather than take a
+  kept copy (a read made to confirm a write, a read of a version a
+  list named), and whether the backend says so in the request or
+  reads the header.
+- **WP5.140 What a load may show while a sign-out is out (found by
+  #407, 2026-12-01; on `main` before it).** `sealScreen` drops the
+  reads out at that moment only. A `reload` asked while the
+  sign-out's request is out reads the encrypted space again and
+  shows the page again, and "Today" likewise, until the sign-out
+  answers. The shell is not told that a sign-out failed (the sign-in
+  view raises `SigningOut` before the request and `AccountChanged`
+  only when it succeeds), so the package starts there: the outcome
+  raised both ways, and nothing of an encrypted space shown between
+  the two.
+- **WP5.141 A tick on a day's page keeps the draft (found by #408,
+  2026-12-01; on `main` before it).** The page view's `SaveTicks`
+  saves with `savePage`, which deletes the saver's draft of the page
+  with the tick. The server's half exists since #408: save with
+  `savePageKeepingDraft`, and a test that the draft stays.
+- **WP5.84 Plugins, the first package (#186, decision 69; stage 4).** The
+  registry of plugins in the application and the two interfaces of the
+  first step, an editing agent and diagnostics. The assistant moves behind
+  the first and the errors of KaTeX, TikZ and Mermaid behind the second,
+  with no change in what either does. Which plugins are on and their
+  options are kept per user on the server, and the administrator can turn
+  a built-in plugin off for the whole wiki. Settings gets a tab "Plugins"
+  that lists the built-in plugins, turns them on and off and shows their
+  options. No external code yet: that is the package after (the manifest,
+  the upload, the sandboxed frame, the bridge and protocol version 1, an
+  example plugin and a page of the guide on writing one). After the two
+  built-in plugins of the first step, the calendar of #204 (WP5.92,
+  WP5.93) is the third, and tells what a contribution of a kind of page
+  needs.
+  **Completion from plugins (the owner, 2026-11-16).** A plugin may
+  give or extend the editor's completion: its candidates are shown in
+  the same list, each with where it comes from in grey ("xxx", then
+  "from plugin yyy"). The framework of #293 is built for it: a
+  candidate carries an optional origin, shown as CodeMirror's
+  `detail`, and the candidates are gathered from a list of sources
+  (the wiki's own today), so a plugin's `completion` contribution
+  (#186's table: a trigger and the letters typed give candidates) is
+  one more source and not a change of the editor.
+- **WP5.74 End-to-end encrypted private spaces** (the owner, 2026-11-06,
+  rewritten the same day). Two packages, a then b, built so that a single page
+  can later be shared with another user.
+  - **a is done (decision 59, #184; libsodium from source, #211; the
+    oracle test against libopaque and liboprf, a2b, #212, in opaque-hs's
+    own repository, which #227 pins).** A deploy with `--system-tools` downloads libsodium's
+    release (checked by its checksum) unless `--libsodium-source FILE`
+    gives the tarball (#215).
+  - **b is done**: b1, each user's key pair in the vault the assistant
+    already had (decision 60, #185), and b2, encrypted spaces over it
+    (decision 61, #209). What remains is **b3** (#213): encrypted attachments and
+    comments; rotating the key when a member is removed; an export
+    decrypted in the browser; encrypting a space that already has pages,
+    and turning encryption off; subspaces inside an encrypted space;
+    decrypted titles in recent changes and notifications; detecting a
+    rolled-back version; hiding the controls the server refuses anyway
+    (attachment upload, the template toggle, move dialogs, "New subspace").
+  - **b, encrypted spaces, with a key per page.** Each user has a long-term
+    key pair (X25519, for libsodium's sealed boxes). The server keeps every
+    user's public key; the private key is stored on the server wrapped by the
+    account key, and the account key is wrapped by a key derived from
+    OPAQUE's `export_key` (which only the client knows) and, as the AI keys'
+    vault does already, by a passkey's PRF. Every page of an encrypted
+    (sub)space has a key of its own (random, 256 bits). The key encrypts the
+    page's text, title, versions, comments and attachments
+    (XChaCha20-Poly1305), and carries an id, so that keys can be rotated. A
+    page's key is wrapped by its encrypted (sub)space's key. The (sub)space's
+    key is sealed to each member's public key. Turning encryption on at a
+    (sub)space's home page encrypts the whole subspace.
+  - **Later, kept possible: sharing a single page.** The page's key is sealed
+    to the recipient's public key and kept by the server as a grant, so that
+    sharing is asynchronous (the recipient need not be online). Two things
+    are left for that package: verifying a public key (the server could
+    substitute one; fingerprints or safety numbers), and revocation (new
+    versions under a new key; old ones stay readable by whoever held them).
+  - **The browser.** The keys held in the browser are non-extractable
+    WebCrypto keys where the page is a secure context (HTTPS or the
+    machine's own address). WebCrypto (`crypto.subtle`) does not exist over
+    plain HTTP, and its non-extractability is the one property no polyfill
+    can give (a key in wasm memory is readable by any script on the page),
+    so encrypted spaces need HTTPS, as passkeys do. OPAQUE itself (a) runs on
+    libsodium in wasm and works over plain HTTP too.
+  - **Unchanged from the first version of this entry.** A password reset loses
+    the encrypted pages, and says so before it is done ("if you have
+    encrypted pages, they will be destroyed"); an export, decrypted in the
+    browser, is the way to keep them. What the server does with a page's
+    text does not work in an encrypted subspace, and says so: search on the
+    server, PDF and Word exports, feeds, link previews, notifications'
+    excerpts. Search runs in the browser over the decrypted pages. Slugs are
+    random there, since a title's slug would show the title. Not protected:
+    an administrator who changes the JavaScript the server sends, which then
+    reads what the user decrypts.
+
+### Later, or waiting for the owner
+
+- **The calendar, each when something needs it (decision 84):** making
+  a day's page that does not exist from a click; `pageAction` and
+  `sidebar` contributions (the days folded in the tree); dragging
+  an entry; notifications. Presentations' view half only after the
+  calendar, and only if still wanted.
+
+- **`deploy-local.sh` adopts a deployment whose directory was moved (the
+  owner, 2026-11-12, after moving one at work one directory up and
+  repairing it by hand).** A deployment holds its own absolute paths in
+  five places: the systemd unit (`ExecStart`, `WorkingDirectory`, the
+  `# Prefix:` line), the state file `<prefix>/state/<name>.state`, the
+  `bin/wiki` wrapper, PostgreSQL's compose file and wrapper, and the
+  toolchain's env files (`~/.wiki-toolchain/env` and what it names:
+  after his move the deploy still wanted to install ghcup at the old
+  path). Today the deploy refuses, saying the deployment is under
+  another prefix, and the repair is by hand. Wanted: the deploy sees
+  that the unit's prefix no longer exists while the checkout it runs
+  from holds that deployment's state, says so, and with a flag
+  (`--adopt-moved`) rewrites the five places to the new path, stops and
+  starts the service once, and changes nothing of the data. Not started:
+  he has no second move ahead; the package is small, of the maker's
+  deploy and its script tests, with a `technical: true` entry.
+
+- **Compressing the text of page versions (#241; the owner, 2026-11-11: not
+  now).** A version is a whole copy of the page. Versions as diffs were
+  weighed and refused (reading a version would need a chain, one bad diff
+  would break the later ones, sealed versions could not follow); if the
+  size ever hurts, a version's body is compressed when stored, above a
+  threshold, and stays a row that stands alone. Measure first. The issue
+  holds what would have to be settled.
+
+- **Issue #120, the owner's editor improvements** (the owner, 2026-10-31; closed
+  2026-11-04). WP5.37 to WP5.45 did all of it, and WP5.53 the three requests added on
+  2026-11-03 (a link to a page from the editor, links to sections and selected text,
+  the home page's options in its editor); an editor that did not widen when the
+  sidebar is folded was not reproduced by either side and is dropped (the owner,
+  2026-11-03). Left out:
+  C-like preprocessor macros (the owner: "probably not"; math macros and boxes cover
+  the need); grammar checking beyond the browser's spelling, which CodeMirror already
+  has on (later, perhaps LanguageTool; Grammarly offers no SDK any more).
+- **WP5.32 Only wasm may use the owner's runner** (the owner, 2026-10-29).
+  Goal: run `native` and `format` on GitHub's hosted runners in parallel with
+  `wasm`, and run `deploy` on GitHub's hosted runners after the build jobs pass.
+  Only `wasm` uses the runner selected by `plan`: keep the existing trust rule,
+  busy-machine fallback, scheduled hosted run and `runner: hosted` override.
+  Acceptance: `native`, `format` and `deploy` use `ubuntu-latest`; `wasm` keeps
+  `needs.plan.outputs.runner`; the build jobs depend only on `plan`, and `deploy`
+  still waits for all three or uses the already-tested artifact. The runner
+  script's trust and fallback tests pass, `actionlint` is clean, and the README
+  and workflow comments explain that the runner choice applies only to `wasm`.
+  No change to the build, test, artifact or Pages behaviour. The wasm job still
+  builds the native prerequisites of its browser suites, prerender and smoke test.
+  Extended by the owner the same day: retain `dist-newstyle` as well as the
+  dependency store, so unchanged wiki modules need not compile on every run.
+  Hosted jobs restore separate incremental build caches for `native` and `wasm`;
+  the wasm cache includes its native prerender and test programs. Cache compatibility
+  uses the runner platform/environment and compiler pins. Exact snapshots also
+  record Cabal and source inputs; project, flag, module and Cabal changes may
+  restore older objects, which Cabal/GHC validate themselves. The owner's runner retains
+  or restores its build directories across checkout without retaining unrelated stale
+  workspace files. Acceptance also requires a real warm-build check: unchanged
+  modules are reused, a source edit still rebuilds its affected modules, and all
+  normal build/test steps continue to run. Do not cache the generated public site as
+  a substitute for rebuilding it. Report measured cache sizes and the verification.
+  Extended again by the owner: the hosted native job installs XeLaTeX when
+  missing, with the TeX packages required by the PDF export tests (`mhchem`,
+  TikZ, `soul` and Beamer). A machine with the complete setup skips installation.
+  Acceptance: CI verifies the engine and required TeX files before testing;
+  the PDF export and TeX file-access tests run instead of being pending because
+  the engine or its packages are missing. The test for refusing PDF without an
+  engine may still be pending on a machine with XeLaTeX, as designed.
+- **WP5.33 Own the server's password-reset tasks** (the owner, 2026-10-29,
+  from native test logs: uncaught libpq exceptions after `wiki_test_803` was
+  dropped, although hspec reported passing examples).
+  Goal: keep password-reset work inside the server's lifetime and make an
+  unexpected background failure observable by the test that owns the server.
+  `requestingReset` currently uses an untracked `forkIO`; `withServerUsing`
+  can close storage and the fixture can drop its database while that task
+  still uses it. Use maintained concurrency primitives or a task-scope library
+  rather than building a general concurrency framework. Keep the reset's
+  immediate, identical HTTP answer and asynchronous lookup/mailing, so neither
+  account existence nor timing is revealed.
+  Acceptance: server shutdown stops and joins all reset tasks before storage
+  closes; no reset task can start after its scope closes; unexpected task
+  exceptions cannot merely print on stderr while the owning test passes.
+  Add deterministic regressions for a blocked task during server shutdown and
+  an unexpected task failure, with synchronization rather than sleeps. Run the
+  PostgreSQL reset/rate-limit examples repeatedly and check that no uncaught
+  libpq or missing-database exception remains. SQLite and PostgreSQL tests pass,
+  and the ordinary verification gate is reported with exact results. Do not
+  silence the runtime's exception handler, discard failures in an `Async`, or
+  delay dropping databases to hide the leak. Report the production failure and
+  shutdown policies chosen and any other unowned work found during the audit.
+- **WP5.26 The assistant through the wiki's own identity: Workload Identity Federation,
+  per user** (not now: the owner, 2026-10-29, "federacja nie musi być teraz"; the plan text
+  stays for when it is picked up) (the owner, 2026-10-29, after the question whether users signed in through
+  Google or GitHub could reach Claude without a key: "to zróbmy to. Niech będzie tak że
+  można to ustawić w ustawieniach admina, i każdemu userowi można włączyć opcję, czy może
+  korzystać z klucza serwera"). Anthropic's Workload Identity Federation exchanges a
+  short-lived JWT from a registered OIDC issuer for an Anthropic access token bound to a
+  service account of the organisation that registered the issuer; the organisation pays
+  and the token is as powerful as a workspace API key (`workspace:developer`). So this is
+  the "organisation pays" model, in its best form: no static key anywhere, tokens that
+  live minutes, per-user switching on and off, and the wiki is the identity provider. The
+  wiki as an OIDC issuer: under the public address it serves
+  `/.well-known/openid-configuration` and `/.well-known/jwks.json` (one ES256 key pair,
+  made when federation is first turned on and kept as a `Secret` in the server settings,
+  the JWT signed and the JWKS written with the `jose` package, nothing by hand;
+  a "new key" button rotates it, the old public key stays published for an hour). For a
+  user allowed to, `POST api/v1/assistant/token` mints a JWT (`iss` the public address,
+  `sub` the user's id, `aud` `https://api.anthropic.com`, `exp` five minutes, a random
+  `jti`, since Anthropic takes each `jti` once), exchanges it at
+  `https://api.anthropic.com/v1/oauth/token` (`jwt-bearer` grant, with the federation rule,
+  organisation, service account and workspace ids from the settings) and answers the
+  browser with the access token and its `expires_in`; the server keeps no token. The
+  browser's assistant gets a provider choice "Claude through this wiki" when the user is
+  allowed, uses the token as the SDK's `authToken` (Bearer) and asks for a new one before
+  it expires; the user's own keys and the vault (WP5.21) stay for the other choices. In
+  the administration (WP5.25's Server section, or a section of its own, "Assistant"):
+  turned on or off; the organisation, workspace, federation rule and service account ids;
+  the issuer URL and the JWKS URL shown to copy into Anthropic's console (the console's
+  "Custom OIDC" issuer with discovery, a rule matching `audience` and a `subject_prefix`);
+  a "Test" button that performs one exchange and reports the result or Anthropic's
+  reason; a sentence that the organisation pays for every user allowed, with a link to
+  spend limits, and that a workspace of its own for the wiki is the safe setting. Per
+  user, in the Manage dialog of WP5.25: "May use the wiki's assistant access", off by
+  default, stored with the user (a migration per backend); the token endpoint refuses
+  everyone else with `Forbidden`. The activity log records each token issued (user, time)
+  so an administrator sees who uses it; usage caps per user are a later decision. The
+  Content Security Policy already allows `api.anthropic.com`. OpenAI has no equivalent,
+  so this is Anthropic only. Tests: server (the discovery document and the JWKS; the JWT
+  verifies against the published key and carries the claims; the exchange against a fake
+  Anthropic in the test that fetches the JWKS, verifies the signature and the claims, and
+  answers a token; a user not allowed gets `Forbidden`; a `jti` is never reused; the key
+  rotation keeps the old key published), browser (the provider choice appears only when
+  allowed, the token is used as Bearer and refreshed, a refusal is shown), the admin's
+  settings and the per-user switch. The README gets "The assistant through the wiki's
+  identity" with the console steps; `docs/api.md` the endpoints.
+
+  **Also in this package, the assistant's modes** (the owner, 2026-10-29: "do edytora
+  asystenta dodać opcje auto-approve edits (z timeoutem), agent/ask mode - może być w tym
+  samym"). Today the model edits the page through its tools as tracked changes and the
+  author accepts or rejects each, or all at once. Two settings in the assistant's panel,
+  kept per user with the assistant's settings: a **mode**, *Ask* (the model answers and
+  may propose, with its tools off: a proposed edit is shown as a quoted suggestion with
+  an "Apply" button that makes the tracked change) or *Agent* (as today: the model edits
+  as tracked changes), the mode shown in the message box and switchable there; and
+  **auto-accept** for Agent mode, off by default: a tracked change the author has not
+  touched is accepted after a timeout the author chooses (10 s, 30 s, 1 min, 5 min),
+  with a visible countdown on the change and on the panel's "n changes" line, stopped by
+  the pointer entering the change or the author rejecting it; "Reject all" stops every
+  countdown. Nothing is saved by auto-accept: saving stays the author's, as the editor
+  says next to Save. Tests: hspec-halogen for both modes, the countdown and its stops,
+  the setting kept across a reload; the mode and the timeout are part of the vault's
+  settings (WP5.21) so they follow the user across devices.
+
+## Known gaps and notes
+
+- **The calendar and the day's brief, as built and what they leave
+  (decision 84; #396 to #409).** Cut into four pull requests from a
+  read of the code on 2026-11-27, then the day's brief in four more.
+  (1)
   wiki-core only: the entries of a list (`Wiki.Core.Markdown.Day`):
   a time or a span at the start of an item, `!` before it for a
   highlight, the task box, the parts of the day, and the date in a
@@ -3332,334 +3676,6 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   sets the tests' font for the suites node runs, not for
   hspec-halogen's Chromium, so locally those run in the machine's
   font.
-  **Later, each when something needs it:** making
-  a day's page that does not exist from a click; `pageAction` and
-  `sidebar` contributions (the days folded in the tree); dragging
-  an entry; notifications. Presentations' view half only after the
-  calendar, and only if still wanted.
-  **Decided by the session (small, reversible):** built-in features
-  moved behind the interface show no origin in grey in the completion
-  list (only external plugins will); the `html` frame stays the
-  host's (it is the wiki's own Markdown and its security model,
-  decision 72); the tree's `Mermaid` and `Tikz` constructors stay.
-  **External plugins, designed (2026-11-24; tried in Chromium 153, the
-  scripts in the session's scratchpad):** a frame loaded from the
-  wiki's own address with `Content-Security-Policy: sandbox
-  allow-scripts; … connect-src <approved hosts>` has an opaque origin
-  (no cookie, storage, IndexedDB or parent's DOM; `fetch` only to the
-  listed hosts, with `Origin: null`; no WebSocket, popups or
-  navigation), over plain HTTP too. **A gap in decision 69:**
-  `RTCPeerConnection` in such a frame reaches any host (STUN packets
-  were received; `webrtc 'block'` is ignored), while a dedicated
-  worker inside the frame has no WebRTC and keeps to `connect-src`;
-  an endless loop on the frame's main thread freezes the page unless
-  the browser isolates the frame, while in a worker it does not. So
-  `diagnostics` runs the plugin's code in a worker (fully confined),
-  and an `agent` panel, which needs a DOM, cannot be confined from
-  WebRTC: asked of the owner whether v1 ships `diagnostics` only. The
-  bundle is one JavaScript file, pinned by its SHA-256, served inline
-  under a hash in `script-src`; a manifest checked by one pure
-  function; the administrator sets a policy (off, the wiki's only,
-  users may add their own); schema step 26; four pull requests
-  (E1 server and frame, E2 the bridge and `diagnostics`, E3 the
-  settings, E4 `agent`). **E1 merged (#375):** the manifest and the
-  bundle's checks, the policy, the endpoints, step 26 and the frame
-  with the runtime that starts the code in a worker. The read is its
-  own `GET api/v1/external-plugins`, not fields on `GET
-  api/v1/plugins`. Left for E2: the application's read in both
-  backends, the editor's frame and the `MessagePort` protocol mapped
-  onto `diagnostics`, a test that the server's reserved ids hold
-  every id of the registry, and a browser test that the service
-  worker leaves `plugin-frame/` to the network (written, not yet
-  tested: the smoke context turns service workers off).
-  **The owner's decisions (2026-11-24, "Ok" to the session's three
-  proposals):** (1) a plugin's secrets go into the vault whenever the
-  user has one, so they follow the user across devices, sealed, and
-  "sync off" goes away for them; (2) "ask each time" covers the
-  assistant too (an unlock once a visit before it uses a key); (3) the
-  first version of external plugins has `diagnostics` only, run in a
-  worker; an external `agent` panel waits until it can be confined. **D, after A2 and B (the owner, 2026-11-24: "asystent mógłby
-  requestować jakieś named keys per plugin z vaulta"):** named
-  secrets per plugin in the vault as a general capability (get, put
-  and remove by a name under the plugin's id, the names declared in
-  the manifest, the host drawing the form and the unlock); the
-  assistant moves to it: its API keys become named secrets, its
-  provider, model and effort become the plugin's options on the
-  server, in the clear, as decision 69 has it (so the server then
-  sees which provider and model a user chose, which today it does
-  not: said to the owner); the one sealed record of today is migrated
-  at the first unlock; managing the vault itself (password, passkeys,
-  "ask each time") leaves the assistant's view for the host's.
-- **WP5.139 A kept copy told from a fresh answer (found by #406 and
-  #407, 2026-12-01; on `main` before them).** `web/src/sw.js`
-  answers an API `GET` with the copy it kept when the network fails
-  (`answer`; a kept answer carries `X-Wiki-Kept-At`). The HTTP
-  backend does not pass that on, so no view can tell a kept copy
-  from a fresh answer: the read after a write of a plugin's options
-  can show the state before the write, and the brief can hold an
-  older copy of a day's page as the version the list named. To
-  settle in its design: which reads must fail rather than take a
-  kept copy (a read made to confirm a write, a read of a version a
-  list named), and whether the backend says so in the request or
-  reads the header.
-- **WP5.140 What a load may show while a sign-out is out (found by
-  #407, 2026-12-01; on `main` before it).** `sealScreen` drops the
-  reads out at that moment only. A `reload` asked while the
-  sign-out's request is out reads the encrypted space again and
-  shows the page again, and "Today" likewise, until the sign-out
-  answers. The shell is not told that a sign-out failed (the sign-in
-  view raises `SigningOut` before the request and `AccountChanged`
-  only when it succeeds), so the package starts there: the outcome
-  raised both ways, and nothing of an encrypted space shown between
-  the two.
-- **WP5.141 A tick on a day's page keeps the draft (found by #408,
-  2026-12-01; on `main` before it).** The page view's `SaveTicks`
-  saves with `savePage`, which deletes the saver's draft of the page
-  with the tick. The server's half exists since #408: save with
-  `savePageKeepingDraft`, and a test that the draft stays.
-- **WP5.84 Plugins, the first package (#186, decision 69; stage 4).** The
-  registry of plugins in the application and the two interfaces of the
-  first step, an editing agent and diagnostics. The assistant moves behind
-  the first and the errors of KaTeX, TikZ and Mermaid behind the second,
-  with no change in what either does. Which plugins are on and their
-  options are kept per user on the server, and the administrator can turn
-  a built-in plugin off for the whole wiki. Settings gets a tab "Plugins"
-  that lists the built-in plugins, turns them on and off and shows their
-  options. No external code yet: that is the package after (the manifest,
-  the upload, the sandboxed frame, the bridge and protocol version 1, an
-  example plugin and a page of the guide on writing one). After the two
-  built-in plugins of the first step, the calendar of #204 (WP5.92,
-  WP5.93) is the third, and tells what a contribution of a kind of page
-  needs.
-  **Completion from plugins (the owner, 2026-11-16).** A plugin may
-  give or extend the editor's completion: its candidates are shown in
-  the same list, each with where it comes from in grey ("xxx", then
-  "from plugin yyy"). The framework of #293 is built for it: a
-  candidate carries an optional origin, shown as CodeMirror's
-  `detail`, and the candidates are gathered from a list of sources
-  (the wiki's own today), so a plugin's `completion` contribution
-  (#186's table: a trigger and the letters typed give candidates) is
-  one more source and not a change of the editor.
-- **WP5.74 End-to-end encrypted private spaces** (the owner, 2026-11-06,
-  rewritten the same day). Two packages, a then b, built so that a single page
-  can later be shared with another user.
-  - **a is done (decision 59, #184; libsodium from source, #211; the
-    oracle test against libopaque and liboprf, a2b, #212, in opaque-hs's
-    own repository, which #227 pins).** A deploy with `--system-tools` downloads libsodium's
-    release (checked by its checksum) unless `--libsodium-source FILE`
-    gives the tarball (#215).
-  - **b is done**: b1, each user's key pair in the vault the assistant
-    already had (decision 60, #185), and b2, encrypted spaces over it
-    (decision 61, #209). What remains is **b3** (#213): encrypted attachments and
-    comments; rotating the key when a member is removed; an export
-    decrypted in the browser; encrypting a space that already has pages,
-    and turning encryption off; subspaces inside an encrypted space;
-    decrypted titles in recent changes and notifications; detecting a
-    rolled-back version; hiding the controls the server refuses anyway
-    (attachment upload, the template toggle, move dialogs, "New subspace").
-  - **b, encrypted spaces, with a key per page.** Each user has a long-term
-    key pair (X25519, for libsodium's sealed boxes). The server keeps every
-    user's public key; the private key is stored on the server wrapped by the
-    account key, and the account key is wrapped by a key derived from
-    OPAQUE's `export_key` (which only the client knows) and, as the AI keys'
-    vault does already, by a passkey's PRF. Every page of an encrypted
-    (sub)space has a key of its own (random, 256 bits). The key encrypts the
-    page's text, title, versions, comments and attachments
-    (XChaCha20-Poly1305), and carries an id, so that keys can be rotated. A
-    page's key is wrapped by its encrypted (sub)space's key. The (sub)space's
-    key is sealed to each member's public key. Turning encryption on at a
-    (sub)space's home page encrypts the whole subspace.
-  - **Later, kept possible: sharing a single page.** The page's key is sealed
-    to the recipient's public key and kept by the server as a grant, so that
-    sharing is asynchronous (the recipient need not be online). Two things
-    are left for that package: verifying a public key (the server could
-    substitute one; fingerprints or safety numbers), and revocation (new
-    versions under a new key; old ones stay readable by whoever held them).
-  - **The browser.** The keys held in the browser are non-extractable
-    WebCrypto keys where the page is a secure context (HTTPS or the
-    machine's own address). WebCrypto (`crypto.subtle`) does not exist over
-    plain HTTP, and its non-extractability is the one property no polyfill
-    can give (a key in wasm memory is readable by any script on the page),
-    so encrypted spaces need HTTPS, as passkeys do. OPAQUE itself (a) runs on
-    libsodium in wasm and works over plain HTTP too.
-  - **Unchanged from the first version of this entry.** A password reset loses
-    the encrypted pages, and says so before it is done ("if you have
-    encrypted pages, they will be destroyed"); an export, decrypted in the
-    browser, is the way to keep them. What the server does with a page's
-    text does not work in an encrypted subspace, and says so: search on the
-    server, PDF and Word exports, feeds, link previews, notifications'
-    excerpts. Search runs in the browser over the decrypted pages. Slugs are
-    random there, since a title's slug would show the title. Not protected:
-    an administrator who changes the JavaScript the server sends, which then
-    reads what the user decrypts.
-
-### Later, or waiting for the owner
-
-- **`deploy-local.sh` adopts a deployment whose directory was moved (the
-  owner, 2026-11-12, after moving one at work one directory up and
-  repairing it by hand).** A deployment holds its own absolute paths in
-  five places: the systemd unit (`ExecStart`, `WorkingDirectory`, the
-  `# Prefix:` line), the state file `<prefix>/state/<name>.state`, the
-  `bin/wiki` wrapper, PostgreSQL's compose file and wrapper, and the
-  toolchain's env files (`~/.wiki-toolchain/env` and what it names:
-  after his move the deploy still wanted to install ghcup at the old
-  path). Today the deploy refuses, saying the deployment is under
-  another prefix, and the repair is by hand. Wanted: the deploy sees
-  that the unit's prefix no longer exists while the checkout it runs
-  from holds that deployment's state, says so, and with a flag
-  (`--adopt-moved`) rewrites the five places to the new path, stops and
-  starts the service once, and changes nothing of the data. Not started:
-  he has no second move ahead; the package is small, of the maker's
-  deploy and its script tests, with a `technical: true` entry.
-
-- **Budgets, sheets of expenses as a kind of page (#399; the owner,
-  2026-11-27).** A plugin after the calendar, on its `pageKind`
-  contribution: one page a named sheet, expenses with a day, a
-  category and an amount, views by week, month and year with sums per
-  category or stretch of time, and an option "Settlement" that adds
-  who paid. The data is in the wiki's pages (a month's page under the
-  sheet, a Markdown table), not in a table of the plugin's own: no
-  plugin reaches the database, and a host-owned store of records
-  would have to learn sealing, rotation, conversion, archives and
-  import again. The issue holds the design and what is assumed; a
-  design stage measures the parser on a month's table and the cost in
-  versions before anything is built.
-
-- **Compressing the text of page versions (#241; the owner, 2026-11-11: not
-  now).** A version is a whole copy of the page. Versions as diffs were
-  weighed and refused (reading a version would need a chain, one bad diff
-  would break the later ones, sealed versions could not follow); if the
-  size ever hurts, a version's body is compressed when stored, above a
-  threshold, and stays a row that stands alone. Measure first. The issue
-  holds what would have to be settled.
-
-- **Issue #120, the owner's editor improvements** (the owner, 2026-10-31; closed
-  2026-11-04). WP5.37 to WP5.45 did all of it, and WP5.53 the three requests added on
-  2026-11-03 (a link to a page from the editor, links to sections and selected text,
-  the home page's options in its editor); an editor that did not widen when the
-  sidebar is folded was not reproduced by either side and is dropped (the owner,
-  2026-11-03). Left out:
-  C-like preprocessor macros (the owner: "probably not"; math macros and boxes cover
-  the need); grammar checking beyond the browser's spelling, which CodeMirror already
-  has on (later, perhaps LanguageTool; Grammarly offers no SDK any more).
-- **WP5.32 Only wasm may use the owner's runner** (the owner, 2026-10-29).
-  Goal: run `native` and `format` on GitHub's hosted runners in parallel with
-  `wasm`, and run `deploy` on GitHub's hosted runners after the build jobs pass.
-  Only `wasm` uses the runner selected by `plan`: keep the existing trust rule,
-  busy-machine fallback, scheduled hosted run and `runner: hosted` override.
-  Acceptance: `native`, `format` and `deploy` use `ubuntu-latest`; `wasm` keeps
-  `needs.plan.outputs.runner`; the build jobs depend only on `plan`, and `deploy`
-  still waits for all three or uses the already-tested artifact. The runner
-  script's trust and fallback tests pass, `actionlint` is clean, and the README
-  and workflow comments explain that the runner choice applies only to `wasm`.
-  No change to the build, test, artifact or Pages behaviour. The wasm job still
-  builds the native prerequisites of its browser suites, prerender and smoke test.
-  Extended by the owner the same day: retain `dist-newstyle` as well as the
-  dependency store, so unchanged wiki modules need not compile on every run.
-  Hosted jobs restore separate incremental build caches for `native` and `wasm`;
-  the wasm cache includes its native prerender and test programs. Cache compatibility
-  uses the runner platform/environment and compiler pins. Exact snapshots also
-  record Cabal and source inputs; project, flag, module and Cabal changes may
-  restore older objects, which Cabal/GHC validate themselves. The owner's runner retains
-  or restores its build directories across checkout without retaining unrelated stale
-  workspace files. Acceptance also requires a real warm-build check: unchanged
-  modules are reused, a source edit still rebuilds its affected modules, and all
-  normal build/test steps continue to run. Do not cache the generated public site as
-  a substitute for rebuilding it. Report measured cache sizes and the verification.
-  Extended again by the owner: the hosted native job installs XeLaTeX when
-  missing, with the TeX packages required by the PDF export tests (`mhchem`,
-  TikZ, `soul` and Beamer). A machine with the complete setup skips installation.
-  Acceptance: CI verifies the engine and required TeX files before testing;
-  the PDF export and TeX file-access tests run instead of being pending because
-  the engine or its packages are missing. The test for refusing PDF without an
-  engine may still be pending on a machine with XeLaTeX, as designed.
-- **WP5.33 Own the server's password-reset tasks** (the owner, 2026-10-29,
-  from native test logs: uncaught libpq exceptions after `wiki_test_803` was
-  dropped, although hspec reported passing examples).
-  Goal: keep password-reset work inside the server's lifetime and make an
-  unexpected background failure observable by the test that owns the server.
-  `requestingReset` currently uses an untracked `forkIO`; `withServerUsing`
-  can close storage and the fixture can drop its database while that task
-  still uses it. Use maintained concurrency primitives or a task-scope library
-  rather than building a general concurrency framework. Keep the reset's
-  immediate, identical HTTP answer and asynchronous lookup/mailing, so neither
-  account existence nor timing is revealed.
-  Acceptance: server shutdown stops and joins all reset tasks before storage
-  closes; no reset task can start after its scope closes; unexpected task
-  exceptions cannot merely print on stderr while the owning test passes.
-  Add deterministic regressions for a blocked task during server shutdown and
-  an unexpected task failure, with synchronization rather than sleeps. Run the
-  PostgreSQL reset/rate-limit examples repeatedly and check that no uncaught
-  libpq or missing-database exception remains. SQLite and PostgreSQL tests pass,
-  and the ordinary verification gate is reported with exact results. Do not
-  silence the runtime's exception handler, discard failures in an `Async`, or
-  delay dropping databases to hide the leak. Report the production failure and
-  shutdown policies chosen and any other unowned work found during the audit.
-- **WP5.26 The assistant through the wiki's own identity: Workload Identity Federation,
-  per user** (not now: the owner, 2026-10-29, "federacja nie musi być teraz"; the plan text
-  stays for when it is picked up) (the owner, 2026-10-29, after the question whether users signed in through
-  Google or GitHub could reach Claude without a key: "to zróbmy to. Niech będzie tak że
-  można to ustawić w ustawieniach admina, i każdemu userowi można włączyć opcję, czy może
-  korzystać z klucza serwera"). Anthropic's Workload Identity Federation exchanges a
-  short-lived JWT from a registered OIDC issuer for an Anthropic access token bound to a
-  service account of the organisation that registered the issuer; the organisation pays
-  and the token is as powerful as a workspace API key (`workspace:developer`). So this is
-  the "organisation pays" model, in its best form: no static key anywhere, tokens that
-  live minutes, per-user switching on and off, and the wiki is the identity provider. The
-  wiki as an OIDC issuer: under the public address it serves
-  `/.well-known/openid-configuration` and `/.well-known/jwks.json` (one ES256 key pair,
-  made when federation is first turned on and kept as a `Secret` in the server settings,
-  the JWT signed and the JWKS written with the `jose` package, nothing by hand;
-  a "new key" button rotates it, the old public key stays published for an hour). For a
-  user allowed to, `POST api/v1/assistant/token` mints a JWT (`iss` the public address,
-  `sub` the user's id, `aud` `https://api.anthropic.com`, `exp` five minutes, a random
-  `jti`, since Anthropic takes each `jti` once), exchanges it at
-  `https://api.anthropic.com/v1/oauth/token` (`jwt-bearer` grant, with the federation rule,
-  organisation, service account and workspace ids from the settings) and answers the
-  browser with the access token and its `expires_in`; the server keeps no token. The
-  browser's assistant gets a provider choice "Claude through this wiki" when the user is
-  allowed, uses the token as the SDK's `authToken` (Bearer) and asks for a new one before
-  it expires; the user's own keys and the vault (WP5.21) stay for the other choices. In
-  the administration (WP5.25's Server section, or a section of its own, "Assistant"):
-  turned on or off; the organisation, workspace, federation rule and service account ids;
-  the issuer URL and the JWKS URL shown to copy into Anthropic's console (the console's
-  "Custom OIDC" issuer with discovery, a rule matching `audience` and a `subject_prefix`);
-  a "Test" button that performs one exchange and reports the result or Anthropic's
-  reason; a sentence that the organisation pays for every user allowed, with a link to
-  spend limits, and that a workspace of its own for the wiki is the safe setting. Per
-  user, in the Manage dialog of WP5.25: "May use the wiki's assistant access", off by
-  default, stored with the user (a migration per backend); the token endpoint refuses
-  everyone else with `Forbidden`. The activity log records each token issued (user, time)
-  so an administrator sees who uses it; usage caps per user are a later decision. The
-  Content Security Policy already allows `api.anthropic.com`. OpenAI has no equivalent,
-  so this is Anthropic only. Tests: server (the discovery document and the JWKS; the JWT
-  verifies against the published key and carries the claims; the exchange against a fake
-  Anthropic in the test that fetches the JWKS, verifies the signature and the claims, and
-  answers a token; a user not allowed gets `Forbidden`; a `jti` is never reused; the key
-  rotation keeps the old key published), browser (the provider choice appears only when
-  allowed, the token is used as Bearer and refreshed, a refusal is shown), the admin's
-  settings and the per-user switch. The README gets "The assistant through the wiki's
-  identity" with the console steps; `docs/api.md` the endpoints.
-
-  **Also in this package, the assistant's modes** (the owner, 2026-10-29: "do edytora
-  asystenta dodać opcje auto-approve edits (z timeoutem), agent/ask mode - może być w tym
-  samym"). Today the model edits the page through its tools as tracked changes and the
-  author accepts or rejects each, or all at once. Two settings in the assistant's panel,
-  kept per user with the assistant's settings: a **mode**, *Ask* (the model answers and
-  may propose, with its tools off: a proposed edit is shown as a quoted suggestion with
-  an "Apply" button that makes the tracked change) or *Agent* (as today: the model edits
-  as tracked changes), the mode shown in the message box and switchable there; and
-  **auto-accept** for Agent mode, off by default: a tracked change the author has not
-  touched is accepted after a timeout the author chooses (10 s, 30 s, 1 min, 5 min),
-  with a visible countdown on the change and on the panel's "n changes" line, stopped by
-  the pointer entering the change or the author rejecting it; "Reject all" stops every
-  countdown. Nothing is saved by auto-accept: saving stays the author's, as the editor
-  says next to Save. Tests: hspec-halogen for both modes, the countdown and its stops,
-  the setting kept across a reload; the mode and the timeout are part of the vault's
-  settings (WP5.21) so they follow the user across devices.
-
-## Known gaps and notes
-
 - **The editor's tooltips, gutters and panels take the wiki's colours
   from a base rule (#258).** CodeMirror's own theme gives `.cm-tooltip`,
   `.cm-gutters` and `.cm-panels` a light grey in either scheme, and the

@@ -1,5 +1,5 @@
 ---
-pr: 0
+pr: 412
 title: A plugin's page can ask the wiki to write a page under it
 technical: true
 ---

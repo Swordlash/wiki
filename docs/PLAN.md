@@ -2823,7 +2823,26 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   changed the account goes out as the new account; offline the
   service worker's kept copy can stand for a fresh read (WP5.139);
   the sheet's kind and the written page's parent are checked before
-  the save, not in its transaction. **The owner's answers (2026-12-01):** a sheet's
+  the save, not in its transaction. **(1) merged, #410 (2026-12-01; five
+  rounds, the last clean).** As built it differs from the design in
+  this: with no decimal mark a comma may group thousands and a point
+  may not (`1,234` is 1234, `1.234` is refused); every currency has
+  two minor digits (no maintained package gives the digits and builds
+  on wasm; the code is read and kept); the lines that look like
+  expenses and are not counted are found by line, not by kind of
+  block: every line cut into three cells or more that is not a line
+  of a top-level table or of a top-level fenced block, and every
+  body line of a second table of expenses; a category and a payer
+  named by text are written as literal text (a backslash before the
+  punctuation Markdown reads) and must read back with no mention, or
+  the write is refused (`\@ada` is still a mention in this parser);
+  the settings' names, `on` and the header's names are compared in
+  ASCII; `Wiki.Core.Budget` exports the type `YearMonth` only, since
+  GHC 9.10 parses no `data` in an import list and 9.14 refuses
+  `pattern` there. Left: a row-like line of two cells after a blank
+  line is not reported; a category or a named payer that is an
+  address is written as a link; a table inside a heading spoiler's
+  section is not at the top level for the parser and is not read. **The owner's answers (2026-12-01):** a sheet's
   administrators are the space's administrators and the sheet's
   author, and the rule for entering another person's expense may be
   left out if it turns out complicated ("jeśli to zbyt skomplikowane

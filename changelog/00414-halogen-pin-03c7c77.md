@@ -13,4 +13,5 @@ title: Characters typed while a page is busy are no longer lost
   meeting
   ```
 
-  The field now keeps what you typed.
+  The field now keeps what you typed. When this happens while you type in
+  the middle of a text, the cursor can still jump to the end of the field.

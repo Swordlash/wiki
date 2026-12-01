@@ -72,6 +72,8 @@ library
       Wiki.Core.Audit
       Wiki.Core.Backlink
       Wiki.Core.Blog
+      Wiki.Core.Budget
+      Wiki.Core.Budget.Amount
       Wiki.Core.Comment
       Wiki.Core.Diff
       Wiki.Core.Draft
@@ -174,6 +176,7 @@ test-suite wiki-core-test
       Test.AssistantSplit
       Test.Attachment
       Test.Blog
+      Test.Budget
       Test.Cases
       Test.Comment
       Test.Diff

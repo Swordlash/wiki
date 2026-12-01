@@ -38,7 +38,7 @@ where
 import Data.List (findIndex)
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as T
-import Data.Time (Day, DayOfWeek (..), addDays, defaultTimeLocale, formatTime, fromGregorian, toGregorian)
+import Data.Time (Day, DayOfWeek (..), addDays, fromGregorian, toGregorian)
 import Data.Time.Calendar (DayPeriod (..), weekFirstDay)
 import Data.Time.Calendar.Month qualified as Time
 import Protolude
@@ -97,8 +97,11 @@ monthOfTitle title = do
   pure (Time.YearMonth year month)
 
 -- | The title of a month's page, as 'monthOfTitle' reads it: @2026-11@.
+-- The year has four digits, with zeros in front below 1000 (@0999-12@),
+-- since 'monthOfTitle' reads only four. A year after 9999 has five, and
+-- names no month.
 monthTitle :: YearMonth -> Text
-monthTitle m = toS (formatTime defaultTimeLocale "%Y-%m" (periodFirstDay m))
+monthTitle (Time.YearMonth y m) = T.justifyRight 4 '0' (show y) <> "-" <> T.justifyRight 2 '0' (show m)
 
 ----------------------------------------------------------------------
 -- Sums

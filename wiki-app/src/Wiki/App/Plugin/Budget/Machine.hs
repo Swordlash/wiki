@@ -44,6 +44,15 @@
 --   the input still lists the page at the address, month and version it
 --   was asked for, under the same settings. Any other answer is dropped,
 --   and the page is read again if the period still covers it.
+-- * A read is of what was listed when it was asked. In the step that
+--   takes an input, a read out whose page the input lists otherwise (at
+--   another address, month or version, or under other settings) or not
+--   at all is dropped ('dropped'): it still counts among the reads in
+--   flight, and its answer is never kept, even if a later input lists the
+--   page as asked again. A page that moves away and back between two
+--   inputs, with no input told while it was away, cannot be told from a
+--   page that never moved: a read that failed while it was away is kept,
+--   until "Try again".
 -- * A read that failed is kept as failed, and the page is not read again
 --   at the same version, until the reader asks to try again ('Retry').
 -- * A change of the reader or of the sheet empties what was read and what
@@ -247,10 +256,10 @@ data WritesNow = UnderWay | AllMade | SomeRefused
 -- from the reader's clock ('Nothing' before the first read, and always
 -- where there is no clock); the view, the order and the summary the
 -- reader chose; what was read, by page; the reads out, by ticket; the
--- reads of a reader or a sheet before, still out ('dropped'); and the next
--- ticket. And the writes: the expenses being added, in the order asked;
--- the pages writes made, as their answers gave them ('made'); the write
--- out for a reader or a sheet before ('writeAway'); and the next write's
+-- reads dropped and still out ('dropped'); and the next ticket. And the
+-- writes: the expenses being added, in the order asked; the pages writes
+-- made, as their answers gave them ('made'); the write out for a reader or
+-- a sheet before ('writeAway'); and the next write's
 -- ticket.
 --
 -- @c@ is what the surface reads a page through: the host's @Child@ in the
@@ -264,8 +273,9 @@ data Model c = Model
   , reads :: Map PageId Read
   , out :: Map Ticket Asked
   , dropped :: Map Ticket PageId
-  -- ^ The reads asked for a reader or a sheet before this one, by ticket,
-  -- with their pages, until they answer. They are still in flight, so
+  -- ^ The reads asked for a reader or a sheet before this one, or of a
+  -- page an input has listed otherwise since, by ticket, with their pages,
+  -- until they answer. They are still in flight, so
   -- they count among the 'outAtOnce' reads out, and a page of theirs is
   -- not read again until it answers; their answers are dropped.
   , next :: Ticket
@@ -370,8 +380,15 @@ stepOnly event model = case event of
             }
     -- What was read stays, of pages no longer listed too: such a page that
     -- comes back at the same version is not read again. A page a write
-    -- made stands for itself until the input says something new of it.
-    | otherwise -> fill dated {input, made = Map.filterWithKey (\p _ -> listingOf p model.input == listingOf p input) model.made}
+    -- made stands for itself until the input says something new of it. A
+    -- read out whose page the listing now lists otherwise than it was
+    -- asked for, or not at all, is dropped: its answer may tell of the
+    -- page as it was listed before, even if a later input lists the page
+    -- as asked again.
+    | otherwise ->
+        let listed = dated {input, made = Map.filterWithKey (\p _ -> listingOf p model.input == listingOf p input) model.made}
+            (still, obsolete) = Map.partition (asListed listed) model.out
+         in fill listed {out = still, dropped = model.dropped <> map (\a -> a.page) obsolete}
     where
       dated = onDay day model
   Clock day
@@ -392,9 +409,8 @@ stepOnly event model = case event of
       | otherwise -> (model, [])
     Just asked ->
       let freed = model {out = Map.delete ticket model.out}
-          stillListed = any (\l -> l.page == asked.page && l.address == asked.address && l.month == asked.month && l.version == asked.version) (months freed)
        in fill $
-            if stillListed && asked.settings == freed.input.settings
+            if asListed freed asked
               then freed {reads = Map.insert asked.page Read {address = asked.address, month = asked.month, version = asked.version, settings = asked.settings, answer} freed.reads}
               else freed
   Retry ->
@@ -460,6 +476,14 @@ writesNow model
   | any (\a -> a.state == Waiting || a.state == Sending) model.adding = UnderWay
   | any (\a -> case a.state of NotAdded _ -> True; _ -> False) model.adding = SomeRefused
   | otherwise = AllMade
+
+-- | Whether the model lists a read's page as the read was asked for
+-- ('months': as the input lists it, or as a write made it): at the same
+-- address, month and version, under the same settings.
+asListed :: Model c -> Asked -> Bool
+asListed model asked =
+  asked.settings == model.input.settings
+    && any (\l -> l.page == asked.page && l.address == asked.address && l.month == asked.month && l.version == asked.version) (months model)
 
 -- | The model on the day read with an event, if one was read: without a
 -- clock, today stays unknown.

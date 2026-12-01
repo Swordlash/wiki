@@ -724,6 +724,21 @@ spec = describe "a budget's sheet" $ do
       december' `shouldSatisfy` T.isInfixOf "| 2026-12-02 | home | 3.00 | @editor |  |"
       december' `shouldSatisfy` (not . T.isInfixOf "| 4.00 |")
 
+    it "links every page of the month under an expense whose write's answer was lost, since the write may be on either" $ withWiki sheetText household $ \w -> do
+      gate <- newGate
+      writes <- newGate
+      input <- writingInput w gate writes (Just (stopped noon)) editorReading
+      withView (run w.wiki) surface input $ \view -> do
+        let quiet = settleHolding view (holds gate <> holds writes)
+        quiet
+        typeInto view ".budget-add input[name=day]" "2026-11-30"
+        typeInto view ".budget-add input[name=amount]" "3"
+        click view ".budget-add button[type=submit]"
+        quiet
+        held writes >>= traverse_ (\h -> answer writes h (Left (Unconfirmed "The connection dropped.")))
+        quiet
+        findAll view ".budget-unconfirmed .budget-pending-page a" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["November 2026, page 1", "November 2026, page 2"])
+
     it "asks the page view to list the pages again when a lost answer's month has no page, and says the sheet lists none" $ withWiki sheetText [] $ \w -> do
       gate <- newGate
       writes <- newGate

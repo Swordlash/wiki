@@ -122,7 +122,9 @@
 --   waiting ones unsent, in the step that takes it. The answer of a write
 --   out for the reader before changes nothing but the turn: the write
 --   cannot be recalled.
--- * Each change of 'writesNow' is told ('TellWrites'). The host is asked
+-- * Each change of 'writesNow' is told ('TellWrites'), except that the
+--   step that forgets expenses not made, for another reader or sheet,
+--   tells 'Dropped' in its place. The host is asked
 --   to list the pages again ('ListAgain'), after every other effect of the
 --   step, by a write made whose page the input does not list or lists at
 --   another address than the answer's, and by every unconfirmed write.
@@ -290,8 +292,12 @@ data Made c = Made
 -- | 'WritesNow' is the state of the writes as the surface tells it: some
 -- waiting or out ('UnderWay'); every one answered and made, or none asked
 -- ('AllMade'); every one answered and at least one refused
--- ('SomeRefused').
-data WritesNow = UnderWay | AllMade | SomeRefused
+-- ('SomeRefused'). 'Dropped' is only told, never the state 'writesNow'
+-- gives: the step that took another reader or sheet forgot expenses that
+-- were not made (waiting, out, refused or unconfirmed). None is pending
+-- after it, as after 'AllMade', but the expenses were not saved, so a
+-- route held back for them is not followed as though they were.
+data WritesNow = UnderWay | AllMade | SomeRefused | Dropped
   deriving stock (Eq, Show)
 
 -- | 'Model' is what the machine knows: the input; today, as last read
@@ -327,6 +333,12 @@ data Model c = Model
   -- input says something new of the page: the page's version in the
   -- listing ('months'), and the page itself while the input does not
   -- list it.
+  --
+  -- A known gap: a page written that someone else deletes, or moves out
+  -- from under the sheet, before the write's answer comes, and that an
+  -- input stopped listing before the answer, is put back by the answer
+  -- among the pages made. An input that lists it no more again says
+  -- nothing new of it, so it stays, until its read fails.
   , writeAway :: Maybe WriteTicket
   -- ^ A write asked for a reader or a sheet before this one, still out:
   -- no write is sent until it answers, and its answer changes nothing
@@ -397,14 +409,23 @@ data Effect
 
 -- | The step: an event's own rule ('stepOnly'), then the expenses made
 -- whose page was read since taken out ('settle'), the state of the writes
--- told when it changed, and last the ask to list the pages again, if the
--- step asks it.
+-- told when it changed ('Dropped' when expenses not made were forgotten),
+-- and last the ask to list the pages again, if the step asks it.
 step :: Event c -> Model c -> (Model c, [Effect])
 step event model =
   let (stepped, effects) = stepOnly event model
       after = settle stepped
       (lists, others) = partition (== ListAgain) effects
-   in (after, others <> [TellWrites (writesNow after) | writesNow after /= writesNow model] <> take 1 lists)
+      another = after.input.reader /= model.input.reader || after.input.sheet /= model.input.sheet
+      dropped = another && any (\a -> not (isAdded a.state)) model.adding
+      told
+        | dropped = [TellWrites Dropped]
+        | otherwise = [TellWrites (writesNow after) | writesNow after /= writesNow model]
+   in (after, others <> told <> take 1 lists)
+  where
+    isAdded = \case
+      Added _ -> True
+      _ -> False
 
 stepOnly :: Event c -> Model c -> (Model c, [Effect])
 stepOnly event model = case event of

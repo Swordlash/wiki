@@ -461,9 +461,11 @@ data State m = State
   , kept :: Bool
   -- ^ Whether the demo's changes are saved in the browser ('demoKept').
   , settled :: Bool
-  , leaving :: Maybe (Route, Unsaved)
+  , leaving :: Maybe (Route, Set Unsaved)
   -- ^ A route followed away from unsaved changes, about which the reader
-  -- is being asked, and whose changes they are.
+  -- is being asked, and every kind of change not saved that the content
+  -- shown held then. Writes under way alone are waited for; anything else
+  -- is a question that names all of them ('leaveConfirm').
   , entry :: Int
   -- ^ The number of the session history entry for the route shown
   -- ('historyEntry'), which staying in the editor goes back to.
@@ -523,6 +525,16 @@ data State m = State
   -- acts are its events. Every load of the session reads it, in turn.
   , worldAsks :: Asks
   , hereAsks :: Asks
+  , spaceLoads :: Int
+  -- ^ How many loads of the space ('loadHere') are out: each counts from
+  -- its ask to its answer, failed or not, taken or not.
+  , listOut :: Bool
+  -- ^ Whether a list of the space's pages asked again ('listPagesAgain')
+  -- is out.
+  , listWanted :: Bool
+  -- ^ Whether a list of the space's pages was asked for while a load of
+  -- the space or another list was out: it is asked once none is
+  -- ('listWhenFree'), so that one read of the space is out at a time.
   , backlinkAsks :: Asks
   -- ^ The reads of who is asking and the spaces ('loadWorld'), of the
   -- space the route is in ('loadHere'), and of the page's backlinks
@@ -564,23 +576,32 @@ data State m = State
   -- shell's loop ('OptionsLearnt').
   }
 
--- | Whose changes a route followed away would lose ('leaving'): what the
--- question before leaving names.
+-- | A kind of change not saved that a route followed away would lose
+-- ('leaving'), as the question before leaving names it. The content shown
+-- may hold several at once (ticks, and expenses being added), and the
+-- question names every one.
 data Unsaved
   = -- | An editor's text.
     EditorChanges
   | -- | The ticks of a page's tasks, made in the page view and not saved.
     PageTicks
   | -- | Writes that the surface of a plugin's kind of page asked for, under
-    -- way (the budget's expenses being added). Nothing is lost by
-    -- waiting for them: the question says they are being saved, and the
-    -- route is followed once the page view says they are made
-    -- ('KindWrites').
+    -- way (the budget's expenses being added). Alone, nothing is lost by
+    -- waiting for them: the shell says they are being saved, and the route
+    -- is followed once the page view says they are made ('KindWrites').
+    -- With anything else not saved, the question names them too: leaving
+    -- then does not wait for them.
     KindWritesOut
   | -- | A write that the surface of a plugin's kind of page asked for,
     -- refused and shown with why (a budget's expense not added), which
     -- leaving the page loses.
     KindWritesRefused
+  deriving stock (Eq, Ord)
+
+-- | Whether the changes not saved are writes under way, and nothing else:
+-- then the shell waits for them rather than ask ('leaveConfirm').
+waitsOnly :: Set Unsaved -> Bool
+waitsOnly u = u == Set.singleton KindWritesOut
 
 -- | What the administration's section on the wiki's data shows.
 data Panel
@@ -723,6 +744,9 @@ component =
                   , optionsLearnt = Nothing
                   , worldAsks = noAsks
                   , hereAsks = noAsks
+                  , spaceLoads = 0
+                  , listOut = False
+                  , listWanted = False
                   , backlinkAsks = noAsks
                   }
           -- The page's backlinks too, if the backend has them at once, so
@@ -1676,30 +1700,45 @@ component =
             ]
 
     -- Asked when a route is followed away from unsaved changes ('leaving').
-    -- For writes under way, not a question: what is being saved, with a
-    -- busy mark, and a way to leave without waiting.
-    leaveConfirm :: Unsaved -> H.ComponentHTML Action Slots m
-    leaveConfirm KindWritesOut =
-      [hh|
-        <div class="confirm leave-confirm leave-waiting" role="status" aria-busy="true">
-          <p><span class="busy-dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span> A change to this page is being saved. The page you asked for opens once it is saved.</p>
-          <button type="button" class="leave-anyway" onClick={{ const Leave }}>Leave without waiting</button>
-        </div>
-      |]
-    leaveConfirm unsaved =
-      [hh|
-        <div class="confirm leave-confirm" role="alertdialog">
-          <p>{{ question }}</p>
-          <button type="button" class="danger" onClick={{ const Leave }}>Leave</button>
-          <button type="button" onClick={{ const Stay }}>Stay</button>
-        </div>
-      |]
+    -- For writes under way alone, not a question: what is being saved,
+    -- with a busy mark, and a way to leave without waiting. Otherwise a
+    -- question that names everything leaving would lose, writes under way
+    -- included, which leaving then does not wait for.
+    leaveConfirm :: Set Unsaved -> H.ComponentHTML Action Slots m
+    leaveConfirm unsaved
+      | waitsOnly unsaved =
+          [hh|
+            <div class="confirm leave-confirm leave-waiting" role="status" aria-busy="true">
+              <p><span class="busy-dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span> A change to this page is being saved. The page you asked for opens once it is saved.</p>
+              <button type="button" class="leave-anyway" onClick={{ const Leave }}>Leave without waiting</button>
+            </div>
+          |]
+      | otherwise =
+          [hh|
+            <div class="confirm leave-confirm" role="alertdialog">
+              <p>{{ question }}</p>
+              <button type="button" class="danger" onClick={{ const Leave }}>Leave</button>
+              <button type="button" onClick={{ const Stay }}>Stay</button>
+            </div>
+          |]
       where
         question :: Text
-        question = case unsaved of
-          EditorChanges -> "This page has changes that are not saved. Leave the editor and lose them?"
-          PageTicks -> "This page has ticked tasks that are not saved. Leave the page and lose them?"
-          KindWritesRefused -> "This page has an expense that was not added. Leave the page and lose it?"
+        question = case named of
+          [EditorChanges] -> "This page has changes that are not saved. Leave the editor and lose them?"
+          [PageTicks] -> "This page has ticked tasks that are not saved. Leave the page and lose them?"
+          [KindWritesRefused] -> "This page has an expense that was not added. Leave the page and lose it?"
+          _ -> "This page has " <> listed (map phrase named) <> ". Leave the page and lose them?"
+        -- In the order the question names them.
+        named = [u | u <- [EditorChanges, PageTicks, KindWritesRefused, KindWritesOut], Set.member u unsaved]
+        phrase = \case
+          EditorChanges -> "changes in the editor that are not saved"
+          PageTicks -> "ticked tasks that are not saved"
+          KindWritesRefused -> "an expense that was not added"
+          KindWritesOut -> "an expense still being added, which leaving now does not wait for"
+        listed = \case
+          [] -> ""
+          [a] -> a
+          xs -> T.intercalate ", " (initDef [] xs) <> " and " <> lastDef "" xs
 
     notFound :: State m -> H.ComponentHTML Action Slots m
     notFound st =
@@ -1849,21 +1888,22 @@ component =
             -- ('Wiki.App.Browser.followArticleLink'), which is scrolled to.
             modify (\st -> st {entry = now})
             -- Back at the route shown while it waited for writes to be
-            -- saved: the reader stays, and the route left is not followed
-            -- once they are.
+            -- saved, or while it asked about writes refused: the reader
+            -- stays, the question closes, and the route left is not
+            -- followed once the writes are made.
             modify
               ( \st -> case st.leaving of
-                  Just (_, KindWritesOut) -> st {leaving = Nothing}
+                  Just (_, u) | Set.member KindWritesOut u || Set.member KindWritesRefused u -> st {leaving = Nothing}
                   _ -> st
               )
             H.liftEffect revealFragment
           else do
             unsaved <- unsavedShown
-            case unsaved of
-              Just what -> do
+            if null unsaved
+              then arrive r now
+              else do
                 shut <- shutMenu
-                modify (shut . \st -> st {leaving = Just (r, what)})
-              Nothing -> arrive r now
+                modify (shut . \st -> st {leaving = Just (r, unsaved)})
       Leave -> do
         now <- H.liftEffect historyEntry
         gets (\st -> st.leaving) >>= traverse_ ((`arrive` now) . fst)
@@ -1952,25 +1992,29 @@ component =
         H.liftEffect (Storage.setItem LocalStorage pageWidthKey (case width of Compact -> "compact" :: Text; FullWidth -> "full"))
       FromView (Showing page) -> modify (\st -> st {shown = Just page})
       -- The writes of a plugin's surface changed while a route away waits
-      -- for them ('KindWritesOut'): made, the route is followed, unless
-      -- something else not saved asks first; one refused, the reader stays
-      -- where the refusal is shown, as after Stay. Under the question about
-      -- a write refused ('KindWritesRefused'), the sheet below still works:
-      -- any new state of the writes (tried again, discarded, answered)
-      -- changes the fact the question asks about, so it is closed and the
-      -- reader stays, as after Stay; they follow the link again if they
-      -- still want to leave. Under any other question, or none, nothing.
+      -- for them alone ('waitsOnly'): made, the route is followed, unless
+      -- something else not saved asks first; refused, or dropped (another
+      -- reader: they were not saved), the reader stays where they are, as
+      -- after Stay. Under a question that names writes (refused, or under
+      -- way beside something else), the sheet below still works: any new
+      -- state of the writes (tried again, discarded, answered) changes the
+      -- fact the question asks about, so it is closed and the reader stays,
+      -- as after Stay; they follow the link again if they still want to
+      -- leave. Under any other question, or none, nothing.
       FromView (KindWrites w) ->
         gets (\st -> st.leaving) >>= \case
-          Just (r, KindWritesOut) -> case w of
-            WritesUnderWay -> pass
-            WritesRefused -> handleAction Stay
-            WritesMade ->
-              unsavedShown >>= \case
-                Just KindWritesOut -> pass
-                Just other -> modify (\st -> st {leaving = Just (r, other)})
-                Nothing -> handleAction Leave
-          Just (_, KindWritesRefused) -> handleAction Stay
+          Just (r, u)
+            | waitsOnly u -> case w of
+                WritesUnderWay -> pass
+                WritesMade -> do
+                  now <- unsavedShown
+                  if
+                    | null now -> handleAction Leave
+                    | waitsOnly now -> pass
+                    | otherwise -> modify (\st -> st {leaving = Just (r, now)})
+                WritesRefused -> handleAction Stay
+                WritesDropped -> handleAction Stay
+            | Set.member KindWritesRefused u || Set.member KindWritesOut u -> handleAction Stay
           _ -> pass
       -- The plugins' state, which the shell keeps ('pluginState').
       FromPlugins e -> Machine.happen pluginsSpec e
@@ -2293,7 +2337,7 @@ component =
           -- A reload that fails while what is shown has unsaved changes,
           -- or writes of a plugin's surface under way or refused, keeps it
           -- ('stale'): the writes waiting their turn would be lost too.
-          dirty <- isJust <$> unsavedShown
+          dirty <- not . null <$> unsavedShown
           void . Latest.answered worldAsksOf setWorldAsks ticket $ \st ->
             if dirty && st.world == WorldReady then st {stale = Just e} else st {world = WorldFailed e}
 
@@ -2387,24 +2431,22 @@ component =
       PluginsMachine.Install asked u -> Machine.Ask (Machine.run (installExternal u.owner u.manifestText u.bundle u.replaces)) (PluginsMachine.Uploaded asked u.owner u.id . answerOf)
       PluginsMachine.Remove asked owner p -> Machine.Ask (Machine.run (removeExternal owner p)) (PluginsMachine.Removed asked owner p . answerOf)
 
-    -- Whose changes not saved the content shown holds, if any: an
-    -- editor's, or a page view's ticks; or, after them, writes a plugin's
-    -- surface in a page view asked for, under way, or one refused. Asked
-    -- before a route away ('leaving'), and when a reload fails ('stale'),
-    -- where any of them keeps the content. A space taken off the screen
-    -- ('sealScreen') counts only what would be lost ('loses').
-    unsavedShown :: H.HalogenM (State m) Action Slots output m (Maybe Unsaved)
+    -- Every kind of change not saved that the content shown holds: an
+    -- editor's, a page view's ticks, and writes a plugin's surface in a
+    -- page view asked for, under way, or refused. Asked before a route
+    -- away ('leaving'), and when a reload fails ('stale'), where any of
+    -- them keeps the content. A space taken off the screen ('sealScreen')
+    -- counts only what would be lost ('loses').
+    unsavedShown :: H.HalogenM (State m) Action Slots output m (Set Unsaved)
     unsavedShown = do
       editing <- or <$> H.queryAll "editor" (Editor.IsDirty identity)
       ticked <- or <$> H.queryAll "view" (HasUnsaved identity)
       writes <- H.queryAll "view" (KindWritesNow identity)
-      pure $
-        if
-          | editing -> Just EditorChanges
-          | ticked -> Just PageTicks
-          | WritesUnderWay `elem` writes -> Just KindWritesOut
-          | WritesRefused `elem` writes -> Just KindWritesRefused
-          | otherwise -> Nothing
+      pure . Set.fromList $
+        [EditorChanges | editing]
+          <> [PageTicks | ticked]
+          <> [KindWritesOut | WritesUnderWay `elem` writes]
+          <> [KindWritesRefused | WritesRefused `elem` writes]
 
     -- Whether the content shown holds changes that taking it off the
     -- screen would lose: an editor's text, ticks, or a write refused. Writes
@@ -2413,13 +2455,7 @@ component =
     -- them. A reload that failed keeps the content for any of them, writes
     -- under way included ('unsavedShown').
     loses :: H.HalogenM (State m) Action Slots output m Bool
-    loses =
-      unsavedShown <&> \case
-        Just EditorChanges -> True
-        Just PageTicks -> True
-        Just KindWritesOut -> False
-        Just KindWritesRefused -> True
-        Nothing -> False
+    loses = unsavedShown <&> \u -> any (`Set.member` u) [EditorChanges, PageTicks, KindWritesRefused]
 
     -- Load the space the route is in, unless it is the one loaded already
     -- (or even then, if forced).
@@ -2437,19 +2473,23 @@ component =
               -- meanwhile.
               unless (hereIs path st.here) $ modify (\s -> s {here = LoadingSpace path})
               ticket <- Latest.asking hereAsksOf setHereAsks
+              modify (\s -> s {spaceLoads = s.spaceLoads + 1})
               result <- fetchHere path
+              modify (\s -> s {spaceLoads = s.spaceLoads - 1})
               -- Unless the route has moved to another space meanwhile, or
               -- a newer answer was taken ("Wiki.App.View.Latest"). A
               -- reload of the space shown that fails while it has unsaved
               -- changes, or writes of a plugin's surface under way or
               -- refused, keeps it ('stale').
               keep <- case result of
-                SpaceFailed _ _ e | hereIs path st.here -> unsavedShown <&> \u -> e <$ guard (isJust u)
+                SpaceFailed _ _ e | hereIs path st.here -> unsavedShown <&> \u -> e <$ guard (not (null u))
                 _ -> pure Nothing
               void . Latest.answered hereAsksOf setHereAsks ticket $ \s ->
                 if spaceOfRoute s.route == Just path
                   then maybe s {here = result} (\e -> s {stale = Just e}) keep
                   else s
+              -- A list of the pages wanted meanwhile is asked now.
+              listWhenFree
       -- Loaded again, or loaded for the first time, as for the server's
       -- prerender: the backlinks are part of what settles. Otherwise
       -- the route has moved within what was shown, and is announced
@@ -2459,28 +2499,44 @@ component =
     -- The pages of the space shown read again, as a plugin's surface in
     -- the page view asks ('ListPagesAgain'): a write of its own may have
     -- made a page the list does not hold. Only the list: no load of the
-    -- world, no new generation, no fetch of the page. The answer is a
-    -- read of the space's pages, so it takes a ticket among them
-    -- ('hereAsks'): a later load of the space wins over it, and it wins
-    -- over an earlier load still out, which then cannot put back the
-    -- space's record either. It replaces the pages only while the route
-    -- is still in that space and the space is shown; the record of the
-    -- space shown then stays. A list that fails changes nothing and takes
-    -- no ticket, so an earlier load's answer is still taken. The home
+    -- world, no new generation, no fetch of the page. One read of the
+    -- space is out at a time: while a load of the space ('loadHere') or
+    -- another list is out, the list is only marked wanted, and asked when
+    -- that one answers, failed or not ('listWhenFree'). So a list never
+    -- answers over a load asked before it, whose record of the space it
+    -- would drop. The answer takes a ticket among the reads of the space
+    -- ('hereAsks'), so that a load asked after it wins over it. It
+    -- replaces the pages only while the route is still in that space and
+    -- the space is shown; the record of the space shown then stays. A
+    -- list that fails changes nothing and takes no ticket. The home
     -- page's space, shown as its one page, is not listed.
     listPagesAgain :: H.HalogenM (State m) Action Slots output m ()
-    listPagesAgain =
-      gets (\st -> st.here) >>= \case
-        InSpace path@(_ : _) space _ -> do
-          ticket <- Latest.asking hereAsksOf setHereAsks
-          listed <- H.async (endPreload >> listPages space.id)
-          for_ listed $ \pages -> do
-            let relisted s = case s.here of
-                  InSpace p x _ | p == path, x.id == space.id, spaceOfRoute s.route == Just path -> Just s {here = InSpace p x pages}
-                  _ -> Nothing
-            still <- gets (isJust . relisted)
-            when still . void $ Latest.answered hereAsksOf setHereAsks ticket (\s -> fromMaybe s (relisted s))
-        _ -> pass
+    listPagesAgain = do
+      busy <- state $ \st ->
+        if st.spaceLoads > 0 || st.listOut
+          then (True, st {listWanted = True})
+          else (False, st {listWanted = False})
+      unless busy $
+        gets (\st -> st.here) >>= \case
+          InSpace path@(_ : _) space _ -> do
+            ticket <- Latest.asking hereAsksOf setHereAsks
+            modify (\st -> st {listOut = True})
+            listed <- H.async (endPreload >> listPages space.id)
+            modify (\st -> st {listOut = False})
+            for_ listed $ \pages -> do
+              let relisted s = case s.here of
+                    InSpace p x _ | p == path, x.id == space.id, spaceOfRoute s.route == Just path -> Just s {here = InSpace p x pages}
+                    _ -> Nothing
+              still <- gets (isJust . relisted)
+              when still . void $ Latest.answered hereAsksOf setHereAsks ticket (\s -> fromMaybe s (relisted s))
+            listWhenFree
+          _ -> pass
+
+    -- The list of the space's pages wanted while another read of the
+    -- space was out, asked once none is.
+    listWhenFree :: H.HalogenM (State m) Action Slots output m ()
+    listWhenFree =
+      whenM (gets (\st -> st.listWanted && st.spaceLoads == 0 && not st.listOut)) listPagesAgain
 
     -- Load the backlinks of the page the route shows ('backlinksOf'), or
     -- forget those of another. Unless the route has moved to another page

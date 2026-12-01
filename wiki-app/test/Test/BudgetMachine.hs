@@ -320,12 +320,13 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
         (_, e3) = step (Wrote (WriteTicket 0) (Left (Unconfirmed "The connection dropped."))) m2
     lastMay e3 `shouldBe` Just ListAgain
 
-  it "forgets every expense at a change of reader, sends nothing that waited, and sends the next write only once the one out answers" $ do
+  it "forgets every expense at a change of reader, tells them dropped, sends nothing that waited, and sends the next write only once the one out answers" $ do
     let input = (inputOf (serverOf startPages startSettings) 0 SheetB) {months = []}
         (m1, _) = step (Submitted (expenseOf 2 0 1)) (initial input)
         (m2, _) = step (Submitted (expenseOf 2 0 2)) m1
         (m3, e3) = step (Inputs input {reader = 1} Nothing) m2
-    e3 `shouldBe` [TellWrites AllMade]
+    -- Told as dropped, not as made: they were not saved.
+    e3 `shouldBe` [TellWrites Dropped]
     (m3.adding, m3.writeAway) `shouldBe` ([], Just (WriteTicket 0))
     let (m4, e4) = step (Submitted (expenseOf 2 0 3)) m3
     e4 `shouldBe` [TellWrites UnderWay]
@@ -1134,8 +1135,11 @@ stepped sim checks event =
               ]
         , counterexample ("a change of the reader or the sheet leaves no expense being added and sends no write, " <> when') $
             not epochChanged || (null model.adding && null [() | WriteExpense {} <- effects])
-        , counterexample ("each change of the writes' state told, and only a change, " <> when') $
-            [n | TellWrites n <- effects] === [writesNow model | writesNow model /= writesNow prior]
+        , counterexample ("each change of the writes' state told, and only a change; dropped in its place when a change of the reader or the sheet forgets expenses not made, " <> when') $
+            [n | TellWrites n <- effects]
+              === if epochChanged && any (\a -> case a.state of Added _ -> False; _ -> True) prior.adding
+                then [Dropped]
+                else [writesNow model | writesNow model /= writesNow prior]
         , counterexample ("the host asked to list the pages again, after every other effect of the step, exactly when a write's answer names a page the input does not list, or lists at another address, or is unconfirmed, " <> when') $
             let lists = length [() | ListAgain <- effects]
                 sending t = any (\a -> a.ticket == t && a.state == Sending) prior.adding
@@ -1263,7 +1267,7 @@ stepped sim checks event =
           , obsolete = obsolete'
           , movedBack = sim'.movedBack + length cameBack
           , allowed = allowed'
-          , told = fromMaybe sim'.told (lastMay [n | TellWrites n <- effects])
+          , told = fromMaybe sim'.told (lastMay [if n == Dropped then AllMade else n | TellWrites n <- effects])
           , leftAfterRead = sim'.leftAfterRead + length [() | (_, Just p) <- gone, Map.member p model.reads]
           , madeReadKept = sim'.madeReadKept + length (filter (`Map.member` model.reads) madeUnlisted)
           , atBound = sim'.atBound + (if Map.size model.out == outAtOnce then 1 else 0)

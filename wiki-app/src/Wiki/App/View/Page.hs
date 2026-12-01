@@ -513,7 +513,7 @@ component =
                 <> [viewerOf place page | deck]
                 <> [textAndPanel st place rendered text page contents]
                 <> [ticksBar st]
-                <> kindViewOf input page
+                <> kindViewOf input (isJust st.chainProblem) page
                 <> Reading.attachmentList page.attachments addresses
                 <> [commentsOf st place text page CommentsView.Below | commentsHere input]
           place = placeOf input page addresses (threadsOf st).people
@@ -688,9 +688,11 @@ component =
     -- that is on brings: the page is then a document. The surface is
     -- given the reader's clock to read when it needs the time; the view
     -- reads none for it.
-    kindViewOf :: Input -> Page -> [H.ComponentHTML Action Slots m]
-    kindViewOf input page =
-      [ HH.slot "kindView" owner.id k.surface (kindInputOf input owner.id k.kind page) (KindOut owner.id)
+    -- A page shown read only ('actions': its versions came wrong from the
+    -- server) gives its surface no right to edit either.
+    kindViewOf :: Input -> Bool -> Page -> [H.ComponentHTML Action Slots m]
+    kindViewOf input readOnly page =
+      [ HH.slot "kindView" owner.id k.surface (kindInputOf input readOnly owner.id k.kind page) (KindOut owner.id)
       | isNothing input.version
       , Just (owner, k) <- [find (\(_, v) -> v.kind == page.kind) (contributed (pluginsOn input.context) (plugins @m)).pageKinds]
       ]
@@ -1164,9 +1166,11 @@ component =
       -- now, on this visit, for the shell's question before a route is
       -- left ('KindWritesNow') and the browser's before the tab is closed;
       -- and told to the shell, which may be waiting for them.
+      -- Writes dropped leave nothing pending: kept as made, and told the
+      -- shell as dropped.
       KindOut owner (Writes w) -> withPage $ \page -> do
         before <- get
-        modify (\st -> st {kindWrites = Just Told {owner, page = page.id, visit = st.visit, state = w}})
+        modify (\st -> st {kindWrites = Just Told {owner, page = page.id, visit = st.visit, state = if w == WritesDropped then WritesMade else w}})
         settleWrites before
         H.raise (KindWrites w)
       -- A write that makes the shell reload, so, as a form, only without
@@ -1317,7 +1321,7 @@ component =
         st <- get
         if
           | unsaved st -> stage (Ticking.Problem ("The page could not be read again: " <> errorMessage e <> " Your ticks are kept."))
-          | writesNow st /= WritesMade -> pass
+          | keepsOnFailure st -> pass
           | otherwise -> modify (\now -> now {loaded})
       Loading -> modify (\st -> st {loaded})
 
@@ -1339,8 +1343,12 @@ component =
       case loaded of
         Ready new _ _ _ | not (takesPage shown new) -> Body.settleOwned ownersOf' setOwners owner False $> False
         _ -> do
-          -- The addresses shown are this fetch's from now on.
-          Body.settleOwned ownersOf' setOwners owner True
+          -- The addresses shown are this fetch's from now on, unless the
+          -- fetch failed and the page shown stays ('keepsOnFailure'): then
+          -- the page shown keeps its addresses (its attachments, its
+          -- images), and the failed fetch's owner is let go.
+          kept <- gets (\st -> isFailed loaded && keepsOnFailure st)
+          Body.settleOwned ownersOf' setOwners owner (not kept)
           before <- get
           adopt loaded
           -- A page of another kind now: its surface is another.
@@ -1513,6 +1521,17 @@ component =
       Just t | t.visit == st.visit && kindMounted st == Just (t.owner, t.page) -> t.state
       _ -> WritesMade
 
+    -- Whether a failed fetch leaves the page shown as it is ('adopt'):
+    -- while it has ticks not saved, or the surface of its kind has writes
+    -- under way or refused, which showing the failure would lose.
+    keepsOnFailure :: State -> Bool
+    keepsOnFailure st = unsaved st || writesNow st /= WritesMade
+
+    isFailed :: Loaded -> Bool
+    isFailed = \case
+      Failed _ -> True
+      _ -> False
+
     -- Whether writes the kind's surface asked for are under way.
     writesOut :: State -> Bool
     writesOut st = writesNow st == WritesUnderWay
@@ -1528,6 +1547,13 @@ component =
     -- forgotten, the browser's question follows 'asksFirst', and the shell,
     -- which may be waiting for writes no longer under way here, is told
     -- there is nothing more to wait for. Nothing here waits.
+    --
+    -- A known gap: the shell asks before writes are lost only when a route
+    -- is followed away, and the browser only when the tab is closed. The
+    -- surface is also taken off the screen by the page's own changes: the
+    -- page moved through its form ('Changed' with a route), deleted, made
+    -- another kind, or shown at an old version. Writes waiting their turn,
+    -- and refused ones, are then lost without a question.
     settleWrites :: State -> H.HalogenM State Action Slots ViewOutput m ()
     settleWrites before = do
       modify $ \st -> case st.kindWrites of
@@ -1828,8 +1854,13 @@ copiedLabel c = case c.outcome of
 -- nothing derived from its input between renders): a calendar has a page
 -- a day, and a search of the list for each day and each page above it took
 -- seconds a render for years of days.
-kindInputOf :: (MonadLoad m) => Input -> PluginId -> PageKind -> Page -> KindInput m
-kindInputOf input owner kind page =
+--
+-- The reader may edit through the surface ('KindInput''s @mayEdit@) only
+-- where the page view offers its own Edit: they may edit the space, and
+-- the page is not shown read only (the Bool: the versions the server sent
+-- of a page of an encrypted space were found wrong, 'chainProblem').
+kindInputOf :: (MonadLoad m) => Input -> Bool -> PluginId -> PageKind -> Page -> KindInput m
+kindInputOf input readOnly owner kind page =
   KindInput
     { page
     , under
@@ -1842,7 +1873,7 @@ kindInputOf input owner kind page =
     , refused = refusalFor owner input.context.optionsRefused
     , writingOptions = Set.member owner input.context.optionsWriting
     , settingsRead = input.context.settingsRead
-    , mayEdit = mayEdit input.context page.space
+    , mayEdit = mayEdit input.context page.space && not readOnly
     , reader = input.context.sessionNumber
     , clock = input.clock
     }

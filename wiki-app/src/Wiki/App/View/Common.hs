@@ -232,9 +232,12 @@ data ViewQuery a
 -- wait their turn ('WritesUnderWay'); every write has answered and each
 -- was made ('WritesMade'), which is also the state of a surface with no
 -- write; every write has answered and at least one was refused
--- ('WritesRefused'), which the surface shows with why. The page view tells
--- the shell each change ('KindWrites').
-data WritesState = WritesUnderWay | WritesMade | WritesRefused
+-- ('WritesRefused'), which the surface shows with why. 'WritesDropped' is
+-- only told, never kept as a state: the surface forgot writes that were
+-- not made (another reader signed in, or another page shown), so nothing
+-- is pending, as after 'WritesMade', but those writes were not saved. The
+-- page view tells the shell each change ('KindWrites').
+data WritesState = WritesUnderWay | WritesMade | WritesRefused | WritesDropped
   deriving stock (Eq, Show)
 
 -- | The wiki's built-in math macros as the administration keeps them, as

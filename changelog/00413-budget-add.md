@@ -39,11 +39,13 @@ title: Add an expense from a budget's sheet
   first: "This page has an expense that was not added. Leave the page and
   lose it?", with Leave and Stay; closing the tab asks too. "Try again"
   or "Discard" under that question closes it, and you stay on the sheet:
-  follow the link again to leave.
+  follow the link again to leave. When the page also has ticked tasks not
+  saved, or an expense still being added, the one question names them
+  all.
 
 - When the answer to adding an expense is lost on the way (the connection
   dropped), the expense stays under the form as "It may have been added",
-  with a link to the month's page to look at, and "Add again" and
+  with a link to each of that month's pages to look at, and "Add again" and
   "Discard"; it is never added a second time by itself. The sheet lists
   its month's pages again, so a page the lost answer made shows up; if
   the connection is still down, the sheet and the expenses under its form

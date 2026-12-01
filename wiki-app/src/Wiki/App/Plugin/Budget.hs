@@ -357,7 +357,7 @@ surface =
         -- The expenses being added, in the order asked: being added;
         -- refused with why, "Try again" and "Discard"; or, when the write's
         -- answer did not arrive, said to be maybe added, with what
-        -- happened, a link to the month's page to look at (or, while the
+        -- happened, a link to each page of the month to look at (or, while the
         -- sheet lists no page for the month, that it lists none: the write
         -- may have made one, and the pages are listed again), "Add again"
         -- and "Discard".
@@ -378,8 +378,8 @@ surface =
                       {% end %}
                       {% for what in maybeToList (unconfirmedOf a.state) %}
                         <span class="budget-pending-state" role="alert">It may have been added: {{ what }}</span>
-                        {% for l in maybeToList (monthPageOf a.expense) %}<span class="budget-pending-page">{{ pageLink l (monthName l.month) }}</span>{% end %}
-                        {% if isNothing (monthPageOf a.expense) %}<span class="budget-pending-page">The sheet lists no page for this month.</span>{% end %}
+                        {% for (l, name) in monthPagesOf a.expense %}<span class="budget-pending-page">{{ pageLink l name }}</span>{% end %}
+                        {% if null (monthPagesOf a.expense) %}<span class="budget-pending-page">The sheet lists no page for this month.</span>{% end %}
                         <span class="budget-pending-actions">
                           <button type="button" class="retry" onClick={{ const (AddAgain a.ticket) }}>Add again</button>
                           <button type="button" onClick={{ const (Discard a.ticket) }}>Discard</button>
@@ -393,9 +393,13 @@ surface =
                 </ul>
               |]
             ]
-        -- The page an expense of this month is written to: the first the
-        -- sheet lists for its month, if it lists one.
-        monthPageOf e = find (\l -> l.month == dayPeriod e.day) (M.months model)
+        -- The pages an expense of this month may have been written to:
+        -- every page the sheet lists for its month, each with its link's
+        -- text. Two pages of one month are expected (two readers made the
+        -- month's first page at once), and the write may be on either.
+        monthPagesOf e = case filter (\l -> l.month == dayPeriod e.day) (M.months model) of
+          [l] -> [(l, monthName l.month)]
+          ls -> [(l, monthName l.month <> ", page " <> show i) | (i, l) <- zip [1 :: Int ..] ls]
         pendingText e = T.intercalate " · " (filter (not . T.null) [dayText e.day, e.category, amountText settings e.amount, if settings.settlement then payerText e.payer else "", e.note])
 
         -- The view's switch, and the order of the list.
@@ -710,6 +714,7 @@ writesState = \case
   M.UnderWay -> WritesUnderWay
   M.AllMade -> WritesMade
   M.SomeRefused -> WritesRefused
+  M.Dropped -> WritesDropped
 
 -- | Whether the reader administers the sheet: an administrator of its
 -- space, or the sheet's author. Such a reader names who paid an expense.

@@ -383,7 +383,10 @@ newtype OptionsChange = ChangeOptions (Maybe Value -> Either Text (Maybe Value))
 -- and why their last write was refused ('AgentInput''s @options@ and
 -- @refused@), whether a write of those options is out or waits its turn,
 -- whether those options are the ones the server keeps for the reader
--- (@settingsRead@), whether the reader may edit the page's space, the reader's
+-- (@settingsRead@), whether the reader may edit through the page (they may
+-- edit its space, and the page view does not show the page read only, as
+-- it does when the versions the server sent of a page of an encrypted
+-- space were found wrong), the reader's
 -- session (the shell's number of it: the same user signed out and in again
 -- is another session), and the reader's clock ("Wiki.App.Browser"'s
 -- 'ReaderClock': the present time in the reader's time zone, and how long

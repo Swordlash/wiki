@@ -79,12 +79,13 @@ import Halogen.TH (hh)
 import Protolude hiding (State)
 import Web.DOM.Internal.Types (Element)
 import Web.Event.Event (EventType (..))
-import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindView (..), Link, LinkClick, Manifest (..), OptionsChange (..), PageText (..), Plugin (..), PluginId, ReaderClock (..), StartSection (..), attr, builtin, followLink, kindData, linkAddress, linkProps, openLink)
+import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindView (..), Link, LinkClick, Manifest (..), Options (..), OptionsChange (..), PageText (..), Plugin (..), PluginId, ReaderClock (..), StartSection (..), attr, builtin, followLink, kindData, linkAddress, linkProps, openLink)
 import Wiki.App.Plugin.Calendar.Brief qualified as Brief
 import Wiki.App.Plugin.Calendar.Clock (pauseUntil)
 import Wiki.App.Plugin.Calendar.Island (Marked (..), clickedDay, drawnProblem, dropMonth, foldList, showEntries, showMonth, shownRange)
 import Wiki.App.Plugin.Calendar.Machine qualified as M
 import Wiki.App.Plugin.Calendar.Options (Subscription (..), isSubscribed, subscribe, unsubscribe)
+import Wiki.App.Plugin.Calendar.Settings qualified as Settings
 import Wiki.Core.Markdown.Day (DayEntry, dayOfTitle)
 import Wiki.Core.Page (Page (..), PageSummary (..))
 import Wiki.Core.PageKind (calendarKind)
@@ -98,7 +99,7 @@ calendar =
     , agent = Nothing
     , pageKind = Just KindView {kind = calendarKind, label = "Calendar", hint = "A month with its days, the pages under it titled with a date.", surface = surfaceWith browserIsland}
     , start = Just StartSection {surface = Brief.section}
-    , options = Nothing
+    , options = Just (Options Settings.component)
     }
 
 -- | The plugin's id.

@@ -40,7 +40,7 @@ import Wiki.App.Assistant.Sync (MonadVault)
 import Wiki.App.Backend
   ( MonadLoad (..)
   , MonadWiki (..)
-  , Session
+  , Session (..)
   , WikiError (..)
   , session
   )
@@ -68,10 +68,12 @@ import Wiki.App.View.Editor qualified as Editor
 import Wiki.Core.Id (UserId (..))
 import Wiki.Core.Slug (Slug, mkSlug)
 import Wiki.Core.Space (Space (id))
+import Wiki.Core.User (Standing (..))
 
 spec :: Spec
 spec = do
   section
+  operatorSettings
   startOnSignOut
   editor
   external
@@ -113,6 +115,9 @@ data Holding = Holding
   , stateRefused :: Bool
   -- ^ Whether every write of a user's state of a plugin fails, as one
   -- the network loses does.
+  , operator :: Bool
+  -- ^ Whether the session is the server's operator's, on its admin
+  -- listener.
   , spacesHeld :: Maybe (IORef Bool)
   -- ^ While it says so, the list of the spaces (a load of the world's)
   -- is held in the gate.
@@ -143,7 +148,11 @@ instance (MonadIslands m, MonadIO m) => MonadIslands (Holder m) where
 instance (MonadUUID m) => MonadUUID (Holder m) where
   generateV4 = lift generateV4
 
+-- The session as the backend gives it, or, for 'operator', as the
+-- server's admin listener gives it: its operator, who is no account. The
+-- list of the spaces, held while 'spacesHeld' says so.
 instance (MonadWiki m, MonadIO m) => MonadWiki (Holder m) where
+  session = Holder (asks (\h -> h.operator)) >>= \op -> (\s -> if op then s {standing = Operator} else s) <$> lift session
   listSpaces = do
     held' <- Holder (asks (\h -> h.spacesHeld)) >>= maybe (pure False) (liftIO . readIORef)
     when held' (heldBy "spaces")
@@ -234,7 +243,7 @@ withSection st body = withShellAt st free (UserSettings PluginsSection) (\view _
 
 -- | Nothing held, nothing failed.
 free :: Holding
-free = Holding {gate = Nothing, failing = False, afterHandled = False, readHeld = False, framesAsked = Nothing, filesChosen = Nothing, stateRefused = False, spacesHeld = Nothing, gateClosing = False}
+free = Holding {gate = Nothing, failing = False, afterHandled = False, readHeld = False, framesAsked = Nothing, filesChosen = Nothing, stateRefused = False, operator = False, spacesHeld = Nothing, gateClosing = False}
 
 -- | Each plugin's row: its id, whether it shows on, and its switch's
 -- state.
@@ -422,6 +431,16 @@ section = describe "Wiki.App.View.Plugins, in the shell on the in-memory DOM" $ 
       choicesOf wiki "user-editor" `shouldReturn` mempty
       choicesOf wiki "user-admin" `shouldReturn` Map.fromList [(assistant, choice PluginOff)]
 
+-- | The settings the server's operator has: the assistant's, as before the
+-- calendar's options came, with its controls and no prompt to sign in.
+operatorSettings :: Spec
+operatorSettings = describe "the settings of the server's operator" $
+  it "shows the assistant's settings with their controls, not a prompt to sign in" $
+    withShellAt (demoState demoNow) {current = Just (UserId "user-admin")} free {operator = True} (UserSettings AssistantSection) $ \view _ _ _ -> do
+      textOf view ".settings-view h1" `shouldReturn` "Writing assistant"
+      length <$> findAll view ".settings-plugin-options" `shouldReturn` 1
+      length <$> findAll view ".settings-plugin-options .sign-in-hint" `shouldReturn` 0
+
 -- | The start page's sections when a sign-out starts. A section shows what
 -- it read in encrypted spaces, decrypted: it is taken out in the step that
 -- starts the sign-out, before the request goes, and stays out when the
@@ -448,6 +467,21 @@ startOnSignOut = describe "the start page's sections, when a sign-out starts" $ 
       HS.notify changes.listener signedInAgain
       quiet
       textOf view ".start-brief-title" `shouldReturn` "Today"
+
+  it "take the calendar's options out of Settings at a refused sign-out too, and bring them back with a load asked after" $ do
+    changes <- HS.create
+    signedInAgain <- adminsSession
+    withShellAtWith (telling changes) (subscribed (demoState demoNow)) free (UserSettings PluginsSection) $ \view _ _ quiet -> do
+      let calendarRows = length <$> findAll view ".settings-plugin-options[data-plugin=calendar] .calendar-subscribed"
+      calendarRows `shouldReturn` 1
+      click view ".account-toggle"
+      quiet
+      click view ".account-menu .sign-out"
+      quiet
+      length <$> findAll view ".settings-plugin-options[data-plugin=calendar]" `shouldReturn` 0
+      HS.notify changes.listener signedInAgain
+      quiet
+      calendarRows `shouldReturn` 1
 
   it "stay out when a load of the world asked before the sign-out answers, and come back with one asked after" $ do
     gate <- newGate

@@ -103,7 +103,7 @@ spec = describe "Wiki.App.View.SecretField" $ do
       textOf view (token ".secret-field-state") `shouldReturn` "Not set"
       -- The item stays, with no secret.
       kept `shouldReturn` Just mempty
-      outputs view `shouldReturn` ([] :: [OptionsOutput])
+      length <$> (outputs view :: IO [OptionsOutput]) `shouldReturn` 0
 
   it "reads again in every field when the vault is unlocked or locked here, or a secret is kept elsewhere" $
     withSecretive $ \Mounted {view, run, can} -> do
@@ -153,7 +153,7 @@ spec = describe "Wiki.App.View.SecretField" $ do
         can = capabilities (viewContextAs router session [] 0) manifest
         anthropic selector = "[data-provider=anthropic] " <> selector
         controls = map anthropic [".assistant-service", ".assistant-model", ".assistant-default-effort", ".assistant-test"]
-    withView (onDevice d . served server . browsing) AssistantOptions.component OptionsInput {user = Just alice, options = Nothing, refused = Nothing, adopted = True, can} $ \view -> do
+    withView (onDevice d . served server . browsing) AssistantOptions.component OptionsInput {user = Just alice, options = Nothing, refused = Nothing, adopted = True, can, reader = 0, writingOptions = False, settingsRead = True, pageSettled = True, own = Nothing, personal = Left can.optionsLink} $ \view -> do
       settle view
       -- Another device stores the vault before each of the keep's tries:
       -- every try is refused.
@@ -172,7 +172,7 @@ spec = describe "Wiki.App.View.SecretField" $ do
   -- settings where the provider was changed went back without a word.
   it "says why a change of the assistant's options was not kept, and shows the server's options again" $
     withAssistant $ \run can -> do
-      let given options refused = OptionsInput {user = Just alice, options, refused, adopted = True, can}
+      let given options refused = OptionsInput {user = Just alice, options, refused, adopted = True, can, reader = 0, writingOptions = False, settingsRead = True, pageSettled = True, own = Nothing, personal = Left can.optionsLink}
       withView run AssistantOptions.component (given Nothing Nothing) $ \view -> do
         settle view
         -- The provider's radio buttons, Anthropic's and OpenAI's, and which
@@ -187,7 +187,7 @@ spec = describe "Wiki.App.View.SecretField" $ do
         chosen <-
           outputs view <&> \case
             [SaveOptions o] -> o
-            other -> panic ("one save of the options, not " <> show other)
+            other -> panic ("one save of the options, not " <> show (length other) <> " outputs")
         -- The shell's plugins' state takes the choice and writes it, and
         -- gives the settings the options chosen while the write is out.
         let (out, effects) = PluginsMachine.step (PluginsMachine.OptionsChosen assistantId chosen) (PluginsMachine.initialWith (Just Plugins {offForWiki = mempty, mine = mempty}) 0)
@@ -232,7 +232,7 @@ spec = describe "Wiki.App.View.SecretField" $ do
   -- kept for Anthropic's own service, and the options name a gateway.
   it "says in the assistant's settings that a key kept for another address is not used, and sends it to no other address" $
     withKeptElsewhere $ \run can asked -> do
-      let given options = OptionsInput {user = Just alice, options = Just options, refused = Nothing, adopted = True, can}
+      let given options = OptionsInput {user = Just alice, options = Just options, refused = Nothing, adopted = True, can, reader = 0, writingOptions = False, settingsRead = True, pageSettled = True, own = Nothing, personal = Left can.optionsLink}
           anthropic selector = "[data-provider=anthropic] " <> selector
       withView run AssistantOptions.component (given atGateway) $ \view -> do
         settle view
@@ -398,7 +398,7 @@ withSecretive test = do
   let session = (anonymousIn Open) {B.user = Just User {id = alice, login = Login "alice", displayName = "Alice", avatar = Nothing}}
       can = capabilities (viewContextAs router session [] 0) secretiveManifest
   surface <- maybe (panic "the plugin has settings") (\(Options o) -> pure o) (secretive @(Served (Fake MemDOM))).options
-  withView run surface OptionsInput {user = Just alice, options = Nothing, refused = Nothing, adopted = True, can} $ \view -> do
+  withView run surface OptionsInput {user = Just alice, options = Nothing, refused = Nothing, adopted = True, can, reader = 0, writingOptions = False, settingsRead = True, pageSettled = True, own = Nothing, personal = Left can.optionsLink} $ \view -> do
     settle view
     test Mounted {view, run, can, kept}
 
@@ -431,7 +431,7 @@ assistantSettingsOnB adopted = do
   let session = (anonymousIn Open) {B.user = Just User {id = alice, login = Login "alice", displayName = "Alice", avatar = Nothing}}
       can = capabilities (viewContextAs router session [] 0) manifest
   atStart <- fetches
-  withView (onDevice b . served server . browsing) AssistantOptions.component OptionsInput {user = Just alice, options = Nothing, refused = Nothing, adopted, can} $ \view -> do
+  withView (onDevice b . served server . browsing) AssistantOptions.component OptionsInput {user = Just alice, options = Nothing, refused = Nothing, adopted, can, reader = 0, writingOptions = False, settingsRead = True, pageSettled = True, own = Nothing, personal = Left can.optionsLink} $ \view -> do
     settle view
     states <- traverse (\p -> textOf view ("[data-secret=" <> p <> "] .secret-field-state")) ["anthropic", "openai"]
     atEnd <- fetches

@@ -132,14 +132,14 @@ spec = describe "plugins" $ do
     $ it "gives a plugin's options whether the plugin is on or off"
     $
     -- 'contributed' takes the set of plugins on; the options take none.
-    map fst (optionsOf builtins) `shouldBe` [PluginId "assistant"]
+    map fst (optionsOf builtins) `shouldBe` [PluginId "assistant", PluginId "calendar"]
 
   describe "contributed" $ do
     it "gives every built-in plugin's contribution when every plugin is on" $ do
       let given = contributed builtinIds builtins
       length given.diagnostics `shouldBe` 1
       (\(m, _) -> m.id) <$> given.agent `shouldBe` Just (PluginId "assistant")
-      map fst (optionsOf builtins) `shouldBe` [PluginId "assistant"]
+      map fst (optionsOf builtins) `shouldBe` [PluginId "assistant", PluginId "calendar"]
     it "gives nothing of a plugin that is off" $ do
       length (contributed (Set.delete (PluginId "errors") builtinIds) builtins).diagnostics `shouldBe` 0
       length (contributed (Set.delete (PluginId "assistant") builtinIds) builtins).diagnostics `shouldBe` 1

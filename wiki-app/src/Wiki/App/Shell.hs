@@ -157,7 +157,7 @@ import Web.Event.Event (Event)
 import Web.Storage.Storage (StorageKind (..))
 import Web.Storage.Storage qualified as Storage
 import Wiki.Api.Links (archiveExportUrl)
-import Wiki.Api.Plugins (PluginId, Plugins (..), WikiPlugins (..))
+import Wiki.Api.Plugins (PluginId (..), Plugins (..), WikiPlugins (..))
 import Wiki.Api.Plugins.External (ExternalPlugins)
 import Wiki.Api.ServerSettings (HomePage (showAnonymous, title))
 import Wiki.App.Account (Accounts (..), SignInError (..))
@@ -181,8 +181,8 @@ import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Islands qualified as Islands
 import Wiki.App.Live (Feed (..), Live (..))
 import Wiki.App.Offline (browserOnline, install, installAvailable, installChanges, offlineCopy)
-import Wiki.App.Plugin (Manifest (..), Options (..), OptionsChange (..), OptionsInput (..), OptionsOutput (..), Plugin (..), StartInput (..), StartSection (..))
-import Wiki.App.Plugin.Host (capabilities, ownPages)
+import Wiki.App.Plugin (KindView (..), Manifest (..), Options (..), OptionsChange (..), OptionsInput (..), OptionsOutput (..), Plugin (..), StartInput (..), StartSection (..))
+import Wiki.App.Plugin.Host (capabilities, ownPages, ownPersonal)
 import Wiki.App.Plugin.Registry (Contributed (..), assistantId, contributed, optionsFor, plugins, pluginsOn, refusalFor)
 import Wiki.App.Recent (rememberVisit)
 import Wiki.App.Route (AdminSection, Route (..), SettingsSection (..), adminSections, locationRoute, sectionName, sectionTitle, settingsName, settingsSections, settingsTitle, settledRoute)
@@ -530,16 +530,18 @@ data State m = State
   -- ("Wiki.App.View.Migration.Machine"). The shell runs it, so that a run
   -- goes on whatever view is shown, and gives the options it finds to
   -- the plugins' state.
-  , startShut :: Maybe Asks
-  -- ^ Whether the start page's sections are taken out, with the loads of
-  -- the world asked by then: from the step that starts a sign-out, hears
-  -- another tab's, or finds the session ended ('shutStart'), until the
-  -- answer of a load of the world asked after it. A section shows what it
-  -- read in encrypted spaces, decrypted; taken out, it goes with what it
-  -- showed, and the answers it waits for go nowhere. A load asked before
-  -- answers with the session as it was, and opens nothing. A gate closed
-  -- by a route followed shuts nothing: the start page leaves every gate,
-  -- so no section holds anything of a space behind one.
+  , surfacesShut :: Maybe Asks
+  -- ^ Whether the plugins' surfaces that read the reader's pages are
+  -- taken out (the start page's sections, and the options in "Plugins"
+  -- but the assistant's), with the loads of the world asked by then: from
+  -- the step that starts a sign-out, hears another tab's, or finds the
+  -- session ended ('shutSurfaces'), until the answer of a load of the
+  -- world asked after it. Such a surface shows what it read in encrypted
+  -- spaces, decrypted; taken out, it goes with what it showed, and the
+  -- answers it waits for go nowhere. A load asked before answers with the
+  -- session as it was, and opens nothing. A gate closed by a route
+  -- followed shuts nothing: the start page and the settings leave every
+  -- gate, so no surface holds anything of a space behind one.
   , edits :: Map Int (UserId, Maybe Value -> Either Text (Maybe Value))
   -- ^ The edits of plugins' options asked for and not carried out yet, by
   -- the number the plugins' state knows them by
@@ -699,7 +701,7 @@ component =
                   , droppedUnsaved = False
                   , pluginState = Machine.new (PluginsMachine.initialRead readPlugins readInstalled 0)
                   , assistantMove = MigrationMachine.initial
-                  , startShut = Nothing
+                  , surfacesShut = Nothing
                   , edits = mempty
                   , nextEdit = 0
                   , optionsLearnt = Nothing
@@ -1106,10 +1108,18 @@ component =
             {{ HH.slot_ "part" (ApiKeysSlot who) ApiKeysView.component ApiKeysView.Input {session = st.sessionNumber, administers = isAdministrator st, address = ApiKeysView.programAddress st.origin st.router, demo = isJust st.demo} }}
           </div>
         |]
+      -- The list of plugins, then the options of each built-in plugin that
+      -- is on and has some, but the assistant's, which have a section of
+      -- their own, there whether it is on or off.
       PluginsSection ->
         [hh|
           <div class="settings-sections">
             {{ HH.slot "plugins" who PluginsView.component PluginsView.Input {model = Machine.current st.pluginState, router = st.router, demo = isJust st.demo} FromPlugins }}
+            {% for (p, Options options) in [(p, o) | isNothing st.surfacesShut, p <- plugins, Just o <- [p.options], p.manifest.id /= assistantId, Set.member p.manifest.id (pluginsOn (context st))] %}
+              <div class="settings-plugin-options" {{ [HP.attr (HH.AttrName "data-plugin") p.manifest.id.text] }}>
+                {{ HH.slot "pluginOptions" (p.manifest.id, who) options (optionsInputOf st p) (FromPluginOptions p.manifest.id) }}
+              </div>
+            {% end %}
           </div>
         |]
       NotificationsSection ->
@@ -1120,19 +1130,41 @@ component =
         |]
       -- The writing assistant's settings are its plugin's options, which
       -- are there whether the plugin is on or off.
-      AssistantSection -> case head [(p.manifest, o) | p <- plugins, Just o <- [p.options], p.manifest.id == assistantId] of
-        Just (manifest, Options options) ->
+      AssistantSection -> case head [(p, o) | p <- plugins, Just o <- [p.options], p.manifest.id == assistantId] of
+        Just (assistantPlugin, Options options) ->
           [hh|
             <div class="settings-plugin-options">
               {% for why in maybeToList st.assistantMove.problem %}
                 <p class="error settings-migration-problem" role="alert">{{ "Your writing assistant's settings from before could not all be moved: " <> why }}</p>
               {% end %}
-              {{ HH.slot "pluginOptions" (assistantId, who) options OptionsInput {user = who, options = optionsFor assistantId (context st).plugins, refused = refusalFor assistantId (context st).optionsRefused, adopted = not st.preloadEnded, can = capabilities (context st) manifest} (FromPluginOptions assistantId) }}
+              {{ HH.slot "pluginOptions" (assistantId, who) options (optionsInputOf st assistantPlugin) (FromPluginOptions assistantId) }}
             </div>
           |]
         Nothing -> HH.text ""
       where
         who = (\u -> u.id) <$> st.session.user
+
+    -- What a plugin's options are given in the settings.
+    optionsInputOf :: State m -> Plugin m -> OptionsInput m
+    optionsInputOf st p =
+      let ctx = context st
+          kind = (\k -> k.kind) <$> p.pageKind
+       in OptionsInput
+            { -- The assistant's settings are the operator's too, as they
+              -- were; another plugin keeps its options for an account,
+              -- which the server's operator has not ('notified').
+              user = (if p.manifest.id == assistantId then identity else (guard (notified ctx) *>)) ((\u -> u.id) <$> st.session.user)
+            , options = optionsFor p.manifest.id ctx.plugins
+            , refused = refusalFor p.manifest.id ctx.optionsRefused
+            , adopted = not st.preloadEnded
+            , can = capabilities ctx p.manifest
+            , reader = st.sessionNumber
+            , writingOptions = Set.member p.manifest.id ctx.optionsWriting
+            , settingsRead = ctx.settingsRead
+            , pageSettled = st.settled
+            , own = Just (ownPages ctx kind)
+            , personal = ownPersonal ctx kind
+            }
 
     -- What can be done with the wiki's data: the demo's, or the server's.
     dataControls :: State m -> H.ComponentHTML Action Slots m
@@ -1623,7 +1655,7 @@ component =
                 , own = ownPages ctx kind
                 }
               (FromStart manifest.id)
-            | isNothing st.startShut
+            | isNothing st.surfacesShut
             , (manifest, sec, kind) <- (contributed (pluginsOn ctx) plugins).startSections
             ]
 
@@ -1744,8 +1776,9 @@ component =
       -- encrypted spaces goes at once, whether the request then succeeds
       -- or not (offline, it does not).
       SigningOut -> do
-        -- The start page's sections first, before anything waits.
-        shutStart
+        -- The plugins' surfaces that read pages first, before anything
+        -- waits.
+        shutSurfaces
         H.async forgetEncrypted
         sealScreen
       Online False -> modify (\st -> st {offline = True})
@@ -1773,7 +1806,7 @@ component =
       SecretsChanged -> migrationStep MigrationMachine.Nudged
       OptionsLearnt -> migrationStep MigrationMachine.OptionsLearnt
       KeysDropped -> do
-        shutStart
+        shutSurfaces
         readerChanging
         H.async forgetEncrypted
         sealScreen
@@ -1895,6 +1928,7 @@ component =
       FromView (PluginOptionsEdit p edit) -> editOptionsOf p edit
       FromStart p (ChangeOptions edit) -> editOptionsOf p edit
       FromPluginOptions p (SaveOptions o) -> Machine.happen pluginsSpec (PluginsMachine.OptionsChosen p o)
+      FromPluginOptions p (EditOptions (ChangeOptions edit)) -> editOptionsOf p edit
       FromView Entered -> do
         now <- H.liftEffect historyEntry
         modify (\st -> st {entry = now})
@@ -1990,7 +2024,7 @@ component =
     -- in again is shown, saying why.
     sessionEnded :: Session -> H.HalogenM (State m) Action Slots output m ()
     sessionEnded s = do
-      shutStart
+      shutSurfaces
       sealScreen
       takeSession s
       restartFeed
@@ -2106,10 +2140,11 @@ component =
         let nearest p = listToMaybe [x.id | n <- reverse [1 .. length p], Just chain <- [findSpace spaces (take n p)], Just x <- [lastMay chain]]
         H.async (readerAt spaces (path >>= nearest))
 
-    -- The start page's sections taken out, with what they showed, in this
-    -- step: until a load of the world asked from now on answers.
-    shutStart :: H.HalogenM (State m) Action Slots output m ()
-    shutStart = modify (\s -> s {startShut = Just (worldAsksOf s)})
+    -- The plugins' surfaces that read the reader's pages taken out, with
+    -- what they showed, in this step: until a load of the world asked from
+    -- now on answers.
+    shutSurfaces :: H.HalogenM (State m) Action Slots output m ()
+    shutSurfaces = modify (\s -> s {surfacesShut = Just (worldAsksOf s)})
 
     -- Take what is shown of an encrypted space off the screen, at once,
     -- before anything waits: the keys were let go (a sign-out, here or in
@@ -2174,7 +2209,7 @@ component =
       demo <- gets (\st -> st.demo)
       ticket <- Latest.asking worldAsksOf setWorldAsks
       H.async (attempt (fetchWorld False demo)) >>= \case
-        Right w -> whenM (Latest.answered worldAsksOf setWorldAsks ticket (\st -> st {session = w.asking, sessionNumber = if sameUser st.session w.asking then st.sessionNumber else st.sessionNumber + 1, users = w.users, spaces = w.spaces, home = w.home, icons = w.icons, avatars = w.avatars, kept = w.kept, world = WorldReady, stale = Nothing, startShut = mfilter (not . Latest.madeAfter ticket) st.startShut})) $ do
+        Right w -> whenM (Latest.answered worldAsksOf setWorldAsks ticket (\st -> st {session = w.asking, sessionNumber = if sameUser st.session w.asking then st.sessionNumber else st.sessionNumber + 1, users = w.users, spaces = w.spaces, home = w.home, icons = w.icons, avatars = w.avatars, kept = w.kept, world = WorldReady, stale = Nothing, surfacesShut = mfilter (not . Latest.madeAfter ticket) st.surfacesShut})) $ do
           -- The server may have answered with another user. What is on is
           -- read with the session, as one more ask of the plugins' state,
           -- in its turn; a closed wiki refuses it to nobody.

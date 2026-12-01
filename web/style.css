@@ -7036,6 +7036,60 @@ div.server-secret > span:first-child {
   font-size: 1rem;
 }
 
+/* The calendar's options, after the list of plugins: the subscriptions,
+   each with "Unsubscribe", and "Add calendar" with, while the personal
+   space is off, the line that says why it does nothing. */
+.calendar-options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.calendar-options h3 {
+  margin: 0.4rem 0 0;
+  font-size: 1rem;
+}
+
+.calendar-options-none,
+.calendar-options-reading,
+.calendar-add-line,
+.calendar-add-why {
+  margin: 0;
+}
+
+.calendar-subscriptions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.calendar-subscribed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.6rem;
+}
+
+.calendar-subscribed .start-brief-gone,
+.calendar-subscribed .start-brief-locked {
+  margin: 0;
+}
+
+.calendar-add[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.calendar-add-why {
+  margin-top: 0.3rem;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
 .admin-external-list {
   display: flex;
   flex-direction: column;

@@ -20,12 +20,12 @@
 -- it ("Wiki.App.Backend.Http.Preload"), over a transport it must never ask.
 module Test.Hydrate (spec, storageSpec) where
 
-import Data.Aeson (ToJSON, encode)
+import Data.Aeson (ToJSON, encode, object, (.=))
 import Data.IORef (atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as T
-import Data.Time (UTCTime, addUTCTime, getCurrentTime)
+import Data.Time (UTCTime (..), addUTCTime, getCurrentTime)
 import Halogen.HTML.Core (ElemName (..))
 import Halogen.Router.Duplex (decodeComponent)
 import Halogen.VDom.DOM.Monad (appendChild, runMemDOM)
@@ -43,6 +43,7 @@ import Wiki.Api.Admin (LoggedError (..), ServerStatus (..), TexEngine (..), TexS
 import Wiki.Api.Error (ApiError, errorStatus)
 import Wiki.Api.Error qualified as ApiError
 import Wiki.Api.Links (searchQueryOf)
+import Wiki.Api.Plugins (PluginId (..))
 import Wiki.Api.Security (ResetToken (..), UnsubscribeToken (..), VerificationToken (..))
 import Wiki.Api.ServerSettings (HomePage (..), defaultHomePage)
 import Wiki.Api.ServerSettings qualified as SS
@@ -72,8 +73,10 @@ import Wiki.Core.HomePage (HomeDocument (page))
 import Wiki.Core.Id (PageId (..), SpaceId (..), UserId (..))
 import Wiki.Core.Notification (WatchTarget (..))
 import Wiki.Core.Page qualified as P
+import Wiki.Core.PageKind (calendarKind)
 import Wiki.Core.Path (parsePath, pathOf)
 import Wiki.Core.Permission (Grants (..))
+import Wiki.Core.Slug (slugText)
 import Wiki.Core.Space qualified as S
 import Wiki.Core.User (Email (..), SignInProvider (..))
 import Wiki.Core.Version (Author, latestVersions)
@@ -219,6 +222,10 @@ servedPages = describe "Wiki.App.Static, the pages a server renders, adopted" $
           original <- nodesOf container
           html <- markup container
           html `shouldNotSatisfy` T.isInfixOf "Loading…"
+          -- The start page of a reader subscribed to a calendar has its
+          -- "Today", heading and place, in the page the server renders.
+          when (at == Home && "subscribed" `T.isInfixOf` toS whom) $
+            html `shouldSatisfy` T.isInfixOf "<h2 class=\"start-brief-title\">Today</h2>"
           carried <- either (panic . ("the preload: " <>)) pure . decodePreload . encodePreload =<< cacheOf rendering
           asked <- newIORef (0 :: Int)
           adopting <- newHttpEnvWith (Transport (\_ -> atomicModifyIORef' asked (\n -> (n + 1, ())) $> Left "no network")) carried
@@ -245,6 +252,7 @@ servedPages = describe "Wiki.App.Static, the pages a server renders, adopted" $
       , ("someone not signed in, the wiki closed, with providers", closed savedOnce {current = Nothing}, withProviders)
       , ("the administrator, with providers", savedOnce {current = Just (UserId "user-admin")}, withProviders)
       , ("the editor, with personal spaces and one of them starred", withUserSpaces savedOnce, [])
+      , ("the administrator, subscribed to a calendar with a page for the day", withSubscription savedOnce, [])
       ]
     withProviders = [SignInProvider {name = "google", label = "Google"}, SignInProvider {name = "hub", label = "GitHub"}]
     closed st = st {M.grants = Grants {global = st.grants.global, spaces = st.grants.spaces, access = Closed}}
@@ -336,6 +344,19 @@ withUserSpaces st0 = withStar {current = Just (UserId "user-editor")}
     withStar = case [h | x <- Map.elems turned.spaces, x.owner == Just (UserId "user-reader"), Just h <- [x.homePage]] of
       h : _ -> turned {M.stars = Map.insert (UserId "user-editor") [h] turned.stars}
       [] -> panic "the reader has no personal space"
+
+-- | The administrator subscribed to a calendar of the team's space, which
+-- has a page for the demo's day: the start page then shows "Today", which
+-- the program adopts as the server rendered it, and reads nothing as it
+-- does ('Wiki.App.Plugin.StartInput''s @pageSettled@ and @clock@).
+withSubscription :: MemState -> MemState
+withSubscription st0 = either (panic . show) identity $ do
+  let st = st0 {current = Just (UserId "user-admin")}
+  team <- maybe (Left (Invalid "the demo has no team space")) Right (find (\s -> slugText s.slug == "team") (Map.elems st.spaces))
+  (st1, days) <- M.createPageOfIn calendarKind team.id Nothing "Days" "" demoNow st
+  (st2, _) <- M.createPageIn team.id (Just days.id) (show (utctDay demoNow)) "{.day}\n- ! 09:00 Standup\n" demoNow st1
+  (st3, _) <- M.setPluginOptionsIn (PluginId "calendar") (Just (object ["subscriptions" .= [object ["page" .= days.id, "space" .= team.id]]])) st2
+  pure st3
 
 -- | When the demo's first post was made: the time of its first version.
 helloMade :: UTCTime

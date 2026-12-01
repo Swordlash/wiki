@@ -181,9 +181,9 @@ import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Islands qualified as Islands
 import Wiki.App.Live (Feed (..), Live (..))
 import Wiki.App.Offline (browserOnline, install, installAvailable, installChanges, offlineCopy)
-import Wiki.App.Plugin (Manifest (..), Options (..), OptionsInput (..), OptionsOutput (..), Plugin (..))
-import Wiki.App.Plugin.Host (capabilities)
-import Wiki.App.Plugin.Registry (assistantId, optionsFor, plugins, pluginsOn, refusalFor)
+import Wiki.App.Plugin (Manifest (..), Options (..), OptionsChange (..), OptionsInput (..), OptionsOutput (..), Plugin (..), StartInput (..), StartSection (..))
+import Wiki.App.Plugin.Host (capabilities, ownPages)
+import Wiki.App.Plugin.Registry (Contributed (..), assistantId, contributed, optionsFor, plugins, pluginsOn, refusalFor)
 import Wiki.App.Recent (rememberVisit)
 import Wiki.App.Route (AdminSection, Route (..), SettingsSection (..), adminSections, locationRoute, sectionName, sectionTitle, settingsName, settingsSections, settingsTitle, settledRoute)
 import Wiki.App.Route qualified as R
@@ -307,6 +307,7 @@ type Slots =
      , "reset" :-> H.Slot (Const Void) ResetView.Output ()
      , "signIn" :-> H.Slot SignInView.Query SignInView.Output ()
      , "signInMethods" :-> H.Slot SignInMethodsView.Query SignInMethodsView.Output (Maybe UserId)
+     , "start" :-> H.Slot (Const Void) OptionsChange (PluginId, Int)
      , "view" :-> H.Slot ViewQuery ViewOutput ViewSlot
      , "wikiPlugins" :-> H.Slot (Const Void) PluginsMachine.Event (Maybe UserId)
      ]
@@ -529,6 +530,16 @@ data State m = State
   -- ("Wiki.App.View.Migration.Machine"). The shell runs it, so that a run
   -- goes on whatever view is shown, and gives the options it finds to
   -- the plugins' state.
+  , startShut :: Maybe Asks
+  -- ^ Whether the start page's sections are taken out, with the loads of
+  -- the world asked by then: from the step that starts a sign-out, hears
+  -- another tab's, or finds the session ended ('shutStart'), until the
+  -- answer of a load of the world asked after it. A section shows what it
+  -- read in encrypted spaces, decrypted; taken out, it goes with what it
+  -- showed, and the answers it waits for go nowhere. A load asked before
+  -- answers with the session as it was, and opens nothing. A gate closed
+  -- by a route followed shuts nothing: the start page leaves every gate,
+  -- so no section holds anything of a space behind one.
   , edits :: Map Int (UserId, Maybe Value -> Either Text (Maybe Value))
   -- ^ The edits of plugins' options asked for and not carried out yet, by
   -- the number the plugins' state knows them by
@@ -600,6 +611,7 @@ data Action
   | ChangePassword (Maybe UserId) SignInMethodsView.Output
   | FromPlugins PluginsMachine.Event
   | FromPluginOptions PluginId OptionsOutput
+  | FromStart PluginId OptionsChange
   | SessionChanged Session
   | OpenSignIn
   | FromInvite InviteView.Output
@@ -687,6 +699,7 @@ component =
                   , droppedUnsaved = False
                   , pluginState = Machine.new (PluginsMachine.initialRead readPlugins readInstalled 0)
                   , assistantMove = MigrationMachine.initial
+                  , startShut = Nothing
                   , edits = mempty
                   , nextEdit = 0
                   , optionsLearnt = Nothing
@@ -1564,7 +1577,8 @@ component =
       here ->
         HH.div
           [HP.class_ "wiki-home"]
-          [ HH.div
+          [ startSections st
+          , HH.div
               [HP.class_ "home-document"]
               [ case here of
                   InSpace _ space pages ->
@@ -1578,6 +1592,40 @@ component =
 
     loading :: H.ComponentHTML Action Slots m
     loading = [hh|<p class="loading">Loading…</p>|]
+
+    -- The sections of the start page the plugins that are on bring
+    -- ("Wiki.App.Plugin"'s 'StartSection'), above its document: the
+    -- calendar's "Today". Each reads only after the start page has settled
+    -- ('settled'), and with the reader's clock.
+    startSections :: State m -> H.ComponentHTML Action Slots m
+    startSections st =
+      let ctx = context st
+       in HH.div
+            [HP.class_ "start-sections"]
+            [ -- Under the reader's session: another reader's section is
+            -- another, mounted new, and the forks of the one before end
+            -- with it.
+            HH.slot
+              "start"
+              (manifest.id, st.sessionNumber)
+              sec.surface
+              StartInput
+                { -- A user of the wiki: not the server's operator, who
+                  -- has no account to keep options for ('notified').
+                  user = guard (notified ctx) *> ((\u -> u.id) <$> st.session.user)
+                , reader = st.sessionNumber
+                , options = optionsFor manifest.id ctx.plugins
+                , refused = refusalFor manifest.id ctx.optionsRefused
+                , writingOptions = Set.member manifest.id ctx.optionsWriting
+                , settingsRead = ctx.settingsRead
+                , pageSettled = st.settled
+                , clock = readerClock
+                , own = ownPages ctx kind
+                }
+              (FromStart manifest.id)
+            | isNothing st.startShut
+            , (manifest, sec, kind) <- (contributed (pluginsOn ctx) plugins).startSections
+            ]
 
     -- Asked when a route is followed away from unsaved changes ('leaving').
     leaveConfirm :: Unsaved -> H.ComponentHTML Action Slots m
@@ -1696,6 +1744,8 @@ component =
       -- encrypted spaces goes at once, whether the request then succeeds
       -- or not (offline, it does not).
       SigningOut -> do
+        -- The start page's sections first, before anything waits.
+        shutStart
         H.async forgetEncrypted
         sealScreen
       Online False -> modify (\st -> st {offline = True})
@@ -1723,6 +1773,7 @@ component =
       SecretsChanged -> migrationStep MigrationMachine.Nudged
       OptionsLearnt -> migrationStep MigrationMachine.OptionsLearnt
       KeysDropped -> do
+        shutStart
         readerChanging
         H.async forgetEncrypted
         sealScreen
@@ -1839,18 +1890,10 @@ component =
       -- cut the write off, and gives them to the plugin while the write is
       -- out ('PluginsMachine.held').
       FromView (PluginOptions p o) -> Machine.happen pluginsSpec (PluginsMachine.OptionsChosen p o)
-      -- An edit is kept by its number in the step that numbers it, with the
-      -- user signed in, for whom alone it is made; the plugin is given
-      -- meanwhile the edit applied to the options it has. Nobody signed in
-      -- has no options to edit.
-      FromView (PluginOptionsEdit p edit) -> do
-        numbered <- state $ \st -> case st.session.user of
-          Nothing -> (Nothing, st)
-          Just u ->
-            let n = st.nextEdit
-                now' = optionsFor p (context st).plugins
-             in (Just (n, either (const now') identity (edit now')), st {edits = Map.insert n (u.id, edit) st.edits, nextEdit = n + 1})
-        for_ numbered $ \(n, given') -> Machine.happen pluginsSpec (PluginsMachine.OptionsEdited p n given')
+      -- An edit is kept by its number in the step that numbers it
+      -- ('editOptionsOf').
+      FromView (PluginOptionsEdit p edit) -> editOptionsOf p edit
+      FromStart p (ChangeOptions edit) -> editOptionsOf p edit
       FromPluginOptions p (SaveOptions o) -> Machine.happen pluginsSpec (PluginsMachine.OptionsChosen p o)
       FromView Entered -> do
         now <- H.liftEffect historyEntry
@@ -1947,6 +1990,7 @@ component =
     -- in again is shown, saying why.
     sessionEnded :: Session -> H.HalogenM (State m) Action Slots output m ()
     sessionEnded s = do
+      shutStart
       sealScreen
       takeSession s
       restartFeed
@@ -2062,6 +2106,11 @@ component =
         let nearest p = listToMaybe [x.id | n <- reverse [1 .. length p], Just chain <- [findSpace spaces (take n p)], Just x <- [lastMay chain]]
         H.async (readerAt spaces (path >>= nearest))
 
+    -- The start page's sections taken out, with what they showed, in this
+    -- step: until a load of the world asked from now on answers.
+    shutStart :: H.HalogenM (State m) Action Slots output m ()
+    shutStart = modify (\s -> s {startShut = Just (worldAsksOf s)})
+
     -- Take what is shown of an encrypted space off the screen, at once,
     -- before anything waits: the keys were let go (a sign-out, here or in
     -- another tab, the session ended or changed user). The space shown, if
@@ -2125,7 +2174,7 @@ component =
       demo <- gets (\st -> st.demo)
       ticket <- Latest.asking worldAsksOf setWorldAsks
       H.async (attempt (fetchWorld False demo)) >>= \case
-        Right w -> whenM (Latest.answered worldAsksOf setWorldAsks ticket (\st -> st {session = w.asking, sessionNumber = if sameUser st.session w.asking then st.sessionNumber else st.sessionNumber + 1, users = w.users, spaces = w.spaces, home = w.home, icons = w.icons, avatars = w.avatars, kept = w.kept, world = WorldReady, stale = Nothing})) $ do
+        Right w -> whenM (Latest.answered worldAsksOf setWorldAsks ticket (\st -> st {session = w.asking, sessionNumber = if sameUser st.session w.asking then st.sessionNumber else st.sessionNumber + 1, users = w.users, spaces = w.spaces, home = w.home, icons = w.icons, avatars = w.avatars, kept = w.kept, world = WorldReady, stale = Nothing, startShut = mfilter (not . Latest.madeAfter ticket) st.startShut})) $ do
           -- The server may have answered with another user. What is on is
           -- read with the session, as one more ask of the plugins' state,
           -- in its turn; a closed wiki refuses it to nobody.
@@ -2159,6 +2208,21 @@ component =
     -- The plugins' state given the session's number: a new one forgets
     -- what it held, and drops a write chosen in the session before. The
     -- same number changes nothing.
+    -- An edit of a plugin's options a surface asked for, kept by its
+    -- number in the step that numbers it, with the user signed in, for
+    -- whom alone it is made; the plugin is given meanwhile the edit
+    -- applied to the options it has. Nobody signed in has no options to
+    -- edit.
+    editOptionsOf :: PluginId -> (Maybe Value -> Either Text (Maybe Value)) -> H.HalogenM (State m) Action Slots output m ()
+    editOptionsOf p edit = do
+      numbered <- state $ \st -> case st.session.user of
+        Nothing -> (Nothing, st)
+        Just u ->
+          let n = st.nextEdit
+              now' = optionsFor p (context st).plugins
+           in (Just (n, either (const now') identity (edit now')), st {edits = Map.insert n (u.id, edit) st.edits, nextEdit = n + 1})
+      for_ numbered $ \(n, given') -> Machine.happen pluginsSpec (PluginsMachine.OptionsEdited p n given')
+
     newPluginSession :: H.HalogenM (State m) Action Slots output m ()
     newPluginSession = do
       gets (\st -> st.sessionNumber) >>= Machine.happen pluginsSpec . PluginsMachine.Given

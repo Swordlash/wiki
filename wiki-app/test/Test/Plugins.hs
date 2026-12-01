@@ -40,6 +40,7 @@ saying name =
     , diagnostics = Just (Diagnostics (const [Problem {from = 1, to = 1, kind = Marker, severity = Warning, message = name}]))
     , agent = Nothing
     , pageKind = Nothing
+    , start = Nothing
     , options = Nothing
     }
 

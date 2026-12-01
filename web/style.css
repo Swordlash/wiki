@@ -2325,6 +2325,109 @@ pre.numbered > code {
   opacity: 0.6;
 }
 
+/* The start page's "Today" (Wiki.App.Plugin.Calendar.Brief), above the
+   start page's document. Its body keeps at least the height of a few
+   lines from the page the server renders on, so that the document under
+   it moves only when the list is longer than that. A highlighted entry is
+   bold, with no background; a done task is struck through and a missed
+   one red, as on a day's page; the calendar's name is small. */
+.start-brief {
+  margin: 0 0 2rem;
+}
+
+.start-brief-title {
+  margin: 0 0 0.5rem;
+  font-size: 1.25rem;
+}
+
+.start-brief-body {
+  min-height: 4.5rem;
+}
+
+.start-brief-status,
+.start-brief-empty,
+.start-brief-no-page,
+.start-brief-gone,
+.start-brief-locked {
+  margin: 0.25rem 0;
+  color: var(--muted);
+}
+
+.start-brief-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.start-brief-entry {
+  padding: 0.15rem 0;
+}
+
+.start-brief-entry > a {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.start-brief-entry > a:hover .start-brief-label {
+  text-decoration: underline;
+}
+
+.start-brief-box,
+.start-brief-time {
+  margin-right: 0.4em;
+  font-variant-numeric: tabular-nums;
+}
+
+.start-brief-time {
+  color: var(--muted);
+}
+
+.start-brief-highlight .start-brief-label {
+  font-weight: 600;
+}
+
+.start-brief-done .start-brief-label {
+  text-decoration: line-through;
+}
+
+.start-brief-missed .start-brief-label {
+  color: var(--c-red);
+}
+
+.start-brief-calendar {
+  margin-left: 0.5em;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.start-brief-subtitle {
+  margin: 1rem 0 0.25rem;
+  font-size: 1rem;
+}
+
+.start-brief-date {
+  margin: 0.5rem 0 0.1rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.start-brief-gone button {
+  margin-left: 0.5rem;
+}
+
+.start-brief-problem {
+  margin: 0.25rem 0;
+  color: var(--danger);
+}
+
+@media (forced-colors: active) {
+  .start-brief-missed .start-brief-label {
+    text-decoration: underline wavy;
+    text-underline-offset: 0.3em;
+  }
+}
+
 .attachment-meta {
   margin-left: 0.6rem;
   font-size: 0.85rem;

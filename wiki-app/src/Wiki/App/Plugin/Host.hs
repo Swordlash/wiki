@@ -6,25 +6,33 @@ module Wiki.App.Plugin.Host
   ( capabilities
   , documentOf
   , childRead
+  , ownPages
+  , unreachedOf
   )
 where
 
 import Control.Monad.IO.Unlift (MonadUnliftIO, withRunInIO)
+import Data.Map.Strict qualified as Map
 import Protolude
 import Web.DOM.Internal.Types (Element)
 import Wiki.App.Assistant (MonadAssistant (..), closeKeyOwner, openKeyOwner)
 import Wiki.App.Assistant.Sync (MonadVault, Owned, owned)
-import Wiki.App.Backend (MonadLoad (..), MonadWiki (..), Session (..))
+import Wiki.App.Backend (MonadLoad (..), MonadWiki (..), Session (..), WikiError (..))
+import Wiki.App.Backend.Encrypted (KeyState (..), keyStateText)
 import Wiki.App.Editor.Browser (currentText, focusText, proposeEdit, trackedChanges)
-import Wiki.App.Plugin (Capabilities (..), Document (..), Local (..), Manifest (..), PageText (..), SecretField (..), Secrets (..), Unavailable (..), linkTo)
+import Wiki.App.Plugin (Capabilities (..), Document (..), Local (..), Manifest (..), OwnPage (..), OwnPages (..), PageText (..), SecretField (..), Secrets (..), Unavailable (..), Unreached (..), linkTo)
 import Wiki.App.Plugin.Capability.Assistant (AssistantCapabilities (..), Models (..))
+import Wiki.App.Plugin.Host.Ref (PageRef (..))
 import Wiki.App.Plugin.Host.Secrets (loadLocal, putSecret, readSecretsHere, refreshSecrets, removeSecret, saveLocal)
-import Wiki.App.Route (Route (UserSettings), SettingsSection (AssistantSection, SecuritySection))
-import Wiki.App.View.Common (Context (..), errorMessage)
+import Wiki.App.Route (Route (PermanentLink, UserSettings), SettingsSection (AssistantSection, SecuritySection), pageRoute)
+import Wiki.App.View.Common (Context (..), errorMessage, findSpace, spacePathOf)
 import Wiki.App.View.SecretField qualified as SecretField
 import Wiki.Core.Id (PageId, SpaceId, UserId)
-import Wiki.Core.Page (Page (..))
+import Wiki.Core.Notification (PageLocation (..))
+import Wiki.Core.Page (Page (..), PageSummary (..))
+import Wiki.Core.PageKind (PageKind)
 import Wiki.Core.Slug (Slug)
+import Wiki.Core.Space (Space (..), pagePath)
 import Wiki.Core.User (User (..))
 
 -- | The capabilities of one plugin, by its manifest, in a view with this
@@ -127,3 +135,83 @@ childRead space path pid = do
       | otherwise -> Left "Another page is at this page's address now."
     Right (Left e) -> Left (errorMessage e)
     Left e -> Left (errorMessage e)
+
+-- | The reads of the pages of a plugin's own kind, for a section of the
+-- start page ("Wiki.App.Plugin"'s 'OwnPages'), in a view with this context.
+-- The kind is the plugin's 'Wiki.App.Plugin.KindView''s; a plugin that
+-- brings none is answered 'Gone' for every page.
+--
+-- A page is looked for in the space it was last known in, and when it is
+-- not there (moved, or no space was known), where the server says it is
+-- now ('pageLocation'). Each space is listed once a call, whatever the
+-- number of pages asked for in it. The lists are the space's lists as the
+-- calendar's own page reads them ('listPages'): in an encrypted space, the
+-- titles decrypted in this browser. Nothing here asks the reader anything:
+-- a space whose key this browser cannot open without them gives 'KeyNeeded'.
+ownPages :: (MonadLoad m) => Context -> Maybe PageKind -> OwnPages m
+ownPages context kind =
+  OwnPages
+    { list = \wanted -> maybe (pure (Map.fromList [(p, Left Gone) | (p, _) <- wanted])) (\k -> ownList context k wanted) kind
+    , readPage = \r -> childRead r.space r.path r.page
+    , link = \r -> linkTo context.router r.route
+    , permanent = \p -> linkTo context.router (PermanentLink p Nothing)
+    }
+
+-- | The pages asked for, each of this kind, with the pages directly under
+-- it, or why it cannot be given ('ownPages').
+ownList :: (MonadLoad m) => Context -> PageKind -> [(PageId, Maybe SpaceId)] -> m (Map PageId (Either Unreached OwnPage))
+ownList context kind wanted = do
+  endPreload
+  hinted <- foldM listOnce mempty [s | (_, Just s) <- wanted]
+  Map.fromList . snd <$> foldM findOne (hinted, []) wanted
+  where
+    -- A space's pages, read once a call.
+    listOnce known sid
+      | Map.member sid known = pure known
+      | otherwise = (\r -> Map.insert sid r known) . join <$> attempt (listPages sid)
+    -- A page found in the space it was known in; otherwise (not there, no
+    -- space known, or that space's list failed, for its key or anything
+    -- else) looked for where the server says it is now: one
+    -- 'pageLocation' a page, and its space listed, asked of the server
+    -- when this tab does not list it.
+    findOne (known, found) (p, hint) = case hint >>= \sid -> (sid,) <$> Map.lookup sid known of
+      Just (sid, Right ps) | any (\x -> x.id == p) ps, Just space <- find (\x -> x.id == sid) context.spaces -> pure (known, found <> [(p, ownIn space (spacePathOf context.spaces sid) ps p)])
+      _ ->
+        join <$> attempt (pageLocation p) >>= \case
+          Left e -> pure (known, found <> [(p, Left (if gone e then Gone else unreachedOf e))])
+          Right at -> do
+            space <- case lastMay =<< findSpace context.spaces at.space of
+              Just s -> pure (Right s)
+              Nothing -> join <$> attempt (getSpace at.space)
+            case space of
+              Left e -> pure (known, found <> [(p, Left (if gone e then Gone else unreachedOf e))])
+              Right s -> do
+                known' <- listOnce known s.id
+                pure
+                  ( known'
+                  , found <> [(p, maybe (Left Gone) (either (\e -> Left (if gone e then Gone else unreachedOf e)) (\ps -> ownIn s at.space ps p)) (Map.lookup s.id known'))]
+                  )
+    gone e = e == NotFound || e == Forbidden
+    -- The page in its space's list, if it is there and of the kind.
+    ownIn space spacePath ps p = case find (\x -> x.id == p) ps of
+      Just page
+        | page.kind /= kind -> Left (NotOwnKind page.title)
+        | otherwise ->
+            let index = Map.fromList [(x.id, x) | x <- ps]
+                refOf pid =
+                  let path = fromMaybe [] (pagePath space (`Map.lookup` index) pid)
+                   in PageRef {space = space.id, path, page = pid, route = pageRoute spacePath path}
+             in Right OwnPage {page, ref = refOf page.id, under = [(c, refOf c.id) | c <- ps, c.parent == Just page.id]}
+      Nothing -> Left Gone
+
+-- | Why a list of a space failed, as 'OwnPages' says it: 'Gated' for an
+-- encrypted space that asks each time it is opened; 'KeyNeeded' for an
+-- encrypted space whose key this browser cannot open without the reader,
+-- by the reason the backend gives ("Wiki.App.Backend.Encrypted"'s
+-- 'keyStateText'); 'Unlisted' for anything else.
+unreachedOf :: WikiError -> Unreached
+unreachedOf = \case
+  Invalid why
+    | why == keyStateText ConfirmFirst -> Gated
+    | why `elem` map keyStateText [NeedsHttps, SignInFirst, KeysLocked, WaitingForKey] -> KeyNeeded why
+  e -> Unlisted (errorMessage e)

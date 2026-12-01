@@ -620,13 +620,15 @@ endOfDay day
 
 -- The present time in the reader's time zone, in milliseconds since 1970
 -- as if that time were UTC: one 'Date' read, so that the time and its
--- offset from UTC are of the same moment.
-$(inlineJS "js_local_now" "(() => { const d = new Date(); return d.getTime() - d.getTimezoneOffset() * 60000; })()" [t|IO Double|])
+-- offset from UTC are of the same moment. The time now is the islands'
+-- clock (wikiIslands.clockHooks.now, web/src/islands.js), which the browser
+-- suite fixes for an example, and the browser's where there is none.
+$(inlineJS "js_local_now" "(() => { const d = globalThis.wikiIslands?.clockHooks?.now() ?? new Date(); return d.getTime() - d.getTimezoneOffset() * 60000; })()" [t|IO Double|])
 
 -- The milliseconds from now until a moment in the reader's time zone, given
 -- as year, month, day, hour and minute: from 'Date' instants, so that a
 -- change of summer time between the two is counted.
-$(inlineJS "js_until_local" "new Date($1, $2 - 1, $3, $4, $5).getTime() - Date.now()" [t|Int -> Int -> Int -> Int -> Int -> IO Double|])
+$(inlineJS "js_until_local" "new Date($1, $2 - 1, $3, $4, $5).getTime() - (globalThis.wikiIslands?.clockHooks?.now() ?? new Date()).getTime()" [t|Int -> Int -> Int -> Int -> Int -> IO Double|])
 
 -- | 'ReaderClock' is the reader's clock, as the page view reads it to mark
 -- a day's missed tasks ("Wiki.Core.Markdown.Day"'s @missed@): the present

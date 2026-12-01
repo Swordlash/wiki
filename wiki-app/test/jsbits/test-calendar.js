@@ -90,6 +90,21 @@ function wiki_test_calendar_today(day) {
   hooks.now = () => new Date(year, month - 1, date, 12, 0, 0);
 }
 
+// Fix the time now, as the program reads the reader's clock (a day's
+// missed tasks, the start page's "Today": wikiIslands.clockHooks), at a
+// time of a day ("2026-11-27", "12:00"), in the browser's time zone; with
+// "" give it back the browser's clock.
+function wiki_test_reader_now(day, time) {
+  const hooks = globalThis.wikiIslands.clockHooks;
+  if (day === "") {
+    hooks.now = () => new Date();
+    return;
+  }
+  const [year, month, date] = String(day).split("-").map(Number);
+  const [hours, minutes] = String(time).split(":").map(Number);
+  hooks.now = () => new Date(year, month - 1, date, hours, minutes, 0);
+}
+
 // The text of the element that has the focus.
 function wiki_test_calendar_focused() {
   return document.activeElement?.textContent ?? "";

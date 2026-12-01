@@ -15,7 +15,7 @@ import Control.Monad.IO.Unlift (MonadUnliftIO)
 import Control.Monad.Primitive (PrimMonad)
 import Control.Monad.Trans.Class (MonadTrans (..))
 import Control.Monad.UUID (MonadUUID (..))
-import Data.Aeson (object)
+import Data.Aeson (object, (.=))
 import Data.ByteString qualified as BS
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
 import Data.Map.Strict qualified as Map
@@ -46,7 +46,7 @@ import Wiki.App.Backend
   )
 import Wiki.App.Backend.Admin (MonadAdmin)
 import Wiki.App.Backend.Comments (MonadComments)
-import Wiki.App.Backend.Encrypted (MonadEncryption)
+import Wiki.App.Backend.Encrypted (MonadEncryption (..))
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Backend.Notifications (MonadNotifications)
@@ -72,6 +72,7 @@ import Wiki.Core.Space (Space (id))
 spec :: Spec
 spec = do
   section
+  startOnSignOut
   editor
   external
   externalSettings
@@ -112,6 +113,12 @@ data Holding = Holding
   , stateRefused :: Bool
   -- ^ Whether every write of a user's state of a plugin fails, as one
   -- the network loses does.
+  , spacesHeld :: Maybe (IORef Bool)
+  -- ^ While it says so, the list of the spaces (a load of the world's)
+  -- is held in the gate.
+  , gateClosing :: Bool
+  -- ^ Whether every route followed closes a gate, as leaving a space
+  -- that asks each time it is opened does.
   }
 
 -- | 'Holder' is the demo's backend, as 'Holding' says.
@@ -136,12 +143,16 @@ instance (MonadIslands m, MonadIO m) => MonadIslands (Holder m) where
 instance (MonadUUID m) => MonadUUID (Holder m) where
   generateV4 = lift generateV4
 
-instance (MonadWiki m) => MonadWiki (Holder m)
+instance (MonadWiki m, MonadIO m) => MonadWiki (Holder m) where
+  listSpaces = do
+    held' <- Holder (asks (\h -> h.spacesHeld)) >>= maybe (pure False) (liftIO . readIORef)
+    when held' (heldBy "spaces")
+    lift listSpaces
 
 -- While the reads of the plugins on are held, nothing is read at once, as
 -- the HTTP backend reads nothing at once that it has not cached: a read
 -- held in place would hold the program's thread.
-instance (MonadWiki m) => MonadLoad (Holder m) where
+instance (MonadWiki m, MonadIO m) => MonadLoad (Holder m) where
   atOnce program = Holder (asks (\h -> h.readHeld)) >>= bool (Just <$> program) (pure Nothing)
   attempt = fmap Right
 
@@ -162,7 +173,8 @@ instance (MonadAssistant m, MonadIO m) => MonadAssistant (Holder m) where
 
 instance (MonadVault m) => MonadVault (Holder m)
 
-instance (MonadEncryption m) => MonadEncryption (Holder m)
+instance (MonadEncryption m) => MonadEncryption (Holder m) where
+  readerAt spaces sid = Holder (asks (\h -> h.gateClosing)) >>= bool (lift (readerAt spaces sid)) (pure True)
 
 instance (MonadDemoUsers m) => MonadDemoUsers (Holder m)
 
@@ -222,7 +234,7 @@ withSection st body = withShellAt st free (UserSettings PluginsSection) (\view _
 
 -- | Nothing held, nothing failed.
 free :: Holding
-free = Holding {gate = Nothing, failing = False, afterHandled = False, readHeld = False, framesAsked = Nothing, filesChosen = Nothing, stateRefused = False}
+free = Holding {gate = Nothing, failing = False, afterHandled = False, readHeld = False, framesAsked = Nothing, filesChosen = Nothing, stateRefused = False, spacesHeld = Nothing, gateClosing = False}
 
 -- | Each plugin's row: its id, whether it shows on, and its switch's
 -- state.
@@ -409,6 +421,69 @@ section = describe "Wiki.App.View.Plugins, in the shell on the in-memory DOM" $ 
       drain
       choicesOf wiki "user-editor" `shouldReturn` mempty
       choicesOf wiki "user-admin" `shouldReturn` Map.fromList [(assistant, choice PluginOff)]
+
+-- | The start page's sections when a sign-out starts. A section shows what
+-- it read in encrypted spaces, decrypted: it is taken out in the step that
+-- starts the sign-out, before the request goes, and stays out when the
+-- request fails, until the shell hears again who is signed in.
+startOnSignOut :: Spec
+startOnSignOut = describe "the start page's sections, when a sign-out starts" $ do
+  let admin = UserId "user-admin"
+      subscribed st = st {current = Just admin, pluginChoices = Map.insert admin (Map.singleton (PluginId "calendar") PluginChoice {state = PluginDefault, options = Just (object ["subscriptions" .= [object ["page" .= ("a-calendar" :: Text), "space" .= ("a-space" :: Text)]]])}) st.pluginChoices}
+      -- A wiki where people sign in: the menu under their name.
+      telling changes i = i {Shell.accounts = Just (accountsTelling changes.emitter), Shell.demo = Nothing}
+      adminsSession = newMemWiki (subscribed (demoState demoNow)) >>= \w -> runMemDOM (runMemWiki w session)
+  it "are taken out at once, stay out when the sign-out fails, and come back once the shell hears who is signed in" $ do
+    changes <- HS.create
+    signedInAgain <- adminsSession
+    withShellAtWith (telling changes) (subscribed (demoState demoNow)) free Home $ \view _ _ quiet -> do
+      textOf view ".start-brief-title" `shouldReturn` "Today"
+      click view ".account-toggle"
+      quiet
+      -- The sign-out the test's accounts refuse.
+      click view ".account-menu .sign-out"
+      quiet
+      (length <$> findAll view ".start-sections > *") `shouldReturn` 0
+      -- The session, as the server tells it again.
+      HS.notify changes.listener signedInAgain
+      quiet
+      textOf view ".start-brief-title" `shouldReturn` "Today"
+
+  it "stay out when a load of the world asked before the sign-out answers, and come back with one asked after" $ do
+    gate <- newGate
+    changes <- HS.create
+    holding <- newIORef False
+    signedInAgain <- adminsSession
+    withShellAtWith (telling changes) (subscribed (demoState demoNow)) free {gate = Just gate, spacesHeld = Just holding} Home $ \view _ _ quiet -> do
+      textOf view ".start-brief-title" `shouldReturn` "Today"
+      -- A load of the world, its list of the spaces held.
+      writeIORef holding True
+      HS.notify changes.listener signedInAgain
+      quiet
+      map (\h -> h.asked) <$> held gate `shouldReturn` ["spaces"]
+      writeIORef holding False
+      click view ".account-toggle"
+      quiet
+      click view ".account-menu .sign-out"
+      quiet
+      (length <$> findAll view ".start-sections > *") `shouldReturn` 0
+      -- The load answers, with the session as it was before.
+      held gate >>= traverse_ (\h -> answer gate h ())
+      quiet
+      (length <$> findAll view ".start-sections > *") `shouldReturn` 0
+      -- A load asked now.
+      HS.notify changes.listener signedInAgain
+      quiet
+      textOf view ".start-brief-title" `shouldReturn` "Today"
+
+  it "stay when a route followed closes a gate: the start page holds nothing of a space behind one" $
+    withShellAt (subscribed (demoState demoNow)) free {gateClosing = True} Home $ \view router _ quiet -> do
+      textOf view ".start-brief-title" `shouldReturn` "Today"
+      Router.navigate router (Space (mapMaybe (rightToMaybe . mkSlug) ["team"]))
+      quiet
+      Router.navigate router Home
+      quiet
+      textOf view ".start-brief-title" `shouldReturn` "Today"
 
 -- | Sign-in methods that refuse everything, with the changes of session
 -- this emitter tells.

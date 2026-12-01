@@ -177,7 +177,7 @@ surface =
                 <h3 class="budget-period">{{ periodName s.period }}</h3>
                 {{ failures s }}
                 {% for (m, ls) in s.doubled %}
-                  <p class="budget-doubled">{{ monthName m }} has {{ show (length ls) :: Text }} pages; {{ if length ls == 2 then "both are" else "all are" :: Text }} counted:{% for (i, l) in zip [1 :: Int ..] ls %} {{ pageLink l ("page " <> show i) }}{% end %}.</p>
+                  <p class="budget-doubled">{{ monthName m }} has {{ countText (length ls) }} pages; {{ if length ls == 2 then "both are" else "all are" :: Text }} counted:{% for (i, l) in zip [1 :: Int ..] ls %} {{ pageLink l ("page " <> show i) }}{% end %}.</p>
                 {% end %}
                 {{ expenses s }}
                 {{ notCounted s }}
@@ -394,6 +394,13 @@ readMonthOf settings month = \case
     -- The rows' inlines are not strict: the answer's text, shown, is
     -- evaluated whole.
     forced r = length (show r :: [Char]) `seq` r
+
+-- | A number of pages in words: "two", "three", then figures.
+countText :: Int -> Text
+countText = \case
+  2 -> "two"
+  3 -> "three"
+  n -> show n
 
 -- | "true" or "false", as ARIA writes a pressed button.
 pressed :: Bool -> Text

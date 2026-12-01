@@ -262,7 +262,7 @@ spec = describe "a budget's sheet" $ do
         -- The rows of the week, from both pages of November: not the 3rd.
         column view "budget-day" `shouldReturn` ["Mon 30 Nov", "Mon 30 Nov", "Tue 1 Dec", "Wed 2 Dec", "Sat 5 Dec"]
         column view "budget-note" `shouldReturn` ["Bus", "Second page", "Rent for December", "Market, fresh", "Flowers"]
-        textOf view ".budget-doubled" `shouldReturn` "November 2026 has 2 pages; both are counted: page 1 page 2."
+        textOf view ".budget-doubled" `shouldReturn` "November 2026 has two pages; both are counted: page 1 page 2."
         lastMay <$> summaryRows view `shouldReturn` Just ("Total", "2164.50 PLN")
         press' view "Per day"
         settle view

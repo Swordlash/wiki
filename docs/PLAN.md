@@ -2809,6 +2809,29 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   form and the package's one browser walk, in an encrypted space;
   (5) correcting and deleting an expense; (6) the settings changed
   from the sheet, which widens the write to the sheet's own page.
+  **The cut as it went (2026-12-01):** (3) is the host's capability
+  alone, `KindInput.write` (#412), and (4) is the add form, the wait
+  before a route and the walk. A write answers `Either WriteFailure
+  (Child m)`: `Refused` when nothing was written for certain,
+  `Unconfirmed` when the create or the save was sent and its answer did
+  not arrive, so the page may hold the change and the same change is
+  never sent again without a look at the page; the form shows such an
+  expense as "It may have been added", with the month's page, "Add
+  again" and "Discard". **Found while building the form: the pinned
+  haskell-halogen (dd28efa) loses typed characters in a controlled
+  field.** Its `diffProp` writes the `value` property whenever it
+  differs from the element, on every patch, and on wasm an input event's
+  value is read when the queued action runs, not when the event is
+  dispatched; a render made from the state before the last keystroke
+  writes the old text back, and the late read then takes that old text
+  for what was typed. The budget's form does not depend on a fix: its
+  fields are uncontrolled (`value` as an attribute, each field keyed by
+  its name and the form's number, the submit reads the DOM in `H.sync`).
+  The fix is the library's, as two pull requests there (the event's
+  value read at dispatch; no write of `value` while an action raised
+  from the element has not started), then a bump of the pin as a package
+  of its own; every other controlled field of the wiki has the fault
+  until then.
   **Where the write runs (the owner, 2026-12-01: "Poczekać, może
   dać jakiś spinner czy coś"):** the surface runs it, one request an
   expense, made whole or not at all, and a route followed while a
@@ -3473,6 +3496,18 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
 
 ## Known gaps and notes
 
+- **Seen in the calendar while the budget was built (2026-12-01), and
+  left.** The calendar's surface on a page tells its machine the time
+  and then the input as two steps, so one render falls between them with
+  the new day and the old pages. The calendar's machines key a listed
+  page by its id and version only: a page moved and read at its old
+  address is kept as read (the budget's machine keys a read by the
+  address too, and forgets a kept read when the listing changes).
+  `ownSetTasks` and `Personal.make` answer a lost answer as a refusal,
+  so "try again" after a write that did reach the server can tick twice
+  (which is harmless) or make a second page (which is not); the budget's
+  write tells the two apart (`Unconfirmed`). A link or code kept in a
+  budget's note keeps its `{#id}`.
 - **The calendar and the day's brief, as built and what they leave
   (decision 84; #396 to #409).** Cut into four pull requests from a
   read of the code on 2026-11-27, then the day's brief in four more.

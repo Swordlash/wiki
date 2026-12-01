@@ -420,6 +420,9 @@ spec = describe "Wiki.Core.Budget" $ do
       fmap (\c -> c.name) (categoryOf s " MEALS ") `shouldBe` Just "meals"
       categoryOf s "pets" `shouldBe` Nothing
     prop "is total" $ \s -> let settings = readSettings (T.pack s) in length (show settings :: [Char]) > 0
+    prop "is total on settings lists cut and mangled" $
+      forAll (genSettings >>= settingsPage >>= mangled) $
+        \page -> length (show (readSettings page) :: [Char]) > 0
     prop "reads each item as written, in a page with other lists (property 10)" $
       forAll genSettings $ \settings -> forAll (settingsPage settings) $ \page ->
         readSettings page === settings
@@ -461,7 +464,16 @@ spec = describe "Wiki.Core.Budget" $ do
       coverage . forAll genPage $ \shape ->
         let m = readMonth defaultSettings november shape.text
             got f = either (const False) f m
+            columnCount = maybe 0 (\(_, names, _) -> length names) (parserTable shape.text)
+            tablesBefore = case parserTable shape.text of
+              Just ((a, _), _, _) -> length [() | (Just (b, _), Table {}) <- spans shape.text, b < a]
+              Nothing -> 0
          in cover 50 (got (\x -> isJust x.table)) "a table"
+              . cover 10 (got (\x -> isNothing x.table)) "no table"
+              . cover 5 (tablesBefore > 0) "another table before the expenses table"
+              . cover 10 ("| 1 | food | 2 |" `T.isInfixOf` shape.text) "a fence holding a table"
+              . cover 10 (not (T.null shape.text) && not (any (`T.isSuffixOf` shape.text) ["\n", "\r"])) "a last line without an ending"
+              . cover 5 (got (any (\r -> length (T.splitOn " | " r.source) /= columnCount) . (\x -> x.rows))) "a row with too few or too many cells"
               . cover 20 (got (any (isLeft . (\r -> r.reading)) . (\x -> x.rows))) "an unreadable row"
               . cover 20 (got (any (\r -> r.occurrence > 0) . (\x -> x.rows))) "equal rows"
               . cover 10 (got (any (\r -> either (const False) (\e -> "|" `T.isInfixOf` e.note) r.reading) . (\x -> x.rows))) "a pipe in a note"
@@ -499,7 +511,9 @@ spec = describe "Wiki.Core.Budget" $ do
       appendExpense settings november expense {payer = Named "@ania"} Nothing `shouldBe` Left (NotWritable "payer")
       -- The parser reads text in Unicode's composed form.
       appendExpense settings november expense {category = "cafe\x301"} Nothing `shouldBe` Left (NotWritable "category")
-      appendExpense settings november expense (Just "Intro\n\n```\nopen fence\n") `shouldBe` Left NotOnlyTheRow
+      appendExpense settings november expense {category = "<b>"} Nothing `shouldBe` Left (NotWritable "category")
+      appendExpense settings november expense (Just "Intro\n\n```\nopen fence\n") `shouldBe` Left NoPlaceForTable
+      appendExpense settings november expense (Just "## [[!spoiler]] Hidden\n") `shouldBe` Left NoPlaceForTable
       appendExpense settings november expense (Just (T.replicate longestMonth "x")) `shouldBe` Left PageTooLong
     it "writes a login that cannot be mentioned as plain text, read back as a name" $
       fmap (\t -> map (fmap (\e -> e.payer) . (\r -> r.reading)) (monthOf settings t).rows) (appendExpense settings november expense {payer = Login "github:12 Ann"} Nothing)
@@ -527,7 +541,7 @@ spec = describe "Wiki.Core.Budget" $ do
               . cover 10 (isRight result && not shape.hasTable) "a new table"
               . cover 3 (shape.trap && not shape.hasTable) "a page that would hold a new table"
               $ case result of
-                Left err -> counterexample ("refused: " <> show err) (not mustWrite)
+                Left err -> counterexample ("refused: " <> show err) (not mustWrite && err /= NotOnlyTheRow)
                 Right written -> appendChecks s e shape.text written
   where
     isLogin = \case
@@ -536,6 +550,18 @@ spec = describe "Wiki.Core.Budget" $ do
     isNamed = \case
       Named _ -> True
       _ -> False
+
+-- | A text with a few cuts and insertions of the characters a settings
+-- list is made of.
+mangled :: Text -> Gen Text
+mangled text = foldM (\t _ -> change t) text [1 .. 4 :: Int]
+  where
+    change t = do
+      at <- choose (0, T.length t)
+      oneof
+        [ (\n -> T.take at t <> T.drop (at + n) t) <$> choose (1, 6)
+        , (\c -> T.take at t <> T.singleton c <> T.drop at t) <$> elements ":()-\n {}.[]!/budgetwas"
+        ]
 
 -- | A page that holds these settings as a {.budget} list, its items in
 -- any order and the names in any case, tight or loose, among other text

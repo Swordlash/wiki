@@ -61,13 +61,12 @@ module Wiki.Core.Budget
   , writtenExpense
   , headerLine
   , delimiterLine
-  , splitCells
-  , lineSplits
   )
 where
 
 import Data.List (elemIndex, zip4)
 import Data.Map.Strict qualified as Map
+import Data.Sequence qualified as Seq
 import Data.Set qualified as Set
 import Data.Text qualified as T
 import Data.Time (Day, defaultTimeLocale, formatTime, fromGregorianValid)
@@ -350,8 +349,8 @@ readMonth settings m source
   | T.length source > longestMonth = Left (monthName m <> "'s page is too long to read.")
   | otherwise = do
       blocks <- first (const (monthName m <> "'s page could not be read as Markdown.")) (parseWithSpans source)
-      let pageLines = map fst (lineSplits source)
-          lineAt n = fromMaybe "" (atMay pageLines (n - 1))
+      let pageLines = Seq.fromList (map fst (lineSplits source))
+          lineAt n = fromMaybe "" (Seq.lookup (n - 1) pageLines)
           -- A paragraph split around display math is several blocks on
           -- the same lines: each line once.
           outside =
@@ -369,9 +368,11 @@ readMonth settings m source
           unless (length bodyLines == length body) $
             Left (monthName m <> "'s table could not be read: its lines and its rows do not agree.")
           let sources = map lineAt bodyLines
+              -- How many times each line came before, counted in one pass.
+              occurrences = snd (mapAccumL (\seen s -> (Map.insertWith (+) s 1 seen, Map.findWithDefault 0 s seen)) (Map.empty :: Map Text Int) sources)
               rows =
-                [ Row {line = n, source = s, occurrence = length (filter (== s) (take i sources)), reading = readRow settings m columns cells s}
-                | (i, n, s, cells) <- zip4 [0 ..] bodyLines sources body
+                [ Row {line = n, source = s, occurrence, reading = readRow settings m columns cells s}
+                | (n, s, occurrence, cells) <- zip4 bodyLines sources occurrences body
                 ]
           Right Month {table = Just TablePlace {firstLine = start, lastLine = end, columns}, rows, outside}
 
@@ -493,8 +494,13 @@ data WriteError
   | -- | The expense has a note and the page's table has no "Note" column.
     NoNoteColumn
   | -- | The row would not read back as the expense: this field of it
-    -- (@category@, @payer@, @note@) would read otherwise.
+    -- (@day@, @category@, @amount@, @payer@, @note@) would read
+    -- otherwise, or not at all.
     NotWritable Text
+  | -- | The page has no expenses table, and a table written at its end
+    -- would not be one: the page ends inside a block that would take it
+    -- in (a fence or a box left open, a heading spoiler's section).
+    NoPlaceForTable
   | -- | The text written is not the text with only the row added, as its
     -- reading shows. This is a mistake of this module, and the check
     -- keeps it from reaching a save.
@@ -512,6 +518,7 @@ writeErrorText m = \case
   NoPaidByColumn -> monthName m <> "'s table has no Paid by column; add it in the editor."
   NoNoteColumn -> monthName m <> "'s table has no Note column; add it in the editor."
   NotWritable field -> "The expense's " <> field <> " cannot be written in the table as it is."
+  NoPlaceForTable -> monthName m <> "'s page has no table of expenses, and one added at its end would not be read as one; add it in the editor."
   NotOnlyTheRow -> "The expense could not be added without changing more of " <> monthName m <> "'s page."
 
 -- | The header the writer gives a table it makes: every column, "Paid
@@ -622,6 +629,7 @@ appendExpense settings m expense page = do
       pure (text <> lead <> newTable, firstNew + 2)
   when (T.length written > longestMonth) (Left PageTooLong)
   after <- first (const NotOnlyTheRow) (readMonth settings m written)
+  when (isNothing before.table && fmap (\p -> p.firstLine) after.table /= Just (newLine - 2)) (Left NoPlaceForTable)
   let (kept, added) = splitAt (length before.rows) after.rows
       newSource = rowLine settings (maybe [] (\p -> p.columns) after.table) wanted
   case added of
@@ -638,5 +646,9 @@ appendExpense settings m expense page = do
             | got.payer /= wanted.payer -> Left (NotWritable "payer")
             | got.note /= wanted.note -> Left (NotWritable "note")
             | otherwise -> Left NotOnlyTheRow
-          Left _ -> Left NotOnlyTheRow
+          Left problem -> Left . NotWritable $ case problem of
+            NotADay _ -> "day"
+            NotInMonth _ -> "day"
+            NoCategory -> "category"
+            NotAnAmount _ -> "amount"
     _ -> Left NotOnlyTheRow

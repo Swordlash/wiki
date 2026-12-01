@@ -740,6 +740,30 @@ spec = describe "a budget's sheet" $ do
         isJust <$> find view ".budget-unconfirmed .budget-pending-page a" `shouldReturn` False
         (\os -> length [() | ListAgain <- os]) <$> outputs view `shouldReturn` 1
 
+    -- The write's answer names the page at an address it has left (the
+    -- page moved before the answer came): the sheet reads the page as the
+    -- input lists it, not through the answer.
+    it "reads the page a write wrote through the input's listing of it, when the input lists it" $ withWiki sheetText household $ \w -> do
+      gate <- newGate
+      base <- inputOf w gate (Just (stopped noon))
+      let december' = [c | c <- base.under, c.page.title == "2026-12"]
+          answered = [c {link = linkTo w.router Unknown, readText = pure (Left "Read through the write's answer.")} | c <- december']
+          input = base {write = \_ -> pure (maybe (Left (Refused "No page.")) Right (head answered))}
+      withView (run w.wiki) surface input $ \view -> do
+        let quiet = settleHolding view (holds gate)
+        quiet
+        answerHeld w gate
+        quiet
+        typeInto view ".budget-add input[name=amount]" "2"
+        click view ".budget-add button[type=submit]"
+        quiet
+        heldOf w gate `shouldReturn` ["2026-12"]
+        answerHeld w gate
+        quiet
+        isJust <$> find view ".budget-failed" `shouldReturn` False
+        isJust <$> find view ".budget-pending" `shouldReturn` False
+        (\os -> length [() | ListAgain <- os]) <$> outputs view `shouldReturn` 1
+
     it "writes the reader as who paid, and gives the sheet's administrators and its author a field for it" $ withWiki sheetText household $ \w -> do
       gate <- newGate
       writes <- newGate

@@ -651,8 +651,8 @@ surface =
     -- work, forked ('Machine.run', in 'H.async'), reads the month's page
     -- found in the input of this step (or as a write made it) and parses
     -- it, and whose answer is stepped when it comes; a write is an ask too,
-    -- of the input's write of this step; a state of the writes, and a page
-    -- made, are told the page view in place.
+    -- of the input's write of this step; a state of the writes, and the ask
+    -- to list the pages again, are told the page view in place.
     machineSpec :: Machine.Spec () (State m) (Action m) Empty KindOutput m (M.Event (Child m)) M.Effect (M.Model (Child m))
     machineSpec = Machine.Spec {Machine.step = M.step, Machine.carry = carry, Machine.get = \st -> st.machine, Machine.set = \machine st -> st {machine}}
 

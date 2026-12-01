@@ -2389,10 +2389,10 @@ component =
 
     -- Whose changes not saved the content shown holds, if any: an
     -- editor's, or a page view's ticks; or, after them, writes a plugin's
-    -- surface in a page view asked for, under way, or one refused. Asked before a route
-    -- away ('leaving'), and when a reload fails ('stale') or a space is
-    -- taken off the screen ('sealScreen'), which count only what would be
-    -- lost ('loses').
+    -- surface in a page view asked for, under way, or one refused. Asked
+    -- before a route away ('leaving'), and when a reload fails ('stale'),
+    -- where any of them keeps the content. A space taken off the screen
+    -- ('sealScreen') counts only what would be lost ('loses').
     unsavedShown :: H.HalogenM (State m) Action Slots output m (Maybe Unsaved)
     unsavedShown = do
       editing <- or <$> H.queryAll "editor" (Editor.IsDirty identity)

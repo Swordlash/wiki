@@ -537,8 +537,8 @@ data Move
   | -- | An input told from a list read before the reader's writes made
     -- their pages: as the server's list now, without the pages the
     -- writes made that no input has listed yet. The page view tells its
-    -- input at each of its renders, and its list of the space's pages is
-    -- read again only after a write made a page ('ListAgain').
+    -- input at each of its renders, and the space's pages are listed again
+    -- only when asked ('ListAgain'), or at a reload.
     Lag
   | Reader Int
   | Sheet Sheet

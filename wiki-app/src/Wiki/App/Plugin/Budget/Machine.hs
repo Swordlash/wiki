@@ -111,14 +111,13 @@
 --   again or discards it, as a refused one does; the machine never sends
 --   it again by itself. The pages listed for its month are read again, as
 --   after a write made: the read kept of each is dropped, and a read of it
---   out is moved among the dropped reads. When no page is listed for its
---   month, or another than the one listed (a page listed may have been
---   deleted, and the write made another), the write may have made one:
---   the host is asked to list the pages again ('ListAgain'), whatever is
---   listed. A read of the page never takes
---   the expense out: a row equal to it may be another expense, since two
---   equal expenses are allowed. For the state told, it counts with the
---   refused ones ('SomeRefused').
+--   out is moved among the dropped reads. The write may have made a page
+--   that is not listed: none may be listed for the month, or the page
+--   listed may have been deleted before the write made another. So the
+--   host is asked to list the pages again ('ListAgain'), whatever is
+--   listed. A read of the page never takes the expense out: a row equal
+--   to it may be another expense, since two equal expenses are allowed.
+--   For the state told, it counts with the refused ones ('SomeRefused').
 -- * A change of the reader or of the sheet forgets every expense, the
 --   waiting ones unsent, in the step that takes it. The answer of a write
 --   out for the reader before changes nothing but the turn: the write

@@ -401,8 +401,11 @@ data KindInput m = KindInput
   -- ^ The host's write of a page directly under this page ('PageWrite').
   -- The answer is the page written, made or saved, as a 'Child': its
   -- summary at the new version, its link and its read. 'under' does not
-  -- hold a page just made until the page view reads the space's pages
-  -- again, so the surface reads the page through this answer. Or the
+  -- hold a page just made until the shell lists the space's pages again
+  -- ('ListAgain'), so the surface reads such a page through this answer.
+  -- A page 'under' holds is read as 'under' gives it: the answer's link
+  -- is where the page was when it was written, and it may have moved
+  -- since. Or the
   -- answer is why the write has no page to give ('WriteFailure'): nothing
   -- was written, or the server's answer to the create or the save did not
   -- arrive. It waits: call it in 'H.async'.

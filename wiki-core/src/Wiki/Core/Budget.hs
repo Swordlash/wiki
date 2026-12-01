@@ -73,7 +73,7 @@ import Data.Time.Calendar (DayPeriod (..))
 import Data.Time.Calendar.Month qualified as Time
 import Protolude
 import Wiki.Core.Budget.Amount (Currency, largestAmount, minorDigits, readAmount, readCurrency, writeAmount)
-import Wiki.Core.Markdown.Ast (Block (..), Inline (..), ListItem (..), classes, mentionsWhole, parseMarkdown, parseWithSpans, plainText)
+import Wiki.Core.Markdown.Ast (Block (..), Inline (..), ListItem (..), allInlines, classes, mentionsWhole, parseMarkdown, parseWithSpans, plainText)
 import Wiki.Core.Markdown.Day (dayOfTitle)
 
 ----------------------------------------------------------------------
@@ -387,7 +387,14 @@ longestMonth = 64 * 1024
 -- 'Left' for a page longer than 'longestMonth', for a text that is no
 -- Markdown, and for a table whose lines and rows do not agree.
 readMonth :: Settings -> YearMonth -> Text -> Either Text Month
-readMonth settings m source
+readMonth settings m source = fst <$> readMonthCells settings m source
+
+-- | A month's page read as 'readMonth' reads it, with the cells of the
+-- expenses table's rows as the parser read them in the whole page, one
+-- list of cells a row. The writer's check looks at the inlines of the
+-- row it added: 'Expense' keeps only a cell's plain text.
+readMonthCells :: Settings -> YearMonth -> Text -> Either Text (Month, [[[Inline]]])
+readMonthCells settings m source
   | T.length source > longestMonth = Left (monthName m <> "'s page is too long to read.")
   | otherwise = do
       blocks <- first (const (monthName m <> "'s page could not be read as Markdown.")) (parseWithSpans source)
@@ -409,7 +416,7 @@ readMonth settings m source
             , length (splitCells l) >= 3
             ]
       case head [(start, end, header, body) | (Just (start, end), Table _ header body) <- blocks, isExpenses header] of
-        Nothing -> Right Month {table = Nothing, rows = [], outside}
+        Nothing -> Right (Month {table = Nothing, rows = [], outside}, [])
         Just (start, end, header, body) -> do
           let columns = columnsOf header
               bodyLines = [start + 2 .. end]
@@ -422,7 +429,7 @@ readMonth settings m source
                 [ Row {line = n, source = s, occurrence, reading = readRow settings m columns cells s}
                 | (n, s, occurrence, cells) <- zip4 bodyLines sources occurrences body
                 ]
-          Right Month {table = Just TablePlace {firstLine = start, lastLine = end, columns}, rows, outside}
+          Right (Month {table = Just TablePlace {firstLine = start, lastLine = end, columns}, rows, outside}, body)
 
 -- | Whether a block is a table.
 isTable :: Block -> Bool
@@ -590,7 +597,9 @@ data WriteError
     NoNoteColumn
   | -- | The row would not read back as the expense: this field of it
     -- (@day@, @category@, @amount@, @payer@, @note@) would read
-    -- otherwise, or not at all.
+    -- otherwise, or not at all. A category, or a payer named by text,
+    -- whose cell would hold a mention is refused so too: saving the page
+    -- would tell that user, whom nobody chose.
     NotWritable Text
   | -- | The page has no expenses table, and a table written at its end
     -- would not be one: the page ends inside a block that would take it
@@ -631,7 +640,8 @@ delimiterLine = "|---|---|--:|---|---|"
 -- is off; a login that cannot be written as a mention
 -- ("Wiki.Core.Markdown.Ast"'s 'mentionsWhole') a person named by it; an
 -- empty name no payer. The note's inlines are left as given: the writer
--- does not read them.
+-- does not read them. A login such as @x \@ada@ becomes a name that
+-- holds a mention of someone else, which 'appendExpense' refuses.
 writtenExpense :: Settings -> Expense -> Expense
 writtenExpense settings e =
   e
@@ -664,8 +674,9 @@ cellText = T.replace "|" "\\|" . oneLine
 -- display math: a @]@ escaped is enough to make no link, image or wiki
 -- link of it. Each @|@ is written @\\\\|@: the table's own escape, then
 -- Markdown's, so that it cuts no cell and makes no inline spoiler. A
--- mention cannot be escaped (the wiki finds them in the text after it is
--- parsed): a name that holds one is refused by the writer's check.
+-- mention cannot be escaped: the wiki finds mentions in the parsed text,
+-- where @\\\@ada@ has become @\@ada@. So a name that holds one is refused
+-- by the writer's check ('appendExpense').
 literalCell :: Text -> Text
 literalCell = T.concatMap escape . oneLine
   where
@@ -707,8 +718,11 @@ rowLine settings columns e = "| " <> T.intercalate " | " (map cell columns) <> "
 -- without a "Note" column refuses an expense with a note, so that no
 -- payer and no note is lost. The result is read again ('readMonth') and
 -- checked: the same rows, each line where it was, and the new row last,
--- read as the expense; the same lines outside the table. Anything that
--- does not fit is an error, and nothing is written.
+-- read as the expense; the same lines outside the table. The new row's
+-- category cell, and its payer's cell when the payer is a name, must
+-- hold no mention: a mention's plain text is its @\@login@, so the
+-- reading alone would not show one, and saving the page would tell that
+-- user. Anything that does not fit is an error, and nothing is written.
 appendExpense :: Settings -> YearMonth -> Expense -> Maybe Text -> Either WriteError Text
 appendExpense settings m expense page = do
   let wanted = writtenExpense settings expense
@@ -746,10 +760,20 @@ appendExpense settings m expense page = do
           firstNew = length splits + (if lastBlank then 1 else 2)
       pure (text <> lead <> newTable, firstNew + 2)
   when (T.length written > longestMonth) (Left PageTooLong)
-  after <- first (const NotOnlyTheRow) (readMonth settings m written)
+  (after, cells) <- first (const NotOnlyTheRow) (readMonthCells settings m written)
   when (isNothing before.table && fmap (\p -> p.firstLine) after.table /= Just (newLine - 2)) (Left NoPlaceForTable)
   let (kept, added) = splitAt (length before.rows) after.rows
-      newSource = rowLine settings (maybe [] (\p -> p.columns) after.table) wanted
+      newColumns = maybe [] (\p -> p.columns) after.table
+      newSource = rowLine settings newColumns wanted
+      -- Whether the new row's cell of this column holds a mention, at
+      -- any depth of its inlines.
+      mentionIn c = any isMention (allInlines [Plain (fromMaybe [] (elemIndex c newColumns >>= \i -> lastMay cells >>= (`atMay` i)))])
+      isMention = \case
+        Mention _ -> True
+        _ -> False
+      named = \case
+        Named _ -> True
+        _ -> False
   case added of
     [new]
       | kept == before.rows
@@ -759,6 +783,8 @@ appendExpense settings m expense page = do
       , new.source == newSource
       , new.occurrence == length (filter (\r -> r.source == new.source) kept) -> case new.reading of
           Right got
+            | mentionIn CategoryColumn -> Left (NotWritable "category")
+            | named wanted.payer && mentionIn PaidByColumn -> Left (NotWritable "payer")
             | got {noteInlines = []} == wanted {noteInlines = []} -> Right written
             | got.category /= wanted.category -> Left (NotWritable "category")
             | got.payer /= wanted.payer -> Left (NotWritable "payer")

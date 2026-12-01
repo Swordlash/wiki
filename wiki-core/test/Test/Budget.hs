@@ -5,7 +5,7 @@
 -- reads and writes the pages.
 module Test.Budget (spec) where
 
-import Data.List (elemIndex)
+import Data.List (elemIndex, lookup)
 import Data.Text qualified as T
 import Data.Time (Day, addDays, fromGregorian)
 import Data.Time.Calendar.Month qualified as Time
@@ -124,17 +124,20 @@ genNote =
           )
       )
 
--- | An expense that can be written and read back: a day of November,
--- any amount within bounds, a category of the sheet or another, a payer
--- of each kind (a login that cannot be mentioned too), and a note.
+-- | An expense: a day of November, any amount within bounds, a category
+-- of the sheet or another, a payer of each kind (a login that cannot be
+-- mentioned too), and a note. It can be written and read back, but for a
+-- category or a payer's name that would hold a mention ('atNames').
 genExpense :: Settings -> Gen Expense
 genExpense settings = do
   day <- (`addDays` nov 1) <$> choose (0, 29)
-  category <- oneof [elements (map (\c -> c.name) settings.categories <> ["Gifts", "  padded  "]), elements punctuated]
+  category <- frequency [(5, elements (map (\c -> c.name) settings.categories <> ["Gifts", "  padded  "])), (5, elements punctuated), (1, elements (map fst atNames))]
   amount <- oneof [choose (-largestAmount, largestAmount), choose (-100000, 100000), elements [0, -1, 1, largestAmount, -largestAmount]]
   payer <-
-    elements
-      ([Unknown, Login "ania", Login "bartek", Login "jan.kowalski", Login "github:123 Ann", Login "ann@example.org", Named "Mama", Named " Jan Kowalski ", Named ""] <> map Named punctuated)
+    frequency
+      [ (10, elements ([Unknown, Login "ania", Login "bartek", Login "jan.kowalski", Login "github:123 Ann", Login "ann@example.org", Named "Mama", Named " Jan Kowalski ", Named ""] <> map Named punctuated))
+      , (1, elements ([Login "@ada", Login "x @ada"] <> map (Named . fst) atNames))
+      ]
   noteText <- genNote
   pure Expense {day, category, amount, payer, note = noteText, noteInlines = []}
 
@@ -167,6 +170,33 @@ punctuated =
   , "50% off"
   , "www.example.org"
   ]
+
+-- | Names with an at-sign, and whether the parser reads a mention in
+-- them: an at-sign that starts a word and a login after it. A name that
+-- holds one cannot be written as a category or a person's name; one that
+-- holds none reads back as itself.
+atNames :: [(Text, Bool)]
+atNames =
+  [ ("Gifts for @ada", True)
+  , ("Ada (@ada)", True)
+  , ("@ada", True)
+  , ("x @ada", True)
+  , ("@ada.", True)
+  , ("*@ada*", True)
+  , ("ann@example.org", False)
+  , ("a/@b", False)
+  , ("x@y @", False)
+  ]
+
+-- | Whether a category, trimmed, holds a mention ('atNames').
+mentioning :: Text -> Bool
+mentioning t = fromMaybe False (lookup t atNames)
+
+-- | Whether a payer is a name that holds a mention ('atNames').
+mentioningPayer :: Payer -> Bool
+mentioningPayer = \case
+  Named t -> mentioning t
+  _ -> False
 
 -- | An amount as a person may spell it: a sign, groups of digits cut by a
 -- separator or none, leading zeros, a decimal part of one to three
@@ -407,6 +437,23 @@ appendChecks settings expense page written =
           .&&. map snd new.outside === map snd old.outside
           .&&. conjoin [counterexample ("unreadable row " <> show r.line) (atMay (textLines written) (r.line - 1) === Just r.source) | r <- old.rows, isLeft r.reading]
 
+-- | Whether the last row of a written page's expenses table, as the
+-- parser reads it, holds no mention at any depth in its category's cell,
+-- nor in its payer's cell when the payer is a name. Such a mention would
+-- tell its user.
+noMentionWritten :: Payer -> Text -> Property
+noMentionWritten payer written = case parserTable written of
+  Nothing -> counterexample "no expenses table" False
+  Just (_, names, body) ->
+    let cell n = fromMaybe [] (elemIndex n names >>= \i -> lastMay body >>= (`atMay` i))
+        mentionsIn n = [l | Mention l <- allInlines [Plain (cell n)]]
+     in counterexample "a mention in the category" (mentionsIn "category" === [])
+          .&&. counterexample "a mention in the payer's name" (if isNamedPayer payer then mentionsIn "paid by" === [] else property True)
+  where
+    isNamedPayer = \case
+      Named _ -> True
+      _ -> False
+
 -- | The text a longer text holds in one place more than a shorter one:
 -- 'Just' when the longer is the shorter with one run of text put in.
 insertion :: Text -> Text -> Maybe Text
@@ -441,6 +488,9 @@ spec = describe "Wiki.Core.Budget" $ do
                    , Para [Str "| cut | off |"]
                    , CodeBlock [] Nothing "| a | b |\n|---|---|\n"
                    ]
+    it "reads a mention after a backslash in a cell: an escaped at-sign is still a mention" $
+      map snd (spans "| a |\n|---|\n| Gifts for \\@ada |\n")
+        `shouldBe` [Table [AlignDefault] [[Str "a"]] [[[Str "Gifts for ", Mention "ada"]]]]
     it "gives a table's lines without the blank lines after it" $
       map fst (spans "| a | b |\r\n|---|---|\r\n| 1 | 2 |\r\n\r\n\r\nText") `shouldBe` [Just (1, 3), Just (6, 6)]
     it "reads a list marked {.budget} as a box of that class around the list" $
@@ -689,6 +739,15 @@ spec = describe "Wiki.Core.Budget" $ do
       let written = appendExpense starred november expense {category = "*food*", payer = Named "Jan_K [x](y) `c` :tada:"} Nothing
       fmap (\t -> map (fmap (\e -> (e.category, e.payer)) . (\r -> r.reading)) (monthOf starred t).rows) written
         `shouldBe` Right [Right ("*food*", Named "Jan_K [x](y) `c` :tada:")]
+    it "refuses a category or a name that would hold a mention, which would tell that user" $ do
+      appendExpense settings november expense {category = "Gifts for @ada"} Nothing `shouldBe` Left (NotWritable "category")
+      appendExpense settings november expense {payer = Named "Ada (@ada)"} Nothing `shouldBe` Left (NotWritable "payer")
+      -- Logins that cannot be mentioned, which the writer writes as names.
+      appendExpense settings november expense {payer = Login "x @ada"} Nothing `shouldBe` Left (NotWritable "payer")
+      appendExpense settings november expense {payer = Login "@ada"} Nothing `shouldBe` Left (NotWritable "payer")
+    it "writes an at-sign that mentions nobody as text" $
+      fmap (\t -> map (fmap (\e -> (e.category, e.payer)) . (\r -> r.reading)) (monthOf settings t).rows) (appendExpense settings november expense {category = "ann@example.org", payer = Login "ann@example.org"} Nothing)
+        `shouldBe` Right [Right ("ann@example.org", Named "ann@example.org")]
     it "keeps a blank line before a new table after a last line that ends in a carriage return" $
       fmap (\t -> (T.take 12 t, map (\r -> r.line) (monthOf settings t).rows)) (appendExpense settings november expense (Just "Intro\nLast\r"))
         `shouldBe` Right ("Intro\nLast\r\r", [6])
@@ -712,14 +771,23 @@ spec = describe "Wiki.Core.Budget" $ do
               . cover 10 ("\\" `T.isInfixOf` e.note) "a backslash in the note"
               . cover 1 (s.settlement && isLogin e.payer && isNamed wanted.payer) "a login written as a name"
               . cover 20 (e.amount < 0) "a refund"
+              . cover 2 (mentioning wanted.category || mentioningPayer wanted.payer) "a name that holds a mention"
               $ case result of
+                Left (NotWritable "category") | mentioning wanted.category -> property True
+                Left (NotWritable "payer") | mentioningPayer wanted.payer -> property True
                 Left err -> counterexample (show err) False
-                Right t -> map (fmap plain . (\r -> r.reading)) (monthOf s t).rows === [Right wanted]
+                Right t ->
+                  map (fmap plain . (\r -> r.reading)) (monthOf s t).rows === [Right wanted]
+                    .&&. noMentionWritten wanted.payer t
     prop "changes no byte but its own, reads back, and keeps the unreadable rows (properties 2, 3, 5, 7)" $
       coverage . forAll genSettings $ \s -> forAll genPage $ \shape -> forAll (genExpense s) $ \e ->
         let result = appendExpense s november e (Just shape.text)
             wanted = writtenExpense s e
-            mustWrite = not (shape.hasTable && s.settlement && not shape.paidBy) && not (shape.hasTable && not (T.null wanted.note) && not shape.noteColumn) && not (not shape.hasTable && shape.trap)
+            mustWrite =
+              not (shape.hasTable && s.settlement && not shape.paidBy)
+                && not (shape.hasTable && not (T.null wanted.note) && not shape.noteColumn)
+                && not (not shape.hasTable && shape.trap)
+                && not (mentioning wanted.category || mentioningPayer wanted.payer)
             unreadable = either (const False) (any (isLeft . (\r -> r.reading)) . (\m -> m.rows)) (readMonth s november shape.text)
          in cover 50 (isRight result) "written"
               . cover 5 (isLeft result) "refused"
@@ -728,7 +796,7 @@ spec = describe "Wiki.Core.Budget" $ do
               . cover 2 (shape.trap && not shape.hasTable) "a page that would hold a new table"
               $ case result of
                 Left err -> counterexample ("refused: " <> show err) (not mustWrite && err /= NotOnlyTheRow)
-                Right written -> appendChecks s e shape.text written
+                Right written -> appendChecks s e shape.text written .&&. noMentionWritten wanted.payer written
   where
     isLogin = \case
       Login _ -> True

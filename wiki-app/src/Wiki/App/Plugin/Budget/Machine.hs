@@ -37,9 +37,11 @@
 --   ('held'); a page listed at another address, at another version, under
 --   another title, or under changed settings is read again, and until its
 --   answer it is being read.
--- * What is kept is of what is listed now: the input's list, in which a
---   page a write made stands for itself until the input says something
---   new of it (the writes' rules, below). In the step that takes an
+-- * What is kept is of what is listed now: the input's list, in which
+--   the version of a page a write made is the write's until the input
+--   says something new of the page, and a page a write made that the
+--   input does not list yet is listed as the write's answer gave it (the
+--   writes' rules, below). In the step that takes an
 --   input, a read kept of a page listed otherwise (at another address,
 --   month or version, or under other settings), or not at all, is
 --   forgotten, whatever its answer. So a page listed again as it was
@@ -84,15 +86,19 @@
 --   sent when the one out answers, whatever its answer. So two writes of
 --   one month's page are never out together. A write out for a reader or
 --   a sheet before still holds the turn until it answers ('writeAway').
--- * A write made answers the page written, at its new version, and what
---   the surface reads it through (@c@). That is the newest word about the
---   page: it stands for the page in the listing ('made') until the input
---   says something new of the page, its first listing of a page just made
---   included. The read kept of the page is dropped, and a read of it out
---   is moved among the dropped reads, so that the page is read again,
---   once, after the write ('Added'). A page made that is deleted before
---   any input lists it stays so: an input without it says nothing new of
---   it. Its read is shown until a later read of it fails.
+-- * A write made answers the page written, its address, its new version,
+--   and what the surface reads it through (@c@). A write never moves a
+--   page, so the answer tells of the page's version, and of the page
+--   itself while the input does not list it. Where the input lists the
+--   page, its address and its month are the input's, always: the page may
+--   have moved between the write and its answer. Its version is the
+--   write's ('made') until the input says something new of the page. A
+--   page the input does not list is listed as the answer gave it until
+--   the input lists it. The read kept of the page is dropped, and a read
+--   of it out is moved among the dropped reads, so that the page is read
+--   again, once, after the write ('Added'). A page made that is deleted
+--   before any input lists it stays so: an input without it says nothing
+--   new of it. Its read is shown until a later read of it fails.
 -- * An expense made stays among those being added until a read of its
 --   page asked after the write is kept, or until the period shown does
 --   not cover its page's month (no read of it would come). The rows shown
@@ -106,8 +112,10 @@
 --   it again by itself. The pages listed for its month are read again, as
 --   after a write made: the read kept of each is dropped, and a read of it
 --   out is moved among the dropped reads. When no page is listed for its
---   month, the write may have made one: the host is asked to list the
---   pages again ('ListAgain'). A read of the page never takes
+--   month, or another than the one listed (a page listed may have been
+--   deleted, and the write made another), the write may have made one:
+--   the host is asked to list the pages again ('ListAgain'), whatever is
+--   listed. A read of the page never takes
 --   the expense out: a row equal to it may be another expense, since two
 --   equal expenses are allowed. For the state told, it counts with the
 --   refused ones ('SomeRefused').
@@ -115,10 +123,12 @@
 --   waiting ones unsent, in the step that takes it. The answer of a write
 --   out for the reader before changes nothing but the turn: the write
 --   cannot be recalled.
--- * Each change of 'writesNow' is told ('TellWrites'), and a write that
---   made a page the input does not list, or an unconfirmed one with no
---   page listed for its month, asks the host to list the pages again
---   ('ListAgain').
+-- * Each change of 'writesNow' is told ('TellWrites'). The host is asked
+--   to list the pages again ('ListAgain'), after every other effect of the
+--   step, by a write made whose page the input does not list or lists at
+--   another address than the answer's, and by every unconfirmed write.
+--   The list has no answer of its own: it comes back as a new input. A
+--   list that fails changes nothing, and the machine does not ask again.
 module Wiki.App.Plugin.Budget.Machine
   ( -- * The model
     Model (..)
@@ -159,6 +169,7 @@ module Wiki.App.Plugin.Budget.Machine
   )
 where
 
+import Data.List (partition)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Time (Day, UTCTime)
@@ -313,9 +324,10 @@ data Model c = Model
   , next :: Ticket
   , adding :: [Adding]
   , made :: Map PageId (Made c)
-  -- ^ The pages writes made, by id, as their answers gave them: each
-  -- stands for its page in the listing ('months') until the input says
-  -- something new of the page.
+  -- ^ The pages writes made, by id, as their answers gave them, until the
+  -- input says something new of the page: the page's version in the
+  -- listing ('months'), and the page itself while the input does not
+  -- list it.
   , writeAway :: Maybe WriteTicket
   -- ^ A write asked for a reader or a sheet before this one, still out:
   -- no write is sent until it answers, and its answer changes nothing
@@ -377,19 +389,23 @@ data Effect
     WriteExpense WriteTicket Expense
   | -- | Tell the page view the state of the writes, which changed.
     TellWrites WritesNow
-  | -- | Ask the host to list the sheet's pages again: a write made a page
-    -- the input does not list.
+  | -- | Ask the host to list the sheet's pages again: a write's answer
+    -- names a page the input does not list, or lists at another address,
+    -- or did not arrive. Its answer is a new input; a list that fails
+    -- has none.
     ListAgain
   deriving stock (Eq, Show)
 
 -- | The step: an event's own rule ('stepOnly'), then the expenses made
--- whose page was read since taken out ('settle'), and the state of the
--- writes told when it changed.
+-- whose page was read since taken out ('settle'), the state of the writes
+-- told when it changed, and last the ask to list the pages again, if the
+-- step asks it.
 step :: Event c -> Model c -> (Model c, [Effect])
 step event model =
   let (stepped, effects) = stepOnly event model
       after = settle stepped
-   in (after, effects <> [TellWrites (writesNow after) | writesNow after /= writesNow model])
+      (lists, others) = partition (== ListAgain) effects
+   in (after, others <> [TellWrites (writesNow after) | writesNow after /= writesNow model] <> take 1 lists)
 
 stepOnly :: Event c -> Model c -> (Model c, [Effect])
 stepOnly event model = case event of
@@ -466,8 +482,9 @@ stepOnly event model = case event of
           Left why@(Refused _) -> fill (setState ticket (NotAdded why) model)
           -- The page may hold the expense: the pages listed for its month
           -- are read again, the reads before dropped, still in flight.
-          -- With none listed, the write may have made one: the pages are
-          -- listed again.
+          -- The write may have made a page, though one is listed (the
+          -- page listed may have been deleted since): the pages are listed
+          -- again.
           Left why@(Unconfirmed _) ->
             let month = dayPeriod a.expense.day
                 pages = Set.fromList [l.page | l <- months model, l.month == month]
@@ -479,7 +496,7 @@ stepOnly event model = case event of
                       , out = Map.difference model.out outOfPages
                       , dropped = model.dropped <> map (\x -> x.page) outOfPages
                       }
-             in (filled, [ListAgain | Set.null pages] <> effects)
+             in (filled, effects <> [ListAgain])
           Right (page, address, version, c) ->
             let listed = Listed {page, address, month = dayPeriod a.expense.day, version}
                 -- The reads of the page out now may be older than the
@@ -494,7 +511,10 @@ stepOnly event model = case event of
                     , dropped = model.dropped <> map (\x -> x.page) outOfPage
                     }
                 (filled, effects) = fill written
-             in (filled, [ListAgain | not (any (\l -> l.page == page) model.input.months)] <> effects)
+                -- The input does not list the page, or lists it elsewhere:
+                -- the page was made, or moved since the write.
+                listedAt = [l.address | l <- model.input.months, l.page == page]
+             in (filled, effects <> [ListAgain | listedAt /= [address]])
   AddAgain ticket -> case find (\a -> a.ticket == ticket && refused a) model.adding of
     Just a ->
       let WriteTicket n = model.nextWrite
@@ -582,12 +602,15 @@ fillReads model =
 period :: Model c -> Maybe Period
 period model = periodOf model.view <$> model.today
 
--- | The sheet's months' pages: as the input lists them, each page a write
--- made since as the write's answer gave it ('made'), and after them the
--- pages writes made that the input does not list yet.
+-- | The sheet's months' pages: as the input lists them, at the version a
+-- write gave a page since ('made'), and after them the pages writes made
+-- that the input does not list yet, as the writes' answers gave them.
+-- The address and the month of a page the input lists are the input's: a
+-- write moves no page, and its answer's address may be older than the
+-- input's.
 months :: Model c -> [Listed]
 months model =
-  [maybe l (\w -> w.listed) (Map.lookup l.page model.made) | l <- model.input.months]
+  [maybe l (\w -> Listed {page = l.page, address = l.address, month = l.month, version = w.listed.version}) (Map.lookup l.page model.made) | l <- model.input.months]
     <> [w.listed | w <- Map.elems model.made, not (any (\l -> l.page == w.listed.page) model.input.months)]
 
 -- | The pages of the months the period covers, in the order of the

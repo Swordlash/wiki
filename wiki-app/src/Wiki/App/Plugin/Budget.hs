@@ -681,12 +681,12 @@ surface =
       M.TellWrites now -> Machine.Now (Sync.raise (Writes (writesState now)))
       M.ListAgain -> Machine.Now (Sync.raise PageMade)
 
--- | The page under the sheet with this id, as a write made it while the
--- machine lists it so ('M.made'), else as the input lists it: what it is
--- read through, at the address the machine asked the read for, and its
--- link.
+-- | The page under the sheet with this id, as the input lists it, else as
+-- a write made it while the input does not list it ('M.made'): what it is
+-- read through, at the address the machine asked the read for
+-- ('M.months': the input's where it lists the page), and its link.
 childOf :: State m -> PageId -> Maybe (Child m)
-childOf st page = ((\w -> w.child) <$> Map.lookup page (Machine.current st.machine).made) <|> find (\c -> c.page.id == page) st.input.under
+childOf st page = find (\c -> c.page.id == page) st.input.under <|> ((\w -> w.child) <$> Map.lookup page (Machine.current st.machine).made)
 
 -- | The write of an expense: to the first page under the sheet titled with
 -- its month, or a page made so. The settings are read from the sheet's

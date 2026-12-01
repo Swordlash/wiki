@@ -17,8 +17,13 @@
 -- page made with it, under the sheet's settings when the write runs
 -- ('appendExpense', so a page with no room for the row refuses it), or a
 -- refusal of the network; someone else's expenses saved on the same pages
--- in between; a second reader, who may not write the first sheet. Every
--- write answers: the surface always gets an answer.
+-- in between; a second reader, who may not write the first sheet. A
+-- write runs on the server ('Commit') before its answer comes, and in
+-- between someone else may move the page it wrote, or the list may be
+-- read again; and the page a write would append to may be deleted before
+-- it runs, so that it makes a second page of the month while the input
+-- still lists the first. Every write answers: the surface always gets an
+-- answer.
 --
 -- At every step: at most 'outAtOnce' reads in flight, never two of one
 -- page; each read of a page listed in a month the period covers, not held
@@ -50,10 +55,12 @@
 -- a change of the reader or
 -- the sheet leaves no expense and sends no write; each change of the
 -- writes' state is told, and only a change; the host is asked to list the
--- pages again exactly when a write made a page the input does not list, or
--- an unconfirmed write's month has no page listed.
+-- pages again, last in the step, exactly when a write's answer names a
+-- page the input does not list or lists at another address, or is
+-- unconfirmed.
 -- Once the events stop and every write and read has answered, nothing is
--- being added but what was refused or unconfirmed.
+-- being added but what was refused or unconfirmed, and after the last
+-- list every page the input lists is read at the address it gives.
 module Test.BudgetMachine (spec) where
 
 import Data.List (elemIndex)
@@ -107,6 +114,8 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
             . cover 5 (sim.writeAcross > 0) "a write out across a change of reader or sheet"
             . cover 5 (sim.readOutAtWrite > 0) "a read of the page out when its write answered"
             . cover 1 (sim.madeReadKept > 0) "a read of a page a write made, kept through an input that does not list it yet"
+            . cover 2 (sim.movedAtAnswer > 0) "a write's answer naming its page at an address the input no longer lists it at"
+            . cover 2 (sim.unconfirmedBeside > 0) "an unconfirmed write that made a page while the input lists another page of its month"
             $ conjoin (reverse checks)
 
   it "reads nothing before today is known, then the pages of the period's months, both pages of a month" $ do
@@ -283,10 +292,33 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
         (m1, _) = step (Clock (fromGregorian 2026 12 3)) (initial input)
         (m2, _) = step (Submitted (expenseOf 2 0 1)) m1
         (m3, e3) = step (Wrote (WriteTicket 0) (Right (PageId "new", Address "new", versionOf 7, PageId "new"))) m2
-    e3 `shouldBe` [ListAgain, ReadMonth (Ticket 0) (PageId "new") (ym 2026 12) input.settings, TellWrites AllMade]
+    e3 `shouldBe` [ReadMonth (Ticket 0) (PageId "new") (ym 2026 12) input.settings, TellWrites AllMade, ListAgain]
     months m3 `shouldBe` [Listed (PageId "new") (Address "new") (ym 2026 12) (versionOf 7)]
     let (m4, _) = step (Inputs input {months = [Listed (PageId "new") (Address "new") (ym 2026 12) (versionOf 7)]} Nothing) m3
     m4.made `shouldBe` mempty
+
+  it "reads a page a write wrote at the address the input lists, when the page moved between the write and its answer, and asks the list again" $ do
+    let atA = Listed (PageId "d") (Address "a") (ym 2026 12) (versionOf 1)
+        movedWritten = Listed (PageId "d") (Address "b") (ym 2026 12) (versionOf 7)
+        input = (inputOf (serverOf startPages startSettings) 0 SheetA) {months = [atA]}
+        (m1, _) = step (Clock (fromGregorian 2026 12 3)) (initial input)
+        (m2, _) = step (Answered (Ticket 0) (Right emptyMonth)) m1
+        (m3, _) = step (Submitted (expenseOf 2 0 1)) m2
+        -- The write is made at A, at version 7; someone moves the page to
+        -- B; the list is read then; and only then the write's answer comes.
+        (m4, _) = step (Inputs input {months = [movedWritten]} Nothing) m3
+        (m5, e5) = step (Wrote (WriteTicket 0) (Right (PageId "d", Address "a", versionOf 7, PageId "d"))) m4
+    months m5 `shouldBe` [movedWritten]
+    e5 `shouldBe` [TellWrites AllMade, ListAgain]
+    -- The list read again says the same: the page is still read at B.
+    months (fst (step (Inputs input {months = [movedWritten]} Nothing) m5)) `shouldBe` [movedWritten]
+
+  it "asks the host to list the pages again at every unconfirmed answer, though a page of its month is listed" $ do
+    let input = (inputOf (serverOf startPages startSettings) 0 SheetA) {months = [Listed (PageId "d") (Address "d") (ym 2026 12) (versionOf 1)]}
+        (m1, _) = step (Clock (fromGregorian 2026 12 3)) (initial input)
+        (m2, _) = step (Submitted (expenseOf 2 0 1)) m1
+        (_, e3) = step (Wrote (WriteTicket 0) (Left (Unconfirmed "The connection dropped."))) m2
+    lastMay e3 `shouldBe` Just ListAgain
 
   it "forgets every expense at a change of reader, sends nothing that waited, and sends the next write only once the one out answers" $ do
     let input = (inputOf (serverOf startPages startSettings) 0 SheetB) {months = []}
@@ -514,6 +546,20 @@ data Move
   | Jump Day
   | Again
   | Submit Int Int Int
+  | -- | The host runs the write out on the server, and its answer is not
+    -- given yet ('WriteAnswer' gives it).
+    Commit
+  | -- | Someone else moves the page the write out has written, between
+    -- the write's commit and its answer.
+    Shift
+  | -- | The write out commits, someone else moves the page it wrote, and
+    -- the list is read again, all before the write's answer: three moves
+    -- in one.
+    Sidestep
+  | -- | Someone else deletes the page the write out will append to, before
+    -- it commits, so that the write makes another page of the month while
+    -- the input still lists the one deleted.
+    Vanish
   | WriteAnswer HostAnswer
   | OtherAdd Int Int
   | TryAdding Int
@@ -550,6 +596,10 @@ genMove =
     , (1, Jump <$> elements [fromGregorian 2026 10 29, fromGregorian 2026 11 30, fromGregorian 2026 12 31, fromGregorian 2027 1 1])
     , (1, pure Again)
     , (3, Submit <$> choose (0, 5) <*> choose (0, 3) <*> choose (1, 40))
+    , (1, pure Commit)
+    , (1, pure Shift)
+    , (1, pure Sidestep)
+    , (1, pure Vanish)
     , (4, WriteAnswer <$> frequency [(5, pure Written), (1, pure Turned), (1, pure LostAfter), (1, pure LostBefore)])
     , (1, OtherAdd <$> choose (0, 30) <*> choose (0, 5))
     , (1, TryAdding <$> choose (0, 2))
@@ -571,12 +621,16 @@ data Sent = Sent
   deriving stock (Show)
 
 -- | 'WriteSent' is a write out, on the test's side: under which reader and
--- sheet ('era'), by which reader, for which sheet, of which expense.
+-- sheet ('era'), by which reader, for which sheet, of which expense; and,
+-- once the host has run it on the server ('Commit'), what it did there:
+-- the page written with its address and version then, or why nothing was
+-- written, and whether it made the page.
 data WriteSent = WriteSent
   { sentEra :: Int
   , sentBy :: Int
   , sentSheet :: Sheet
   , expense :: Expense
+  , committed :: Maybe (Either Text (PageId, Address, Version, PageId), Bool)
   }
   deriving stock (Show)
 
@@ -662,6 +716,12 @@ data Sim = Sim
   , madeReadKept :: Int
   -- ^ The reads of a page a write made, kept through an input that does
   -- not list the page yet.
+  , movedAtAnswer :: Int
+  -- ^ The answers of writes made whose page the input lists at another
+  -- address than the answer's.
+  , unconfirmedBeside :: Int
+  -- ^ The unconfirmed answers of writes that made a page while the input
+  -- listed another page of the month.
   }
 
 -- | An address, a version and settings as keys of the counts.
@@ -729,6 +789,8 @@ start =
       , writeAcross = 0
       , readOutAtWrite = 0
       , madeReadKept = 0
+      , movedAtAnswer = 0
+      , unconfirmedBeside = 0
       }
     []
     (Clock (fromGregorian 2026 11 20))
@@ -815,33 +877,60 @@ playMove (sim, checks) = \case
           (changed sim pid (\q -> q {body = text}), checks)
     _ -> (sim, checks)
   Submit d c a -> stepped sim checks (Submitted (expenseOf d c a))
+  -- The write out answers. One not committed yet runs on the server now,
+  -- unless nothing was written (refused, or lost before). One committed
+  -- answers what it did then: refused, it is answered as made, and lost
+  -- before, as lost after.
   WriteAnswer how -> case sim.writesOut of
     (ticket, sent) : rest ->
-      let (server0, written) = hostWrite sim.server sent.sentBy sent.sentSheet sent.expense
+      let ran = case (sent.committed, how) of
+            (Just done, _) -> Just (sim, done)
+            (Nothing, Written) -> Just (commit sim sent)
+            (Nothing, LostAfter) -> Just (commit sim sent)
+            (Nothing, _) -> Nothing
+          (sim0, written, madeNew) = case ran of
+            Just (s', (w, n)) -> (s', Just w, n)
+            Nothing -> (sim, Nothing, False)
           lost = Left (Unconfirmed "The connection dropped before the answer.")
-          (server', answer) = case how of
-            Written -> (server0, first Refused written)
-            Turned -> (sim.server, Left (Refused "The server could not be reached."))
-            -- The host wrote the page (or refused the write), and its
-            -- answer was lost.
-            LostAfter -> (server0, lost)
-            LostBefore -> (sim.server, lost)
-          madeNew = either (const False) (\(p, _, _, _) -> Map.notMember p sim.server.onServer) answer
+          answer = case (written, how) of
+            (Nothing, Turned) -> Left (Refused "The server could not be reached.")
+            (Nothing, _) -> lost
+            (Just _, LostAfter) -> lost
+            (Just _, LostBefore) -> lost
+            (Just w, _) -> first Refused w
           ofNow = sent.sentEra == sim.era
+          sending = any (\a -> a.ticket == ticket && a.state == Sending) sim.model.adding
+          monthListed = [l.page | l <- sim.model.input.months, l.month == dayPeriod sent.expense.day]
           counted =
-            sim
-              { server = server'
-              , writesOut = rest
-              , writtenPages = (if how `elem` [Written, LostAfter] then either (const identity) (\(p, _, _, _) -> Set.insert p) written else identity) sim.writtenPages
+            sim0
+              { writesOut = rest
               , writesMade = sim.writesMade + (if ofNow && isRight answer then 1 else 0)
-              , pagesMade = sim.pagesMade + (if ofNow && madeNew then 1 else 0)
+              , pagesMade = sim.pagesMade + (if ofNow && madeNew && isRight answer then 1 else 0)
               , writesRefused = sim.writesRefused + (if ofNow && answer == Left (Refused "The server could not be reached.") then 1 else 0)
-              , lostAfter = sim.lostAfter + (if ofNow && how == LostAfter && isRight written then 1 else 0)
-              , lostBefore = sim.lostBefore + (if ofNow && how == LostBefore then 1 else 0)
+              , lostAfter = sim.lostAfter + (if ofNow && answer == lost && maybe False isRight written then 1 else 0)
+              , lostBefore = sim.lostBefore + (if ofNow && answer == lost && isNothing written then 1 else 0)
               , readOutAtWrite = sim.readOutAtWrite + (case answer of Right (p, _, _, _) | ofNow, any (\x -> x.page == p) (Map.elems sim.model.out) -> 1; _ -> 0)
+              , movedAtAnswer = sim.movedAtAnswer + (case answer of Right (p, a, _, _) | sending, any (\l -> l.page == p && l.address /= a) sim.model.input.months -> 1; _ -> 0)
+              , unconfirmedBeside = sim.unconfirmedBeside + (if sending && answer == lost && madeNew && not (null monthListed) then 1 else 0)
               }
        in stepped counted checks (Wrote ticket answer)
     [] -> (sim, checks)
+  Commit -> case sim.writesOut of
+    (ticket, sent) : rest
+      | isNothing sent.committed ->
+          let (sim', done) = commit sim sent
+           in (sim' {writesOut = (ticket, sent {committed = Just done}) : rest}, checks)
+    _ -> (sim, checks)
+  Shift -> case sim.writesOut of
+    (_, WriteSent {committed = Just (Right (p, _, _, _), _)}) : _ -> (sim {server = (sim.server) {onServer = Map.adjust (\x -> x {place = 1 - x.place}) p sim.server.onServer}}, checks)
+    _ -> (sim, checks)
+  Sidestep -> foldl' play (sim, checks) [Commit, Shift, Refresh]
+  Vanish -> case sim.writesOut of
+    (_, sent) : _
+      | isNothing sent.committed
+      , (p, _) : _ <- [(pid, x) | (pid, x) <- Map.toAscList sim.server.onServer, x.sheet == sent.sentSheet, x.title == monthTitle (dayPeriod sent.expense.day)] ->
+          (sim {server = (sim.server) {onServer = Map.delete p sim.server.onServer}}, checks)
+    _ -> (sim, checks)
   TryAdding n -> case drop (n `mod` max 1 (length (refusedIn sim.model))) (refusedIn sim.model) of
     t : _ ->
       let unconfirmed = any (\a -> a.ticket == t && isUnconfirmed a.state) sim.model.adding
@@ -889,6 +978,17 @@ playMove (sim, checks) = \case
               then s {era = s.era + 1, epochWithOut = s.epochWithOut + (if null s.pending then 0 else 1), writeAcross = s.writeAcross + (if null s.writesOut then 0 else 1), asked = [], sentNow = []}
               else s
        in timed s' cs (Inputs (given s'))
+
+-- | Run a write out on the server, as the host does: what it did, and
+-- whether it made the page. The page it wrote is one nobody else replaces
+-- the text of from then on.
+commit :: Sim -> WriteSent -> (Sim, (Either Text (PageId, Address, Version, PageId), Bool))
+commit sim sent =
+  let (server', written) = hostWrite sim.server sent.sentBy sent.sentSheet sent.expense
+      madeNew = either (const False) (\(p, _, _, _) -> Map.notMember p sim.server.onServer) written
+   in ( sim {server = server', writtenPages = either (const identity) (\(p, _, _, _) -> Set.insert p) written sim.writtenPages}
+      , (written, madeNew)
+      )
 
 -- | Why an expense was refused, or what happened to its unconfirmed
 -- write, if either.
@@ -1029,16 +1129,15 @@ stepped sim checks event =
             not epochChanged || (null model.adding && null [() | WriteExpense {} <- effects])
         , counterexample ("each change of the writes' state told, and only a change, " <> when') $
             [n | TellWrites n <- effects] === [writesNow model | writesNow model /= writesNow prior]
-        , counterexample ("the host asked to list the pages again exactly when a write made a page the input does not list, or an unconfirmed write's month has no page listed, " <> when') $
-            length [() | ListAgain <- effects]
-              === ( case event of
-                      Wrote t (Right (p, _, _, _)) | any (\a -> a.ticket == t && a.state == Sending) prior.adding, not (any (\l -> l.page == p) prior.input.months) -> 1
-                      Wrote t (Left (Unconfirmed _))
-                        | Just a <- find (\a -> a.ticket == t && a.state == Sending) prior.adding
-                        , not (any (\l -> l.month == dayPeriod a.expense.day) (months prior)) ->
-                            1
-                      _ -> 0
-                  )
+        , counterexample ("the host asked to list the pages again, after every other effect of the step, exactly when a write's answer names a page the input does not list, or lists at another address, or is unconfirmed, " <> when') $
+            let lists = length [() | ListAgain <- effects]
+                sending t = any (\a -> a.ticket == t && a.state == Sending) prior.adding
+                expected :: Int
+                expected = case event of
+                  Wrote t (Right (p, address, _, _)) | sending t, [l.address | l <- prior.input.months, l.page == p] /= [address] -> 1
+                  Wrote t (Left (Unconfirmed _)) | sending t -> 1
+                  _ -> 0
+             in (lists === expected) .&&. counterexample (show effects) (lists == 0 || lastMay effects == Just ListAgain)
         , counterexample ("the sums shown once no page is being read, as the sums of the rows read in the period, " <> when') $
             case shown model of
               Nothing -> property True
@@ -1212,7 +1311,7 @@ carry sim = \case
           }
   WriteExpense t e ->
     sim
-      { writesOut = sim.writesOut <> [(t, WriteSent {sentEra = sim.era, sentBy = sim.signedIn, sentSheet = sim.shownSheet, expense = e})]
+      { writesOut = sim.writesOut <> [(t, WriteSent {sentEra = sim.era, sentBy = sim.signedIn, sentSheet = sim.shownSheet, expense = e, committed = Nothing})]
       , sentNow = sim.sentNow <> [t]
       }
   TellWrites _ -> sim
@@ -1243,6 +1342,8 @@ drain played0 =
       final =
         [ counterexample "each failed page in the period read exactly once more after trying again" $
             conjoin [counterexample (show p) (readsAfter p === 1) | p <- toList failedNow]
+        , counterexample "the sheet reads every page the last input lists at the address that input gives" $
+            conjoin [counterexample (show l) ([x.address | x <- sim.model.input.months, x.page == l.page] `elem` [[], [l.address]]) | l <- months sim.model]
         , counterexample "every page of the period shows what the server holds now" $
             maybe [] (\s -> s.pages) (shown sim.model) === expected
         , counterexample "nothing is being added but what was refused or unconfirmed, and that is told" $

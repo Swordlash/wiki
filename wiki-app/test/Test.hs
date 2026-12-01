@@ -12,6 +12,8 @@ import Test.Backend.Persist qualified as Persist
 import Test.Bell qualified as Bell
 import Test.BellDom qualified as BellDom
 import Test.Blog qualified as Blog
+import Test.BudgetDom qualified as BudgetDom
+import Test.BudgetMachine qualified as BudgetMachine
 import Test.CalendarBriefDom qualified as CalendarBriefDom
 import Test.CalendarBriefMachine qualified as CalendarBriefMachine
 import Test.CalendarDom qualified as CalendarDom
@@ -101,6 +103,8 @@ main = do
       Threads.spec
       BellDom.spec
       CommentsDom.spec
+      BudgetDom.spec
+      BudgetMachine.spec
       CalendarBriefDom.spec
       CalendarSettingsDom.spec
       CalendarSettingsMachine.spec

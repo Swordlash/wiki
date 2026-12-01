@@ -1,0 +1,588 @@
+{-# LANGUAGE PatternSynonyms #-}
+
+-- | The rules of a budget sheet's reads of its months' pages
+-- ("Wiki.App.Plugin.Budget.Machine"), over generated orders of views,
+-- answers of the reads (in any order, failed or not), and changes on the
+-- server and in the input, against a model of the server: two sheets with
+-- pages under them, each page with a title, a text and a version that
+-- every change of the page makes new, two pages of one month among them;
+-- each sheet's settings, which may change (a currency named, under which
+-- an amount written with its code reads); a second reader who may not
+-- view the first sheet; a list of the pages the input gives, which follows
+-- the server only when it is read again; and the reader's day, which moves
+-- on its own and which the machine learns only as the surface reads it.
+--
+-- At every step: at most 'outAtOnce' reads in flight, never two of one
+-- page; each read of a page listed in a month the period covers, not held
+-- at its version under the settings of now; a read kept only from the
+-- answer to its own ticket, under the reader and the sheet of now, at the
+-- version, month and settings it was asked for; nothing kept in the step
+-- that changes the reader or the sheet; what is shown of a month's page
+-- is the answer kept for it at the version listed under the settings of
+-- now, or a failure, or that it is being read; and the sums are shown only
+-- once no page is being read, as the sums of the rows read. Once the
+-- events stop, the list is read again and the reader tries again: each
+-- failed page in the period is read exactly once more, and every page of
+-- the period shows what the server holds now.
+module Test.BudgetMachine (spec) where
+
+import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
+import Data.Text qualified as T
+import Data.Time (Day, UTCTime (..), addDays, addUTCTime, fromGregorian)
+import Data.Time.Calendar.Month (data YearMonth)
+import Protolude hiding (Read)
+import Test.Hspec
+import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
+import Test.QuickCheck
+import Wiki.App.Plugin.Budget.Machine
+import Wiki.Core.Budget (Expense (..), Month (..), Row (..), Settings (..), YearMonth, defaultSettings)
+import Wiki.Core.Budget.Amount (readCurrency)
+import Wiki.Core.Budget.Sums (Period (..), Sums (..), View (..), inPeriod, monthOfTitle, monthTitle, monthsOf, periodOf)
+import Wiki.Core.Id (PageId (..))
+
+spec :: Spec
+spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
+  modifyMaxSuccess (const 300) . prop "keeps its rules over any order of views, answers, edits and changes of input" $
+    forAll (scale (* 3) (listOf genMove)) $ \moves ->
+      let played = foldl' play start moves
+          (sim, checks) = drain played
+       in checkCoverage
+            . cover 20 (sim.staleEpoch > 0) "an answer dropped as another reader's or sheet's"
+            . cover 10 (sim.oldVersion > 0) "an answer dropped for a version the list no longer gives"
+            . cover 30 (sim.atBound > 0) "as many reads out as allowed"
+            . cover 20 (sim.failedKept > 0) "a failed read kept"
+            . cover 15 (sim.retried > 0) "a failed read tried again"
+            . cover 10 (sim.epochWithOut > 0) "the reader or the sheet changed while reads were out"
+            . cover 20 (sim.viewChanges > 0) "the view changed"
+            . cover 10 (sim.settingsReread > 0) "a page read again under the sheet's new settings"
+            . cover 10 (sim.bothPagesShown > 0) "a month with two pages, both shown"
+            . cover 5 (sim.twoMonthWeeks > 0) "a week over two months, both months read"
+            . cover 5 (sim.renamedRefused > 0) "a page renamed since the list was read, its read refused"
+            . cover 5 (sim.deletedRead > 0) "a page deleted since the list was read, its read failed"
+            $ conjoin (reverse checks)
+
+  it "reads nothing before today is known, then the pages of the period's months, both pages of a month" $ do
+    let input = inputOf (serverOf startPages startSettings) 0 SheetA
+        (m0, e0) = step (Viewed YearView) (initial input)
+    e0 `shouldBe` []
+    shown m0 `shouldBe` Nothing
+    let (m1, e1) = step (Clock (fromGregorian 2026 11 20)) m0
+        november = [l | l <- input.months, l.month == ym 2026 11]
+    length november `shouldBe` 2
+    -- The year: up to four reads, in the order of the months.
+    [p | ReadMonth _ p _ _ <- e1] `shouldBe` take outAtOnce [l.page | m <- monthsOf (periodOf YearView (fromGregorian 2026 11 20)), l <- input.months, l.month == m]
+    Map.size m1.out `shouldBe` outAtOnce
+
+  it "asks, at a change of view, only the months the new period covers and not read yet" $ do
+    let input = inputOf (serverOf startPages startSettings) 0 SheetA
+        (m1, e1) = step (Clock (fromGregorian 2026 12 1)) (initial input {months = [l | l <- input.months, l.month == ym 2026 12 || l.month == ym 2026 11]})
+    -- The month of December: its one page.
+    [m | ReadMonth _ _ m _ <- e1] `shouldBe` [ym 2026 12]
+    let (m2, _) = step (Answered (Ticket 0) (Right emptyMonth)) m1
+        -- The week of Monday 30 November: November too, not December again.
+        (_, e3) = step (Viewed WeekView) m2
+    [m | ReadMonth _ _ m _ <- e3] `shouldBe` [ym 2026 11, ym 2026 11]
+
+  it "keeps a failed read until the reader tries again, and says the sums leave it out" $ do
+    let input = (inputOf (serverOf startPages startSettings) 0 SheetA) {months = [Listed (PageId "p") (ym 2026 12) (versionOf 1)]}
+        (m1, _) = step (Clock (fromGregorian 2026 12 3)) (initial input)
+        (m2, e2) = step (Answered (Ticket 0) (Left "unreachable")) m1
+    e2 `shouldBe` []
+    ((\s -> (s.failed, isJust s.sums)) <$> shown m2) `shouldBe` Just ([(Listed (PageId "p") (ym 2026 12) (versionOf 1), "unreachable")], True)
+    snd (step (Viewed WeekView) m2) `shouldBe` []
+    snd (step Retry m2) `shouldBe` [ReadMonth (Ticket 1) (PageId "p") (ym 2026 12) input.settings]
+
+  it "drops what was read when the reader changes, and keeps the reads out for the reader before in flight until they answer" $ do
+    let input = inputOf (serverOf startPages startSettings) 0 SheetB
+        (m1, e1) = step (Clock (fromGregorian 2026 11 20)) (fst (step (Viewed YearView) (initial input)))
+        (m2, _) = step (Answered (Ticket 0) (Right emptyMonth)) m1
+    length [() | ReadMonth {} <- e1] `shouldBe` 3
+    Map.size m2.reads `shouldBe` 1
+    let (m3, e3) = step (Inputs input {reader = 1}) m2
+    (m3.reads, Map.keys m3.out, Map.keys m3.dropped) `shouldBe` (mempty, [Ticket 3], [Ticket 1, Ticket 2])
+    length e3 `shouldBe` 1
+    -- A dropped read answers: nothing of it is kept.
+    let (m4, _) = step (Answered (Ticket 1) (Right emptyMonth)) m3
+    m4.reads `shouldBe` mempty
+
+  it "reads a page again under the sheet's new settings, and shows nothing of the old read meanwhile" $ do
+    let input = (inputOf (serverOf startPages startSettings) 0 SheetA) {months = [Listed (PageId "p") (ym 2026 12) (versionOf 1)]}
+        (m1, _) = step (Clock (fromGregorian 2026 12 3)) (initial input)
+        (m2, _) = step (Answered (Ticket 0) (Right emptyMonth)) m1
+        withPln = Input {reader = input.reader, sheet = input.sheet, months = input.months, settings = pln}
+        (m3, e3) = step (Inputs withPln) m2
+    e3 `shouldBe` [ReadMonth (Ticket 1) (PageId "p") (ym 2026 12) pln]
+    (map snd . (\s -> s.pages) <$> shown m3) `shouldBe` Just [Reading]
+
+  it "takes a month's page only while its title names the month it was read for" $ do
+    monthOfPage defaultSettings (ym 2026 11) "2026-11" firstText `shouldSatisfy` isRight
+    monthOfPage defaultSettings (ym 2026 11) "2026-12" firstText `shouldBe` Left "November 2026's page has another title now."
+
+----------------------------------------------------------------------
+-- The model of the server
+
+-- | 'Sheet' is one of the server's two sheets.
+data Sheet = SheetA | SheetB
+  deriving stock (Eq, Ord, Show, Enum, Bounded)
+
+sheetPage :: Sheet -> PageId
+sheetPage s = PageId ("sheet-" <> show s)
+
+-- | 'ServerPage' is a page under a sheet, as the server holds it: its
+-- title, its text (a place in 'texts'), and its version, a number that
+-- every change of the page makes new.
+data ServerPage = ServerPage
+  { sheet :: Sheet
+  , title :: Text
+  , body :: Int
+  , revision :: Int
+  }
+  deriving stock (Eq, Show)
+
+-- | 'Server' is the pages under the sheets, by id, the ids in the order
+-- the pages were made; each sheet's settings; and the number of the next
+-- version.
+data Server = Server
+  { onServer :: Map PageId ServerPage
+  , sheetSettings :: Map Sheet Settings
+  , versions :: Int
+  }
+  deriving stock (Show)
+
+serverOf :: [(PageId, ServerPage)] -> Map Sheet Settings -> Server
+serverOf ps settings = Server {onServer = Map.fromList ps, sheetSettings = settings, versions = 1 + foldl' max 0 [p.revision | (_, p) <- ps]}
+
+-- | A sheet that names no currency, and one that names PLN, with
+-- settlement on.
+pln :: Settings
+pln = defaultSettings {currency = readCurrency "PLN", settlement = True}
+
+startSettings :: Map Sheet Settings
+startSettings = Map.fromList [(SheetA, defaultSettings), (SheetB, pln)]
+
+ym :: Integer -> Int -> YearMonth
+ym = YearMonth
+
+-- | The pages the server starts with: months of 2026 and 2027 under both
+-- sheets, two pages of November 2026 under the first, and a page whose
+-- title is no month.
+startPages :: [(PageId, ServerPage)]
+startPages =
+  [ (pageIdOf n, ServerPage {sheet, title, body = n `mod` length texts, revision = n})
+  | (n, (sheet, title)) <-
+      zip
+        [0 ..]
+        ( [(SheetA, monthTitle (ym y m)) | (y, m) <- [(2026, 1), (2026, 6), (2026, 10), (2026, 11), (2026, 12), (2027, 1), (2027, 2)]]
+            <> [(SheetA, "2026-11"), (SheetA, "Notes")]
+            <> [(SheetB, monthTitle (ym y m)) | (y, m) <- [(2026, 11), (2026, 12), (2026, 3)]]
+        )
+  ]
+
+pageIdOf :: Int -> PageId
+pageIdOf n = PageId (T.justifyRight 4 '0' (show n))
+
+-- | The texts a month's page may have: a table; a table with an amount
+-- written with the code PLN, which reads only where the sheet names PLN,
+-- and a row whose day is no day; a page with no table; a table with a row
+-- cut off by a blank line; a page too long to read; a refund.
+texts :: [Text]
+texts =
+  [ "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n| 3 | food | 42.50 |  | Groceries |\n| 5 | home | 2100.00 | @ania | Rent |\n"
+  , "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n| 2 | food | 42,50 PLN |  | Market |\n| 40 | food | 1 |  | no day |\n"
+  , "Notes, and no table.\n"
+  , "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n| 1 | pets | 10 |  | Vet |\n\n| 7 | pets | 10 |  | cut off |\n"
+  , "# Long\n\n" <> T.replicate 9000 "word word\n"
+  , "| Day | Category | Amount |\n|---|---|--:|\n| 28 | transport | -5,00 |\n"
+  ]
+
+-- | The version of a page as the list gives it.
+versionOf :: Int -> Version
+versionOf n = Version (addUTCTime (fromIntegral n) (UTCTime (fromGregorian 2026 1 1) 0))
+
+-- | What a read of a page for a month under a reader answers, as the
+-- surface makes it of the server's answer: the page's table read under
+-- the settings asked for, or a refusal for a page deleted, or under the
+-- first sheet for the second reader, who may not view it.
+answerOf :: Server -> Int -> PageId -> YearMonth -> Settings -> Either Text Month
+answerOf server who page month settings = case Map.lookup page server.onServer of
+  Nothing -> Left "not found"
+  Just p
+    | who == 1 && p.sheet == SheetA -> Left "not found"
+    | otherwise -> maybe (Left "no text") (monthOfPage settings month p.title) (atMay texts p.body)
+
+-- | The machine's input as the list of the server's pages gives it to a
+-- reader, for a sheet: every page under it whose title is a month, in the
+-- order made, and the sheet's settings. The second reader lists nothing
+-- of the first sheet.
+inputOf :: Server -> Int -> Sheet -> Input
+inputOf server who s =
+  Input
+    { reader = who
+    , sheet = sheetPage s
+    , months =
+        if who == 1 && s == SheetA
+          then []
+          else [Listed {page = pid, month = m, version = versionOf p.revision} | (pid, p) <- Map.toAscList server.onServer, p.sheet == s, Just m <- [monthOfTitle p.title]]
+    , settings = Map.findWithDefault defaultSettings s server.sheetSettings
+    }
+
+-- | The first of the texts: a table.
+firstText :: Text
+firstText = fromMaybe "" (head texts)
+
+emptyMonth :: Month
+emptyMonth = Month {table = Nothing, rows = [], outside = []}
+
+----------------------------------------------------------------------
+-- The moves
+
+-- | 'Move' is what happens next: the reader chooses a view; a read out
+-- answers (the one at this place among those out), or fails; a page is
+-- edited, made, renamed or deleted on the server; a sheet's settings
+-- change on the server; the list of pages is read again; another reader
+-- signs in, or another sheet is shown; the reader's day moves on, or is
+-- one of a week over the end of a month; the reader tries the failed
+-- reads again.
+data Move
+  = Show View
+  | Answer Int Bool
+  | Edit Int Int
+  | Add Sheet Int Int
+  | Rename Int (Maybe Int)
+  | Delete Int
+  | Settle Sheet
+  | Refresh
+  | Reader Int
+  | Sheet Sheet
+  | Tick Integer
+  | Jump Day
+  | Again
+  deriving stock (Show)
+
+-- | The months a page may be made or renamed for, by their place.
+monthAt :: Int -> YearMonth
+monthAt n = ym (2026 + fromIntegral (n `div` 12)) (1 + n `mod` 12)
+
+genMove :: Gen Move
+genMove =
+  frequency
+    [ (3, Show <$> elements [minBound .. maxBound])
+    , (12, Answer <$> choose (0, 7) <*> frequency [(6, pure True), (1, pure False)])
+    , (2, Edit <$> choose (0, 30) <*> choose (0, length texts - 1))
+    , (1, Add <$> elements [SheetA, SheetA, SheetB] <*> choose (8, 14) <*> choose (0, length texts - 1))
+    , (1, Rename <$> choose (0, 30) <*> frequency [(3, Just <$> choose (8, 14)), (1, pure Nothing)])
+    , (1, Delete <$> choose (0, 30))
+    , (1, Settle <$> elements [SheetA, SheetB])
+    , (3, pure Refresh)
+    , (1, Reader <$> elements [0, 0, 1])
+    , (1, Sheet <$> elements [SheetA, SheetA, SheetB])
+    , (1, Tick <$> frequency [(3, choose (1, 6)), (1, choose (20, 70))])
+    , (1, Jump <$> elements [fromGregorian 2026 10 29, fromGregorian 2026 11 30, fromGregorian 2026 12 31, fromGregorian 2027 1 1])
+    , (1, pure Again)
+    ]
+
+-- | 'Sent' is a read out, on the test's side: under which reader and
+-- sheet ('era'), by which reader, of which page, at which month, version
+-- and settings.
+data Sent = Sent
+  { sentEra :: Int
+  , sentBy :: Int
+  , page :: PageId
+  , month :: YearMonth
+  , version :: Version
+  , settings :: Settings
+  }
+  deriving stock (Show)
+
+-- | What the test knows as the moves are played: the model; the server;
+-- the reader and the sheet the input was last given; the reader's day;
+-- the number of the reader and sheet ('era'), new at each change of
+-- either; the reads out, and every read sent, by ticket, with the answer
+-- given to it; the ticket each page's kept read came from; how many times
+-- each page was read at each version and settings under each era, and how
+-- many more reads "Try again" and dropped answers allowed; and counts for
+-- the coverage.
+data Sim = Sim
+  { model :: Model
+  , server :: Server
+  , signedIn :: Int
+  , shownSheet :: Sheet
+  , wall :: Day
+  , era :: Int
+  , pending :: [(Ticket, Sent)]
+  , sentLog :: Map Ticket Sent
+  , answers :: Map Ticket (Either Text Month)
+  , origin :: Map PageId Ticket
+  , readCounts :: Map (Int, PageId, Version', Settings') Int
+  , allowed :: Map (Int, PageId, Version', Settings') Int
+  , staleEpoch :: Int
+  , oldVersion :: Int
+  , atBound :: Int
+  , failedKept :: Int
+  , retried :: Int
+  , epochWithOut :: Int
+  , viewChanges :: Int
+  , settingsReread :: Int
+  , bothPagesShown :: Int
+  , twoMonthWeeks :: Int
+  , renamedRefused :: Int
+  , deletedRead :: Int
+  }
+
+-- | A version and settings as keys of the counts.
+type Version' = UTCTime
+
+type Settings' = Text
+
+keyOf :: Int -> PageId -> Version -> Settings -> (Int, PageId, Version', Settings')
+keyOf e p (Version t) s = (e, p, t, show s)
+
+-- | The test's start: the surface reads the day as it starts.
+start :: (Sim, [Property])
+start =
+  stepped
+    Sim
+      { model = initial (inputOf server0 0 SheetA)
+      , server = server0
+      , signedIn = 0
+      , shownSheet = SheetA
+      , wall = fromGregorian 2026 11 20
+      , era = 0
+      , pending = []
+      , sentLog = mempty
+      , answers = mempty
+      , origin = mempty
+      , readCounts = mempty
+      , allowed = mempty
+      , staleEpoch = 0
+      , oldVersion = 0
+      , atBound = 0
+      , failedKept = 0
+      , retried = 0
+      , epochWithOut = 0
+      , viewChanges = 0
+      , settingsReread = 0
+      , bothPagesShown = 0
+      , twoMonthWeeks = 0
+      , renamedRefused = 0
+      , deletedRead = 0
+      }
+    []
+    (Clock (fromGregorian 2026 11 20))
+  where
+    server0 = serverOf startPages startSettings
+
+-- | The input of the moment: the server's list as the reader reads it now.
+given :: Sim -> Input
+given sim = inputOf sim.server sim.signedIn sim.shownSheet
+
+-- | Step an event after the day read in place, as the surface does before
+-- a change of its input or of the view.
+timed :: Sim -> [Property] -> Event -> (Sim, [Property])
+timed sim checks event = let (s, cs) = stepped sim checks (Clock sim.wall) in stepped s cs event
+
+-- | A page of the server, by its place among the pages.
+pageAt :: Sim -> Int -> Maybe PageId
+pageAt sim n = fst <$> atMay (Map.toAscList sim.server.onServer) (n `mod` max 1 (Map.size sim.server.onServer))
+
+-- | Change a page on the server: its next version.
+changed :: Sim -> PageId -> (ServerPage -> ServerPage) -> Sim
+changed sim pid f =
+  let s = sim.server
+   in sim {server = s {onServer = Map.adjust (\p -> (f p) {revision = s.versions}) pid s.onServer, versions = s.versions + 1}}
+
+play :: (Sim, [Property]) -> Move -> (Sim, [Property])
+play (sim, checks) = \case
+  Show view -> timed sim {viewChanges = sim.viewChanges + (if view /= sim.model.view then 1 else 0)} checks (Viewed view)
+  Answer n ok -> case splitAt (n `mod` max 1 (length sim.pending)) sim.pending of
+    (earlier, (ticket, sent) : later) ->
+      let answer = if ok then answerOf sim.server sent.sentBy sent.page sent.month sent.settings else Left "unreachable"
+          listed = [(l.month, l.version) | l <- sim.model.input.months, l.page == sent.page]
+          counted =
+            sim
+              { pending = earlier <> later
+              , answers = Map.insert ticket answer sim.answers
+              , staleEpoch = sim.staleEpoch + (if sent.sentEra /= sim.era then 1 else 0)
+              , oldVersion = sim.oldVersion + (if sent.sentEra == sim.era && listed /= [(sent.month, sent.version)] then 1 else 0)
+              , renamedRefused = sim.renamedRefused + (if ok && sent.sentEra == sim.era && either ("another title" `T.isInfixOf`) (const False) answer then 1 else 0)
+              , deletedRead = sim.deletedRead + (if ok && sent.sentEra == sim.era && Map.notMember sent.page sim.server.onServer then 1 else 0)
+              }
+       in stepped counted checks (Answered ticket answer)
+    _ -> (sim, checks)
+  Edit n t -> (maybe sim (\pid -> changed sim pid (\p -> p {body = t})) (pageAt sim n), checks)
+  Add s m t ->
+    let sv = sim.server
+        pid = pageIdOf (1000 + Map.size sv.onServer + sv.versions)
+     in (sim {server = sv {onServer = Map.insert pid ServerPage {sheet = s, title = monthTitle (monthAt m), body = t, revision = sv.versions} sv.onServer, versions = sv.versions + 1}}, checks)
+  Rename n target -> (maybe sim (\pid -> changed sim pid (\p -> p {title = maybe "Notes" (monthTitle . monthAt) target})) (pageAt sim n), checks)
+  Delete n -> (maybe sim (\pid -> sim {server = (sim.server) {onServer = Map.delete pid sim.server.onServer}}) (pageAt sim n), checks)
+  Settle s ->
+    let sv = sim.server
+        flipped = Map.adjust (\x -> if x == pln then defaultSettings else pln) s sv.sheetSettings
+     in (sim {server = sv {sheetSettings = flipped}}, checks)
+  Refresh -> timed sim checks (Inputs (given sim))
+  Reader r -> told sim {signedIn = r} checks
+  Sheet s -> told sim {shownSheet = s} checks
+  -- The reader's day moves; the machine hears of it only at its next read.
+  Tick days -> (sim {wall = addDays days sim.wall}, checks)
+  -- The reader's day is one in a week over the end of a month.
+  Jump day -> (sim {wall = day}, checks)
+  Again ->
+    let failed = [keyOf sim.era l.page l.version sim.model.input.settings | (l, Failed _) <- maybe [] (\s -> s.pages) (shown sim.model)]
+     in stepped sim {allowed = foldl' (\m k -> Map.insertWith (+) k 1 m) sim.allowed failed, retried = sim.retried + length failed} checks Retry
+  where
+    -- A new reader or sheet, with the list of the pages as it reads them:
+    -- a new era when either changed.
+    -- The day is read first, under the reader and sheet before; the new
+    -- era starts with the step that takes the new input.
+    told s cs =
+      let epochChanged = s.signedIn /= sim.signedIn || s.shownSheet /= sim.shownSheet
+          (s1, cs1) = stepped s cs (Clock s.wall)
+          s' = if epochChanged then s1 {era = s1.era + 1, epochWithOut = s1.epochWithOut + (if null s1.pending then 0 else 1)} else s1
+       in stepped s' cs1 (Inputs (given s'))
+
+-- | Step the machine with an event, carry out its effects on the test's
+-- side, and check them.
+stepped :: Sim -> [Property] -> Event -> (Sim, [Property])
+stepped sim checks event =
+  let prior = sim.model
+      (model, effects) = step event prior
+      sim0 = sim {model}
+      sim' = foldl' carry sim0 effects
+      reads' = [r | r@ReadMonth {} <- effects]
+      changedReads = [(p, r) | (p, r) <- Map.toList model.reads, Map.lookup p prior.reads /= Just r]
+      origin' = foldl' (\o (p, _) -> case event of Answered t _ -> Map.insert p t o; _ -> o) (Map.restrictKeys sim.origin (Map.keysSet model.reads)) changedReads
+      epochChanged = model.input.reader /= prior.input.reader || model.input.sheet /= prior.input.sheet
+      when' = "after " <> show event
+      newChecks =
+        [ counterexample ("at most " <> show outAtOnce <> " reads out, never two of one page, " <> when') $
+            let pages = map (\a -> a.page) (Map.elems model.out) in Map.size model.out <= outAtOnce && length pages == Set.size (Set.fromList pages)
+        , counterexample ("at most " <> show outAtOnce <> " reads in flight, of every reader and sheet, never two of one page, the model's out and dropped, " <> when') $
+            let pages = map (\(_, sent) -> sent.page) sim'.pending
+             in (length sim'.pending <= outAtOnce && length pages == Set.size (Set.fromList pages))
+                  .&&. (Set.fromList (map fst sim'.pending) === (Map.keysSet model.out <> Map.keysSet model.dropped))
+        , counterexample ("each read of a page listed in a month the period covers, not held at its version under the settings of now, out under its ticket, " <> when') $
+            conjoin
+              [ case [l | l <- model.input.months, l.page == p] of
+                  [l] ->
+                    counterexample (show (l, model.today, model.view)) $
+                      (asked == l.month)
+                        && (s == model.input.settings)
+                        && maybe False (\per -> l.month `elem` monthsOf per) (period model)
+                        && (epochChanged || not (heldIn prior {input = model.input} l) || (event == Retry && failedIn prior l))
+                        && Map.lookup t model.out == Just Asked {page = p, month = l.month, version = l.version, settings = s}
+                  other -> counterexample (show other) False
+              | ReadMonth t p asked s <- reads'
+              ]
+        , counterexample ("a page read once at a version and settings under one reader and sheet, and once more for each try again or answer dropped, " <> when') $
+            conjoin [counterexample (show k) (n <= 1 + Map.findWithDefault 0 k sim'.allowed) | (k, n) <- Map.toList sim'.readCounts]
+        , counterexample ("a read kept only from its own answer, under the reader and sheet of now, at what it was asked for, " <> when') $
+            conjoin
+              [ case event of
+                  Answered t answer
+                    | Just sent <- Map.lookup t sim.sentLog ->
+                        (sent.sentEra, sent.page, sent.month, sent.version, sent.settings, answer) === (sim'.era, p, r.month, r.version, r.settings, r.answer)
+                  _ -> counterexample (show (p, r)) False
+              | (p, r) <- changedReads
+              ]
+        , counterexample ("nothing kept in the step that changes the reader or the sheet, " <> when') $
+            not epochChanged || (null model.reads && all (`elem` [t | ReadMonth t _ _ _ <- reads']) (Map.keys model.out))
+        , counterexample ("what is shown of a month's page is the answer to a read of it at the version listed, under the settings and the reader of now, or that it is being read, " <> when') $
+            conjoin
+              [ counterexample (show (l, st)) $ case st of
+                  Reading -> property True
+                  _ -> case Map.lookup l.page origin' >>= \t -> (,) <$> Map.lookup t sim.sentLog <*> Map.lookup t sim'.answers of
+                    Just (sent, answer) ->
+                      (sent.sentEra, sent.month, sent.version, sent.settings, either Failed Got answer) === (sim'.era, l.month, l.version, model.input.settings, st)
+                    Nothing -> counterexample "no answer" False
+              | Just s <- [shown model]
+              , (l, st) <- s.pages
+              ]
+        , counterexample ("the sums shown once no page is being read, as the sums of the rows read in the period, " <> when') $
+            case shown model of
+              Nothing -> property True
+              Just s ->
+                let reading = any (\(_, st) -> st == Reading) s.pages
+                 in case s.sums of
+                      Nothing -> property reading
+                      Just sums' -> (reading, sums'.total) === (False, sum [e.amount | (_, Got m) <- s.pages, r <- m.rows, Right e <- [r.reading], inPeriod s.period e.day])
+        ]
+      -- A read kept in the place of another of the page, of another
+      -- version or settings, lets the page be read once more at those,
+      -- should the list or the settings come back to them.
+      replaced =
+        [ keyOf sim.era p old.version old.settings
+        | (p, _) <- changedReads
+        , Just old <- [Map.lookup p prior.reads]
+        ]
+      dropped =
+        [ keyOf sent.sentEra sent.page sent.version sent.settings
+        | Answered t _ <- [event]
+        , Map.member t prior.out
+        , Just sent <- [Map.lookup t sim.sentLog]
+        , [(l.month, l.version) | l <- prior.input.months, l.page == sent.page] /= [(sent.month, sent.version)] || sent.settings /= prior.input.settings
+        ]
+      shownNow = shown model
+   in ( sim'
+          { origin = origin'
+          , allowed = foldl' (\m k -> Map.insertWith (+) k 1 m) sim'.allowed (dropped <> replaced)
+          , atBound = sim'.atBound + (if Map.size model.out == outAtOnce then 1 else 0)
+          , failedKept = sim'.failedKept + length [() | (_, Read {answer = Left _}) <- changedReads]
+          , settingsReread = sim'.settingsReread + (if model.input.settings /= prior.input.settings && not epochChanged && not (null reads') then 1 else 0)
+          , bothPagesShown = sim'.bothPagesShown + length [() | Just s <- [shownNow], (m, ls) <- s.doubled, let got = [l | (l, Got _) <- s.pages, l.month == m], length got >= 2, length got == length ls]
+          , twoMonthWeeks = sim'.twoMonthWeeks + (case shownNow of Just s | s.period.view == WeekView, length (ordNub [l.month | (l, Got _) <- s.pages]) == 2 -> 1; _ -> 0)
+          }
+      , newChecks <> checks
+      )
+
+-- | Whether the model held a read of a listed page at its version and
+-- month, under the settings of now, as 'shown' does.
+heldIn :: Model -> Listed -> Bool
+heldIn model l = case Map.lookup l.page model.reads of
+  Just r -> r.version == l.version && r.month == l.month && r.settings == model.input.settings
+  Nothing -> False
+
+-- | Whether the model held a failed read of a listed page, as "Try
+-- again" reads again.
+failedIn :: Model -> Listed -> Bool
+failedIn model l = heldIn model l && maybe False (isLeft . (\r -> r.answer)) (Map.lookup l.page model.reads)
+
+-- | Carry out an effect on the test's side: a read sent under the reader
+-- and sheet of the moment, at the version the model asked it at.
+carry :: Sim -> Effect -> Sim
+carry sim = \case
+  ReadMonth t p m s ->
+    let version = maybe (Version (UTCTime (fromGregorian 2026 1 1) 0)) (\a -> a.version) (Map.lookup t sim.model.out)
+        sent = Sent {sentEra = sim.era, sentBy = sim.signedIn, page = p, month = m, version, settings = s}
+     in sim
+          { pending = sim.pending <> [(t, sent)]
+          , sentLog = Map.insert t sent sim.sentLog
+          , readCounts = Map.insertWith (+) (keyOf sim.era p version s) 1 sim.readCounts
+          }
+
+-- | When the events stop: the list is read again, the reader tries the
+-- failed reads again, and every read out answers, until none is out. Then
+-- each page that had failed in the period is read exactly once more, and
+-- every page of the period shows what the server holds now.
+drain :: (Sim, [Property]) -> (Sim, [Property])
+drain played =
+  let refreshed = play played Refresh
+      failedNow = Set.fromList [l.page | Just s <- [shown (fst refreshed).model], (l, Failed _) <- s.pages]
+      countsBefore = (fst refreshed).readCounts
+      (sim, checks) = answerAll (play refreshed Again)
+      readsAfter p = sum [n | ((e, q, _, _), n) <- Map.toList sim.readCounts, e == sim.era, q == p] - sum [n | ((e, q, _, _), n) <- Map.toList countsBefore, e == sim.era, q == p]
+      expected = case shown sim.model of
+        Nothing -> []
+        Just s -> [(l, either Failed Got (answerOf sim.server sim.signedIn l.page l.month sim.model.input.settings)) | (l, _) <- s.pages]
+      final =
+        [ counterexample "each failed page in the period read exactly once more after trying again" $
+            conjoin [counterexample (show p) (readsAfter p === 1) | p <- toList failedNow]
+        , counterexample "every page of the period shows what the server holds now" $
+            maybe [] (\s -> s.pages) (shown sim.model) === expected
+        ]
+   in (sim, final <> checks)
+  where
+    answerAll (s, cs)
+      | null s.pending = (s, cs)
+      | otherwise = answerAll (play (s, cs) (Answer 0 True))

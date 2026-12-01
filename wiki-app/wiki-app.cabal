@@ -116,6 +116,8 @@ library
       Wiki.App.Plugin.Assistant.Options
       Wiki.App.Plugin.Assistant.Panel
       Wiki.App.Plugin.Assistant.Settings
+      Wiki.App.Plugin.Budget
+      Wiki.App.Plugin.Budget.Machine
       Wiki.App.Plugin.Calendar
       Wiki.App.Plugin.Calendar.Brief
       Wiki.App.Plugin.Calendar.Brief.Machine
@@ -393,6 +395,8 @@ test-suite wiki-app-test
         Test.Backend.Mem
         Test.Backend.Persist
         Test.Blog
+        Test.BudgetDom
+        Test.BudgetMachine
         Test.CalendarBriefDom
         Test.CalendarSettingsDom
         Test.CalendarSettingsMachine

@@ -29,7 +29,7 @@ import Wiki.Core.Id (PageId (..), SpaceId (..))
 import Wiki.Core.Markdown.Problems (Checked (..), IslandPlace (..), Problem (..), ProblemKind (..), Severity (..), allProblems, checkText)
 import Wiki.Core.Markdown.Render (IslandKey (..))
 import Wiki.Core.Page (PageSummary (..))
-import Wiki.Core.PageKind (PageKind (..), calendarKind, knownKinds)
+import Wiki.Core.PageKind (PageKind (..), budgetKind, calendarKind, knownKinds)
 import Wiki.Core.Slug (mkSlug)
 
 -- | A plugin of the tests, whose diagnostics are one warning naming it.
@@ -122,11 +122,11 @@ spec = describe "plugins" $ do
       for_ table $ \(wikiOff, s, byDefault, expected) ->
         (wikiOff, s, byDefault, isOn (known wikiOff s) (manifestOf byDefault)) `shouldBe` (wikiOff, s, byDefault, expected)
     it "has every built-in plugin on by default, and on with nothing read" $ do
-      map (\m -> m.onByDefault) manifests `shouldBe` [True, True, True]
+      map (\m -> m.onByDefault) manifests `shouldBe` [True, True, True, True]
       onAmong manifests noPlugins `shouldBe` builtinIds
     it "turns each built-in plugin off for the wiki, or for the user alone" $ do
-      onAmong manifests noPlugins {offForWiki = Set.fromList [PluginId "errors"]} `shouldBe` Set.fromList [PluginId "assistant", PluginId "calendar"]
-      onAmong manifests noPlugins {mine = Map.fromList [(PluginId "assistant", PluginChoice {state = PluginOff, options = Nothing})]} `shouldBe` Set.fromList [PluginId "errors", PluginId "calendar"]
+      onAmong manifests noPlugins {offForWiki = Set.fromList [PluginId "errors"]} `shouldBe` Set.fromList [PluginId "assistant", PluginId "calendar", PluginId "budget"]
+      onAmong manifests noPlugins {mine = Map.fromList [(PluginId "assistant", PluginChoice {state = PluginOff, options = Nothing})]} `shouldBe` Set.fromList [PluginId "errors", PluginId "calendar", PluginId "budget"]
 
   describe "optionsOf"
     $ it "gives a plugin's options whether the plugin is on or off"
@@ -146,10 +146,11 @@ spec = describe "plugins" $ do
       isJust (contributed (Set.delete (PluginId "assistant") builtinIds) builtins).agent `shouldBe` False
       isJust (contributed (Set.delete (PluginId "errors") builtinIds) builtins).agent `shouldBe` True
       length (contributed Set.empty builtins).diagnostics `shouldBe` 0
-    it "gives the calendar's kind of page while the calendar is on, and not while it is off" $ do
+    it "gives the calendar's and the budget's kinds of page while each is on, and not while it is off" $ do
       let kindsOf chosen = [(m.id, k.kind, k.label) | (m, k) <- (contributed chosen builtins).pageKinds]
-      kindsOf builtinIds `shouldBe` [(PluginId "calendar", calendarKind, "Calendar")]
-      kindsOf (Set.delete (PluginId "calendar") builtinIds) `shouldBe` []
+      kindsOf builtinIds `shouldBe` [(PluginId "calendar", calendarKind, "Calendar"), (PluginId "budget", budgetKind, "Budget")]
+      kindsOf (Set.delete (PluginId "calendar") builtinIds) `shouldBe` [(PluginId "budget", budgetKind, "Budget")]
+      kindsOf (Set.delete (PluginId "budget") (Set.delete (PluginId "calendar") builtinIds)) `shouldBe` []
       kindsOf (Set.fromList [PluginId "calendar"]) `shouldBe` [(PluginId "calendar", calendarKind, "Calendar")]
       length (contributed (Set.delete (PluginId "calendar") builtinIds) builtins).diagnostics `shouldBe` 1
     it "brings only kinds the backends take" $

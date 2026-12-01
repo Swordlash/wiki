@@ -39,6 +39,7 @@ import Wiki.Api.Plugins.External (ExternalPlugin, ExternalPlugins)
 import Wiki.App.Backend (WikiError (..))
 import Wiki.App.Plugin (Agent, Diagnostics, KindView (..), Manifest (..), Options, Plugin (..), PluginId, StartSection)
 import Wiki.App.Plugin.Assistant (assistant, assistantId)
+import Wiki.App.Plugin.Budget (budget)
 import Wiki.App.Plugin.Calendar (calendar)
 import Wiki.App.Plugin.Errors (errors)
 import Wiki.App.Plugin.External (manifestOf, runnable)
@@ -48,7 +49,7 @@ import Wiki.Core.PageKind (PageKind)
 -- | Every plugin built into the wiki, in the order their contributions are
 -- shown.
 plugins :: (Typeable m, MonadUUID m, MonadUnliftIO m) => [Plugin m]
-plugins = [assistant, errors, calendar]
+plugins = [assistant, errors, calendar, budget]
 
 -- | The manifests of every plugin built into the wiki, in the registry's
 -- order: what the settings list.

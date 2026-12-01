@@ -2766,9 +2766,24 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   machine, with the stale save read again and appended again; the
   parser's time on a month's table in the browser and what a year of
   expenses costs in page versions, both measured; the cut into pull
-  requests. To ask the owner: who may enter an expense for another
-  person (the space's administrators only, or the page's author
-  too).
+  requests. To settle in it, since the calendar's reviews raised
+  each in every round: where the write runs (a read, an append and a
+  save, after a create for a month's first expense: in the host under
+  the reader's session, so that leaving the page does not stop it
+  halfway, or in the surface); two readers adding a month's first
+  expense at once; a write changes its own row and no other, and a
+  row that cannot be read is shown as such and never dropped (a
+  month's page is an ordinary page, edited by hand too); the save
+  keeps the saver's draft (`savePageKeepingDraft`) and is sealed in
+  an encrypted space; the retry after a stale save is bounded and
+  says so when the bound is reached. Accepted from the start, as on
+  the calendar (the owner, 2026-12-01): a write sent before this tab
+  hears that another tab changed the account goes out as the new
+  account, and offline the service worker's kept copy can stand for
+  a fresh read (WP5.139). To ask the owner: "who paid" is text of
+  the page, so whoever may edit the page can change it in the
+  editor; the rule "only an administrator enters an expense for
+  another person" can hold in the form only.
 - **WP5.84 is started (the owner, 2026-11-24: "myślę że można zacząć
   pluginy").** Cut into three pull requests, each leaving `main` whole:
   **A**, the application only: the interface, with the assistant and
@@ -3656,7 +3671,7 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   read, a tick's save or the create of a calendar goes out as the
   new account if it may write there, and links and edit rights
   follow the tab's old tree (every write of `main` goes out under
-  the cookie of the moment); (b) WP5.139 and WP5.140 below; (c) two
+  the cookie of the moment); (b) WP5.139 and WP5.140 in "Open work"; (c) two
   tabs at once, or leaving in the middle: two calendars made by two
   presses, a calendar made and not subscribed to (the next press
   finds it), a tick lost without a note when a link is followed in

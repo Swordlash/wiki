@@ -1153,10 +1153,13 @@ component =
       -- options for the reader (the calendar's "Subscribe"): the shell
       -- makes it.
       KindOut owner (OptionsEdit (ChangeOptions edit)) -> H.raise (PluginOptionsEdit owner edit)
-      -- A write of the surface made a page under this one that the
-      -- space's list does not hold yet: the shell reads the list again,
-      -- with the page, as after any change.
-      KindOut _ PageMade -> H.raise (Changed Nothing)
+      -- A write of the surface may have made a page under this one that
+      -- the space's list does not hold yet: the shell reads the list
+      -- again, and nothing else. A full reload would read the page, the
+      -- space and the world again, and one of them failing (the
+      -- connection down, as when a write's answer was lost) would take
+      -- the page away.
+      KindOut _ ListAgain -> H.raise ListPagesAgain
       -- The state of the surface's writes: kept for the surface mounted
       -- now, on this visit, for the shell's question before a route is
       -- left ('KindWritesNow') and the browser's before the tab is closed;
@@ -1296,7 +1299,12 @@ component =
     -- has not, the ticks kept on the page shown, which stays. A reader
     -- who may no longer edit the page loses the ticks first, with a note.
     -- A failed fetch with ticks keeps the page shown and the ticks, and
-    -- says why; without ticks, the view shows the failure, as before.
+    -- says why. A failed fetch while the surface of the page's kind has
+    -- writes under way or refused ('writesNow') keeps the page shown too,
+    -- with the surface and the writes it shows (a budget's expenses waiting,
+    -- refused or unconfirmed), which showing the failure would unmount and
+    -- lose; the surface says what is pending, so no note is added.
+    -- Otherwise the view shows the failure, as before.
     adopt :: Loaded -> H.HalogenM State Action Slots ViewOutput m ()
     adopt loaded = case loaded of
       Ready new _ _ _ -> do
@@ -1305,10 +1313,12 @@ component =
         stage (Ticking.Offered new)
         taken <- gets (\now -> now.staging.page == Just new)
         when taken $ modify (\now -> now {loaded})
-      Failed e ->
-        gets unsaved >>= \case
-          False -> modify (\st -> st {loaded})
-          True -> stage (Ticking.Problem ("The page could not be read again: " <> errorMessage e <> " Your ticks are kept."))
+      Failed e -> do
+        st <- get
+        if
+          | unsaved st -> stage (Ticking.Problem ("The page could not be read again: " <> errorMessage e <> " Your ticks are kept."))
+          | writesNow st /= WritesMade -> pass
+          | otherwise -> modify (\now -> now {loaded})
       Loading -> modify (\st -> st {loaded})
 
     -- A page fetched, as every fetch of the view takes it: shown as 'adopt'

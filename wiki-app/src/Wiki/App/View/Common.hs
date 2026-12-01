@@ -208,6 +208,10 @@ data ViewOutput
     -- for changed: the shell goes on to a route it holds back while they
     -- were under way, once they are made, and stays when one is refused.
     KindWrites WritesState
+  | -- | A plugin's surface in the page view asked for the space's pages to
+    -- be listed again (a write of its own may have made one): the shell
+    -- reads the list again, and changes nothing else.
+    ListPagesAgain
 
 -- | What the shell asks a view. A view that does not answer is taken to
 -- have nothing to say.

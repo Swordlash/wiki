@@ -350,14 +350,16 @@ data KindView m = KindView
 -- refused is shown ('WritesRefused'), a route followed away asks whether
 -- to leave and lose it, and the browser asks too.
 --
--- 'PageMade' says that a write made a page under the surface's page that
--- the input's @under@ does not hold: the page view reads the space's pages
--- again, so that the new page is listed, here and when the reader comes
--- back to the page.
+-- 'ListAgain' asks for the space's pages to be listed again: a write may
+-- have made a page under the surface's page that the input's @under@ does
+-- not hold, or the page written may be listed at an old address. The
+-- shell reads the list of the space's pages again, and nothing else, and
+-- the surface gets it in its next input. A list that fails changes
+-- nothing.
 data KindOutput
   = OptionsEdit OptionsChange
   | Writes WritesState
-  | PageMade
+  | ListAgain
 
 -- | 'OptionsChange' is what a kind's surface tells the host: an edit of
 -- the plugin's options for the reader. The edit is a function from the

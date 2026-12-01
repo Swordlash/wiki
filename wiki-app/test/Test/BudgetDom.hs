@@ -643,7 +643,7 @@ spec = describe "a budget's sheet" $ do
         isJust <$> find view ".budget-pending" `shouldReturn` False
         column view "budget-amount" `shouldReturn` ["5.00 PLN"]
         findAll view ".budget-month" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["December 2026"])
-        (\os -> length [() | PageMade <- os]) <$> outputs view `shouldReturn` 1
+        (\os -> length [() | ListAgain <- os]) <$> outputs view `shouldReturn` 1
 
     it "keeps a refused expense with why, adds it again on \"Try again\" and takes it away on \"Discard\"" $ withWiki sheetText household $ \w -> do
       gate <- newGate
@@ -738,7 +738,7 @@ spec = describe "a budget's sheet" $ do
         quiet
         textOf view ".budget-unconfirmed .budget-pending-page" `shouldReturn` "The sheet lists no page for this month."
         isJust <$> find view ".budget-unconfirmed .budget-pending-page a" `shouldReturn` False
-        (\os -> length [() | PageMade <- os]) <$> outputs view `shouldReturn` 1
+        (\os -> length [() | ListAgain <- os]) <$> outputs view `shouldReturn` 1
 
     it "writes the reader as who paid, and gives the sheet's administrators and its author a field for it" $ withWiki sheetText household $ \w -> do
       gate <- newGate

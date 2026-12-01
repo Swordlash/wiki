@@ -679,7 +679,7 @@ surface =
               Left _ -> M.Wrote ticket (Left (M.Unconfirmed "The expense's write stopped before its answer. Look at the month's page before adding it again."))
           )
       M.TellWrites now -> Machine.Now (Sync.raise (Writes (writesState now)))
-      M.ListAgain -> Machine.Now (Sync.raise PageMade)
+      M.ListAgain -> Machine.Now (Sync.raise ListAgain)
 
 -- | The page under the sheet with this id, as the input lists it, else as
 -- a write made it while the input does not list it ('M.made'): what it is

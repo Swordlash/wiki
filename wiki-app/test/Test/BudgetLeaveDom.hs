@@ -13,18 +13,27 @@
 -- the sheet shows a refused expense, a link followed asks whether to leave
 -- and lose it ('Wiki.App.Shell.KindWritesRefused'): Stay keeps the page
 -- and the expense, Leave follows the link; discarded, nothing is asked.
--- An expense whose save's answer was lost asks the same.
+-- An expense whose save's answer was lost asks the same. Under that
+-- question the sheet still works: "Try again" or "Discard" closes it, and
+-- the reader stays.
+--
+-- And what keeps the sheet on the screen with its expenses: an expense
+-- whose save's answer was lost has the space's pages listed again, and
+-- only listed, so that a page someone else made under the sheet shows,
+-- and a list that fails (the connection down) changes nothing; and a
+-- reload for another reason (the ticks of the sheet's tasks saved) that
+-- fails keeps the sheet while expenses are being added.
 -- The page view's own rule, that
 -- only the surface mounted now counts, and the machine's, that the state
 -- is told at each change, are tested with them ("Test.BudgetDom",
 -- "Test.BudgetMachine").
 module Test.BudgetLeaveDom (spec) where
 
-import Control.Monad.IO.Unlift (MonadUnliftIO)
+import Control.Monad.IO.Unlift (MonadUnliftIO, withRunInIO)
 import Control.Monad.Primitive (PrimMonad)
 import Control.Monad.Trans.Class (MonadTrans (..))
 import Control.Monad.UUID (MonadUUID (..))
-import Data.IORef (IORef)
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.Text qualified as T
 import Halogen.Router (Router)
 import Halogen.Router qualified as Router
@@ -67,9 +76,20 @@ orPanic = either (panic . show) identity
 
 -- | 'Holder' is the demo's backend with the saves of a page and the
 -- creates held in the gate, by what they write, until the test lets each
--- run ('Right') or refuses it ('Left'), when there is a gate.
-newtype Holder m a = Holder (ReaderT (Maybe (Gate Text (Either WikiError ()))) m a)
+-- run ('Right') or refuses it ('Left'); and a switch that cuts the
+-- connection ('Holding''s @offline@).
+newtype Holder m a = Holder (ReaderT Holding m a)
   deriving newtype (Functor, Applicative, Monad, MonadIO, MonadUnliftIO, PrimMonad)
+
+-- | 'Holding' is what 'Holder' holds: the gate of the writes, and whether
+-- the connection is down. While it is, a read of a space, of its pages or
+-- of a page answers 'Unreachable', and so does the read of the session,
+-- by throwing it, as the HTTP backend does. The writes the gate lets go
+-- are not cut.
+data Holding = Holding
+  { gate :: Gate Text (Either WikiError ())
+  , offline :: IORef Bool
+  }
 
 instance MonadTrans Holder where
   lift = Holder . lift
@@ -88,10 +108,14 @@ instance (MonadUUID m) => MonadUUID (Holder m) where
 instance (MonadWiki m, MonadIO m) => MonadWiki (Holder m) where
   savePageKeepingDraft p v t b = heldBy ("save " <> t) >>= either (pure . Left) (const (lift (savePageKeepingDraft p v t b)))
   createPageOf k s p t b = heldBy ("create " <> t) >>= either (pure . Left) (const (lift (createPageOf k s p t b)))
+  getSpace path = cut (lift (getSpace path))
+  listPages space = cut (lift (listPages space))
+  getPage space path = cut (lift (getPage space path))
+  session = isOffline >>= \o -> if o then liftIO (throwIO down) else lift session
 
-instance (MonadWiki m, MonadIO m) => MonadLoad (Holder m) where
+instance (MonadWiki m, MonadUnliftIO m) => MonadLoad (Holder m) where
   atOnce = fmap Just
-  attempt = fmap Right
+  attempt p = withRunInIO (\run -> try (run p))
 
 instance (MonadAdmin m) => MonadAdmin (Holder m)
 
@@ -115,13 +139,25 @@ instance (MonadDemoUsers m) => MonadDemoUsers (Holder m)
 
 instance (MonadPlugins m, MonadIO m) => MonadPlugins (Holder m)
 
--- | Wait, when there is a gate, until the test lets this write go.
+-- | Wait until the test lets this write go.
 heldBy :: (MonadIO m) => Text -> Holder m (Either WikiError ())
-heldBy what = Holder ask >>= maybe (pure (Right ())) (\gate -> liftIO (hold gate what))
+heldBy what = Holder ask >>= \h -> liftIO (hold h.gate what)
 
--- | The sheet's text: settlement off, the default categories.
+-- | Whether the connection is down now.
+isOffline :: (MonadIO m) => Holder m Bool
+isOffline = Holder ask >>= liftIO . readIORef . (\h -> h.offline)
+
+-- | A read, or 'Unreachable' while the connection is down.
+cut :: (MonadIO m) => Holder m (Either WikiError a) -> Holder m (Either WikiError a)
+cut read' = isOffline >>= \o -> if o then pure (Left down) else read'
+
+-- | What a read answers while the connection is down.
+down :: WikiError
+down = Unreachable "The connection is down."
+
+-- | The sheet's text: settlement off, the default categories, and a task.
 sheetText :: Text
-sheetText = "Our household's expenses.\n"
+sheetText = "Our household's expenses.\n\n- [ ] Pay the rent\n"
 
 -- | December's page, with one expense.
 december :: Text
@@ -132,11 +168,17 @@ december = "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\
 -- sheet's page; the body gets the view, the router, the wiki, the gate and a way to
 -- settle while the gate holds what it holds.
 withSheet :: (View Shell.Query (Shell.Input (Holder (MemWiki MemDOM))) Void -> Router Route -> IORef MemState -> Gate Text (Either WikiError ()) -> IO () -> IO a) -> IO a
-withSheet body = do
+withSheet body = withSheetOffline (\view router wiki gate quiet _ -> body view router wiki gate quiet)
+
+-- | 'withSheet', with the switch that cuts the connection given to the
+-- body too.
+withSheetOffline :: (View Shell.Query (Shell.Input (Holder (MemWiki MemDOM))) Void -> Router Route -> IORef MemState -> Gate Text (Either WikiError ()) -> IO () -> IORef Bool -> IO a) -> IO a
+withSheetOffline body = do
   wiki <- newMemWiki ((demoState demoNow) {current = Just (UserId "user-admin")})
   gate <- newGate
+  offline <- newIORef False
   let run :: Holder (MemWiki MemDOM) a -> MemDOM a
-      run (Holder p) = runMemWiki wiki (runReaderT p (Just gate))
+      run (Holder p) = runMemWiki wiki (runReaderT p Holding {gate, offline})
   _ <- runMemDOM . runMemWiki wiki $ do
     team <- orPanic <$> getSpace (slugs ["team"])
     sheet <- orPanic <$> createPageOf budgetKind team.id Nothing "Household" sheetText
@@ -146,7 +188,7 @@ withSheet body = do
   let quiet view = settleHolding view (holds gate)
   result <- withView run (component @Void) (input router) $ \view -> do
     quiet view
-    body view router wiki gate (quiet view)
+    body view router wiki gate (quiet view) offline
   Router.stop router
   pure result
 
@@ -164,12 +206,20 @@ decemberNow wiki = runMemDOM . runMemWiki wiki $ do
   team <- orPanic <$> getSpace (slugs ["team"])
   (\p -> p.body) . orPanic <$> getPage team.id (slugs ["household", "2026-12"])
 
+-- | The texts of the expenses being added, in order.
+pendingTexts :: View q i o -> IO [Text]
+pendingTexts view = findAll view ".budget-pending-expense" >>= traverse (fmap T.strip . N.textContent)
+
+-- | The months the sheet lists.
+monthsListed :: View q i o -> IO [Text]
+monthsListed view = findAll view ".budget-month" >>= traverse (fmap T.strip . N.textContent)
+
 -- | Whether the sheet is shown.
 sheetShown :: View q i o -> IO Bool
 sheetShown view = isJust <$> find view ".budget-sheet"
 
 spec :: Spec
-spec = describe "a route followed away from a budget's sheet while an expense is written" $ do
+spec = describe "a route followed away from a budget's sheet while an expense is written, and the sheet kept through lists and reloads" $ do
   it "waits, saying a change is being saved, and goes on to the route by itself once the expense is written" $ withSheet $ \view _ wiki gate quiet -> do
     addExpense view "4"
     quiet
@@ -264,6 +314,105 @@ spec = describe "a route followed away from a budget's sheet while an expense is
     quiet
     textOf view ".leave-confirm p" `shouldReturn` "This page has an expense that was not added. Leave the page and lose it?"
     sheetShown view `shouldReturn` True
+
+  it "keeps the sheet's buttons working under the question, and closes it, staying, when the refused expense is tried again" $ withSheet $ \view _ wiki gate quiet -> do
+    addExpense view "4"
+    quiet
+    held gate >>= traverse_ (\h -> answer gate h (Left Forbidden))
+    quiet
+    click view ".wiki-brand"
+    quiet
+    textOf view ".leave-confirm p" `shouldReturn` "This page has an expense that was not added. Leave the page and lose it?"
+    -- The sheet's buttons are there under the question.
+    click view ".budget-refused button.retry"
+    quiet
+    isJust <$> find view ".leave-confirm" `shouldReturn` False
+    textOf view ".budget-pending-state" `shouldReturn` "Adding…"
+    held gate >>= traverse_ (\h -> answer gate h (Right ()))
+    quiet
+    decemberNow wiki >>= (`shouldSatisfy` T.isInfixOf "| 2026-12-02 | home | 4.00 |  |  |")
+    -- The link was not followed once the expense was written.
+    sheetShown view `shouldReturn` True
+    -- Followed again, it leaves.
+    click view ".wiki-brand"
+    quiet
+    sheetShown view `shouldReturn` False
+
+  it "closes the question, staying, when the refused expense is discarded under it" $ withSheet $ \view _ _ gate quiet -> do
+    addExpense view "4"
+    quiet
+    held gate >>= traverse_ (\h -> answer gate h (Left Forbidden))
+    quiet
+    click view ".wiki-brand"
+    quiet
+    isJust <$> find view ".leave-confirm" `shouldReturn` True
+    click view ".budget-refused button:not(.retry)"
+    quiet
+    isJust <$> find view ".leave-confirm" `shouldReturn` False
+    sheetShown view `shouldReturn` True
+    isJust <$> find view ".budget-pending" `shouldReturn` False
+
+  it "lists the space's pages again when an expense's answer was lost, and shows a page someone else made under the sheet" $ withSheet $ \view _ wiki gate quiet -> do
+    monthsListed view `shouldReturn` ["December 2026"]
+    addExpense view "4"
+    quiet
+    -- Someone else makes November's page.
+    _ <- runMemDOM . runMemWiki wiki $ do
+      team <- orPanic <$> getSpace (slugs ["team"])
+      sheet <- orPanic <$> getPage team.id (slugs ["household"])
+      orPanic <$> createPage team.id (Just sheet.id) "2026-11" "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n"
+    held gate >>= traverse_ (\h -> answer gate h (Left (Unreachable "the network")))
+    quiet
+    monthsListed view `shouldReturn` ["December 2026", "November 2026"]
+    isJust <$> find view ".budget-unconfirmed" `shouldReturn` True
+
+  it "keeps the sheet and its expenses as they were when the pages cannot be listed again" $ withSheetOffline $ \view _ _ gate quiet offline -> do
+    addExpense view "3"
+    quiet
+    held gate >>= traverse_ (\h -> answer gate h (Left Forbidden))
+    quiet
+    addExpense view "4"
+    quiet
+    pendingTexts view >>= (`shouldBe` 2) . length
+    -- The connection goes down as the save's answer is lost: the list
+    -- asked then fails.
+    writeIORef offline True
+    held gate >>= traverse_ (\h -> answer gate h (Left (Unreachable "the network")))
+    quiet
+    sheetShown view `shouldReturn` True
+    isJust <$> find view ".budget-refused:not(.budget-unconfirmed)" `shouldReturn` True
+    isJust <$> find view ".budget-unconfirmed" `shouldReturn` True
+    pendingTexts view >>= (`shouldBe` 2) . length
+    monthsListed view `shouldReturn` ["December 2026"]
+    -- Nothing but the list was read again: no reload failed.
+    isJust <$> find view ".stale-reload" `shouldReturn` False
+
+  it "keeps the sheet and the expenses being added when a reload for another reason fails" $ withSheetOffline $ \view _ wiki gate quiet offline -> do
+    addExpense view "4"
+    quiet
+    addExpense view "5"
+    quiet
+    pendingTexts view >>= (`shouldBe` 2) . length
+    -- The sheet's task ticked and saved (the save is not held, nor cut):
+    -- the shell reloads, and every read of the reload fails.
+    click view "input[data-task=\"0\"]"
+    quiet
+    writeIORef offline True
+    click view ".page-ticks-save"
+    quiet
+    isJust <$> find view ".page-ticks-save" `shouldReturn` False
+    sheetShown view `shouldReturn` True
+    isJust <$> find view ".stale-reload" `shouldReturn` True
+    pendingTexts view >>= (`shouldBe` 2) . length
+    -- Back online, both expenses are written.
+    writeIORef offline False
+    held gate >>= traverse_ (\h -> answer gate h (Right ()))
+    quiet
+    held gate >>= traverse_ (\h -> answer gate h (Right ()))
+    quiet
+    december' <- decemberNow wiki
+    december' `shouldSatisfy` T.isInfixOf "| 2026-12-02 | home | 4.00 |  |  |"
+    december' `shouldSatisfy` T.isInfixOf "| 2026-12-02 | home | 5.00 |  |  |"
 
   it "follows a link at once once the refused expense is discarded" $ withSheet $ \view _ _ gate quiet -> do
     addExpense view "4"

@@ -122,9 +122,13 @@
 -- the session history to the editor's entry, by as many entries as lie in
 -- between ('historyEntry' numbers them), as the browser's buttons would.
 -- For the same reason a reload of the wiki or of the space that fails
--- while the content has unsaved changes does not put its failure in the
--- content's place, which would unmount it: the content stays, and a line
--- above it says the reload failed, with a button to try again ('stale').
+-- while the content has unsaved changes, or writes of a plugin's surface
+-- under way or refused, does not put its failure in the content's place,
+-- which would unmount it: the content stays, and a line above it says the
+-- reload failed, with a button to try again ('stale'). A plugin's surface
+-- that asks for the space's pages to be listed again ('ListPagesAgain')
+-- gets the list read again, and nothing more: a list that fails changes
+-- nothing ('listPagesAgain').
 module Wiki.App.Shell
   ( Input (..)
   , Query (..)
@@ -500,7 +504,8 @@ data State m = State
   -- know it; and always natively, where there is no reader's browser.
   , stale :: Maybe WikiError
   -- ^ Why the last reload of the wiki or of the space failed, when it
-  -- failed while what is shown had changes not saved ('unsavedShown'):
+  -- failed while what is shown had changes not saved, or writes of a
+  -- plugin's surface under way or refused ('unsavedShown'):
   -- what is shown then stays, since showing the failure in its place
   -- would unmount it and lose them, and a line above it says so. The
   -- next reload that succeeds clears it.
@@ -1940,6 +1945,7 @@ component =
                 report False ("Imported " <> name <> ": " <> archiveSummary archive <> ".")
           _ -> pass
       FromView (Changed next) -> reload next
+      FromView ListPagesAgain -> listPagesAgain
       FromView Loaded -> settle
       FromView (ChoseWidth width) -> do
         modify (\st -> st {chosenWidth = width})
@@ -1948,8 +1954,12 @@ component =
       -- The writes of a plugin's surface changed while a route away waits
       -- for them ('KindWritesOut'): made, the route is followed, unless
       -- something else not saved asks first; one refused, the reader stays
-      -- where the refusal is shown, as after Stay. Under any other
-      -- question, or none, nothing.
+      -- where the refusal is shown, as after Stay. Under the question about
+      -- a write refused ('KindWritesRefused'), the sheet below still works:
+      -- any new state of the writes (tried again, discarded, answered)
+      -- changes the fact the question asks about, so it is closed and the
+      -- reader stays, as after Stay; they follow the link again if they
+      -- still want to leave. Under any other question, or none, nothing.
       FromView (KindWrites w) ->
         gets (\st -> st.leaving) >>= \case
           Just (r, KindWritesOut) -> case w of
@@ -1960,6 +1970,7 @@ component =
                 Just KindWritesOut -> pass
                 Just other -> modify (\st -> st {leaving = Just (r, other)})
                 Nothing -> handleAction Leave
+          Just (_, KindWritesRefused) -> handleAction Stay
           _ -> pass
       -- The plugins' state, which the shell keeps ('pluginState').
       FromPlugins e -> Machine.happen pluginsSpec e
@@ -2279,9 +2290,10 @@ component =
           -- shown has marked seen.
           whatsNewSeen
         Left e -> do
-          -- A reload that fails while what is shown has unsaved changes
-          -- keeps it ('stale').
-          dirty <- loses
+          -- A reload that fails while what is shown has unsaved changes,
+          -- or writes of a plugin's surface under way or refused, keeps it
+          -- ('stale'): the writes waiting their turn would be lost too.
+          dirty <- isJust <$> unsavedShown
           void . Latest.answered worldAsksOf setWorldAsks ticket $ \st ->
             if dirty && st.world == WorldReady then st {stale = Just e} else st {world = WorldFailed e}
 
@@ -2395,9 +2407,11 @@ component =
           | otherwise -> Nothing
 
     -- Whether the content shown holds changes that taking it off the
-    -- screen would lose: an editor's text, ticks, or a write refused. Writes under way are
-    -- not lost so: they are out, and may be made. A space sealed or a
-    -- reload that failed takes the content away as it would without them.
+    -- screen would lose: an editor's text, ticks, or a write refused. Writes
+    -- under way are not counted: they are out, and may be made. A space
+    -- sealed ('sealScreen') takes the content away as it would without
+    -- them. A reload that failed keeps the content for any of them, writes
+    -- under way included ('unsavedShown').
     loses :: H.HalogenM (State m) Action Slots output m Bool
     loses =
       unsavedShown <&> \case
@@ -2427,9 +2441,10 @@ component =
               -- Unless the route has moved to another space meanwhile, or
               -- a newer answer was taken ("Wiki.App.View.Latest"). A
               -- reload of the space shown that fails while it has unsaved
-              -- changes keeps it ('stale').
+              -- changes, or writes of a plugin's surface under way or
+              -- refused, keeps it ('stale').
               keep <- case result of
-                SpaceFailed _ _ e | hereIs path st.here -> loses <&> \l -> e <$ guard l
+                SpaceFailed _ _ e | hereIs path st.here -> unsavedShown <&> \u -> e <$ guard (isJust u)
                 _ -> pure Nothing
               void . Latest.answered hereAsksOf setHereAsks ticket $ \s ->
                 if spaceOfRoute s.route == Just path
@@ -2440,6 +2455,32 @@ component =
       -- the route has moved within what was shown, and is announced
       -- without waiting for them.
       if again then loadBacklinks >> announce else announce >> loadBacklinks
+
+    -- The pages of the space shown read again, as a plugin's surface in
+    -- the page view asks ('ListPagesAgain'): a write of its own may have
+    -- made a page the list does not hold. Only the list: no load of the
+    -- world, no new generation, no fetch of the page. The answer is a
+    -- read of the space's pages, so it takes a ticket among them
+    -- ('hereAsks'): a later load of the space wins over it, and it wins
+    -- over an earlier load still out, which then cannot put back the
+    -- space's record either. It replaces the pages only while the route
+    -- is still in that space and the space is shown; the record of the
+    -- space shown then stays. A list that fails changes nothing and takes
+    -- no ticket, so an earlier load's answer is still taken. The home
+    -- page's space, shown as its one page, is not listed.
+    listPagesAgain :: H.HalogenM (State m) Action Slots output m ()
+    listPagesAgain =
+      gets (\st -> st.here) >>= \case
+        InSpace path@(_ : _) space _ -> do
+          ticket <- Latest.asking hereAsksOf setHereAsks
+          listed <- H.async (endPreload >> listPages space.id)
+          for_ listed $ \pages -> do
+            let relisted s = case s.here of
+                  InSpace p x _ | p == path, x.id == space.id, spaceOfRoute s.route == Just path -> Just s {here = InSpace p x pages}
+                  _ -> Nothing
+            still <- gets (isJust . relisted)
+            when still . void $ Latest.answered hereAsksOf setHereAsks ticket (\s -> fromMaybe s (relisted s))
+        _ -> pass
 
     -- Load the backlinks of the page the route shows ('backlinksOf'), or
     -- forget those of another. Unless the route has moved to another page

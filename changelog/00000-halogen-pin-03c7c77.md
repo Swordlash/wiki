@@ -13,5 +13,4 @@ title: Characters typed while a page is busy are no longer lost
   meeting
   ```
 
-  The field now keeps what you typed. For a moment it can still show the
-  older text before your typing comes back.
+  The field now keeps what you typed.

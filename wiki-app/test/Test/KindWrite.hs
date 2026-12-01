@@ -1,0 +1,370 @@
+-- | The host's write of a page under a page of a plugin's kind
+-- ("Wiki.App.Plugin.Host"'s 'ownWrite' and 'writeUnder'), over the
+-- in-memory backend, and the input the page view gives a kind's surface
+-- ("Wiki.App.View.Page"'s 'kindInputOf').
+--
+-- The backend is wrapped ('Racing') so that a test can put a save of
+-- someone else's, or an answer of its own, between the host's read of a
+-- page and its save, and can see which calls the host made.
+--
+-- The in-memory backend has no encrypted space ("Wiki.App.Backend.Mem"'s
+-- 'Wiki.App.Backend.Encrypted.MonadEncryption' instance), so the sealed
+-- routes of the create and the save are not run here. The browser suite
+-- runs them ("Test.Browser.Encrypted").
+module Test.KindWrite (spec) where
+
+import Control.Monad.Trans.Class (MonadTrans (..))
+import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
+import Data.Map.Strict qualified as Map
+import Data.Text qualified as T
+import Halogen.Router (Router)
+import Halogen.Router qualified as Router
+import Halogen.VDom.DOM.Monad (runMemDOM)
+import Protolude
+import Test.Harness.MemDom (viewContextAs)
+import Test.Hspec
+import Wiki.Api.Error (Staleness (..))
+import Wiki.Api.Plugins (PluginId (..))
+import Wiki.App.Backend (MonadLoad (..), MonadWiki (..), Session (..), WikiError (..), session)
+import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki, switchUser)
+import Wiki.App.Backend.Mem.State (MemState (..))
+import Wiki.App.Demo (demoNow, demoState)
+import Wiki.App.Plugin (Child (..), KindInput (..), PageText (..), PageWrite (..), Target (..), linkTo)
+import Wiki.App.Plugin.Host (ownWrite, writeTries)
+import Wiki.App.Plugin.Host.Ref (PageRef (..))
+import Wiki.App.Route (Route (..), pageRoute, route)
+import Wiki.App.View.Common (Context, errorMessage, spacePathOf)
+import Wiki.App.View.Page qualified as Page
+import Wiki.Core.Draft (Draft (..))
+import Wiki.Core.Id (PageId, UserId (..))
+import Wiki.Core.Page (PageSummary (..))
+import Wiki.Core.Page qualified as P
+import Wiki.Core.PageKind (PageKind (..), budgetKind)
+import Wiki.Core.Slug (Slug, mkSlug)
+import Wiki.Core.Space (Space (..), pagePath)
+import Wiki.Core.User (Login (..), Standing (..))
+
+slugs :: [Text] -> [Slug]
+slugs = mapMaybe (rightToMaybe . mkSlug)
+
+orPanic :: (Show e) => Either e a -> a
+orPanic = either (panic . show) identity
+
+--------------------------------------------------------------------------------
+-- The backend, raced
+
+-- | 'Before' is what happens at a save of the host's, before the backend
+-- saves: someone else's save of the wiki ('Meanwhile'), or an answer of
+-- the test's own in place of the save ('Answer').
+data Before = Meanwhile (IO ()) | Answer WikiError
+
+-- | 'Race' is what the wrapped backend is given: what happens at each of
+-- the host's saves, in order, and the names of the calls the host made.
+data Race = Race
+  { before :: IORef [Before]
+  , calls :: IORef [Text]
+  }
+
+-- | 'Racing' is the in-memory backend with a 'Race': every call is the
+-- backend's, and the reads, lists, creates and saves are noted.
+newtype Racing m a = Racing (ReaderT Race m a)
+  deriving newtype (Functor, Applicative, Monad, MonadIO)
+
+instance MonadTrans Racing where
+  lift = Racing . lift
+
+noted :: (MonadIO m) => Text -> Racing m ()
+noted name = Racing ask >>= \r -> liftIO (modifyIORef' r.calls (<> [name]))
+
+instance (MonadWiki m, MonadIO m) => MonadWiki (Racing m) where
+  getPage s path = noted "read" >> lift (getPage s path)
+  listPages s = noted "list" >> lift (listPages s)
+  createPageOf k s parent title body = noted "create" >> lift (createPageOf k s parent title body)
+  savePageKeepingDraft p v title body = do
+    noted "save"
+    r <- Racing ask
+    next <- liftIO (atomicModifyIORef' r.before (\bs -> (drop 1 bs, head bs)))
+    case next of
+      Just (Answer e) -> pure (Left e)
+      Just (Meanwhile act) -> liftIO act >> lift (savePageKeepingDraft p v title body)
+      Nothing -> lift (savePageKeepingDraft p v title body)
+
+instance (MonadWiki m, MonadIO m) => MonadLoad (Racing m) where
+  atOnce = fmap Just
+  attempt = fmap Right
+  endPreload = noted "endPreload"
+
+type Raced = Racing (MemWiki IO)
+
+-- | Run a program over the wiki with what happens at its saves, and give
+-- the calls it made.
+raced :: Wiki -> [Before] -> Raced a -> IO (a, [Text])
+raced w befores (Racing program) = do
+  atSaves <- newIORef befores
+  calls <- newIORef []
+  a <- runMemWiki w.wiki (runReaderT program Race {before = atSaves, calls})
+  (a,) <$> readIORef calls
+
+--------------------------------------------------------------------------------
+-- The wiki
+
+-- | The demo's team space with a budget's sheet, "Household", holding
+-- November's page; the sheet's reference and the administrator's session.
+data Wiki = Wiki
+  { wiki :: IORef MemState
+  , router :: Router Route
+  , spaces :: [Space]
+  , team :: Space
+  , sheet :: P.Page
+  , november :: P.Page
+  , admin :: Session
+  }
+
+sheetText :: Text
+sheetText = "Our household.\n"
+
+novemberText :: Text
+novemberText = "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n| 2026-11-03 | food | 12.30 |  | Bread |\n"
+
+withWiki :: (Wiki -> IO a) -> IO a
+withWiki body = do
+  wiki <- newMemWiki ((demoState demoNow) {current = Just (UserId "user-admin")})
+  router <- runMemDOM (runMemWiki wiki (Router.newRouter "/" Unknown route))
+  w <- runMemWiki wiki $ do
+    admin <- session
+    team <- orPanic <$> getSpace (slugs ["team"])
+    sheet <- orPanic <$> createPageOf budgetKind team.id Nothing "Household" sheetText
+    november <- orPanic <$> createPage team.id (Just sheet.id) "2026-11" novemberText
+    spaces <- listSpaces
+    pure Wiki {wiki, router, spaces, team, sheet, november, admin}
+  outcome <- body w
+  Router.stop router
+  pure outcome
+
+contextOf :: Wiki -> Context
+contextOf w = viewContextAs w.router w.admin w.spaces 0
+
+-- | A page's path in its space, as the page view finds it.
+pathIn :: Wiki -> Space -> PageId -> IO [Slug]
+pathIn w s pid = do
+  ps <- orPanic <$> runMemWiki w.wiki (listPages s.id)
+  pure (fromMaybe (panic "no path") (pagePath s (`Map.lookup` Map.fromList [(p.id, p) | p <- ps]) pid))
+
+-- | The reference of a page of the kind, as the page view makes it.
+refOf :: Wiki -> Space -> P.Page -> IO PageRef
+refOf w s p = do
+  path <- pathIn w s p.id
+  pure PageRef {space = s.id, path, page = p.id, route = pageRoute (spacePathOf w.spaces s.id) path}
+
+-- | The write, by the host, under the sheet of the wiki, with what happens
+-- at its saves.
+writeUnderSheet :: Wiki -> [Before] -> PageWrite -> IO (Either Text (Child Raced), [Text])
+writeUnderSheet w befores pw = do
+  ref <- refOf w w.team w.sheet
+  raced w befores (ownWrite (contextOf w) budgetKind ref pw)
+
+-- | A change that appends a row naming the first line of the sheet's text
+-- as read when the write runs.
+appending :: Text -> Text -> Maybe Text -> Either Text Text
+appending row sheet month = Right (fromMaybe "" month <> "| " <> row <> " | " <> T.takeWhile (/= '\n') sheet <> " |\n")
+
+-- | An add of a row to the month's page of this title.
+addTo :: Text -> Text -> PageWrite
+addTo month row = PageWrite {title = month, target = FirstTitled, change = appending row}
+
+-- | A page's text as stored.
+bodyOf :: Wiki -> PageId -> IO (Maybe Text)
+bodyOf w pid = (\st -> (\p -> p.body) <$> Map.lookup pid st.pages) <$> readIORef w.wiki
+
+-- | The pages directly under a page, as stored.
+childrenOf :: Wiki -> PageId -> IO [P.Page]
+childrenOf w pid = (\st -> [p | p <- Map.elems st.pages, p.parent == Just pid]) <$> readIORef w.wiki
+
+-- | Someone else's save of a page: a line appended to its text.
+savedByOther :: Wiki -> PageId -> Text -> IO ()
+savedByOther w pid line = runMemWiki w.wiki $ do
+  p <- maybe (panic "no page") pure . Map.lookup pid =<< liftIO ((\st -> st.pages) <$> readIORef w.wiki)
+  void (orPanic <$> savePage pid p.updatedAt p.title (p.body <> line))
+
+count :: Text -> [Text] -> Int
+count name = length . filter (== name)
+
+spec :: Spec
+spec = describe "the host's write of a page under a page of a plugin's kind" $ do
+  describe "a write" $ do
+    it "appends to the page of the title under the kind's page, changes only what the change changed, and keeps the reader's draft of it" $ withWiki $ \w -> do
+      _ <- runMemWiki w.wiki (orPanic <$> saveDraft w.november.id w.november.updatedAt w.november.title "Unpublished words.")
+      -- The sheet's text changed since the page view showed it: the change
+      -- is given the text as read when the write runs.
+      _ <- runMemWiki w.wiki (orPanic <$> savePage w.sheet.id w.sheet.updatedAt w.sheet.title "Our household, renamed.\n")
+      (answer, calls) <- writeUnderSheet w [] (addTo "2026-11" "milk")
+      let expected = novemberText <> "| milk | Our household, renamed. |\n"
+      case answer of
+        Right c -> do
+          c.page.id `shouldBe` w.november.id
+          c.page.updatedAt `shouldSatisfy` (> w.november.updatedAt)
+          read' <- fst <$> raced w [] c.readText
+          (\t -> t.body) <$> read' `shouldBe` Right expected
+        Left why -> expectationFailure ("refused: " <> toS why)
+      bodyOf w w.november.id `shouldReturn` Just expected
+      ((\d -> d.body) <$>) <$> runMemWiki w.wiki (orPanic <$> getDraft w.november.id) `shouldReturn` Just "Unpublished words."
+      (count "save" calls, count "create" calls, count "endPreload" calls) `shouldBe` (1, 0, 1)
+
+    it "makes the page under the kind's page when it has none of the title, a document with the text, in one request; a page of the title elsewhere is not it" $ withWiki $ \w -> do
+      elsewhere <- runMemWiki w.wiki (orPanic <$> createPage w.team.id Nothing "2026-12" "Not under the sheet.\n")
+      underNovember <- runMemWiki w.wiki (orPanic <$> createPage w.team.id (Just w.november.id) "2026-12" "Under a month.\n")
+      (answer, calls) <- writeUnderSheet w [] (addTo "2026-12" "rent")
+      made <-
+        childrenOf w w.sheet.id <&> filter (\p -> p.title == "2026-12") >>= \case
+          [p] -> pure p
+          other -> panic ("not one page: " <> show (length other))
+      (made.kind, made.body) `shouldBe` (Document, "| rent | Our household. |\n")
+      case answer of
+        Right c -> do
+          c.page.id `shouldBe` made.id
+          sheetPath <- pathIn w w.team w.sheet.id
+          (c.link == linkTo w.router (pageRoute (slugs ["team"]) (sheetPath <> [made.slug]))) `shouldBe` True
+          read' <- fst <$> raced w [] c.readText
+          (\t -> t.body) <$> read' `shouldBe` Right made.body
+        Left why -> expectationFailure ("refused: " <> toS why)
+      (count "create" calls, count "save" calls) `shouldBe` (1, 0)
+      bodyOf w elsewhere.id `shouldReturn` Just "Not under the sheet.\n"
+      bodyOf w underNovember.id `shouldReturn` Just "Under a month.\n"
+
+    it "takes the first page of the title in the space's order when the kind's page has two" $ withWiki $ \w -> do
+      secondPage <- runMemWiki w.wiki (orPanic <$> createPage w.team.id (Just w.sheet.id) "2026-11" "Second.\n")
+      listed <- runMemWiki w.wiki (orPanic <$> listPages w.team.id)
+      (first', other) <- case [p.id | p <- listed, p.parent == Just w.sheet.id, p.title == "2026-11"] of
+        [a, b] -> pure (a, b)
+        _ -> panic "not two pages"
+      (answer, _) <- writeUnderSheet w [] (addTo "2026-11" "milk")
+      ((\c -> c.page.id) <$> answer) `shouldBe` Right first'
+      for_ [(w.november.id, novemberText), (secondPage.id, "Second.\n")] $ \(pid, text) ->
+        bodyOf w pid `shouldReturn` Just (if pid == first' then text <> "| milk | Our household. |\n" else text)
+      other `shouldNotBe` first'
+
+    it "writes exactly the page named, and refuses it when it was moved away or deleted, making nothing" $ withWiki $ \w -> do
+      let edit pid = PageWrite {title = "2026-11", target = Exactly pid, change = \_ m -> Right (maybe "" (T.replace "Bread" "Rolls") m)}
+          gone = Left "The page moved or was deleted, so nothing was written."
+      -- A page under the sheet is written.
+      (written, _) <- writeUnderSheet w [] (edit w.november.id)
+      ((\c -> c.page.id) <$> written) `shouldBe` Right w.november.id
+      bodyOf w w.november.id `shouldReturn` Just (T.replace "Bread" "Rolls" novemberText)
+      -- Moved to the top of the space: not under the sheet any more.
+      _ <- runMemWiki w.wiki (orPanic <$> movePage w.november.id w.team.id Nothing)
+      (moved, calls) <- writeUnderSheet w [] (edit w.november.id)
+      (const () <$> moved) `shouldBe` gone
+      (count "save" calls, count "create" calls) `shouldBe` (0, 0)
+      -- Deleted.
+      december <- runMemWiki w.wiki (orPanic <$> createPage w.team.id (Just w.sheet.id) "2026-12" "December.\n")
+      _ <- runMemWiki w.wiki (orPanic <$> deletePage december.id)
+      (deleted, calls') <- writeUnderSheet w [] (edit december.id)
+      (const () <$> deleted) `shouldBe` gone
+      (count "save" calls', count "create" calls') `shouldBe` (0, 0)
+      childrenOf w w.sheet.id `shouldReturn` []
+      bodyOf w w.november.id `shouldReturn` Just (T.replace "Bread" "Rolls" novemberText)
+
+    it "refuses when the kind's page is no longer of the kind, and writes nothing under it" $ withWiki $ \w -> do
+      _ <- runMemWiki w.wiki (orPanic <$> setPageKind w.sheet.id Document)
+      (added, calls) <- writeUnderSheet w [] (addTo "2026-11" "milk")
+      (made, calls') <- writeUnderSheet w [] (addTo "2026-12" "rent")
+      for_ [added, made] $ \a -> (const () <$> a) `shouldBe` Left "This page is no longer of this plugin's kind, so nothing was written under it."
+      (count "save" (calls <> calls'), count "create" (calls <> calls')) `shouldBe` (0, 0)
+      bodyOf w w.november.id `shouldReturn` Just novemberText
+      length <$> childrenOf w w.sheet.id `shouldReturn` 1
+      -- The budget's kind again is written under.
+      _ <- runMemWiki w.wiki (orPanic <$> setPageKind w.sheet.id budgetKind)
+      (again, _) <- writeUnderSheet w [] (addTo "2026-11" "milk")
+      (const () <$> again) `shouldBe` Right ()
+
+    it "refuses a reader who may not edit the space, and writes nothing; an editor's same writes are made" $ withWiki $ \w -> do
+      projects <- runMemWiki w.wiki (orPanic <$> getSpace (slugs ["team", "projects"]))
+      (plans, month) <- runMemWiki w.wiki $ do
+        plans <- orPanic <$> createPageOf budgetKind projects.id Nothing "Plans" sheetText
+        month <- orPanic <$> createPage projects.id (Just plans.id) "2026-11" novemberText
+        pure (plans, month)
+      ref <- refOf w projects plans
+      let writeAs u pw = do
+            _ <- runMemWiki w.wiki (switchUser (Just (UserId u)))
+            raced w [] (ownWrite (contextOf w) budgetKind ref pw)
+      (appended, _) <- writeAs "user-reader" (addTo "2026-11" "milk")
+      (made, _) <- writeAs "user-reader" (addTo "2026-12" "rent")
+      for_ [appended, made] $ \a -> (const () <$> a) `shouldBe` Left (errorMessage Forbidden)
+      bodyOf w month.id `shouldReturn` Just novemberText
+      length <$> childrenOf w plans.id `shouldReturn` 1
+      (appended', _) <- writeAs "user-admin" (addTo "2026-11" "milk")
+      (made', _) <- writeAs "user-admin" (addTo "2026-12" "rent")
+      for_ [appended', made'] $ \a -> (const () <$> a) `shouldBe` Right ()
+      length <$> childrenOf w plans.id `shouldReturn` 2
+
+    it "gives back the change's words and writes nothing when the change refuses" $ withWiki $ \w -> do
+      let refusing month = PageWrite {title = month, target = FirstTitled, change = \_ _ -> Left "The amount is not a number."}
+      (appended, calls) <- writeUnderSheet w [] (refusing "2026-11")
+      (made, calls') <- writeUnderSheet w [] (refusing "2026-12")
+      for_ [appended, made] $ \a -> (const () <$> a) `shouldBe` Left "The amount is not a number."
+      (count "save" (calls <> calls'), count "create" (calls <> calls')) `shouldBe` (0, 0)
+      length <$> childrenOf w w.sheet.id `shouldReturn` 1
+
+    it "saves no new version when the change gives the text back as it is, and answers the page as read" $ withWiki $ \w -> do
+      (answer, calls) <- writeUnderSheet w [] PageWrite {title = "2026-11", target = FirstTitled, change = \_ m -> Right (fromMaybe "" m)}
+      ((\c -> (c.page.id, c.page.updatedAt)) <$> answer) `shouldBe` Right (w.november.id, w.november.updatedAt)
+      count "save" calls `shouldBe` 0
+      bodyOf w w.november.id `shouldReturn` Just novemberText
+
+  describe "a save that finds the page saved since its read" $ do
+    it "is tried again on the fresh text, and saved" $ withWiki $ \w -> do
+      (answer, calls) <- writeUnderSheet w [Meanwhile (savedByOther w w.november.id "| 2026-11-04 | food | 1.00 |  | Other tab |\n")] (addTo "2026-11" "milk")
+      let expected = novemberText <> "| 2026-11-04 | food | 1.00 |  | Other tab |\n" <> "| milk | Our household. |\n"
+      (const () <$> answer) `shouldBe` Right ()
+      bodyOf w w.november.id `shouldReturn` Just expected
+      -- Each try ends the preload, reads the sheet, lists and reads the
+      -- page; the conflict's read is one more.
+      (count "save" calls, count "endPreload" calls, count "list" calls) `shouldBe` (2, 2, 2)
+
+    it "is refused at the bound, saying the page kept changing, and nothing of the reader's is written" $ withWiki $ \w -> do
+      let others = [Meanwhile (savedByOther w w.november.id ("| other " <> show n <> " |\n")) | n <- [1 .. writeTries]]
+      (answer, calls) <- writeUnderSheet w others (addTo "2026-11" "milk")
+      (const () <$> answer) `shouldBe` Left "The page “2026-11” kept changing while this was written, so nothing was written."
+      count "save" calls `shouldBe` writeTries
+      bodyOf w w.november.id `shouldReturn` Just (novemberText <> mconcat ["| other " <> show n <> " |\n" | n <- [1 .. writeTries :: Int]])
+
+    it "is refused at once, with the conflict's words, when the page's version did not change, and a stale answer is never sent again" $ withWiki $ \w -> do
+      (conflict, calls) <- writeUnderSheet w [Answer (Conflict "This page has no key.")] (addTo "2026-11" "milk")
+      (const () <$> conflict) `shouldBe` Left "This page has no key."
+      count "save" calls `shouldBe` 1
+      (stale, calls') <- writeUnderSheet w [Answer (Stale SpaceIsEncrypted "This space is encrypted now.")] (addTo "2026-11" "milk")
+      (const () <$> stale) `shouldBe` Left "This space is encrypted now."
+      count "save" calls' `shouldBe` 1
+      bodyOf w w.november.id `shouldReturn` Just novemberText
+
+  describe "the page view's input for a kind's surface" $ do
+    let inputFor w who s ps path = Page.Input {context = viewContextAs w.router who w.spaces 0, space = s, pages = ps, path, version = Nothing, feed = Nothing, clock = Nothing}
+        reader' (i :: KindInput (MemWiki IO)) = (i.user, i.login, i.displayName, i.mayEdit, i.mayAdminister)
+    it "names the reader by id, login and name, and says whether they edit and administer the space" $ withWiki $ \w -> do
+      ps <- runMemWiki w.wiki (orPanic <$> listPages w.team.id)
+      sheetPath <- pathIn w w.team w.sheet.id
+      let admin = Page.kindInputOf (inputFor w w.admin w.team ps sheetPath) (PluginId "budget") budgetKind w.sheet
+      reader' admin `shouldBe` (Just (UserId "user-admin"), Just (Login "admin"), Just "Ada Admin", True, True)
+      -- The server's operator has no account.
+      let operator = Page.kindInputOf (inputFor w w.admin {standing = Operator} w.team ps sheetPath) (PluginId "budget") budgetKind w.sheet
+      reader' operator `shouldBe` (Nothing, Nothing, Nothing, True, True)
+      -- An editor of the blog, who does not administer it.
+      blog <- runMemWiki w.wiki (orPanic <$> getSpace (slugs ["blog"]))
+      costs <- runMemWiki w.wiki (orPanic <$> createPageOf budgetKind blog.id Nothing "Costs" sheetText)
+      editor <- runMemWiki w.wiki (switchUser (Just (UserId "user-editor")) >> session)
+      blogPages <- runMemWiki w.wiki (orPanic <$> listPages blog.id)
+      costsPath <- pathIn w blog costs.id
+      let editing = Page.kindInputOf (inputFor w editor blog blogPages costsPath) (PluginId "budget") budgetKind costs
+      reader' editing `shouldBe` (Just (UserId "user-editor"), Just (Login "editor"), Just "Edgar Editor", True, False)
+      -- Inputs are compared by the new fields too.
+      (admin == operator) `shouldBe` False
+
+    it "writes a page directly under the page shown" $ withWiki $ \w -> do
+      ps <- runMemWiki w.wiki (orPanic <$> listPages w.team.id)
+      sheetPath <- pathIn w w.team w.sheet.id
+      let input = Page.kindInputOf (inputFor w w.admin w.team ps sheetPath) (PluginId "budget") budgetKind w.sheet :: KindInput (MemWiki IO)
+      answer <- runMemWiki w.wiki (input.write (addTo "2026-12" "rent"))
+      made <- childrenOf w w.sheet.id <&> filter (\p -> p.title == "2026-12")
+      ((\c -> c.page.id) <$> answer) `shouldBe` Right (fromMaybe (panic "not made") (head (map (\p -> p.id) made)))
+      ((\c -> c.page.parent) <$> answer) `shouldBe` Right (Just w.sheet.id)
+      length made `shouldBe` 1

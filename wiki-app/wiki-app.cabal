@@ -405,6 +405,7 @@ test-suite wiki-app-test
         Test.CalendarMachine
         Test.CalendarOptions
         Test.CalendarEntriesDom
+        Test.KindWrite
         Test.DayPageDom
         Test.CommentsDom
         Test.LivePreviewDom

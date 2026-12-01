@@ -94,8 +94,8 @@ import Wiki.App.DecryptedExport (DecryptedExport (..), LeftOut (..))
 import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Encrypted (keepSeen, seenOf)
 import Wiki.App.Islands (MonadIslands)
-import Wiki.App.Plugin (PageText (..))
-import Wiki.App.Plugin.Host (ownSetTasks)
+import Wiki.App.Plugin (PageText (..), PageWrite (..), Target (..))
+import Wiki.App.Plugin.Host (ownSetTasks, writeUnder)
 import Wiki.App.Plugin.Host.Ref (PageRef (..))
 import Wiki.App.Route qualified as R
 import Wiki.Core.Access (Access (..))
@@ -295,6 +295,24 @@ spec m = readsOnce Quiet $ do
     readBack.body `shouldBe` "{.day}\n- [x] Ship the release\n- Lunch\n"
     stored <- unsafeIOToPageM (fromJSText <$> js_stored)
     filter (`T.isInfixOf` stored) ["Ship the release", "Launch days"] `shouldBe` []
+
+  -- A plugin's write of a page under a page of its kind, through the host
+  -- ("Wiki.App.Plugin.Host"'s 'writeUnder'): the create carries the first
+  -- text and the save the second, both sealed in the browser.
+  it "makes a page under a budget's sheet in an encrypted space through the host, then appends to it, sealed, and reads it back" $ runPage $ do
+    env <- encryptedSpace "user-admin"
+    void (ok =<< run env (encryptSpace secret.id))
+    sheet <- ok =<< run env (createPageOf Kind.budgetKind secret.id Nothing "Household costs" "Our household.\n")
+    let ref = PageRef {space = secret.id, path = [sheet.slug], page = sheet.id, route = R.Page [secretSlug] [sheet.slug]}
+        add row = PageWrite {title = "Rainy month", target = FirstTitled, change = \_ month -> Right (fromMaybe "" month <> row)}
+    (made, path) <- ok =<< run env (writeUnder Kind.budgetKind ref (add "| Bread at the market |\n"))
+    made.parent `shouldBe` Just sheet.id
+    (appended, path') <- ok =<< run env (writeUnder Kind.budgetKind ref (add "| Milk from the farm |\n"))
+    (appended.id, path') `shouldBe` (made.id, path)
+    readBack <- ok =<< run env (getPage secret.id path)
+    (readBack.title, readBack.parent, readBack.body) `shouldBe` ("Rainy month", Just sheet.id, "| Bread at the market |\n| Milk from the farm |\n")
+    stored <- unsafeIOToPageM (fromJSText <$> js_stored)
+    filter (`T.isInfixOf` stored) ["Bread at the market", "Milk from the farm", "Rainy month", "Household costs"] `shouldBe` []
 
   it "gives a second member the key through a pending grant, when a member opens the space" $ runPage $ do
     env <- encryptedSpace "user-admin"

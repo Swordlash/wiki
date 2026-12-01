@@ -8,6 +8,9 @@ module Wiki.App.Plugin.Host
   , childRead
   , ownPages
   , ownSetTasks
+  , ownWrite
+  , writeUnder
+  , writeTries
   , ownPersonal
   , unreachedOf
   )
@@ -24,7 +27,7 @@ import Wiki.App.Assistant.Sync (MonadVault, Owned, owned)
 import Wiki.App.Backend (MonadLoad (..), MonadWiki (..), Session (..), WikiError (..))
 import Wiki.App.Backend.Encrypted (KeyState (..), keyStateText)
 import Wiki.App.Editor.Browser (currentText, focusText, proposeEdit, trackedChanges)
-import Wiki.App.Plugin (Capabilities (..), Document (..), Link, Local (..), Manifest (..), OwnPage (..), OwnPages (..), PageText (..), Personal (..), SecretField (..), Secrets (..), TaskRefusal (..), Unavailable (..), Unreached (..), linkTo)
+import Wiki.App.Plugin (Capabilities (..), Child (..), Document (..), Link, Local (..), Manifest (..), OwnPage (..), OwnPages (..), PageText (..), PageWrite (..), Personal (..), SecretField (..), Secrets (..), Target (..), TaskRefusal (..), Unavailable (..), Unreached (..), linkTo)
 import Wiki.App.Plugin.Capability.Assistant (AssistantCapabilities (..), Models (..))
 import Wiki.App.Plugin.Host.Ref (PageRef (..))
 import Wiki.App.Plugin.Host.Secrets (loadLocal, putSecret, readSecretsHere, refreshSecrets, removeSecret, saveLocal)
@@ -34,8 +37,9 @@ import Wiki.App.View.SecretField qualified as SecretField
 import Wiki.App.View.Ticking (clicksWritten)
 import Wiki.Core.Id (PageId, SpaceId, UserId)
 import Wiki.Core.Notification (PageLocation (..))
-import Wiki.Core.Page (Page (..), PageSummary (..))
+import Wiki.Core.Page (Page (..), PageSummary (..), summaryOf)
 import Wiki.Core.PageKind (PageKind)
+import Wiki.Core.PageKind qualified as Kind
 import Wiki.Core.Slug (Slug)
 import Wiki.Core.Space (Space (..), pagePath)
 import Wiki.Core.User (User (..))
@@ -298,6 +302,135 @@ ownSetTasks kind r base clicks = do
           Right (Right q) -> q.id == parent && q.kind == kind
           _ -> False
       _ -> pure False
+
+-- | 'KindInput''s @write@ for the surface of a plugin of this kind,
+-- mounted on the page at this reference ("Wiki.App.Plugin"'s
+-- 'PageWrite'): 'writeUnder', with the page written given as a 'Child' of
+-- that page. The child's link is made with the context's router, and its
+-- read is 'childRead' at the page's path.
+--
+-- The page view builds it only for the surface of a plugin that is on for
+-- the reader, and unmounts that surface when the plugin goes off. So the
+-- host does not check here that the plugin is on. A write already out
+-- when the plugin goes off is not stopped by the host.
+ownWrite :: (MonadLoad m) => Context -> PageKind -> PageRef -> PageWrite -> m (Either Text (Child m))
+ownWrite context kind at w = writeUnder kind at w <&> fmap childOf
+  where
+    childOf (p, path) =
+      Child
+        { page = summaryOf p
+        , link = linkTo context.router (pageRoute (spacePathOf context.spaces at.space) path)
+        , readText = childRead at.space path p.id
+        }
+
+-- | The host's write of a page directly under a page of a plugin's kind:
+-- the page at this reference, which the plugin's surface is mounted on.
+-- The answer is the page written, at its new version, and its path in the
+-- space; or why nothing was written, in words for the reader.
+--
+-- The rule: a plugin writes only a page directly under a page of its own
+-- kind, which is the page its surface is mounted on. The plugin names a
+-- title, a 'Target' and a change; the host chooses the space and the
+-- parent. The host checks the kind and the parent when the write runs,
+-- before the save, not in the save's transaction: a page turned into a
+-- document between the check and the save still has the page under it
+-- written once. This gap is accepted, as for 'ownSetTasks'.
+--
+-- One try goes as follows. The backend's preload is ended first, as for
+-- every read of a plugin ('childRead'). The kind's page is read at its
+-- path: another page there, or a page no longer of the kind, refuses the
+-- write. The space's pages are listed again, since the page view's list
+-- is older than the write, and the target is looked for among the pages
+-- directly under the kind's page, in the space's order. 'FirstTitled' is
+-- the first with exactly the write's title; 'Exactly' is that page. A
+-- target found is read at its path and must still be that page, directly
+-- under the kind's page. The change is applied to the two texts. A text
+-- equal to the page's saves nothing, and the answer is the page as read.
+-- Otherwise it is saved on the version read with 'savePageKeepingDraft':
+-- the reader's draft of the page stays, and in an encrypted space the
+-- save is sealed with the page's key this browser holds after the read.
+-- A 'FirstTitled' target not found is made under the kind's page, a
+-- document with the write's title and the change of no text as its first
+-- text: one request ('createPageOf', sealed in an encrypted space). An
+-- 'Exactly' target not found is refused, and nothing is made.
+--
+-- A save answered 'Conflict' is tried again, from the start, when a read
+-- of the page shows another version than the one saved on: someone saved
+-- the page in between. A 'Conflict' can mean other things (a sealed page
+-- without its key, a space no longer encrypted), and then the page's
+-- version is the same, and the write is refused with the conflict's
+-- words. At most 'writeTries' tries are made; at the bound the write is
+-- refused, and says that the page kept changing. Any other refusal of the
+-- backend ('Stale' included) is the answer at once, and a create that
+-- fails is not tried again: the reader's "Try again" finds the page if it
+-- was made after all. Nothing reloads the shell after a create.
+writeUnder :: forall m. (MonadLoad m) => PageKind -> PageRef -> PageWrite -> m (Either Text (Page, [Slug]))
+writeUnder kind at w = tryWrite 1
+  where
+    tryWrite :: Int -> m (Either Text (Page, [Slug]))
+    tryWrite n = do
+      endPreload
+      readAt at.path >>= \case
+        Left NotFound -> pure (Left ownMoved)
+        Left e -> pure (Left (errorMessage e))
+        Right own
+          | own.id /= at.page -> pure (Left ownMoved)
+          | own.kind /= kind -> pure (Left "This page is no longer of this plugin's kind, so nothing was written under it.")
+          | otherwise ->
+              join <$> attempt (listPages at.space) >>= \case
+                Left e -> pure (Left (errorMessage e))
+                Right ps -> case find (isTarget own) ps of
+                  Nothing -> case w.target of
+                    Exactly _ -> pure (Left targetGone)
+                    FirstTitled -> create own
+                  Just found -> changeFound n own (at.path <> [found.slug]) found.id
+    -- The target among the pages directly under the kind's page.
+    isTarget own c =
+      c.parent == Just own.id && case w.target of
+        FirstTitled -> c.title == w.title
+        Exactly p -> c.id == p
+    -- The target read at its path, still the page found and still directly
+    -- under the kind's page; its text changed and saved.
+    changeFound n own path pid =
+      readAt path >>= \case
+        Left NotFound -> pure (Left targetGone)
+        Left e -> pure (Left (errorMessage e))
+        Right p
+          | p.id /= pid || p.parent /= Just own.id -> pure (Left targetGone)
+          | otherwise -> case w.change own.body (Just p.body) of
+              Left why -> pure (Left why)
+              Right body
+                | body == p.body -> pure (Right (p, path))
+                | otherwise ->
+                    join <$> attempt (savePageKeepingDraft p.id p.updatedAt p.title body) >>= \case
+                      Right saved -> pure (Right (saved, path))
+                      -- Saved by someone else in between only when a
+                      -- read shows another version of the same page.
+                      Left (Conflict why) ->
+                        readAt path >>= \case
+                          Right q
+                            | q.id == p.id && q.updatedAt /= p.updatedAt ->
+                                if n < writeTries
+                                  then tryWrite (n + 1)
+                                  else pure (Left ("The page “" <> p.title <> "” kept changing while this was written, so nothing was written."))
+                          _ -> pure (Left why)
+                      Left e -> pure (Left (errorMessage e))
+    -- The target made under the kind's page, with its first text.
+    create own = case w.change own.body Nothing of
+      Left why -> pure (Left why)
+      Right body ->
+        join <$> attempt (createPageOf Kind.Document at.space (Just own.id) w.title body) <&> \case
+          Right made -> Right (made, at.path <> [made.slug])
+          Left e -> Left (errorMessage e)
+    readAt path = join <$> attempt (getPage at.space path)
+    ownMoved = "This page was moved or deleted since it was shown, so nothing was written under it."
+    targetGone = "The page moved or was deleted, so nothing was written."
+
+-- | How many times 'writeUnder' tries a write whose save found the page
+-- saved by someone else since its read, as an edit of a plugin's options
+-- is tried ("Wiki.App.Backend.Plugins").
+writeTries :: Int
+writeTries = 3
 
 -- | Why a list of a space failed, as 'OwnPages' says it: 'Gated' for an
 -- encrypted space that asks each time it is opened; 'KeyNeeded' for an

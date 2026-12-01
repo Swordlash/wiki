@@ -58,6 +58,8 @@ module Wiki.App.Plugin
   , OptionsChange (..)
   , Child (..)
   , PageText (..)
+  , PageWrite (..)
+  , Target (..)
   , ReaderClock (..)
   , KindData (..)
   , ChildData (..)
@@ -138,6 +140,7 @@ import Wiki.Core.Markdown.Problems (IslandPlace, Problem)
 import Wiki.Core.Markdown.Render (IslandKey)
 import Wiki.Core.Page (Page, PageSummary)
 import Wiki.Core.PageKind (PageKind)
+import Wiki.Core.User (Login)
 import Wiki.Core.Vault.Plugin (SecretName (..))
 
 -- 'PluginId' is a plugin's name for the program, the server's type
@@ -346,7 +349,9 @@ newtype OptionsChange = ChangeOptions (Maybe Value -> Either Text (Maybe Value))
 
 -- | 'KindInput' is what the page view gives a 'KindView''s surface each
 -- time it renders: the page, the pages directly under it in the space's
--- order ('Child'), who is signed in, the plugin's options for the reader
+-- order ('Child'), the host's write of a page under it, who is signed in
+-- (their id, login and name), whether they administer the page's space,
+-- the plugin's options for the reader
 -- and why their last write was refused ('AgentInput''s @options@ and
 -- @refused@), whether a write of those options is out or waits its turn,
 -- whether those options are the ones the server keeps for the reader
@@ -359,12 +364,33 @@ newtype OptionsChange = ChangeOptions (Maybe Value -> Either Text (Maybe Value))
 -- the clock's reads waits.
 --
 -- Two inputs are equal when their data are ('kindData'): the reads of the
--- pages under the page and the clock are not compared, so an input changes
--- only when its data do.
+-- pages under the page, the write and the clock are not compared, so an
+-- input changes only when its data do.
 data KindInput m = KindInput
   { page :: Page
   , under :: [Child m]
+  , write :: PageWrite -> m (Either Text (Child m))
+  -- ^ The host's write of a page directly under this page ('PageWrite').
+  -- The answer is the page written, made or saved, as a 'Child': its
+  -- summary at the new version, its link and its read. 'under' does not
+  -- hold a page just made until the page view reads the space's pages
+  -- again, so the surface reads the page through this answer. Or the
+  -- answer is why nothing was written, in words for the reader. It waits:
+  -- call it in 'H.async'.
   , user :: Maybe UserId
+  -- ^ The user signed in, as an account of the wiki: 'Nothing' for nobody
+  -- signed in and for the server's operator, who has no account.
+  , login :: Maybe Login
+  -- ^ The login of that user ('user'), 'Nothing' exactly when 'user' is:
+  -- what a page names them by in a mention (@\@login@).
+  , displayName :: Maybe Text
+  -- ^ The name pages show for that user ('user'), 'Nothing' exactly when
+  -- 'user' is.
+  , mayAdminister :: Bool
+  -- ^ Whether the reader administers the page's space. A plugin may give
+  -- such a reader more of its own controls (the budget: an expense
+  -- entered for another person). The server's rules do not change: every
+  -- reader who may edit the space may edit its pages ('mayEdit').
   , options :: Maybe Value
   , refused :: Maybe Text
   , writingOptions :: Bool
@@ -384,13 +410,16 @@ data KindInput m = KindInput
 instance Eq (KindInput m) where
   a == b = kindData a == kindData b
 
--- | 'KindData' is a 'KindInput' without the reads of its pages and the
--- clock: what two inputs are compared by, and what a surface keeps of its
--- input to tell a change.
+-- | 'KindData' is a 'KindInput' without the reads of its pages, the write
+-- and the clock: what two inputs are compared by, and what a surface keeps
+-- of its input to tell a change.
 data KindData = KindData
   { page :: Page
   , under :: [ChildData]
   , user :: Maybe UserId
+  , login :: Maybe Login
+  , displayName :: Maybe Text
+  , mayAdminister :: Bool
   , options :: Maybe Value
   , refused :: Maybe Text
   , writingOptions :: Bool
@@ -404,7 +433,7 @@ data KindData = KindData
 -- that a field added to 'KindInput' does not compile until it is either
 -- compared here or said not to be.
 kindData :: KindInput m -> KindData
-kindData (KindInput page under user options refused writingOptions settingsRead mayEdit session _clock) = KindData {page, under = map childData under, user, options, refused, writingOptions, settingsRead, mayEdit, reader = session}
+kindData (KindInput page under _write user login displayName mayAdminister options refused writingOptions settingsRead mayEdit session _clock) = KindData {page, under = map childData under, user, login, displayName, mayAdminister, options, refused, writingOptions, settingsRead, mayEdit, reader = session}
 
 -- | 'Child' is a page directly under the page shown, as the space's list
 -- of pages holds it (in an encrypted space, with its title decrypted in
@@ -445,6 +474,39 @@ data PageText = PageText
   , body :: Text
   , updatedAt :: UTCTime
   }
+  deriving stock (Eq, Show)
+
+-- | 'PageWrite' is a write a kind's surface asks of the host through its
+-- input ('KindInput''s @write@): a page directly under the page the
+-- surface is mounted on, made or changed. The plugin names a title, which
+-- page ('Target'), and the change. It names no space, no path and no
+-- parent: the host has them. So a plugin writes only a page directly
+-- under a page of its own kind. The host checks the kind and the parent
+-- when the write runs.
+--
+-- 'change' is given the text of the surface's page as the host reads it
+-- when the write runs, then the text of the target page ('Nothing': there
+-- is no such page yet). It answers the text to save, or why not, in words
+-- for the reader. The host may apply it more than once, each time to a
+-- fresh read: when the page was saved by someone else between its read and
+-- its save. So 'change' works on the text it is given, never on a text the
+-- surface read before. The budget reads its settings from the first text,
+-- and appends an expense to the second.
+data PageWrite = PageWrite
+  { title :: Text
+  -- ^ The title of the target page. A page made has it; for 'FirstTitled'
+  -- it is the title looked for.
+  , target :: Target
+  , change :: Text -> Maybe Text -> Either Text Text
+  }
+
+-- | 'Target' is the page a 'PageWrite' changes. 'FirstTitled' is the
+-- first page directly under the surface's page with exactly the write's
+-- title, in the space's order; when there is none, the host makes it (an
+-- add). 'Exactly' is that page and no other; when it is no longer directly
+-- under the surface's page, the write is refused and nothing is made (an
+-- edit).
+data Target = FirstTitled | Exactly PageId
   deriving stock (Eq, Show)
 
 --------------------------------------------------------------------------------

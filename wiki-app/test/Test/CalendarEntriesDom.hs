@@ -125,7 +125,11 @@ inputOf w gate who time = do
     KindInput
       { page = w.calendarPage
       , under = [Child {page = c, link = linkTo w.router (pageRouteOf w.spaces w.team ps c.id), readText = liftIO (hold gate c.id)} | c <- ps, c.parent == Just w.calendarPage.id]
+      , write = \_ -> pure (Left "No write in this test.")
       , user = Nothing
+      , login = Nothing
+      , displayName = Nothing
+      , mayAdminister = False
       , options = Nothing
       , refused = Nothing
       , writingOptions = False

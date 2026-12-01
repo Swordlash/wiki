@@ -20,6 +20,7 @@ module Test.BudgetDom (spec) where
 
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
 import Data.Text qualified as T
 import Data.Time (LocalTime (..), TimeOfDay (..), diffLocalTime, fromGregorian)
 import Halogen.Router (Router)
@@ -361,7 +362,7 @@ spec = describe "a budget's sheet" $ do
   describe "the page view" $ do
     let offForMe = noPlugins {mine = Map.fromList [(PluginId "budget", PluginChoice {state = PluginOff, options = Nothing})]}
         pageInput w known ps path = Page.Input {context = (viewContextAs w.router w.admin w.spaces 0) {plugins = known}, space = w.team, pages = ps, path = slugs path, version = Nothing, feed = Nothing, clock = Nothing}
-    it "shows a sheet's text, then the sheet, and the sheet as a document while the plugin is off" $ withWiki sheetText household $ \w -> do
+    it "shows a sheet's text, then the sheet, and the sheet as a document while the plugin is off, for the reader or for the wiki" $ withWiki sheetText household $ \w -> do
       ps <- orPanic <$> runMemDOM (run w.wiki (listPages w.team.id))
       withView (run w.wiki) Page.component (pageInput w noPlugins ps ["household"]) $ \view -> do
         settle view
@@ -369,11 +370,12 @@ spec = describe "a budget's sheet" $ do
         drawn <- html view
         T.breakOn "budget-sheet" drawn `shouldSatisfy` (T.isInfixOf "page-text" . fst)
         textOf view ".budget-reading" `shouldReturn` "Reading…"
-      withView (run w.wiki) Page.component (pageInput w offForMe ps ["household"]) $ \view -> do
-        settle view
-        isJust <$> find view ".budget-sheet" `shouldReturn` False
-        -- The settings are the list they are written as.
-        findAll view ".page-text li" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldSatisfy` elem "Currency: PLN")
+      for_ [offForMe, noPlugins {offForWiki = Set.fromList [PluginId "budget"]}] $ \known ->
+        withView (run w.wiki) Page.component (pageInput w known ps ["household"]) $ \view -> do
+          settle view
+          isJust <$> find view ".budget-sheet" `shouldReturn` False
+          -- The settings are the list they are written as.
+          findAll view ".page-text li" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldSatisfy` elem "Currency: PLN")
 
   describe "New page" $ do
     let newPage w known ps = NewPage.Input {context = (viewContextAs w.router w.admin w.spaces 0) {plugins = known}, space = w.team, pages = ps, parent = Nothing}

@@ -258,7 +258,7 @@ spec m = do
   it "makes a presentation, offering a presentation's templates only, and starts a document again blank" $ runPage $ do
     (ui, wiki) <- startWith m (Just "user-editor") (NewPage (slugs ["blog"]) Nothing)
     kinds <- traverse textContent =<< findAll ui ".new-page-kind-choice"
-    map (T.takeWhile (/= ' ') . T.strip) kinds `shouldBe` ["Document", "Presentation", "Calendar"]
+    map (T.takeWhile (/= ' ') . T.strip) kinds `shouldBe` ["Document", "Presentation", "Calendar", "Budget"]
     chooseKind ui "Presentation"
     eventually $ (map (T.takeWhile (/= ' ') . T.strip) <$> (traverse textContent =<< findAll ui ".new-page-choice")) `shouldReturn` ["Blank", "Starter"]
     chooseStart ui "Starter deck"

@@ -26,6 +26,11 @@
 --   reader's to keep.
 -- * The detached preview, and the gate that asks each time the space is
 --   opened ("Wiki.App.View.Encrypted"'s @sealScreen@).
+-- * A budget's sheet made from its template: an expense added with its
+--   form, its month's page made and sealed in the browser, its row and the
+--   total shown; a second one added and a link followed at once, while its
+--   save is held: the page says the change is being saved, goes on to the
+--   link once the save answers, and both rows are there on coming back.
 -- * The canary ("Server.Canary"): none of the markers is found anywhere.
 -- * A space written plain is encrypted page by page in her browser
 --   (decision 80's conversion), read back, checked to have left no plain
@@ -44,7 +49,9 @@
 -- download are conditions.
 module Server.Encrypted (spec) where
 
-import Control.Monad (forM_)
+import Control.Concurrent.STM (atomically, newTVarIO, readTVar, writeTVar)
+import Control.Concurrent.STM qualified as STM
+import Control.Monad (forM_, when)
 import Crypto.Hash (SHA256 (..), hashWith)
 import Data.Aeson (Value (..), object, (.=))
 import Data.ByteString qualified as ByteString
@@ -762,6 +769,80 @@ encryptedWalk w step' = do
     closePage gated
     _ <- as w ada "PUT" ("encrypted/spaces/" <> escape sid <> "/entry") (Just (object ["entry" .= ("at-once" :: Text)])) [] >>= expectStatus 200 "asking no more"
     report "a space that asks each time shows and decrypts nothing until the password is typed in its form, and nothing once left"
+
+  -- The package's one walk of budgets (WP5.142): in the encrypted space,
+  -- so that the sheet's month page is made and saved sealed in the
+  -- browser, and the canary's check after it covers the notes and the
+  -- sheet's title.
+  step' "adds expenses to a budget's sheet in the encrypted space with its form, sealed in the browser, and a link followed while one is saved waits for it" $ \_ -> do
+    ada <- need w.ada "the administrator's browser"
+    let page = ada.page
+        form = locator page "#app .budget-add"
+        amount = locator page "#app .budget-add input[name=amount]"
+        note = locator page "#app .budget-add input[name=note]"
+    withFailureContext page $ do
+      sheetTitle <- markerOf w "budget sheet title"
+      firstNote <- markerOf w "budget note"
+      secondNote <- markerOf w "budget second note"
+      visit page (address smoke "/s/smoke-secret/pages/")
+      waitQuiet page
+      click (withText "New page" (locator page "#app .space-view .actions a"))
+      click (withText "Budget" (locator page "#app .new-page-kind-choice"))
+      click (withText "Budget with settlement" (locator page "#app .new-page-choice"))
+      typeText (locator page "#app .new-page-title") sheetTitle
+      click (locator page "#app .new-page-view button.primary")
+      waitQuiet page
+      editorReady page
+      sheetAddress <- Text.dropEnd (Text.length "edit/") <$> here page
+      visit page (address smoke sheetAddress)
+      waitQuiet page
+      count (locator page "#app .budget-empty") `shouldReturn` 1
+      -- The day is today by the browser's clock; the administrator, who
+      -- made the sheet, names who paid, herself to start with.
+      day <- inputValue (locator page "#app .budget-add input[name=day]")
+      expect (Text.length day == 10) ("the form's day is not today's date: " <> show day)
+      inputValue (locator page "#app .budget-add input[name=paid-by]") `shouldReturn` ("@" <> adminLogin)
+      count form `shouldReturn` 1
+      fill amount "12,30"
+      fill note firstNote
+      -- Enter in a field adds the expense.
+      pressOn note "Enter"
+      waitQuiet page
+      hasText (locator page "#app .budget-expense .budget-note") firstNote
+      hasText (locator page "#app .budget-expense .budget-payer") ("@" <> adminLogin)
+      hasText (locator page "#app .budget-total") "12.30"
+      inputValue amount `shouldReturn` ""
+      -- A second expense, whose save the page holds: everything the
+      -- program asks before it (the reads of the sheet and of the month's
+      -- page) passes, and the save waits until the suite lets it go.
+      holding <- newTVarIO True
+      held' <- route page "**/api/v1/**" $ \request -> do
+        when (request.method /= "GET") $ atomically (readTVar holding >>= STM.check . not)
+        pure Continue
+      fill amount "7"
+      fill note secondNote
+      pressOn note "Enter"
+      hasText (locator page "#app .budget-pending-state") "Adding…"
+      -- A link followed at once: the address is the link's, and the page
+      -- stays, saying the change is being saved.
+      click (locator page "#app .wiki-brand")
+      hasText (locator page "#app .leave-waiting") "A change to this page is being saved."
+      count (locator page "#app .budget-sheet") `shouldReturn` 1
+      atomically (writeTVar holding False)
+      -- The save answers, and the program goes on to the link by itself.
+      waitQuiet page
+      count (locator page "#app .leave-confirm") `shouldReturn` 0
+      count (locator page "#app .budget-sheet") `shouldReturn` 0
+      here page `shouldReturn` "/"
+      unroute held'
+      visit page (address smoke sheetAddress)
+      waitQuiet page
+      hasText (locator page "#app .budget-expense .budget-note") firstNote
+      hasText (locator page "#app .budget-expense .budget-note") secondNote
+      hasText (locator page "#app .budget-total") "19.30"
+      count (locator page "#app .budget-month") `shouldReturn` 1
+      readBack w page
+      nothingWrongOnServer page
 
   step' "finds none of the encrypted space's markers in any file of the data directory, the database, or anything the browsers sent or the suite read" $ \_ -> do
     shown <- Text.unlines <$> readIORef w.shown

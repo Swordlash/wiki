@@ -356,7 +356,6 @@ data KindOutput
   | Writes WritesState
   | PageMade
 
-
 -- | 'OptionsChange' is what a kind's surface tells the host: an edit of
 -- the plugin's options for the reader. The edit is a function from the
 -- options as the server keeps them to the options to keep ('Nothing'

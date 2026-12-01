@@ -477,9 +477,12 @@ surface =
       -- Today, read once as the surface starts: the period is known, and
       -- its months are read; the form's day is today.
       Initialize ->
-        today >>= traverse_ (\day -> do
-          modify (\st -> st {form = if T.null st.form.typedDay then st.form {typedDay = isoText day} else st.form})
-          happen (M.Clock day))
+        today
+          >>= traverse_
+            ( \day -> do
+                modify (\st -> st {form = if T.null st.form.typedDay then st.form {typedDay = isoText day} else st.form})
+                happen (M.Clock day)
+            )
       -- The page view gives its input at each of its renders: taken only
       -- when its data changed. The machine is told every change: of the
       -- months, the reader, the sheet or its settings, with today in the

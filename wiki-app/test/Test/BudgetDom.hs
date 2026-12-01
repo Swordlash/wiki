@@ -49,12 +49,11 @@ import Wiki.App.Plugin (Child (..), KindInput (..), KindOutput (..), PageText (.
 import Wiki.App.Plugin.Budget (noteShown, payerOfField, surface)
 import Wiki.App.Plugin.Host (ownWrite)
 import Wiki.App.Plugin.Host.Ref (PageRef (..))
-import Wiki.Core.Budget qualified as Budget
-import Wiki.Core.User qualified as User
 import Wiki.App.Route (Route (..), pageRoute, route)
 import Wiki.App.View.Common (Context (..), pageRouteOf, spacePathOf)
 import Wiki.App.View.NewPage qualified as NewPage
 import Wiki.App.View.Page qualified as Page
+import Wiki.Core.Budget qualified as Budget
 import Wiki.Core.Id (PageId, UserId (..))
 import Wiki.Core.Markdown.Ast (Inline (..))
 import Wiki.Core.Page (PageSummary (..))
@@ -62,6 +61,7 @@ import Wiki.Core.Page qualified as P
 import Wiki.Core.PageKind (budgetKind)
 import Wiki.Core.Slug (Slug, mkSlug)
 import Wiki.Core.Space (Space (..))
+import Wiki.Core.User qualified as User
 
 slugs :: [Text] -> [Slug]
 slugs = mapMaybe (rightToMaybe . mkSlug)

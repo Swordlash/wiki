@@ -257,13 +257,13 @@ ownPersonal context kind = maybeToRight (linkTo context.router (UserSettings Pro
 -- is not directly under a page of the kind (its parent read at the path
 -- above) is refused. The clicks are written as the page view writes them
 -- ("Wiki.App.View.Ticking"'s 'clicksWritten'), and the text is saved on
--- that version with 'savePage', the page view's own save: in a plain
--- space through the guard of a plain write, in an encrypted space sealed
--- with the page's key this browser holds. A save refused because the page
+-- that version with 'savePageKeepingDraft', the page view's own save but
+-- for the draft: in a plain space through the guard of a plain write, in
+-- an encrypted space sealed with the page's key this browser holds. A save refused because the page
 -- was saved since is 'Changed' with no page. Clicks that change no box save
--- nothing, and the answer is the page as read. A save deletes the saver's
--- draft of the page: while the reader keeps one, nothing is saved, and
--- they are told to open the page (an encrypted page has no draft).
+-- nothing, and the answer is the page as read. The save leaves the
+-- reader's draft of the page as it is ('savePageKeepingDraft'), which the
+-- editor then offers, as after anyone's save.
 ownSetTasks :: (MonadLoad m) => PageKind -> PageRef -> UTCTime -> [(Int, Bool)] -> m (Either TaskRefusal PageText)
 ownSetTasks kind r base clicks = do
   endPreload
@@ -278,25 +278,19 @@ ownSetTasks kind r base clicks = do
               Left why -> pure (Left (NotSaved why))
               Right body
                 | body == p.body -> pure (Right (textOf p))
-                -- A save deletes the reader's draft of the page: a tick is
-                -- refused while they keep one, which is theirs to go on
-                -- with or discard on the page.
+                -- The reader's draft of the page stays as it is: the
+                -- server keeps it in the save's transaction.
                 | otherwise ->
-                    join <$> attempt (getDraft p.id) >>= \case
-                      Left e -> pure (Left (NotSaved (errorMessage e)))
-                      Right (Just _) -> pure (Left (NotSaved draftKept))
-                      Right Nothing ->
-                        attempt (savePage p.id base p.title body) <&> \case
-                          Right (Right saved) -> Right (textOf saved)
-                          Right (Left (Conflict _)) -> Left (Changed Nothing)
-                          Right (Left e) -> Left (NotSaved (errorMessage e))
-                          Left e -> Left (NotSaved (errorMessage e))
+                    attempt (savePageKeepingDraft p.id base p.title body) <&> \case
+                      Right (Right saved) -> Right (textOf saved)
+                      Right (Left (Conflict _)) -> Left (Changed Nothing)
+                      Right (Left e) -> Left (NotSaved (errorMessage e))
+                      Left e -> Left (NotSaved (errorMessage e))
     Right (Left NotFound) -> pure (Left (Changed Nothing))
     Right (Left e) -> pure (Left (NotSaved (errorMessage e)))
     Left e -> pure (Left (NotSaved (errorMessage e)))
   where
     textOf p = PageText {id = p.id, title = p.title, body = p.body, updatedAt = p.updatedAt}
-    draftKept = "The page has your unpublished draft: open the page to go on with it or discard it, then tick again."
     -- The page's parent, at the path above it, is of the kind.
     underOwnKind p = case (p.parent, initMay r.path) of
       (Just parent, Just above) ->

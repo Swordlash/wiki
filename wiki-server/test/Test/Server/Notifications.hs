@@ -132,7 +132,7 @@ asWithout r who m address = send r m (onPublic r address) (toList who) ""
 -- | Save a page, as someone, with a new body: the page saved.
 saveAs :: (HasCallStack) => Running -> Header -> Page -> Text -> IO Page
 saveAs r who page body = do
-  answered <- send r methodPut (onPublic r (links.pages.save page.id)) [(hContentType, "application/json"), who, ("If-Match", encodeUtf8 (toUrlPiece (pageVersion page)))] (encode PageEdit {title = page.title, body})
+  answered <- send r methodPut (onPublic r (links.pages.save page.id)) [(hContentType, "application/json"), who, ("If-Match", encodeUtf8 (toUrlPiece (pageVersion page)))] (encode PageEdit {title = page.title, body, keepDraft = Nothing})
   jsonAs 200 answered
 
 -- | Someone's notifications, over HTTP.

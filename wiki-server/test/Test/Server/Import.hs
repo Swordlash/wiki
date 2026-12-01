@@ -378,7 +378,7 @@ conflicts backing = describe "a page at the same path" $ do
     (now.updatedAt > mine.updatedAt) `shouldBe` True
     -- An editor open on the server's page saves against its old version,
     -- which is now a conflict.
-    stale <- send r methodPut (admin r (links.pages.save mine.id)) [("Content-Type", "application/json"), ("If-Match", encodeUtf8 (toUrlPiece (pageVersion mine)))] (encode PageEdit {title = "Tour", body = "Late."})
+    stale <- send r methodPut (admin r (links.pages.save mine.id)) [("Content-Type", "application/json"), ("If-Match", encodeUtf8 (toUrlPiece (pageVersion mine)))] (encode PageEdit {title = "Tour", body = "Late.", keepDraft = Nothing})
     stale.status `shouldBe` 409
 
   it "is the same content when nothing differs, attachments compared by their bytes" $ withRunning backing $ \r -> do

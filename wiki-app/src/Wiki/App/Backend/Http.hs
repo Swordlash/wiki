@@ -801,10 +801,19 @@ instance (MonadIO m) => MonadWiki (HttpWiki m) where
   -- write says no ('plainPageWrite'), with that answer.
   savePage pid base title body =
     sealedPage pid >>= \case
-      Nothing -> plainPageWrite pid (writeOnce (write (getResponse <$> endpoints.pages.save pid (PageVersion base) PageEdit {title, body})))
+      Nothing -> plainPageWrite pid (writeOnce (write (getResponse <$> endpoints.pages.save pid (PageVersion base) PageEdit {title, body, keepDraft = Nothing})))
       -- The page's key as held when the save is sent: a renewal of the
       -- space's key gives the page a new one.
       Just (sid, _) -> writeOnce (renewingThen sid (sealedPage pid >>= maybe (pure (Left (Conflict inEncryptedSpace))) (\(_, k) -> sealedSavePage sid pid k base title body)))
+
+  -- The same save, which tells the server to leave the draft; a page of an
+  -- encrypted space keeps no draft, and its save is 'savePage''s. The cache
+  -- is emptied as after every write ('write'), so the next 'getDraft'
+  -- asks the server.
+  savePageKeepingDraft pid base title body =
+    sealedPage pid >>= \case
+      Nothing -> plainPageWrite pid (writeOnce (write (getResponse <$> endpoints.pages.save pid (PageVersion base) PageEdit {title, body, keepDraft = Just True})))
+      Just _ -> savePage pid base title body
   movePage pid space parent = write (endpoints.pages.move pid PageMove {space, parent})
   setPageTemplate pid template = write (endpoints.pages.template pid PageTemplate {template})
   setPageKind pid kind = write (endpoints.pages.kind pid PageKindChange {kind})

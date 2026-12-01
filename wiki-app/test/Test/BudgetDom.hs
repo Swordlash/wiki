@@ -724,6 +724,22 @@ spec = describe "a budget's sheet" $ do
       december' `shouldSatisfy` T.isInfixOf "| 2026-12-02 | home | 3.00 | @editor |  |"
       december' `shouldSatisfy` (not . T.isInfixOf "| 4.00 |")
 
+    it "asks the page view to list the pages again when a lost answer's month has no page, and says the sheet reads its pages again" $ withWiki sheetText [] $ \w -> do
+      gate <- newGate
+      writes <- newGate
+      input <- writingInput w gate writes (Just (stopped noon)) editorReading
+      withView (run w.wiki) surface input $ \view -> do
+        let quiet = settleHolding view (holds gate <> holds writes)
+        quiet
+        typeInto view ".budget-add input[name=amount]" "5"
+        click view ".budget-add button[type=submit]"
+        quiet
+        held writes >>= traverse_ (\h -> answer writes h (Left (Unconfirmed "The connection dropped.")))
+        quiet
+        textOf view ".budget-unconfirmed .budget-pending-page" `shouldReturn` "The sheet is reading its pages again."
+        isJust <$> find view ".budget-unconfirmed .budget-pending-page a" `shouldReturn` False
+        (\os -> length [() | PageMade <- os]) <$> outputs view `shouldReturn` 1
+
     it "writes the reader as who paid, and gives the sheet's administrators and its author a field for it" $ withWiki sheetText household $ \w -> do
       gate <- newGate
       writes <- newGate

@@ -342,8 +342,9 @@ surface =
         -- The expenses being added, in the order asked: being added;
         -- refused with why, "Try again" and "Discard"; or, when the write's
         -- answer did not arrive, said to be maybe added, with what
-        -- happened, a link to the month's page to look at, "Add again" and
-        -- "Discard".
+        -- happened, a link to the month's page to look at (or, while the
+        -- sheet lists no page for the month, that it reads its pages again:
+        -- the write may have made one), "Add again" and "Discard".
         pendingList = case model.adding of
           [] -> []
           as ->
@@ -362,6 +363,7 @@ surface =
                       {% for what in maybeToList (unconfirmedOf a.state) %}
                         <span class="budget-pending-state" role="alert">It may have been added: {{ what }}</span>
                         {% for l in maybeToList (monthPageOf a.expense) %}<span class="budget-pending-page">{{ pageLink l (monthName l.month) }}</span>{% end %}
+                        {% if isNothing (monthPageOf a.expense) %}<span class="budget-pending-page">The sheet is reading its pages again.</span>{% end %}
                         <span class="budget-pending-actions">
                           <button type="button" class="retry" onClick={{ const (AddAgain a.ticket) }}>Add again</button>
                           <button type="button" onClick={{ const (Discard a.ticket) }}>Discard</button>

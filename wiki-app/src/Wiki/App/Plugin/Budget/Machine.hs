@@ -105,7 +105,9 @@
 --   again or discards it, as a refused one does; the machine never sends
 --   it again by itself. The pages listed for its month are read again, as
 --   after a write made: the read kept of each is dropped, and a read of it
---   out is moved among the dropped reads. A read of the page never takes
+--   out is moved among the dropped reads. When no page is listed for its
+--   month, the write may have made one: the host is asked to list the
+--   pages again ('ListAgain'). A read of the page never takes
 --   the expense out: a row equal to it may be another expense, since two
 --   equal expenses are allowed. For the state told, it counts with the
 --   refused ones ('SomeRefused').
@@ -114,8 +116,9 @@
 --   out for the reader before changes nothing but the turn: the write
 --   cannot be recalled.
 -- * Each change of 'writesNow' is told ('TellWrites'), and a write that
---   made a page the input does not list asks the host to list the pages
---   again ('ListAgain').
+--   made a page the input does not list, or an unconfirmed one with no
+--   page listed for its month, asks the host to list the pages again
+--   ('ListAgain').
 module Wiki.App.Plugin.Budget.Machine
   ( -- * The model
     Model (..)
@@ -463,16 +466,20 @@ stepOnly event model = case event of
           Left why@(Refused _) -> fill (setState ticket (NotAdded why) model)
           -- The page may hold the expense: the pages listed for its month
           -- are read again, the reads before dropped, still in flight.
+          -- With none listed, the write may have made one: the pages are
+          -- listed again.
           Left why@(Unconfirmed _) ->
             let month = dayPeriod a.expense.day
                 pages = Set.fromList [l.page | l <- months model, l.month == month]
                 outOfPages = Map.filter (\x -> Set.member x.page pages) model.out
-             in fill
-                  (setState ticket (NotAdded why) model)
-                    { reads = Map.withoutKeys model.reads pages
-                    , out = Map.difference model.out outOfPages
-                    , dropped = model.dropped <> map (\x -> x.page) outOfPages
-                    }
+                (filled, effects) =
+                  fill
+                    (setState ticket (NotAdded why) model)
+                      { reads = Map.withoutKeys model.reads pages
+                      , out = Map.difference model.out outOfPages
+                      , dropped = model.dropped <> map (\x -> x.page) outOfPages
+                      }
+             in (filled, [ListAgain | Set.null pages] <> effects)
           Right (page, address, version, c) ->
             let listed = Listed {page, address, month = dayPeriod a.expense.day, version}
                 -- The reads of the page out now may be older than the

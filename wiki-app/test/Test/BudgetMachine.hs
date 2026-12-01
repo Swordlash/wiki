@@ -50,7 +50,8 @@
 -- a change of the reader or
 -- the sheet leaves no expense and sends no write; each change of the
 -- writes' state is told, and only a change; the host is asked to list the
--- pages again exactly when a write made a page the input does not list.
+-- pages again exactly when a write made a page the input does not list, or
+-- an unconfirmed write's month has no page listed.
 -- Once the events stop and every write and read has answered, nothing is
 -- being added but what was refused or unconfirmed.
 module Test.BudgetMachine (spec) where
@@ -1028,8 +1029,16 @@ stepped sim checks event =
             not epochChanged || (null model.adding && null [() | WriteExpense {} <- effects])
         , counterexample ("each change of the writes' state told, and only a change, " <> when') $
             [n | TellWrites n <- effects] === [writesNow model | writesNow model /= writesNow prior]
-        , counterexample ("the host asked to list the pages again exactly when a write made a page the input does not list, " <> when') $
-            length [() | ListAgain <- effects] === (case event of Wrote t (Right (p, _, _, _)) | any (\a -> a.ticket == t && a.state == Sending) prior.adding, not (any (\l -> l.page == p) prior.input.months) -> 1; _ -> 0)
+        , counterexample ("the host asked to list the pages again exactly when a write made a page the input does not list, or an unconfirmed write's month has no page listed, " <> when') $
+            length [() | ListAgain <- effects]
+              === ( case event of
+                      Wrote t (Right (p, _, _, _)) | any (\a -> a.ticket == t && a.state == Sending) prior.adding, not (any (\l -> l.page == p) prior.input.months) -> 1
+                      Wrote t (Left (Unconfirmed _))
+                        | Just a <- find (\a -> a.ticket == t && a.state == Sending) prior.adding
+                        , not (any (\l -> l.month == dayPeriod a.expense.day) (months prior)) ->
+                            1
+                      _ -> 0
+                  )
         , counterexample ("the sums shown once no page is being read, as the sums of the rows read in the period, " <> when') $
             case shown model of
               Nothing -> property True

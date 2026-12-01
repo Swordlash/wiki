@@ -22,8 +22,9 @@
 -- away and back, the list read after each move);
 -- nothing kept in the step that changes the reader or the sheet; what is
 -- shown of a month's page is the answer to a read of it at the address
--- and the version listed under the settings of now (its table, or a
--- failure), or that it is being read; and the sums are shown only
+-- and the version listed under the settings of now, made since the
+-- input listed the page so (its table, or a failure), or that it is being
+-- read; and the sums are shown only
 -- once no page is being read, as the sums of the rows read. Once the
 -- events stop, the list is read again and the reader tries again: each
 -- failed page in the period is read exactly once more, and every page of
@@ -56,6 +57,7 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
             . cover 20 (sim.staleEpoch > 0) "an answer dropped as another reader's or sheet's"
             . cover 10 (sim.oldVersion > 0) "an answer dropped for a version the list no longer gives"
             . cover 10 (sim.movedAway > 0) "an answer to a read at an address the list no longer gives, at the version listed"
+            . cover 15 (sim.readAgain > 0) "a page asked again at what it was read at before, once an input listed it otherwise and then as before"
             . cover 10 (sim.movedBack > 0) "an answer to a read whose page was listed otherwise and then again as asked, with inputs told, while it was out"
             . cover 30 (sim.atBound > 0) "as many reads out as allowed"
             . cover 20 (sim.failedKept > 0) "a failed read kept"
@@ -134,6 +136,24 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
     -- The page moves back: the read at the other address is not shown.
     (map snd . (\s -> s.pages) <$> shown (fst (step (Inputs input Nothing) m4))) `shouldBe` Just [Reading]
 
+  it "forgets a read kept when an input lists its page otherwise, and reads the page again when it is listed as before" $ do
+    let atA = Listed (PageId "p") (Address "a") (ym 2026 12) (versionOf 1)
+        atB = Listed (PageId "p") (Address "b") (ym 2026 12) (versionOf 1)
+        input = (inputOf (serverOf startPages startSettings) 0 SheetA) {months = [atA]}
+        (m1, _) = step (Clock (fromGregorian 2026 12 3)) (initial input)
+        -- The read at A fails: the page had moved to B.
+        (m2, _) = step (Answered (Ticket 0) (Left "not found")) m1
+        -- Told B, then A again, while the read at B is out.
+        (m3, e3) = step (Inputs input {months = [atB]} Nothing) m2
+        (m4, e4) = step (Inputs input Nothing) m3
+        (m5, e5) = step (Answered (Ticket 1) (Right emptyMonth)) m4
+    (map snd . (\s -> s.pages) <$> shown m2) `shouldBe` Just [Failed "not found"]
+    (m3.reads, e3) `shouldBe` (mempty, [ReadMonth (Ticket 1) (PageId "p") (ym 2026 12) input.settings])
+    (m4.reads, e4, map snd . (\s -> s.pages) <$> shown m4) `shouldBe` (mempty, [], Just [Reading])
+    -- The read at B is of another listing: the page is read at A.
+    e5 `shouldBe` [ReadMonth (Ticket 2) (PageId "p") (ym 2026 12) input.settings]
+    (map snd . (\s -> s.pages) <$> shown m5) `shouldBe` Just [Reading]
+
   it "drops a read out when an input lists its page elsewhere, even when the page is listed back as asked before the answer" $ do
     let atA = Listed (PageId "p") (Address "a") (ym 2026 12) (versionOf 1)
         atB = Listed (PageId "p") (Address "b") (ym 2026 12) (versionOf 1)
@@ -151,7 +171,7 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
     m4.reads `shouldBe` mempty
     (map snd . (\s -> s.pages) <$> shown m4) `shouldBe` Just [Reading]
 
-  it "shows a page from its read at the address listed again, while a read at the address it left is out, and drops that read's answer" $ do
+  it "shows nothing of a read kept at an address the page left and is listed at again, and reads the page there once the read at the other address answers" $ do
     let atA = Listed (PageId "p") (Address "a") (ym 2026 12) (versionOf 1)
         atB = Listed (PageId "p") (Address "b") (ym 2026 12) (versionOf 1)
         input = (inputOf (serverOf startPages startSettings) 0 SheetA) {months = [atA]}
@@ -159,13 +179,14 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
         (m2, _) = step (Answered (Ticket 0) (Right emptyMonth)) m1
         -- Moved away: read at the new address.
         (m3, e3) = step (Inputs input {months = [atB]} Nothing) m2
-        -- Moved back before that read answers: the read at the address
-        -- listed again is shown, and the page is not read twice at once.
+        -- Moved back before that read answers: the read kept at the
+        -- address listed again was forgotten at the move, and the page is
+        -- not read twice at once.
         (m4, e4) = step (Inputs input Nothing) m3
         (m5, e5) = step (Answered (Ticket 1) (Left "not found")) m4
     e3 `shouldBe` [ReadMonth (Ticket 1) (PageId "p") (ym 2026 12) input.settings]
-    (e4, map snd . (\s -> s.pages) <$> shown m4) `shouldBe` ([], Just [Got emptyMonth])
-    (e5, map snd . (\s -> s.pages) <$> shown m5) `shouldBe` ([], Just [Got emptyMonth])
+    (e4, map snd . (\s -> s.pages) <$> shown m4) `shouldBe` ([], Just [Reading])
+    (e5, map snd . (\s -> s.pages) <$> shown m5) `shouldBe` ([ReadMonth (Ticket 2) (PageId "p") (ym 2026 12) input.settings], Just [Reading])
 
   it "reads a page again under the sheet's new settings, and shows nothing of the old read meanwhile" $ do
     let input = (inputOf (serverOf startPages startSettings) 0 SheetA) {months = [Listed (PageId "p") (Address "p") (ym 2026 12) (versionOf 1)]}
@@ -405,6 +426,12 @@ data Sim = Sim
   , answers :: Map Ticket (Either Text Month)
   , origin :: Map PageId Ticket
   , obsolete :: Set Ticket
+  , listedSince :: Map PageId Ticket
+  -- ^ For each page, the first ticket given since the input last listed
+  -- it otherwise (another address, month or version, other settings,
+  -- another reader or sheet, or not at all): what is shown of a page
+  -- comes from a read made since.
+  , readAgain :: Int
   -- ^ The reads out whose page an input listed otherwise than the read was
   -- asked for (another address, version, month or settings, or not at
   -- all), or under another reader or sheet, since they were asked: their
@@ -459,6 +486,8 @@ start =
       , answers = mempty
       , origin = mempty
       , obsolete = mempty
+      , listedSince = mempty
+      , readAgain = 0
       , readCounts = mempty
       , allowed = mempty
       , staleEpoch = 0
@@ -634,13 +663,14 @@ stepped sim checks event =
             conjoin [counterexample (show t) (Set.notMember t sim.obsolete) | Answered t _ <- [event], not (null changedReads)]
         , counterexample ("nothing kept in the step that changes the reader or the sheet, " <> when') $
             not epochChanged || (null model.reads && all (`elem` [t | ReadMonth t _ _ _ <- reads']) (Map.keys model.out))
-        , counterexample ("what is shown of a month's page is the answer to a read of it at the address and the version listed, under the settings and the reader of now, or that it is being read, " <> when') $
+        , counterexample ("what is shown of a month's page is the answer to a read of it at the address and the version listed, under the settings and the reader of now, made since it was listed so, or that it is being read, " <> when') $
             conjoin
               [ counterexample (show (l, st)) $ case st of
                   Reading -> property True
-                  _ -> case Map.lookup l.page origin' >>= \t -> (,) <$> Map.lookup t sim.sentLog <*> Map.lookup t sim'.answers of
-                    Just (sent, answer) ->
-                      (sent.sentEra, sent.address, sent.month, sent.version, sent.settings, either Failed Got answer) === (sim'.era, l.address, l.month, l.version, model.input.settings, st)
+                  _ -> case Map.lookup l.page origin' >>= \t -> (,,) t <$> Map.lookup t sim.sentLog <*> Map.lookup t sim'.answers of
+                    Just (t, sent, answer) ->
+                      (sent.sentEra, sent.address, sent.month, sent.version, sent.settings, either Failed Got answer, t >= Map.findWithDefault (Ticket 0) l.page listedSince')
+                        === (sim'.era, l.address, l.month, l.version, model.input.settings, st, True)
                     Nothing -> counterexample "no answer" False
               | Just s <- [shown model]
               , (l, st) <- s.pages
@@ -683,12 +713,39 @@ stepped sim checks event =
           && [(l.address, l.month, l.version) | l <- model.input.months, l.page == sent.page] == [(sent.address, sent.month, sent.version)]
       obsolete' = Set.fromList [t | (t, sent) <- sim'.pending, Set.member t sim.obsolete || not (listedAsAsked sent)]
       cameBack = [() | Answered t _ <- [event], Set.member t sim.obsolete, Just sent <- [Map.lookup t sim.sentLog], listedAsAsked sent]
+      -- How the input lists a page: its address, month and version,
+      -- the settings, the reader and the sheet.
+      listingIn m p = (m.input.reader, m.input.sheet, show m.input.settings :: Text, [(l.address, l.month, l.version) | l <- m.input.months, l.page == p])
+      listedSince' =
+        foldl'
+          (\since l -> if listingIn prior l.page /= listingIn model l.page then Map.insert l.page prior.next since else since)
+          sim.listedSince
+          model.input.months
+      -- Reads asked at an address, version and settings the page was
+      -- read at before in this era, after an input listed it otherwise.
+      askedAgain =
+        [ ()
+        | ReadMonth t p _ _ <- reads'
+        , event /= Retry
+        , Just sent <- [Map.lookup t sim'.sentLog]
+        , Map.findWithDefault 0 (keyOf sent.sentEra p sent.address sent.version sent.settings) sim.readCounts > 0
+        ]
+      -- Reads forgotten in this step: the page may be read once more at
+      -- what they were made for.
+      forgotten =
+        [ keyOf sim.era p r.address r.version r.settings
+        | not epochChanged
+        , (p, r) <- Map.toList prior.reads
+        , Map.notMember p model.reads
+        ]
       shownNow = shown model
    in ( sim'
           { origin = origin'
+          , listedSince = listedSince'
+          , readAgain = sim'.readAgain + length askedAgain
           , obsolete = obsolete'
           , movedBack = sim'.movedBack + length cameBack
-          , allowed = foldl' (\m k -> Map.insertWith (+) k 1 m) sim'.allowed (dropped <> droppedNow <> replaced)
+          , allowed = foldl' (\m k -> Map.insertWith (+) k 1 m) sim'.allowed (dropped <> droppedNow <> replaced <> forgotten)
           , atBound = sim'.atBound + (if Map.size model.out == outAtOnce then 1 else 0)
           , failedKept = sim'.failedKept + length [() | (_, Read {answer = Left _}) <- changedReads]
           , settingsReread = sim'.settingsReread + (if model.input.settings /= prior.input.settings && not epochChanged && not (null reads') then 1 else 0)

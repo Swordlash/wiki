@@ -37,6 +37,13 @@
 --   ('held'); a page listed at another address, at another version, under
 --   another title, or under changed settings is read again, and until its
 --   answer it is being read.
+-- * What is kept is of what the input lists now. In the step that takes
+--   an input, a read kept of a page the input lists otherwise (at another
+--   address, month or version, or under other settings), or not at all,
+--   is forgotten, whatever its answer. So a page listed again as it was
+--   before is read again, and no answer from an earlier listing is shown.
+--   The price is one more read when a page leaves the list and comes
+--   back.
 -- * At most 'outAtOnce' reads are out, and never two of one page: a page
 --   whose address or version changes while its read is out is read again
 --   once that read answers.
@@ -54,7 +61,8 @@
 --   page that never moved: a read that failed while it was away is kept,
 --   until "Try again".
 -- * A read that failed is kept as failed, and the page is not read again
---   at the same version, until the reader asks to try again ('Retry').
+--   at the same version, until the reader asks to try again ('Retry'), or
+--   an input lists the page otherwise.
 -- * A change of the reader or of the sheet empties what was read and what
 --   is out, in the step that takes it ('Inputs'). Those reads are still in
 --   flight, though: until they answer they count among the 'outAtOnce',
@@ -244,14 +252,20 @@ step event model = case event of
     -- theirs. The reads out are dropped, but still in flight.
     | input.reader /= model.input.reader || input.sheet /= model.input.sheet ->
         fill dated {input, reads = mempty, out = mempty, dropped = model.dropped <> map (\a -> a.page) model.out}
-    -- What was read stays, of pages no longer listed too: such a page that
-    -- comes back at the same version is not read again. A read out whose
-    -- page the new input lists otherwise than it was asked for, or not at
-    -- all, is dropped: its answer may tell of the page as it was listed
-    -- before, even if a later input lists the page as asked again.
+    -- A read, kept or out, is of the page as it was listed when it was
+    -- asked. One whose page the new input lists otherwise, or not at all,
+    -- is of another listing: a read kept is forgotten, and a read out is
+    -- dropped. Either may tell of the page as it was listed before, even
+    -- if a later input lists the page as asked again.
     | otherwise ->
         let (still, obsolete) = Map.partition (asListed input) model.out
-         in fill dated {input, out = still, dropped = model.dropped <> map (\a -> a.page) obsolete}
+         in fill
+              dated
+                { input
+                , reads = Map.filterWithKey (readListed input) model.reads
+                , out = still
+                , dropped = model.dropped <> map (\a -> a.page) obsolete
+                }
     where
       dated = onDay day model
   Clock day
@@ -278,6 +292,13 @@ step event model = case event of
   Retry ->
     let failed = Set.fromList [l.page | (l, Failed _) <- map (\l -> (l, stateOf model l)) (listedIn model)]
      in fill model {reads = Map.withoutKeys model.reads failed}
+
+-- | Whether an input lists a page as a read kept of it was made for: at
+-- the same address, month and version, under the same settings.
+readListed :: Input -> PageId -> Read -> Bool
+readListed input page r =
+  r.settings == input.settings
+    && any (\l -> l.page == page && l.address == r.address && l.month == r.month && l.version == r.version) input.months
 
 -- | Whether an input lists a read's page as the read was asked for: at
 -- the same address, month and version, under the same settings.

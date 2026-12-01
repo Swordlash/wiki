@@ -327,25 +327,49 @@ data Row = Row
 
 -- | 'RowProblem' is why a row of the expenses table cannot be read. Such
 -- a row is shown as written, and no write changes it.
+--
+-- A problem quotes its cell, or the day the cell names, only when the
+-- cell is plain text ('plainCell'): a cell that holds a spoiler, raw HTML
+-- or anything else the page may hide is not quoted ('Nothing'), so that
+-- what the sheet says of the row shows nothing the page hides.
 data RowProblem
   = -- | The day's cell is not a date of the page's month or a day's
     -- number: its text.
-    NotADay Text
+    NotADay (Maybe Text)
   | -- | The day's cell names a day of another month.
-    NotInMonth Day
+    NotInMonth (Maybe Day)
   | -- | The category's cell is empty.
     NoCategory
   | -- | The amount's cell is no amount ('readAmount'): its text.
-    NotAnAmount Text
+    NotAnAmount (Maybe Text)
   deriving stock (Eq, Show)
 
 -- | What the sheet says of a row that cannot be read.
 rowProblemText :: YearMonth -> RowProblem -> Text
 rowProblemText m = \case
-  NotADay t -> "\"" <> t <> "\" is not a day of " <> monthName m <> "."
-  NotInMonth d -> isoDay d <> " is not a day of " <> monthName m <> "."
+  NotADay (Just t) -> "\"" <> t <> "\" is not a day of " <> monthName m <> "."
+  NotADay Nothing -> "The day's cell is not a day of " <> monthName m <> "."
+  NotInMonth (Just d) -> isoDay d <> " is not a day of " <> monthName m <> "."
+  NotInMonth Nothing -> "The day's cell names a day of another month than " <> monthName m <> "."
   NoCategory -> "The expense has no category."
-  NotAnAmount t -> "\"" <> t <> "\" is not an amount."
+  NotAnAmount (Just t) -> "\"" <> t <> "\" is not an amount."
+  NotAnAmount Nothing -> "The amount's cell is not an amount."
+
+-- | Whether a cell is plain text, which a problem may quote: text, line
+-- breaks, inline code, and emphasis, strong and strikeout of those. A
+-- spoiler, raw HTML (whose tags may hide the text between them), a link,
+-- an image and any other inline are not, so that a quote never shows
+-- what the page hides.
+plainCell :: [Inline] -> Bool
+plainCell = all $ \case
+  Str _ -> True
+  SoftBreak -> True
+  LineBreak -> True
+  Code _ _ -> True
+  Emph xs -> plainCell xs
+  Strong xs -> plainCell xs
+  Strikeout xs -> plainCell xs
+  _ -> False
 
 -- | 'Expense' is one row of the expenses table, read.
 data Expense = Expense
@@ -498,11 +522,11 @@ columnsOf header = snd (mapAccumL pick [] header)
 -- columns of the header.
 readRow :: Settings -> YearMonth -> [Column] -> [[Inline]] -> Text -> Either RowProblem Expense
 readRow settings m columns cells source = do
-  day <- readDay m (T.strip (plainText (cellOf DayColumn)))
+  day <- first (quotedIf (plainCell (cellOf DayColumn))) (readDay m (T.strip (plainText (cellOf DayColumn))))
   let category = T.strip (plainText (cellOf CategoryColumn))
   when (T.null category) (Left NoCategory)
   let amountText = T.strip (plainText (cellOf AmountColumn))
-  amount <- maybe (Left (NotAnAmount amountText)) Right (readAmount (minorDigits settings.currency) settings.currency amountText)
+  amount <- maybe (Left (quotedIf (plainCell (cellOf AmountColumn)) (NotAnAmount (Just amountText)))) Right (readAmount (minorDigits settings.currency) settings.currency amountText)
   let payer = payerOf (cellOf PaidByColumn)
       (noteSource, inlines) = case columnIndex NoteColumn of
         Just i -> (T.replace "\\|" "|" (fromMaybe "" (atMay sourceCells i)), fromMaybe [] (atMay cells i))
@@ -514,19 +538,28 @@ readRow settings m columns cells source = do
     -- The line cut as the parser cuts it, so that the note's source is
     -- the cell the parser read as the note.
     sourceCells = splitCells source
+    -- A problem as it is, or without its quote when its cell is not
+    -- plain text.
+    quotedIf plain problem
+      | plain = problem
+      | otherwise = case problem of
+          NotADay _ -> NotADay Nothing
+          NotInMonth _ -> NotInMonth Nothing
+          NotAnAmount _ -> NotAnAmount Nothing
+          NoCategory -> NoCategory
 
 -- | A day's cell read in a month: an ISO date of the month, or the
 -- number of one of its days.
 readDay :: YearMonth -> Text -> Either RowProblem Day
 readDay m t
-  | Just d <- dayOfTitle t = if dayPeriod d == m then Right d else Left (NotInMonth d)
+  | Just d <- dayOfTitle t = if dayPeriod d == m then Right d else Left (NotInMonth (Just d))
   | T.length t `elem` [1, 2]
   , T.all isDigit t
   , Just n <- readMaybe (T.unpack t) :: Maybe Int
   , Time.YearMonth y mo <- m
   , Just d <- fromGregorianValid y mo n =
       Right d
-  | otherwise = Left (NotADay t)
+  | otherwise = Left (NotADay (Just t))
 
 -- | A day as the writer writes it, @YYYY-MM-DD@: the year with four
 -- digits at least (@0005-11-03@), as 'readDay' reads it.

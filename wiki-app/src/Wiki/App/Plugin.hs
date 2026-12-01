@@ -62,6 +62,7 @@ module Wiki.App.Plugin
   , PageText (..)
   , PageWrite (..)
   , Target (..)
+  , WriteFailure (..)
   , ReaderClock (..)
   , KindData (..)
   , ChildData (..)
@@ -394,14 +395,15 @@ newtype OptionsChange = ChangeOptions (Maybe Value -> Either Text (Maybe Value))
 data KindInput m = KindInput
   { page :: Page
   , under :: [Child m]
-  , write :: PageWrite -> m (Either Text (Child m))
+  , write :: PageWrite -> m (Either WriteFailure (Child m))
   -- ^ The host's write of a page directly under this page ('PageWrite').
   -- The answer is the page written, made or saved, as a 'Child': its
   -- summary at the new version, its link and its read. 'under' does not
   -- hold a page just made until the page view reads the space's pages
   -- again, so the surface reads the page through this answer. Or the
-  -- answer is why nothing was written, in words for the reader. It waits:
-  -- call it in 'H.async'.
+  -- answer is why the write has no page to give ('WriteFailure'): nothing
+  -- was written, or the server's answer to the create or the save did not
+  -- arrive. It waits: call it in 'H.async'.
   , user :: Maybe UserId
   -- ^ The user signed in, as an account of the wiki: 'Nothing' for nobody
   -- signed in and for the server's operator, who has no account.
@@ -521,18 +523,41 @@ data PageWrite = PageWrite
   { title :: Text
   -- ^ The title of the target page, trimmed by the host as a create
   -- trims it. A page made has it; for 'FirstTitled' it is the title looked
-  -- for. A title blank once trimmed is refused.
+  -- for, compared with each page's title trimmed too: a page imported with
+  -- blanks around its title is found. A title blank once trimmed is
+  -- refused.
   , target :: Target
   , change :: Text -> Maybe Text -> Either Text Text
   }
 
 -- | 'Target' is the page a 'PageWrite' changes. 'FirstTitled' is the
--- first page directly under the surface's page with exactly the write's
--- title, in the space's order, templates left out; when there is none,
+-- first page directly under the surface's page whose title is the
+-- write's, the two compared trimmed, in the space's order, templates left
+-- out; when there is none,
 -- the host makes it (an add). 'Exactly' is that page and no other; when it
 -- is no longer directly under the surface's page, or is a template, the
 -- write is refused and nothing is made (an edit).
 data Target = FirstTitled | Exactly PageId
+  deriving stock (Eq, Show)
+
+-- | 'WriteFailure' is why the host's write of a page ('KindInput''s
+-- @write@) answers no page. The two cases differ in what the caller may do
+-- next.
+data WriteFailure
+  = -- | Nothing was written, for certain: a read failed before anything was
+    -- sent, the change refused, the host refused, or the server refused the
+    -- create or the save. The text says why, for the reader. The same write
+    -- may be sent again.
+    Refused Text
+  | -- | The create or the save was sent, and its answer did not arrive: the
+    -- connection dropped, the server took too long or failed, or its answer
+    -- could not be read. The page may have been written. The text says what
+    -- happened, for the reader. The caller must not send the same change
+    -- again without looking at the page first: an add sent again appends
+    -- the same row twice when the first one was written. The HTTP backend
+    -- cannot tell a request that was never sent from one whose answer was
+    -- lost, so every such failure of a create or a save is this one.
+    Unconfirmed Text
   deriving stock (Eq, Show)
 
 --------------------------------------------------------------------------------

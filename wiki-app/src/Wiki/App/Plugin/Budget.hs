@@ -92,7 +92,7 @@ import Protolude hiding (State)
 import Web.DOM.Internal.Types (Element)
 import Web.HTML.HTMLElement qualified as HTMLElement
 import Web.HTML.HTMLInputElement qualified as HTMLInputElement
-import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindOutput (..), KindView (..), Link, LinkClick, Manifest (..), PageText (..), PageWrite (..), Plugin (..), PluginId, ReaderClock (..), Target (..), WritesState (..), attr, builtin, followLink, kindData, linkAddress, linkProps)
+import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindOutput (..), KindView (..), Link, LinkClick, Manifest (..), PageText (..), PageWrite (..), Plugin (..), PluginId, ReaderClock (..), Target (..), WriteFailure (..), WritesState (..), attr, builtin, followLink, kindData, linkAddress, linkProps)
 import Wiki.App.Plugin.Budget.Machine qualified as M
 import Wiki.Core.Budget (Category (..), Expense (..), Month (..), Payer (..), Row (..), Settings (..), YearMonth, appendExpense, categoryOf, monthName, readSettings, rowProblemText, writeErrorText)
 import Wiki.Core.Budget.Amount (currencyCode, minorDigits, readAmount, writeAmount)
@@ -451,8 +451,10 @@ surface =
 
         -- The rows that could not be read, the lines outside a table
         -- that look like rows, and the pages read that hold no table of
-        -- expenses: each shown as written, with why, and a link to its
-        -- page.
+        -- expenses: each with its line's number, why, and a link to its
+        -- page. Never the line as written: it may hold what the month's
+        -- page hides (a spoiler in a note, a line inside a block
+        -- spoiler), and the page, behind the link, shows it as written.
         notCounted s =
           let unreadable = [(l, r, why) | (l, r) <- s.rows, Left why <- [r.reading]]
            in if null unreadable && null s.outside && null s.noTable
@@ -463,10 +465,10 @@ surface =
                         <h4>Not counted</h4>
                         <ul>
                           {% for (l, r, why) in unreadable %}
-                            <li class="budget-unreadable"><code>{{ r.source }}</code> <span>{{ rowProblemText l.month why }}</span> {{ pageLink l (monthName l.month) }}</li>
+                            <li class="budget-unreadable"><span>Line {{ show r.line :: Text }}: {{ rowProblemText l.month why }}</span> {{ pageLink l (monthName l.month) }}</li>
                           {% end %}
-                          {% for (l, (n, line)) in s.outside %}
-                            <li class="budget-outside"><code>{{ line }}</code> <span>Line {{ show n :: Text }} looks like an expense and is not in the table, so it is not counted.</span> {{ pageLink l (monthName l.month) }}</li>
+                          {% for (l, (n, _)) in s.outside %}
+                            <li class="budget-outside"><span>Line {{ show n :: Text }} looks like an expense and is not in the table, so it is not counted.</span> {{ pageLink l (monthName l.month) }}</li>
                           {% end %}
                           {% for l in s.noTable %}
                             <li class="budget-no-table"><span>{{ monthName l.month }}'s page has no table of expenses: a table whose header names Day, Category and Amount.</span> {{ pageLink l (monthName l.month) }}</li>
@@ -635,7 +637,8 @@ surface =
           (\write -> Machine.run (write (expenseWrite expense)))
           ( \case
               Right (Right c) -> M.Wrote ticket (Right (c.page.id, M.Address (linkAddress c.link), M.Version c.page.updatedAt, c))
-              Right (Left why) -> M.Wrote ticket (Left why)
+              Right (Left (Refused why)) -> M.Wrote ticket (Left why)
+              Right (Left (Unconfirmed what)) -> M.Wrote ticket (Left what)
               Left _ -> M.Wrote ticket (Left "The expense could not be written.")
           )
       M.TellWrites now -> Machine.Now (Sync.raise (Writes (writesState now)))

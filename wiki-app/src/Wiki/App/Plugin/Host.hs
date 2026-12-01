@@ -28,7 +28,7 @@ import Wiki.App.Assistant.Sync (MonadVault, Owned, owned)
 import Wiki.App.Backend (MonadLoad (..), MonadWiki (..), Session (..), WikiError (..))
 import Wiki.App.Backend.Encrypted (KeyState (..), keyStateText)
 import Wiki.App.Editor.Browser (currentText, focusText, proposeEdit, trackedChanges)
-import Wiki.App.Plugin (Capabilities (..), Child (..), Document (..), Link, Local (..), Manifest (..), OwnPage (..), OwnPages (..), PageText (..), PageWrite (..), Personal (..), SecretField (..), Secrets (..), Target (..), TaskRefusal (..), Unavailable (..), Unreached (..), linkTo)
+import Wiki.App.Plugin (Capabilities (..), Child (..), Document (..), Link, Local (..), Manifest (..), OwnPage (..), OwnPages (..), PageText (..), PageWrite (..), Personal (..), SecretField (..), Secrets (..), Target (..), TaskRefusal (..), Unavailable (..), Unreached (..), WriteFailure (..), linkTo)
 import Wiki.App.Plugin.Capability.Assistant (AssistantCapabilities (..), Models (..))
 import Wiki.App.Plugin.Host.Ref (PageRef (..))
 import Wiki.App.Plugin.Host.Secrets (loadLocal, putSecret, readSecretsHere, refreshSecrets, removeSecret, saveLocal)
@@ -314,7 +314,7 @@ ownSetTasks kind r base clicks = do
 -- the reader, and unmounts that surface when the plugin goes off. So the
 -- host does not check here that the plugin is on. A write already out
 -- when the plugin goes off is not stopped by the host.
-ownWrite :: (MonadLoad m) => Context -> PageKind -> PageRef -> PageWrite -> m (Either Text (Child m))
+ownWrite :: (MonadLoad m) => Context -> PageKind -> PageRef -> PageWrite -> m (Either WriteFailure (Child m))
 ownWrite context kind at w = writeUnder kind at w <&> fmap childOf
   where
     childOf (p, path) =
@@ -327,7 +327,9 @@ ownWrite context kind at w = writeUnder kind at w <&> fmap childOf
 -- | The host's write of a page directly under a page of a plugin's kind:
 -- the page at this reference, which the plugin's surface is mounted on.
 -- The answer is the page written, at its new version, and its path in the
--- space; or why nothing was written, in words for the reader.
+-- space; or why there is no page to give ('WriteFailure'), in words for
+-- the reader: 'Refused' when nothing was written, 'Unconfirmed' when the
+-- create or the save was sent and its answer did not arrive.
 --
 -- The rule: a plugin writes only a page directly under a page of its own
 -- kind, which is the page its surface is mounted on, and never a
@@ -348,8 +350,12 @@ ownWrite context kind at w = writeUnder kind at w <&> fmap childOf
 -- page that are not templates. The budget's sheet lists its months from
 -- the same pages ("Wiki.App.Plugin.Budget"'s @machineInput@), of any
 -- kind, and keeps those whose title names a month. That last test
--- is the plugin's own: the host compares the title as given (trimmed), and
--- the plugin asks for a title its list reads as a month.
+-- is the plugin's own: the plugin asks for a title its list reads as a
+-- month. The host compares a page's title trimmed with the write's title
+-- trimmed. A page's stored title can have blanks around it: an import
+-- stores an archive's titles as they are. The sheet's list reads such a
+-- title as a month ('Wiki.Core.Budget.Sums.monthOfTitle' trims it), so the
+-- host takes the page as the month's page too, and makes no second one.
 --
 -- One try goes as follows. The backend's preload is ended first, as for
 -- every read of a plugin ('childRead'). The kind's page is read at its
@@ -357,7 +363,8 @@ ownWrite context kind at w = writeUnder kind at w <&> fmap childOf
 -- write. The space's pages are listed again, since the page view's list
 -- is older than the write, and the target is looked for among the pages
 -- directly under the kind's page, in the space's order. 'FirstTitled' is
--- the first with exactly the write's title that is not a template;
+-- the first whose title is the write's, compared trimmed, that is not a
+-- template;
 -- 'Exactly' is that page. A target found is
 -- read at its path and must still be that page, directly under the kind's
 -- page. A 'FirstTitled' target whose read shows another title, or a
@@ -382,31 +389,40 @@ ownWrite context kind at w = writeUnder kind at w <&> fmap childOf
 -- words. At most 'writeTries' tries are made, counting the tries started
 -- again for a target renamed or made a template; at the bound the write
 -- is refused, and says that the page kept changing. Any other refusal of
--- the backend ('Stale' included) is the answer at once, and a create that
--- fails is not tried again: the reader's "Try again" finds the page if it
--- was made after all. Nothing reloads the shell after a create.
-writeUnder :: forall m. (MonadLoad m) => PageKind -> PageRef -> PageWrite -> m (Either Text (Page, [Slug]))
+-- the backend ('Stale' included) is the answer at once. A create is never
+-- tried again. Nothing reloads the shell after a create.
+--
+-- Which failures are which ('WriteFailure'): a failure of a read (the
+-- kind's page, the list, the target) is 'Refused', since nothing was sent
+-- to write. So is every refusal the server gives a create or a save
+-- ('NotFound', 'Forbidden', 'Conflict', 'Stale', 'Invalid'): the server
+-- answered, and wrote nothing. A create or a save answered 'Unreachable'
+-- is 'Unconfirmed': the server may have written it and then failed to
+-- answer, or the answer was lost on the way. The HTTP backend gives
+-- 'Unreachable' alike for a request it could not send and for one whose
+-- answer did not arrive, so the host cannot tell them apart.
+writeUnder :: forall m. (MonadLoad m) => PageKind -> PageRef -> PageWrite -> m (Either WriteFailure (Page, [Slug]))
 writeUnder kind at w
-  | T.null title = pure (Left "A page's title cannot be blank.")
+  | T.null title = pure (refused "A page's title cannot be blank.")
   | otherwise = tryWrite 1
   where
     -- The write's title as a create stores it: trimmed.
     title = T.strip w.title
-    tryWrite :: Int -> m (Either Text (Page, [Slug]))
+    tryWrite :: Int -> m (Either WriteFailure (Page, [Slug]))
     tryWrite n = do
       endPreload
       readAt at.path >>= \case
-        Left NotFound -> pure (Left ownMoved)
-        Left e -> pure (Left (errorMessage e))
+        Left NotFound -> pure (refused ownMoved)
+        Left e -> pure (refused (errorMessage e))
         Right own
-          | own.id /= at.page -> pure (Left ownMoved)
-          | own.kind /= kind -> pure (Left "This page is no longer of this plugin's kind, so nothing was written under it.")
+          | own.id /= at.page -> pure (refused ownMoved)
+          | own.kind /= kind -> pure (refused "This page is no longer of this plugin's kind, so nothing was written under it.")
           | otherwise ->
               join <$> attempt (listPages at.space) >>= \case
-                Left e -> pure (Left (errorMessage e))
+                Left e -> pure (refused (errorMessage e))
                 Right ps -> case find (isTarget own) ps of
                   Nothing -> case w.target of
-                    Exactly _ -> pure (Left targetGone)
+                    Exactly _ -> pure (refused targetGone)
                     FirstTitled -> create own
                   Just found -> changeFound n own (at.path <> [found.slug]) found.id
     -- The target among the pages directly under the kind's page. A
@@ -414,21 +430,21 @@ writeUnder kind at w
     -- found, and refused on its read.
     isTarget own c =
       c.parent == Just own.id && case w.target of
-        FirstTitled -> c.title == title && not c.template
+        FirstTitled -> T.strip c.title == title && not c.template
         Exactly p -> c.id == p
     -- The target read at its path, still the page found and still directly
     -- under the kind's page; its text changed and saved. A 'FirstTitled'
     -- target renamed or made a template since the list is looked for again.
     changeFound n own path pid =
       readAt path >>= \case
-        Left NotFound -> pure (Left targetGone)
-        Left e -> pure (Left (errorMessage e))
+        Left NotFound -> pure (refused targetGone)
+        Left e -> pure (refused (errorMessage e))
         Right p
-          | p.id /= pid || p.parent /= Just own.id -> pure (Left targetGone)
-          | FirstTitled <- w.target, p.title /= title || p.template -> again n title
-          | p.template -> pure (Left isTemplate)
+          | p.id /= pid || p.parent /= Just own.id -> pure (refused targetGone)
+          | FirstTitled <- w.target, T.strip p.title /= title || p.template -> again n title
+          | p.template -> pure (refused isTemplate)
           | otherwise -> case w.change own.body (Just p.body) of
-              Left why -> pure (Left why)
+              Left why -> pure (refused why)
               Right body
                 | body == p.body -> pure (Right (p, path))
                 | otherwise ->
@@ -439,24 +455,34 @@ writeUnder kind at w
                       Left (Conflict why) ->
                         readAt path >>= \case
                           Right q | q.id == p.id && q.updatedAt /= p.updatedAt -> again n p.title
-                          _ -> pure (Left why)
-                      Left e -> pure (Left (errorMessage e))
+                          _ -> pure (refused why)
+                      Left e -> pure (Left (sentFailure e))
     -- The next try, or the refusal at the bound, which names the page by
     -- this title.
     again n name
       | n < writeTries = tryWrite (n + 1)
-      | otherwise = pure (Left ("The page “" <> name <> "” kept changing while this was written, so nothing was written."))
+      | otherwise = pure (refused ("The page “" <> name <> "” kept changing while this was written, so nothing was written."))
     -- The target made under the kind's page, with its first text.
     create own = case w.change own.body Nothing of
-      Left why -> pure (Left why)
+      Left why -> pure (refused why)
       Right body ->
         join <$> attempt (createPageOf Kind.Document at.space (Just own.id) title body) <&> \case
           Right made -> Right (made, at.path <> [made.slug])
-          Left e -> Left (errorMessage e)
+          Left e -> Left (sentFailure e)
     readAt path = join <$> attempt (getPage at.space path)
+    refused = Left . Refused
     ownMoved = "This page was moved or deleted since it was shown, so nothing was written under it."
     targetGone = "The page moved or was deleted, so nothing was written."
     isTemplate = "The page is a template, so nothing was written."
+
+-- | The 'WriteFailure' of a create or a save of 'writeUnder' that failed.
+-- 'Unreachable' is 'Unconfirmed': the request may have reached the server
+-- and been written, and only its answer been lost. Every other
+-- 'WikiError' is the server's refusal, and 'Refused'.
+sentFailure :: WikiError -> WriteFailure
+sentFailure = \case
+  Unreachable why -> Unconfirmed ("The wiki's server did not answer (" <> why <> "), so it is not known whether the page was written. Look at the page before writing again.")
+  e -> Refused (errorMessage e)
 
 -- | How many times 'writeUnder' tries a write whose save found the page
 -- saved by someone else since its read, as an edit of a plugin's options

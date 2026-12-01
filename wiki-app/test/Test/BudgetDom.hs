@@ -48,7 +48,7 @@ import Wiki.App.Backend (MonadWiki (..), Session, session)
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
-import Wiki.App.Plugin (Child (..), KindInput (..), KindOutput (..), PageText (..), PageWrite (..), ReaderClock (..), WritesState (..), linkTo)
+import Wiki.App.Plugin (Child (..), KindInput (..), KindOutput (..), PageText (..), PageWrite (..), ReaderClock (..), WriteFailure (..), WritesState (..), linkTo)
 import Wiki.App.Plugin.Budget (noteShown, payerOfField, surface)
 import Wiki.App.Plugin.Host (ownWrite)
 import Wiki.App.Plugin.Host.Ref (PageRef (..))
@@ -139,6 +139,22 @@ noted =
     , "[^1]: Paid in cash."
     ]
 
+-- | A December page that hides words: a row whose amount cannot be
+-- read, with a spoiler in its note, and one whose day's cell holds a
+-- spoiler; and a line that looks like a row inside a block spoiler.
+hiding :: Text
+hiding =
+  T.unlines
+    [ "| Day | Category | Amount | Paid by | Note |"
+    , "|---|---|--:|---|---|"
+    , "| 2026-12-01 | food | lots |  | Dinner \\|\\|spoiled note\\|\\| |"
+    , "| \\|\\|spoiled day\\|\\| | food | 1.00 |  | Lunch |"
+    , ""
+    , "[[!spoiler]]"
+    , "| 2026-12-02 | food | 9.00 |  | spoiled line |"
+    , "[[/spoiler]]"
+    ]
+
 -- | A December page whose table's header has a typo: no table of
 -- expenses.
 typo :: Text
@@ -189,7 +205,7 @@ inputOf w gate time = do
     KindInput
       { page = w.sheet
       , under = [Child {page = c, link = linkTo w.router (pageRouteOf w.spaces w.team ps c.id), readText = liftIO (hold gate c.id)} | c <- ps, c.parent == Just w.sheet.id]
-      , write = \_ -> pure (Left "No write in this test.")
+      , write = \_ -> pure (Left (Refused "No write in this test."))
       , user = Nothing
       , login = Nothing
       , displayName = Nothing
@@ -237,7 +253,7 @@ adminReading = Reading {id = "user-admin", login = "admin", name = "Ada Admin", 
 -- under the sheet, held in a gate by the month's title until the test
 -- lets it run ('Right') or refuses it with why ('Left'). The read of the
 -- page the write answers is held in the gate of the reads.
-writingInput :: Wiki -> Gate PageId (Either Text PageText) -> Gate Text (Either Text ()) -> Maybe ReaderClock -> Reading -> IO (KindInput (MemWiki MemDOM))
+writingInput :: Wiki -> Gate PageId (Either Text PageText) -> Gate Text (Either WriteFailure ()) -> Maybe ReaderClock -> Reading -> IO (KindInput (MemWiki MemDOM))
 writingInput w gate writes time who = do
   base <- inputOf w gate time
   let ctx = viewContextAs w.router w.admin w.spaces 0
@@ -256,7 +272,7 @@ writingInput w gate writes time who = do
     heldRead c = c {readText = liftIO (hold gate c.page.id)}
 
 -- | Let every write the gate holds run.
-writeHeld :: Gate Text (Either Text ()) -> IO ()
+writeHeld :: Gate Text (Either WriteFailure ()) -> IO ()
 writeHeld writes = held writes >>= traverse_ (\h -> answer writes h (Right ()))
 
 -- | The month page's text under the sheet, as the wiki holds it now.
@@ -389,10 +405,10 @@ spec = describe "a budget's sheet" $ do
         settleHolding view (holds gate)
         findAll view ".budget-unreadable"
           >>= traverse (fmap T.strip . N.textContent)
-          >>= (`shouldBe` ["| 2026-11-01 | pets | 1.00 |  | wrong month | 2026-11-01 is not a day of October 2026. October 2026"])
+          >>= (`shouldBe` ["Line 4: 2026-11-01 is not a day of October 2026. October 2026"])
         findAll view ".budget-outside"
           >>= traverse (fmap T.strip . N.textContent)
-          >>= (`shouldBe` ["| 2026-10-09 | pets | 3.00 |  | cut off | Line 6 looks like an expense and is not in the table, so it is not counted. October 2026"])
+          >>= (`shouldBe` ["Line 6 looks like an expense and is not in the table, so it is not counted. October 2026"])
         lastMay <$> summaryRows view `shouldReturn` Just ("Total", "2356.80 PLN")
         -- The link of a row not counted opens its month's page.
         click view ".budget-unreadable a"
@@ -416,6 +432,21 @@ spec = describe "a budget's sheet" $ do
         column view "budget-note" `shouldReturn` ["Rent, receipt, team, Groceries, photo, mail, raw, , , , , , , taxi, (hidden), (hidden), , cap (hidden)"]
         -- What the month's page hides is nowhere in the note.
         findAll view ".budget-note" >>= traverse N.textContent >>= (`shouldSatisfy` all (not . T.isInfixOf "spoiled"))
+
+    it "says, under Not counted, a row's or a line's number and why, and nothing of its text that the page hides" $ withWiki sheetText [("2026-12", hiding)] $ \w -> do
+      gate <- newGate
+      input <- inputOf w gate (Just (stopped noon))
+      withView (run w.wiki) surface input $ \view -> do
+        settleHolding view (holds gate)
+        answerHeld w gate
+        settleHolding view (holds gate)
+        findAll view ".budget-unreadable"
+          >>= traverse (fmap T.strip . N.textContent)
+          >>= (`shouldBe` ["Line 3: \"lots\" is not an amount. December 2026", "Line 4: The day's cell is not a day of December 2026. December 2026"])
+        findAll view ".budget-outside"
+          >>= traverse (fmap T.strip . N.textContent)
+          >>= (`shouldBe` ["Line 7 looks like an expense and is not in the table, so it is not counted. December 2026"])
+        textOf view ".budget-sheet" >>= (`shouldSatisfy` (not . T.isInfixOf "spoiled"))
 
     it "says, under Not counted, which page has no table of expenses, one entry a page" $ withWiki sheetText [("2026-12", typo), ("2026-12", "Just notes, no table.\n")] $ \w -> do
       gate <- newGate
@@ -626,7 +657,7 @@ spec = describe "a budget's sheet" $ do
         typeInto view ".budget-add input[name=amount]" "3"
         click view ".budget-add button[type=submit]"
         quiet
-        held writes >>= traverse_ (\h -> answer writes h (Left "The server could not be reached."))
+        held writes >>= traverse_ (\h -> answer writes h (Left (Refused "The server could not be reached.")))
         quiet
         textOf view ".budget-refused .budget-pending-state" `shouldReturn` "Not added: The server could not be reached."
         lastMay <$> writesTold view `shouldReturn` Just WritesRefused
@@ -634,7 +665,7 @@ spec = describe "a budget's sheet" $ do
         quiet
         held writes >>= (`shouldBe` ["2026-12"]) . map (\h -> h.asked)
         textOf view ".budget-pending-state" `shouldReturn` "Adding…"
-        held writes >>= traverse_ (\h -> answer writes h (Left "Still not."))
+        held writes >>= traverse_ (\h -> answer writes h (Left (Refused "Still not.")))
         quiet
         textOf view ".budget-refused .budget-pending-state" `shouldReturn` "Not added: Still not."
         findAll view ".budget-refused button" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["Try again", "Discard"])

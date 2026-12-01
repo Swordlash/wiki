@@ -58,7 +58,7 @@ genDayIn a b = (`addDays` a) <$> choose (0, fromIntegral (b `diffDays'` a))
 genReading :: Period -> Gen (Either RowProblem Expense)
 genReading p =
   frequency
-    [ (1, Left <$> elements [NotADay "32", NoCategory, NotAnAmount "abc"])
+    [ (1, Left <$> elements [NotADay (Just "32"), NoCategory, NotAnAmount (Just "abc")])
     ,
       ( 6
       , do

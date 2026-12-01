@@ -663,9 +663,15 @@ spec = describe "Wiki.Core.Budget" $ do
     it "says why a row cannot be read, and reads a row of another category" $ do
       let rowsOf t = map (\r -> r.reading) (monthOf defaultSettings ("| Date | Amount | Category |\n|---|---|---|\n" <> t)).rows
       rowsOf "| 2026-12-01 | 1 | food |\n| Monday | 1 | food |\n| 31 | 1 | food |\n| 2 | 1 |  |\n| 2 | 1,2,3 | food |\n"
-        `shouldBe` [Left (NotInMonth (fromGregorian 2026 12 1)), Left (NotADay "Monday"), Left (NotADay "31"), Left NoCategory, Left (NotAnAmount "1,2,3")]
+        `shouldBe` [Left (NotInMonth (Just (fromGregorian 2026 12 1))), Left (NotADay (Just "Monday")), Left (NotADay (Just "31")), Left NoCategory, Left (NotAnAmount (Just "1,2,3"))]
       fmap (\e -> (e.category, e.payer, e.note)) <$> rowsOf "| 2 | 1 | Gifts |\n" `shouldBe` [Right ("Gifts", Unknown, "")]
-      rowProblemText november (NotADay "Monday") `shouldBe` "\"Monday\" is not a day of November 2026."
+      rowProblemText november (NotADay (Just "Monday")) `shouldBe` "\"Monday\" is not a day of November 2026."
+    it "quotes a cell in why a row cannot be read only when the cell is plain text" $ do
+      let rowsOf t = map (\r -> r.reading) (monthOf defaultSettings ("| Date | Amount | Category |\n|---|---|---|\n" <> t)).rows
+      rowsOf "| **Monday** | 1 | food |\n| \\|\\|Monday\\|\\| | 1 | food |\n| <template>x</template>2 | 1 | food |\n| \\|\\|2026-12-01\\|\\| | 1 | food |\n| 2 | `abc` | food |\n| 2 | \\|\\|abc\\|\\| | food |\n"
+        `shouldBe` [Left (NotADay (Just "Monday")), Left (NotADay Nothing), Left (NotADay Nothing), Left (NotInMonth Nothing), Left (NotAnAmount (Just "abc")), Left (NotAnAmount Nothing)]
+      map (rowProblemText november) [NotADay Nothing, NotInMonth Nothing, NotAnAmount Nothing]
+        `shouldBe` ["The day's cell is not a day of November 2026.", "The day's cell names a day of another month than November 2026.", "The amount's cell is not an amount."]
     it "reports the lines of a table cut off by a blank line, and finds the table after another table" $ do
       let page = "| Name | Value |\n|---|---|\n| x | 1 |\n\n| Day | Category | Amount |\n|---|---|---|\n| 1 | food | 2 |\n\n| 2 | food | 3 |\n| 3 | food | 4 |\n"
           m = monthOf defaultSettings page

@@ -5,9 +5,10 @@
 -- reads and writes the pages.
 module Test.Budget (spec) where
 
-import Data.List (elemIndex)
+import Data.List (elemIndex, lookup)
 import Data.Text qualified as T
 import Data.Time (Day, addDays, fromGregorian)
+import Data.Time.Calendar.Month qualified as Time
 import Protolude
 import Test.Cases (coverage)
 import Test.Hspec
@@ -19,7 +20,7 @@ import Wiki.Core.Markdown.Ast
 
 -- | The month of the examples.
 november :: YearMonth
-november = YearMonth 2026 11
+november = Time.YearMonth 2026 11
 
 -- | A day of November 2026.
 nov :: Int -> Day
@@ -89,9 +90,9 @@ genSettings :: Gen Settings
 genSettings = do
   currency <- elements [Nothing, readCurrency "PLN", readCurrency "EUR", readCurrency "JPY"]
   settlement <- arbitrary
-  names <- take 5 <$> shuffle ["home", "transport", "food", "health", "pets", "żywność", "dom i ogród", "Car"]
+  names <- take 5 <$> shuffle ["home", "transport", "food", "health", "pets", "żywność", "dom i ogród", "Car (shared)"]
   count <- choose (1, 5)
-  categories <- for (take count names) $ \n -> Category n <$> resize 2 (sublistOf ["groceries", "meals", "flat"])
+  categories <- for (take count names) $ \n -> Category n <$> resize 2 (sublistOf ["groceries", "meals", "Food (was reimbursed) expenses", "Travel (abroad)"])
   pure Settings {currency, settlement, categories}
 
 -- | A note as a person types it: text, pipes, backslashes, Markdown, a
@@ -123,19 +124,96 @@ genNote =
           )
       )
 
--- | An expense that can be written and read back: a day of November,
--- any amount within bounds, a category of the sheet or another, a payer
--- of each kind (a login that cannot be mentioned too), and a note.
+-- | An expense: a day of November, any amount within bounds, a category
+-- of the sheet or another, a payer of each kind (a login that cannot be
+-- mentioned too), and a note. It can be written and read back, but for a
+-- category or a payer's name that would hold a mention ('atNames').
 genExpense :: Settings -> Gen Expense
 genExpense settings = do
   day <- (`addDays` nov 1) <$> choose (0, 29)
-  category <- elements (map (\c -> c.name) settings.categories <> ["Gifts", "  padded  "])
+  category <- frequency [(5, elements (map (\c -> c.name) settings.categories <> ["Gifts", "  padded  "])), (5, elements punctuated), (1, elements (map fst atNames))]
   amount <- oneof [choose (-largestAmount, largestAmount), choose (-100000, 100000), elements [0, -1, 1, largestAmount, -largestAmount]]
   payer <-
-    elements
-      [Unknown, Login "ania", Login "bartek", Login "jan.kowalski", Login "github:123 Ann", Login "ann@example.org", Named "Mama", Named " Jan Kowalski ", Named ""]
+    frequency
+      [ (10, elements ([Unknown, Login "ania", Login "bartek", Login "jan.kowalski", Login "github:123 Ann", Login "ann@example.org", Named "Mama", Named " Jan Kowalski ", Named ""] <> map Named punctuated))
+      , (1, elements ([Login "@ada", Login "x @ada"] <> map (Named . fst) atNames))
+      ]
   noteText <- genNote
   pure Expense {day, category, amount, payer, note = noteText, noteInlines = []}
+
+-- | Names with the punctuation Markdown and the wiki read: emphasis, a
+-- link, an image, a wiki link, code, an emoji, an entity, HTML, a
+-- backslash, math, attributes, a pipe and an inline spoiler. Written as a
+-- category or a person's name, each reads back as itself.
+punctuated :: [Text]
+punctuated =
+  [ "*food*"
+  , "_x_"
+  , "a|b"
+  , "||h||"
+  , "[x](y)"
+  , "![i](j)"
+  , "[[w]]"
+  , "[^f]"
+  , "`c`"
+  , ":tada:"
+  , "&amp;"
+  , "<b>"
+  , "a\\b"
+  , "\\(x\\)"
+  , "\\[x\\]"
+  , "~~s~~"
+  , "$x$"
+  , "{.a}"
+  , "x^2"
+  , "Jan K."
+  , "50% off"
+  , "www.example.org"
+  ]
+
+-- | Names with an at-sign, and whether the parser reads a mention in
+-- them: an at-sign that starts a word and a login after it. A name that
+-- holds one cannot be written as a category or a person's name; one that
+-- holds none reads back as itself.
+atNames :: [(Text, Bool)]
+atNames =
+  [ ("Gifts for @ada", True)
+  , ("Ada (@ada)", True)
+  , ("@ada", True)
+  , ("x @ada", True)
+  , ("@ada.", True)
+  , ("*@ada*", True)
+  , ("ann@example.org", False)
+  , ("a/@b", False)
+  , ("x@y @", False)
+  ]
+
+-- | Whether a category, trimmed, holds a mention ('atNames').
+mentioning :: Text -> Bool
+mentioning t = fromMaybe False (lookup t atNames)
+
+-- | Whether a payer is a name that holds a mention ('atNames').
+mentioningPayer :: Payer -> Bool
+mentioningPayer = \case
+  Named t -> mentioning t
+  _ -> False
+
+-- | An amount as a person may spell it: a sign, groups of digits cut by a
+-- separator or none, leading zeros, a decimal part of one to three
+-- digits, a code after a space or a no-break space, and as many digits
+-- as make it too large.
+genSpelling :: Gen Text
+genSpelling = do
+  sign <- elements ["", "-", "\x2212", "+"]
+  zeros <- frequency [(4, pure ""), (1, pure "000")]
+  firstGroup <- digits =<< choose (1, 3)
+  groups <- resize 6 (listOf (digits 3))
+  separator <- elements ["", " ", "\x00A0", "'", ",", "."]
+  fraction <- elements ["", ".5", ",50", ".505", ",5", ".05"]
+  code <- elements ["", " PLN", "\x00A0PLN", "\x202Fpln", " EUR"]
+  pure (sign <> zeros <> T.intercalate separator (firstGroup : groups) <> fraction <> code)
+  where
+    digits n = T.pack <$> vectorOf n (elements ['0' .. '9'])
 
 -- | 'PageShape' is a generated page and what it holds, for the
 -- properties to know what an append must do.
@@ -162,10 +240,10 @@ genPage = do
   table <- frequency [(3, Just <$> genTable), (1, pure Nothing)]
   partsAfter <- resize 2 (listOf genOther)
   trapped <- frequency [(3, pure Nothing), (1, Just <$> elements [["```", "open fence"], ["[[!div]]{.box}", "inside a box"], ["## [[!spoiler]] Hidden"]])]
-  final <- frequency [(3, pure True), (1, pure False)]
+  final <- frequency [(3, pure ending), (1, pure ""), (1, pure "\r")]
   let parts = partsBefore <> maybe [] (\(ls, _, _) -> [ls]) table <> partsAfter <> maybe [] pure trapped
       body = T.intercalate (ending <> ending) (map (T.intercalate ending) parts)
-      text = if final && not (T.null body) then body <> ending else body
+      text = if T.null body then body else body <> final
   pure
     PageShape
       { text
@@ -186,6 +264,15 @@ genOther =
     , ["```", "| Day | Category | Amount |", "|---|---|---|", "| 1 | food | 2 |", "```"]
     , ["| x $$a$$ y"]
     , ["| cut | off | 1.00 |"]
+    , ["2 | food | 3.00"]
+    , ["    2 | food | 3.00"]
+    , ["> q", "3 | food | 4.00"]
+    , ["- i", "4 | food | 5.00"]
+    , ["# 5 | food | 6.00"]
+    , ["<div>", "6 | food | 7.00", "</div>"]
+    , ["~~~", "7 | food | 8.00", "~~~"]
+    , ["Two | pipes | here."]
+    , ["Prose with a pipe | in it.", "And an escaped \\| one."]
     , ["> quoted", "> | Day | Category | Amount |", "> |---|---|---|"]
     ]
 
@@ -221,10 +308,12 @@ genRow columns = do
     "c" -> elements ["food", "Food", "home", "Gifts", "**pets**", ""]
     "a" -> elements ["42.50", "42,50", "1 234,50", "1,234.50", "−5", "+5", "-0.01", "4,2,1", "abc", "42,50 PLN", ""]
     "p" -> elements ["@ania", "@bartek", "Mama", "", "@ania and @bartek"]
-    "n" -> frequency [(3, elements ["Refund \\| wrong zone", "a \\\\| b"]), (5, elements ["Groceries", "**Burek**", "[rent](https://example.org)", "`x`", "@ania", ""])]
-    _ -> elements ["kept", ""]
+    "n" -> frequency [(3, elements ["Refund \\| wrong zone", "a \\\\| b"]), (5, elements ["Groceries", "**Burek**", "[rent](https://example.org)", "`x`", "@ania", "", "{#tag}"])]
+    _ -> elements ["kept", "", "{#x}"]
   shape <- frequency [(6, pure identity), (1, pure (take 2)), (1, pure (<> ["more"]))]
-  pure ("| " <> T.intercalate " | " (shape cells) <> " |")
+  indent <- frequency [(6, pure ""), (1, elements [" ", "   ", "    ", "      ", "\t", " \t", "\x00A0"])]
+  (open, close) <- frequency [(6, pure ("| ", " |")), (1, elements [("", " |"), ("| ", ""), ("", ""), ("|", "|   ")])]
+  pure (indent <> open <> T.intercalate " | " (shape cells) <> close)
 
 ----------------------------------------------------------------------
 -- What the tests check against the parser
@@ -241,16 +330,45 @@ parserTable page =
     , ("day" `elem` names || "date" `elem` names) && "category" `elem` names && "amount" `elem` names
     ]
 
--- | The lines of a page's top-level paragraphs that start with @|@.
-pipeLines :: Text -> [(Int, Text)]
-pipeLines page =
-  ordNub
-    [ (n, l)
-    | (Just (a, b), Para _) <- spans page
-    , n <- [a .. b]
-    , Just l <- [atMay (textLines page) (n - 1)]
-    , "|" `T.isPrefixOf` T.stripStart l
-    ]
+-- | The lines that look like rows and are no rows, by the rule stated
+-- apart from the module's: every line of the page cut into three cells or
+-- more as the parser cuts a row, but the lines of the page's top-level
+-- tables and of its top-level blocks that open with a fence.
+rowLikeLines :: Text -> [(Int, Text)]
+rowLikeLines page = [(n, l) | (n, l) <- zip [1 ..] lines', n `notElem` covered, cellCount l >= 3]
+  where
+    lines' = case textLines page of
+      -- A text that ends with a line ending has no line after it.
+      ls | Just (front, "") <- unsnoc' ls -> front
+      ls -> ls
+    unsnoc' ls = (\l -> (take (length ls - 1) ls, l)) <$> lastMay ls
+    covered = concat [[a .. b] | (Just (a, b), blk) <- spans page, tableOrFence a blk]
+    tableOrFence a = \case
+      Table {} -> True
+      CodeBlock {} -> fenceAt a
+      Mermaid _ -> fenceAt a
+      Tikz _ -> fenceAt a
+      MathBlock _ -> fenceAt a
+      HtmlBlock _ _ -> fenceAt a
+      _ -> False
+    fenceAt a = case atMay lines' (a - 1) of
+      Just l ->
+        let spaces = T.length (T.takeWhile (== ' ') l)
+         in spaces <= 3 && any (`T.isPrefixOf` T.drop spaces l) ["```", "~~~"]
+      Nothing -> False
+
+-- | How many cells the parser cuts a line into as a row of a table: up to
+-- three spaces and then a pipe start it, each pipe without a backslash
+-- before it ends a cell, and what is after the last one is a cell unless
+-- it is only spaces and tabs.
+cellCount :: Text -> Int
+cellCount l =
+  let spaces = min 3 (T.length (T.takeWhile (== ' ') l))
+      afterSpaces = T.drop spaces l
+      t = fromMaybe afterSpaces (T.stripPrefix "|" afterSpaces)
+      pipes = [i | (i, (previous, c)) <- zip [0 :: Int ..] (zip (' ' : T.unpack t) (T.unpack t)), c == '|', previous /= '\\']
+      final = maybe t (\i -> T.drop (i + 1) t) (lastMay pipes)
+   in length pipes + (if T.all (`elem` [' ', '\t']) final then 0 else 1)
 
 -- | Property 6: the reader agrees with the parser. The rows are the
 -- table's lines after its delimiter row; a readable row's category, payer
@@ -278,7 +396,7 @@ agreesWithParser settings page = case readMonth settings november page of
                             .&&. e.payer === payerIn (cellAt "paid by" cells)
                     | (r, cells) <- zip m.rows body
                     ]
-     in tableRows .&&. m.outside === pipeLines page
+     in tableRows .&&. m.outside === rowLikeLines page
   where
     noteAlone n = case spans ("| x |\n|---|\n| " <> T.replace "|" "\\|" n <> " |\n") of
       [(_, Table _ _ [[cell]])] -> cell
@@ -311,13 +429,30 @@ appendChecks settings expense page written =
         counterexample "one insertion" (isJust (insertion base written))
           .&&. ( if isNothing old.table
                    then counterexample "a new table" (T.isInfixOf (headerLine <> ending <> delimiterLine <> ending) (ending <> inserted <> ending))
-                   else counterexample "one line" (T.length inserted === maybe 0 (\r -> T.length r.source) newRow + (if base == page then T.length ending else 0))
+                   else counterexample ("one line: " <> show inserted) (maybe False (\r -> inserted `elem` ([r.source <> e | e <- ["\r\n", "\n", "\r"], base == page] <> [ending <> r.source | unended] <> [r.source | base /= page])) newRow)
                )
           .&&. take (length old.rows) new.rows === old.rows
           .&&. length new.rows === length old.rows + 1
           .&&. fmap (fmap plain . (\r -> r.reading)) newRow === Just (Right wanted)
           .&&. map snd new.outside === map snd old.outside
           .&&. conjoin [counterexample ("unreadable row " <> show r.line) (atMay (textLines written) (r.line - 1) === Just r.source) | r <- old.rows, isLeft r.reading]
+
+-- | Whether the last row of a written page's expenses table, as the
+-- parser reads it, holds no mention at any depth in its category's cell,
+-- nor in its payer's cell when the payer is a name. Such a mention would
+-- tell its user.
+noMentionWritten :: Payer -> Text -> Property
+noMentionWritten payer written = case parserTable written of
+  Nothing -> counterexample "no expenses table" False
+  Just (_, names, body) ->
+    let cell n = fromMaybe [] (elemIndex n names >>= \i -> lastMay body >>= (`atMay` i))
+        mentionsIn n = [l | Mention l <- allInlines [Plain (cell n)]]
+     in counterexample "a mention in the category" (mentionsIn "category" === [])
+          .&&. counterexample "a mention in the payer's name" (if isNamedPayer payer then mentionsIn "paid by" === [] else property True)
+  where
+    isNamedPayer = \case
+      Named _ -> True
+      _ -> False
 
 -- | The text a longer text holds in one place more than a shorter one:
 -- 'Just' when the longer is the shorter with one run of text put in.
@@ -353,6 +488,9 @@ spec = describe "Wiki.Core.Budget" $ do
                    , Para [Str "| cut | off |"]
                    , CodeBlock [] Nothing "| a | b |\n|---|---|\n"
                    ]
+    it "reads a mention after a backslash in a cell: an escaped at-sign is still a mention" $
+      map snd (spans "| a |\n|---|\n| Gifts for \\@ada |\n")
+        `shouldBe` [Table [AlignDefault] [[Str "a"]] [[[Str "Gifts for ", Mention "ada"]]]]
     it "gives a table's lines without the blank lines after it" $
       map fst (spans "| a | b |\r\n|---|---|\r\n| 1 | 2 |\r\n\r\n\r\nText") `shouldBe` [Just (1, 3), Just (6, 6)]
     it "reads a list marked {.budget} as a box of that class around the list" $
@@ -382,15 +520,32 @@ spec = describe "Wiki.Core.Budget" $ do
       readAmount 0 Nothing "42,5" `shouldBe` Nothing
       readAmount 3 Nothing "1,234" `shouldBe` Just 1234
       readAmount 3 Nothing "42.505" `shouldBe` Just 42505
-    it "reads fifteen digits and no more" $ do
+    it "reads up to the largest amount in minor units, whatever the spelling" $ do
       readTwo "9999999999999.99" `shouldBe` Just largestAmount
       readTwo "99999999999999.99" `shouldBe` Nothing
+      readTwo "10000000000000" `shouldBe` Nothing
+      readTwo "0000000000000001.00" `shouldBe` Just 100
+      readAmount 0 Nothing "999999999999999" `shouldBe` Just largestAmount
+    it "takes a code of three ASCII letters as written, before its case is changed" $ do
+      readCurrency "uſd" `shouldBe` Nothing
+      readAmount 2 (readCurrency "USD") "42 UſD" `shouldBe` Nothing
+      readAmount 2 (readCurrency "USD") "42 usd" `shouldBe` Just 4200
+    it "reads the code after a no-break space, as a group's separator" $
+      map readTwo ["42,50\x00A0PLN", "42,50\x202FPLN", "1 234,50\x00A0PLN"] `shouldBe` map Just [4250, 4250, 123450]
     it "writes an ASCII minus, the point and the minor digits, no groups and no code" $ do
       map (writeAmount 2) [-123450, 5, 0, 4250] `shouldBe` ["-1234.50", "0.05", "0.00", "42.50"]
       writeAmount 0 1234 `shouldBe` "1234"
       writeAmount 3 (-1) `shouldBe` "-0.001"
     it "has two minor digits for every currency" $
       map minorDigits [Nothing, readCurrency "JPY", readCurrency "KWD"] `shouldBe` [2, 2, 2]
+    prop "reads back as the same amount what it read, written again, within bounds" $
+      coverage . forAll (elements [0, 2, 3]) $ \m -> forAll genSpelling $ \written ->
+        let got = readAmount m pln written
+         in cover 15 (isJust got) "read"
+              . cover 10 (isNothing got) "refused"
+              $ case got of
+                Nothing -> property True
+                Just v -> counterexample (toS (writeAmount m v)) (abs v <= largestAmount .&&. readAmount m pln (writeAmount m v) === Just v)
     prop "reads back what it writes, within bounds, with or without the code (property 8)" $
       forAll (elements [0, 2, 3]) $ \m -> forAll (oneof [choose (-largestAmount, largestAmount), choose (-1000, 1000)]) $ \n ->
         readAmount m pln (writeAmount m n) === Just n .&&. readAmount m pln (writeAmount m n <> " PLN") === Just n
@@ -413,6 +568,23 @@ spec = describe "Wiki.Core.Budget" $ do
     it "takes the first item of each name, ignores others, and keeps the defaults for what it cannot read" $
       readSettings "{.budget}\n- Currency: euro\n- Settlement: maybe\n- Colour: red\n- Categories:\n  - (was x)\n- Currency: PLN\n"
         `shouldBe` defaultSettings
+    it "reads a former name with parentheses of its own" $ do
+      (readSettings "{.budget}\n- Categories:\n  - Meals (was Food (was reimbursed) expenses)\n").categories
+        `shouldBe` [Category "Meals" ["Food (was reimbursed) expenses"]]
+      (readSettings "{.budget}\n- Categories:\n  - Car (shared)\n  - Trips (was Travel (abroad)) (was Holidays)\n  - Odd (was x\n").categories
+        `shouldBe` [Category "Car (shared)" [], Category "Trips" ["Travel (abroad)", "Holidays"], Category "Odd (was x" []]
+    it "reads the names of the settings in ASCII's case only" $
+      do
+        readSettings "{.budget}\n- ſettlement: on\n" `shouldBe` defaultSettings
+        readSettings "{.budget}\n- SETTLEMENT: ON\n" `shouldBe` defaultSettings {settlement = True}
+    it "finds a category by its own name before another's former name" $ do
+      let s = readSettings "{.budget}\n- Categories:\n  - food (was groceries)\n  - groceries\n"
+      fmap (\c -> c.name) (categoryOf s "groceries") `shouldBe` Just "groceries"
+      fmap (\c -> c.name) (categoryOf s "Food") `shouldBe` Just "food"
+    prop "finds each category by its own name, whatever the order of the list" $
+      forAll genSettings $ \settings -> forAll (shuffle settings.categories) $ \cs ->
+        let shuffled = settings {categories = cs <> [Category w [] | c <- cs, w <- c.was]}
+         in conjoin [fmap (\x -> x.name) (categoryOf shuffled c.name) === Just c.name | c <- shuffled.categories]
     it "reads several former names, and finds a category by any of its names without case" $ do
       let s = readSettings "{.budget}\n- Categories:\n  - meals (was food) (was Groceries)\n  - home\n"
       s.categories `shouldBe` [Category "meals" ["food", "Groceries"], Category "home" []]
@@ -457,6 +629,52 @@ spec = describe "Wiki.Core.Budget" $ do
           m = monthOf defaultSettings page
       map (\r -> r.line) m.rows `shouldBe` [7]
       m.outside `shouldBe` [(9, "| 2 | food | 3 |"), (10, "| 3 | food | 4 |")]
+    it "reports a line cut off from the table that has a cell's pipe, though it does not start with one" $
+      (monthOf defaultSettings "| Day | Category | Amount |\n|---|---|---|\n| 1 | food | 2 |\n\n2 | food | 3\nNo pipe here, or an escaped \\| one.\n").outside
+        `shouldBe` [(5, "2 | food | 3")]
+    it "reports every line cut into three cells or more outside the tables and the fences, in any block" $ do
+      let page =
+            T.unlines
+              [ "| Day | Category | Amount |"
+              , "|---|---|---|"
+              , "| 1 | food | 2 |"
+              , ""
+              , "    2 | food | 3"
+              , ""
+              , "> q"
+              , "3 | food | 4"
+              , ""
+              , "- i"
+              , "4 | food | 5"
+              , ""
+              , "# 5 | food | 6"
+              , ""
+              , "<div>"
+              , "6 | food | 7"
+              , "</div>"
+              , ""
+              , "```"
+              , "7 | food | 8"
+              , "```"
+              , ""
+              , "| Name | Value | More |"
+              , "|---|---|---|"
+              , "| x | 1 | 2 |"
+              , ""
+              , "One | pipe."
+              , "Two | pipes | here."
+              ]
+      map fst (monthOf defaultSettings page).outside `shouldBe` [5, 8, 11, 13, 16, 28]
+    it "reads a cell that Markdown reads as nothing, as a note or in another column" $ do
+      let rowsOf t = map (fmap plain . (\r -> r.reading)) (monthOf defaultSettings ("| Day | Category | Amount | Note | Extra |\n|---|---|---|---|---|\n" <> t)).rows
+      rowsOf "| 1 | food | 2 | {#tag} | {#x} |\n" `shouldBe` [Right (Expense (nov 1) "food" 200 Unknown "{#tag}" [])]
+    it "cuts a row's note where the parser cuts the row: four spaces before its first pipe make an empty first cell" $ do
+      let rowsOf t = map (fmap plain . (\r -> r.reading)) (monthOf defaultSettings ("| Extra | Day | Category | Amount | Note |\n|---|---|---|---|---|\n" <> t)).rows
+      rowsOf "    | 1 | food | 2 | memo |\n" `shouldBe` [Right (Expense (nov 1) "food" 200 Unknown "memo" [])]
+      rowsOf "\t| 1 | food | 2 | memo |\n" `shouldBe` [Right (Expense (nov 1) "food" 200 Unknown "memo" [])]
+      rowsOf "   | x | 1 | food | 2 | memo |\n" `shouldBe` [Right (Expense (nov 1) "food" 200 Unknown "memo" [])]
+      rowsOf "x | 1 | food | 2 | memo\n" `shouldBe` [Right (Expense (nov 1) "food" 200 Unknown "memo" [])]
+      rowsOf "| x | 1 | food | 2 | \x00A0memo\x00A0 |\n" `shouldBe` [Right (Expense (nov 1) "food" 200 Unknown "\x00A0memo\x00A0" [])]
     it "reads no table in a fence, and refuses a page over the cap" $ do
       (monthOf defaultSettings "```\n| Day | Category | Amount |\n|---|---|---|\n```\n").table `shouldBe` Nothing
       readMonth defaultSettings november (T.replicate (longestMonth + 1) "x") `shouldSatisfy` isLeft
@@ -470,13 +688,15 @@ spec = describe "Wiki.Core.Budget" $ do
               Nothing -> 0
          in cover 50 (got (\x -> isJust x.table)) "a table"
               . cover 10 (got (\x -> isNothing x.table)) "no table"
-              . cover 5 (tablesBefore > 0) "another table before the expenses table"
-              . cover 10 ("| 1 | food | 2 |" `T.isInfixOf` shape.text) "a fence holding a table"
+              . cover 3 (tablesBefore > 0) "another table before the expenses table"
+              . cover 5 ("| 1 | food | 2 |" `T.isInfixOf` shape.text) "a fence holding a table"
               . cover 10 (not (T.null shape.text) && not (any (`T.isSuffixOf` shape.text) ["\n", "\r"])) "a last line without an ending"
               . cover 5 (got (any (\r -> length (T.splitOn " | " r.source) /= columnCount) . (\x -> x.rows))) "a row with too few or too many cells"
+              . cover 10 (got (any (\r -> not ("| " `T.isPrefixOf` r.source && " |" `T.isSuffixOf` r.source)) . (\x -> x.rows))) "a row indented, or without its outer pipes"
+              . cover 2 (got (any (\r -> either (const False) (\e -> not (T.null e.note)) r.reading && not ("| " `T.isPrefixOf` r.source)) . (\x -> x.rows))) "a note in such a row"
               . cover 20 (got (any (isLeft . (\r -> r.reading)) . (\x -> x.rows))) "an unreadable row"
               . cover 20 (got (any (\r -> r.occurrence > 0) . (\x -> x.rows))) "equal rows"
-              . cover 10 (got (any (\r -> either (const False) (\e -> "|" `T.isInfixOf` e.note) r.reading) . (\x -> x.rows))) "a pipe in a note"
+              . cover 5 (got (any (\r -> either (const False) (\e -> "|" `T.isInfixOf` e.note) r.reading) . (\x -> x.rows))) "a pipe in a note"
               . cover 20 (got (not . null . (\x -> x.outside))) "lines outside the table"
               . cover 10 ("\r" `T.isInfixOf` shape.text) "carriage returns"
               $ agreesWithParser defaultSettings shape.text
@@ -507,14 +727,39 @@ spec = describe "Wiki.Core.Budget" $ do
       appendExpense settings november expense {day = fromGregorian 2026 12 1} Nothing `shouldBe` Left (DayNotInMonth (fromGregorian 2026 12 1))
       appendExpense settings november expense {amount = largestAmount + 1} Nothing `shouldBe` Left AmountTooLarge
       appendExpense settings november expense {category = " "} Nothing `shouldBe` Left CategoryMissing
-      appendExpense settings november expense {category = "*food*"} Nothing `shouldBe` Left (NotWritable "category")
       appendExpense settings november expense {payer = Named "@ania"} Nothing `shouldBe` Left (NotWritable "payer")
       -- The parser reads text in Unicode's composed form.
       appendExpense settings november expense {category = "cafe\x301"} Nothing `shouldBe` Left (NotWritable "category")
-      appendExpense settings november expense {category = "<b>"} Nothing `shouldBe` Left (NotWritable "category")
       appendExpense settings november expense (Just "Intro\n\n```\nopen fence\n") `shouldBe` Left NoPlaceForTable
       appendExpense settings november expense (Just "## [[!spoiler]] Hidden\n") `shouldBe` Left NoPlaceForTable
       appendExpense settings november expense (Just (T.replicate longestMonth "x")) `shouldBe` Left PageTooLong
+    it "writes a category and a name with Markdown's punctuation as their text" $ do
+      let starred = readSettings "{.budget}\n- Settlement: on\n- Categories:\n  - \\*food\\*\n"
+      map (\c -> c.name) starred.categories `shouldBe` ["*food*"]
+      let written = appendExpense starred november expense {category = "*food*", payer = Named "Jan_K [x](y) `c` :tada:"} Nothing
+      fmap (\t -> map (fmap (\e -> (e.category, e.payer)) . (\r -> r.reading)) (monthOf starred t).rows) written
+        `shouldBe` Right [Right ("*food*", Named "Jan_K [x](y) `c` :tada:")]
+    it "refuses a category or a name that would hold a mention, which would tell that user" $ do
+      appendExpense settings november expense {category = "Gifts for @ada"} Nothing `shouldBe` Left (NotWritable "category")
+      appendExpense settings november expense {payer = Named "Ada (@ada)"} Nothing `shouldBe` Left (NotWritable "payer")
+      -- Logins that cannot be mentioned, which the writer writes as names.
+      appendExpense settings november expense {payer = Login "x @ada"} Nothing `shouldBe` Left (NotWritable "payer")
+      appendExpense settings november expense {payer = Login "@ada"} Nothing `shouldBe` Left (NotWritable "payer")
+    it "writes an at-sign that mentions nobody as text" $
+      fmap (\t -> map (fmap (\e -> (e.category, e.payer)) . (\r -> r.reading)) (monthOf settings t).rows) (appendExpense settings november expense {category = "ann@example.org", payer = Login "ann@example.org"} Nothing)
+        `shouldBe` Right [Right ("ann@example.org", Named "ann@example.org")]
+    it "keeps a blank line before a new table after a last line that ends in a carriage return" $
+      fmap (\t -> (T.take 12 t, map (\r -> r.line) (monthOf settings t).rows)) (appendExpense settings november expense (Just "Intro\nLast\r"))
+        `shouldBe` Right ("Intro\nLast\r\r", [6])
+    it "takes a line of no-break spaces for no blank line, as Markdown does" $
+      fmap (\t -> map (\r -> r.line) (monthOf settings t).rows) (appendExpense settings november expense (Just "Intro\n\x00A0\n"))
+        `shouldBe` Right [6]
+    it "writes a year of fewer than four digits with four" $ do
+      let early = Time.YearMonth 5 11
+          written = appendExpense settings early expense {day = fromGregorian 5 11 3} Nothing
+      written `shouldSatisfy` either (const False) ("| 0005-11-03 |" `T.isInfixOf`)
+      fmap (\t -> map (fmap (\e -> e.day) . (\r -> r.reading)) (either (panic . toS) identity (readMonth settings early t)).rows) written
+        `shouldBe` Right [Right (fromGregorian 5 11 3)]
     it "writes a login that cannot be mentioned as plain text, read back as a name" $
       fmap (\t -> map (fmap (\e -> e.payer) . (\r -> r.reading)) (monthOf settings t).rows) (appendExpense settings november expense {payer = Login "github:12 Ann"} Nothing)
         `shouldBe` Right [Right (Named "github:12 Ann")]
@@ -524,25 +769,34 @@ spec = describe "Wiki.Core.Budget" $ do
             result = appendExpense s november e Nothing
          in cover 10 ("|" `T.isInfixOf` e.note) "a pipe in the note"
               . cover 10 ("\\" `T.isInfixOf` e.note) "a backslash in the note"
-              . cover 5 (s.settlement && isLogin e.payer && isNamed wanted.payer) "a login written as a name"
+              . cover 1 (s.settlement && isLogin e.payer && isNamed wanted.payer) "a login written as a name"
               . cover 20 (e.amount < 0) "a refund"
+              . cover 2 (mentioning wanted.category || mentioningPayer wanted.payer) "a name that holds a mention"
               $ case result of
+                Left (NotWritable "category") | mentioning wanted.category -> property True
+                Left (NotWritable "payer") | mentioningPayer wanted.payer -> property True
                 Left err -> counterexample (show err) False
-                Right t -> map (fmap plain . (\r -> r.reading)) (monthOf s t).rows === [Right wanted]
+                Right t ->
+                  map (fmap plain . (\r -> r.reading)) (monthOf s t).rows === [Right wanted]
+                    .&&. noMentionWritten wanted.payer t
     prop "changes no byte but its own, reads back, and keeps the unreadable rows (properties 2, 3, 5, 7)" $
       coverage . forAll genSettings $ \s -> forAll genPage $ \shape -> forAll (genExpense s) $ \e ->
         let result = appendExpense s november e (Just shape.text)
             wanted = writtenExpense s e
-            mustWrite = not (shape.hasTable && s.settlement && not shape.paidBy) && not (shape.hasTable && not (T.null wanted.note) && not shape.noteColumn) && not (not shape.hasTable && shape.trap)
+            mustWrite =
+              not (shape.hasTable && s.settlement && not shape.paidBy)
+                && not (shape.hasTable && not (T.null wanted.note) && not shape.noteColumn)
+                && not (not shape.hasTable && shape.trap)
+                && not (mentioning wanted.category || mentioningPayer wanted.payer)
             unreadable = either (const False) (any (isLeft . (\r -> r.reading)) . (\m -> m.rows)) (readMonth s november shape.text)
          in cover 50 (isRight result) "written"
               . cover 5 (isLeft result) "refused"
               . cover 10 (isRight result && unreadable) "written beside an unreadable row"
               . cover 10 (isRight result && not shape.hasTable) "a new table"
-              . cover 3 (shape.trap && not shape.hasTable) "a page that would hold a new table"
+              . cover 2 (shape.trap && not shape.hasTable) "a page that would hold a new table"
               $ case result of
                 Left err -> counterexample ("refused: " <> show err) (not mustWrite && err /= NotOnlyTheRow)
-                Right written -> appendChecks s e shape.text written
+                Right written -> appendChecks s e shape.text written .&&. noMentionWritten wanted.payer written
   where
     isLogin = \case
       Login _ -> True

@@ -1,5 +1,3 @@
-{-# LANGUAGE PatternSynonyms #-}
-
 -- | A budget's written format (WP5.142 of docs/PLAN.md): the settings in
 -- a sheet's own text, and the expenses of a month in a table on the
 -- month's page.
@@ -29,8 +27,7 @@
 -- Amounts are "Wiki.Core.Budget.Amount"'s.
 module Wiki.Core.Budget
   ( -- * Months
-    type YearMonth
-  , data YearMonth
+    YearMonth
   , monthName
 
     -- * Settings
@@ -64,25 +61,29 @@ module Wiki.Core.Budget
   )
 where
 
+import Data.Char (isAsciiUpper)
+import Data.IntSet qualified as IntSet
 import Data.List (elemIndex, zip4)
 import Data.Map.Strict qualified as Map
 import Data.Sequence qualified as Seq
 import Data.Set qualified as Set
 import Data.Text qualified as T
-import Data.Time (Day, defaultTimeLocale, formatTime, fromGregorianValid)
+import Data.Time (Day, defaultTimeLocale, formatTime, fromGregorianValid, toGregorian)
 import Data.Time.Calendar (DayPeriod (..))
-import Data.Time.Calendar.Month (data YearMonth)
 import Data.Time.Calendar.Month qualified as Time
 import Protolude
 import Wiki.Core.Budget.Amount (Currency, largestAmount, minorDigits, readAmount, readCurrency, writeAmount)
-import Wiki.Core.Markdown.Ast (Block (..), Inline (..), ListItem (..), classes, mentionsWhole, parseMarkdown, parseWithSpans, plainText)
+import Wiki.Core.Markdown.Ast (Block (..), Inline (..), ListItem (..), allInlines, classes, mentionsWhole, parseMarkdown, parseWithSpans, plainText)
 import Wiki.Core.Markdown.Day (dayOfTitle)
 
 ----------------------------------------------------------------------
 -- Months
 
--- | 'YearMonth' is a month of a year: @time@'s 'Time.Month', which the
--- pattern 'YearMonth' builds and takes apart (@YearMonth 2026 11@).
+-- | 'YearMonth' is a month of a year: @time@'s 'Time.Month', which
+-- @time@'s pattern 'Time.YearMonth' builds and takes apart
+-- (@YearMonth 2026 11@). The pattern is not exported again from here:
+-- GHC 9.10, the oldest the wiki builds with, has no way to name it in a
+-- list of exports that GHC 9.14 does not warn about.
 type YearMonth = Time.Month
 
 -- | A month's name in English, with its year: @November 2026@.
@@ -158,7 +159,7 @@ readSettings source = case parseMarkdown source of
           named key = Map.lookup key entries
        in Settings
             { currency = named "currency" >>= readCurrency . fst
-            , settlement = maybe False ((== "on") . T.toCaseFold . T.strip . fst) (named "settlement")
+            , settlement = maybe False ((== "on") . asciiLower . T.strip . fst) (named "settlement")
             , categories = case maybe [] (categoriesOf . snd) (named "categories") of
                 [] -> defaultCategories
                 cs -> cs
@@ -170,13 +171,20 @@ readSettings source = case parseMarkdown source of
         | Just xs <- textOf first'
         , (key, value) <- T.breakOn ":" (plainText xs)
         , not (T.null value) ->
-            Just (T.toCaseFold (T.strip key), (T.drop 1 value, rest))
+            Just (asciiLower (T.strip key), (T.drop 1 value, rest))
       _ -> Nothing
     categoriesOf rest = firstOfEach (\c -> T.toCaseFold c.name) [c | List _ items <- take 1 [b | b@(List _ _) <- rest], ListItem _ (first' : _) <- items, Just xs <- [textOf first'], Just c <- [readCategory (plainText xs)]]
     textOf = \case
       Para xs -> Just xs
       Plain xs -> Just xs
       _ -> Nothing
+
+-- | Text with its ASCII letters in lower case, and no other letter
+-- changed: the names the format gives (@Currency@, @Paid by@, @on@) are
+-- compared so, and no letter of another script is taken for one of them
+-- (@ſ@ is no @s@ here, as Unicode's case folding would make it).
+asciiLower :: Text -> Text
+asciiLower = T.map (\c -> if isAsciiUpper c then toLower c else c)
 
 -- | The first element of each key, in the order given.
 firstOfEach :: (Ord k) => (a -> k) -> [a] -> [a]
@@ -189,24 +197,51 @@ firstOfEach key = go mempty
       [] -> []
 
 -- | A category written as an item: its name, then any number of
--- @(was old name)@, each old name not empty. 'Nothing' for an empty name.
+-- @(was old name)@, each old name not empty. A group's parentheses are
+-- matched from its closing one, so a former name may hold parentheses of
+-- its own: @Meals (was Food (was reimbursed) expenses)@ is @Meals@, once
+-- @Food (was reimbursed) expenses@. A group in parentheses that does not
+-- start with @was@ is part of the name (@Car (shared)@). 'Nothing' for an
+-- empty name.
 readCategory :: Text -> Maybe Category
 readCategory written = go (T.strip written) []
   where
-    go t olds = case T.stripSuffix ")" t of
-      Just inner
-        | (before, old) <- T.breakOnEnd "(was " inner
-        , not (T.null before)
+    go t olds = case lastGroup t of
+      Just (before, inside)
+        | Just old <- T.stripPrefix "was " inside
         , not (T.null (T.strip old)) ->
-            go (T.strip (T.dropEnd 5 before)) (T.strip old : olds)
+            if T.null (T.strip before) then Nothing else go (T.strip before) (T.strip old : olds)
       _ -> if T.null t then Nothing else Just (Category t olds)
 
--- | The sheet's category a row's category names: the one whose name or a
--- former name it is, compared without case. 'Nothing' for a name that is
--- no category of the sheet, which is still read and summed under its own
--- name.
+-- | The text before the group in parentheses that ends a text, and the
+-- group's inside: the @(@ that matches the last @)@, counting the
+-- parentheses between them. 'Nothing' when the text does not end with
+-- @)@, or its @(@ is missing.
+lastGroup :: Text -> Maybe (Text, Text)
+lastGroup t = do
+  guard (")" `T.isSuffixOf` t)
+  fromEnd <- matching (0 :: Int) (zip [0 :: Int ..] (reverse (T.unpack t)))
+  let open = T.length t - 1 - fromEnd
+  Just (T.take open t, T.dropEnd 1 (T.drop (open + 1) t))
+  where
+    matching depth = \case
+      (i, c) : rest
+        | c == ')' -> matching (depth + 1) rest
+        | c == '(' && depth == 1 -> Just i
+        | c == '(' -> matching (depth - 1) rest
+        | otherwise -> matching depth rest
+      [] -> Nothing
+
+-- | The sheet's category a row's category names, compared without case:
+-- the one whose name it is, or else the first whose former name it is. A
+-- category's own name comes first, so a former name never hides a
+-- category of the sheet that has that name now. 'Nothing' for a name
+-- that is no category of the sheet, which is still read and summed under
+-- its own name.
 categoryOf :: Settings -> Text -> Maybe Category
-categoryOf settings written = find (\c -> key `elem` map T.toCaseFold (c.name : c.was)) settings.categories
+categoryOf settings written =
+  find (\c -> key == T.toCaseFold c.name) settings.categories
+    <|> find (\c -> key `elem` map T.toCaseFold c.was) settings.categories
   where
     key = T.toCaseFold (T.strip written)
 
@@ -220,10 +255,17 @@ data Month = Month
   , rows :: [Row]
   -- ^ The table's rows, in the order of the source.
   , outside :: [(Int, Text)]
-  -- ^ The lines of the page's paragraphs (at its top level) that start
-  -- with @|@, with their line numbers from 1: rows cut off from a table
-  -- by a blank line, or a table written right under a line of text. They
-  -- are no rows, and the sheet says so.
+  -- ^ The lines that look like rows and are no rows, with their line
+  -- numbers from 1: every line of the page that is cut into three cells
+  -- or more ('splitCells'; a day, a category and an amount need two
+  -- pipes), and is neither a line of a table at the top of the page nor
+  -- a line of a fenced block there. So a row cut off from the table by a
+  -- blank line, indented into code, written right under a line of text,
+  -- or taken into a quotation, a list, a box, a heading or an HTML block
+  -- is reported, and the sheet says so: by line, whatever block the
+  -- parser made of it. The price: a line of prose with two pipes, a
+  -- table inside a box or a list, and a fenced example inside a list item
+  -- are reported too. On a month's page that is a notice, never a loss.
   }
   deriving stock (Eq, Show)
 
@@ -288,7 +330,7 @@ data RowProblem
 rowProblemText :: YearMonth -> RowProblem -> Text
 rowProblemText m = \case
   NotADay t -> "\"" <> t <> "\" is not a day of " <> monthName m <> "."
-  NotInMonth d -> toS (formatTime defaultTimeLocale "%Y-%m-%d" d) <> " is not a day of " <> monthName m <> "."
+  NotInMonth d -> isoDay d <> " is not a day of " <> monthName m <> "."
   NoCategory -> "The expense has no category."
   NotAnAmount t -> "\"" <> t <> "\" is not an amount."
 
@@ -345,23 +387,36 @@ longestMonth = 64 * 1024
 -- 'Left' for a page longer than 'longestMonth', for a text that is no
 -- Markdown, and for a table whose lines and rows do not agree.
 readMonth :: Settings -> YearMonth -> Text -> Either Text Month
-readMonth settings m source
+readMonth settings m source = fst <$> readMonthCells settings m source
+
+-- | A month's page read as 'readMonth' reads it, with the cells of the
+-- expenses table's rows as the parser read them in the whole page, one
+-- list of cells a row. The writer's check looks at the inlines of the
+-- row it added: 'Expense' keeps only a cell's plain text.
+readMonthCells :: Settings -> YearMonth -> Text -> Either Text (Month, [[[Inline]]])
+readMonthCells settings m source
   | T.length source > longestMonth = Left (monthName m <> "'s page is too long to read.")
   | otherwise = do
       blocks <- first (const (monthName m <> "'s page could not be read as Markdown.")) (parseWithSpans source)
       let pageLines = Seq.fromList (map fst (lineSplits source))
           lineAt n = fromMaybe "" (Seq.lookup (n - 1) pageLines)
-          -- A paragraph split around display math is several blocks on
-          -- the same lines: each line once.
-          outside =
-            Map.toAscList . Map.fromList $
-              [ (n, lineAt n)
-              | (Just (start, end), Para _) <- blocks
+          -- The lines of the tables and the fenced blocks at the top of
+          -- the page, which hold no row-like line by mistake.
+          kept =
+            IntSet.fromList
+              [ n
+              | (Just (start, end), b) <- blocks
+              , isTable b || (isFenced b && opensFence (lineAt start))
               , n <- [start .. end]
-              , "|" `T.isPrefixOf` T.stripStart (lineAt n)
               ]
+          outside =
+            [ (n, l)
+            | (n, l) <- zip [1 ..] (toList pageLines)
+            , not (IntSet.member n kept)
+            , length (splitCells l) >= 3
+            ]
       case head [(start, end, header, body) | (Just (start, end), Table _ header body) <- blocks, isExpenses header] of
-        Nothing -> Right Month {table = Nothing, rows = [], outside}
+        Nothing -> Right (Month {table = Nothing, rows = [], outside}, [])
         Just (start, end, header, body) -> do
           let columns = columnsOf header
               bodyLines = [start + 2 .. end]
@@ -374,7 +429,31 @@ readMonth settings m source
                 [ Row {line = n, source = s, occurrence, reading = readRow settings m columns cells s}
                 | (n, s, occurrence, cells) <- zip4 bodyLines sources occurrences body
                 ]
-          Right Month {table = Just TablePlace {firstLine = start, lastLine = end, columns}, rows, outside}
+          Right (Month {table = Just TablePlace {firstLine = start, lastLine = end, columns}, rows, outside}, body)
+
+-- | Whether a block is a table.
+isTable :: Block -> Bool
+isTable = \case
+  Table {} -> True
+  _ -> False
+
+-- | Whether a block can be a fence's: code, or a fence the wiki renders.
+isFenced :: Block -> Bool
+isFenced = \case
+  CodeBlock {} -> True
+  Mermaid _ -> True
+  Tikz _ -> True
+  MathBlock _ -> True
+  HtmlBlock _ _ -> True
+  _ -> False
+
+-- | Whether a line opens a fence: three backticks or tildes after up to
+-- three spaces. An indented code block opens with none, and its lines
+-- are read for rows as any other.
+opensFence :: Text -> Bool
+opensFence l =
+  let t = T.drop (T.length (T.takeWhile (== ' ') (T.take 3 l))) l
+   in "```" `T.isPrefixOf` t || "~~~" `T.isPrefixOf` t
 
 -- | Whether a table's header names the expenses table's columns.
 isExpenses :: [[Inline]] -> Bool
@@ -385,7 +464,7 @@ isExpenses header = all (`elem` columnsOf header) [DayColumn, CategoryColumn, Am
 columnsOf :: [[Inline]] -> [Column]
 columnsOf header = snd (mapAccumL pick [] header)
   where
-    pick seen cell = case named (T.toCaseFold (T.strip (plainText cell))) of
+    pick seen cell = case named (asciiLower (T.strip (plainText cell))) of
       Just c | c `notElem` seen -> (c : seen, c)
       _ -> (seen, OtherColumn)
     named = \case
@@ -408,12 +487,15 @@ readRow settings m columns cells source = do
   amount <- maybe (Left (NotAnAmount amountText)) Right (readAmount (minorDigits settings.currency) settings.currency amountText)
   let payer = payerOf (cellOf PaidByColumn)
       (noteSource, inlines) = case columnIndex NoteColumn of
-        Just i -> (T.replace "\\|" "|" (fromMaybe "" (atMay (splitCells source) i)), fromMaybe [] (atMay cells i))
+        Just i -> (T.replace "\\|" "|" (fromMaybe "" (atMay sourceCells i)), fromMaybe [] (atMay cells i))
         Nothing -> ("", [])
   Right Expense {day, category, amount, payer, note = noteSource, noteInlines = inlines}
   where
     columnIndex c = elemIndex c columns
     cellOf c = fromMaybe [] (columnIndex c >>= atMay cells)
+    -- The line cut as the parser cuts it, so that the note's source is
+    -- the cell the parser read as the note.
+    sourceCells = splitCells source
 
 -- | A day's cell read in a month: an ISO date of the month, or the
 -- number of one of its days.
@@ -423,10 +505,18 @@ readDay m t
   | T.length t `elem` [1, 2]
   , T.all isDigit t
   , Just n <- readMaybe (T.unpack t) :: Maybe Int
-  , YearMonth y mo <- m
+  , Time.YearMonth y mo <- m
   , Just d <- fromGregorianValid y mo n =
       Right d
   | otherwise = Left (NotADay t)
+
+-- | A day as the writer writes it, @YYYY-MM-DD@: the year with four
+-- digits at least (@0005-11-03@), as 'readDay' reads it.
+isoDay :: Day -> Text
+isoDay d =
+  let (y, mo, dd) = toGregorian d
+      padded n t = T.justifyRight n '0' t
+   in padded 4 (show y) <> "-" <> padded 2 (show mo) <> "-" <> padded 2 (show dd)
 
 -- | Who paid, from the "Paid by" cell.
 payerOf :: [Inline] -> Payer
@@ -436,28 +526,40 @@ payerOf = \case
     "" -> Unknown
     t -> Named t
 
--- | The cells of a row's line as written, each trimmed: the line cut at
--- each @|@ that does not follow a backslash, without the pipe that starts
--- the line and the one that ends it. The parser cuts a row the same way,
--- before it reads its cells' Markdown.
+-- | The cells of a row's line as written, cut as the parser cuts a row
+-- (commonmark-extensions' pipe tables) before it reads each cell's
+-- Markdown: up to three spaces at the start are dropped; a @|@ right
+-- after them is the row's outer pipe, and anything else (a fourth space,
+-- a tab) is the start of the first cell; the rest is cut at each @|@
+-- that does not follow a backslash; a last part of spaces and tabs only
+-- is no cell. Each cell is trimmed of spaces and tabs, and of nothing
+-- else: a no-break space is the cell's text.
 splitCells :: Text -> [Text]
-splitCells line = map T.strip (cut (T.strip line))
+splitCells line =
+  let indent = T.length (T.takeWhile (== ' ') (T.take 3 line))
+      afterIndent = T.drop indent line
+      inner = fromMaybe afterIndent (T.stripPrefix "|" afterIndent)
+      parts = cutAtPipes inner
+      cells = case lastMay parts of
+        Just final | T.all isSpaceOrTab final -> take (length parts - 1) parts
+        _ -> parts
+   in map (T.dropAround isSpaceOrTab) cells
+
+-- | Text cut at each @|@ that does not follow a backslash: the parts
+-- between them, the escaped pipes kept as written.
+cutAtPipes :: Text -> [Text]
+cutAtPipes = go "" . T.unpack
   where
-    cut t =
-      let parts = go "" (T.unpack t)
-          dropFirst = case parts of
-            "" : rest | "|" `T.isPrefixOf` t -> rest
-            ps -> ps
-          dropLast = case unsnoc' dropFirst of
-            Just (ps, "") | "|" `T.isSuffixOf` t, not ("\\|" `T.isSuffixOf` t) -> ps
-            _ -> dropFirst
-       in dropLast
     go acc = \case
       '\\' : '|' : rest -> go ('|' : '\\' : acc) rest
       '|' : rest -> T.pack (reverse acc) : go "" rest
       c : rest -> go (c : acc) rest
       [] -> [T.pack (reverse acc)]
-    unsnoc' xs = (\l -> (take (length xs - 1) xs, l)) <$> lastMay xs
+
+-- | A space or a tab: the white space commonmark trims and counts as
+-- blank.
+isSpaceOrTab :: Char -> Bool
+isSpaceOrTab c = c == ' ' || c == '\t'
 
 -- | The lines of a text, each with its line ending (@\\r\\n@, @\\r@ or
 -- @\\n@, as commonmark counts lines), the last one with an empty ending
@@ -495,7 +597,9 @@ data WriteError
     NoNoteColumn
   | -- | The row would not read back as the expense: this field of it
     -- (@day@, @category@, @amount@, @payer@, @note@) would read
-    -- otherwise, or not at all.
+    -- otherwise, or not at all. A category, or a payer named by text,
+    -- whose cell would hold a mention is refused so too: saving the page
+    -- would tell that user, whom nobody chose.
     NotWritable Text
   | -- | The page has no expenses table, and a table written at its end
     -- would not be one: the page ends inside a block that would take it
@@ -536,7 +640,8 @@ delimiterLine = "|---|---|--:|---|---|"
 -- is off; a login that cannot be written as a mention
 -- ("Wiki.Core.Markdown.Ast"'s 'mentionsWhole') a person named by it; an
 -- empty name no payer. The note's inlines are left as given: the writer
--- does not read them.
+-- does not read them. A login such as @x \@ada@ becomes a name that
+-- holds a mention of someone else, which 'appendExpense' refuses.
 writtenExpense :: Settings -> Expense -> Expense
 writtenExpense settings e =
   e
@@ -557,10 +662,28 @@ writtenExpense settings e =
 oneLine :: Text -> Text
 oneLine = T.strip . T.intercalate " " . map fst . lineSplits
 
--- | Text as a cell writes it: on one line, trimmed, each @|@ written
--- @\\|@.
+-- | A note as a cell writes it: Markdown as typed, on one line,
+-- trimmed, each @|@ written @\\|@ so that it cuts no cell.
 cellText :: Text -> Text
 cellText = T.replace "|" "\\|" . oneLine
+
+-- | Text as a cell writes it to be read as that text and not as Markdown
+-- (a category, a person's name): on one line, trimmed, a backslash
+-- before each punctuation mark that Markdown or the wiki would read
+-- (@*food*@ is written @\\*food\\*@), but for @[@, since @\\[@ starts
+-- display math: a @]@ escaped is enough to make no link, image or wiki
+-- link of it. Each @|@ is written @\\\\|@: the table's own escape, then
+-- Markdown's, so that it cuts no cell and makes no inline spoiler. A
+-- mention cannot be escaped: the wiki finds mentions in the parsed text,
+-- where @\\\@ada@ has become @\@ada@. So a name that holds one is refused
+-- by the writer's check ('appendExpense').
+literalCell :: Text -> Text
+literalCell = T.concatMap escape . oneLine
+  where
+    escape c
+      | c == '|' = "\\\\|"
+      | c `elem` ("\\`*_{}]<>!~$&:^" :: [Char]) = T.pack ['\\', c]
+      | otherwise = T.singleton c
 
 -- | A row's line for these columns: each cell between @ | @, an empty
 -- cell for a column the writer does not fill.
@@ -568,13 +691,13 @@ rowLine :: Settings -> [Column] -> Expense -> Text
 rowLine settings columns e = "| " <> T.intercalate " | " (map cell columns) <> " |"
   where
     cell = \case
-      DayColumn -> toS (formatTime defaultTimeLocale "%Y-%m-%d" e.day)
-      CategoryColumn -> cellText e.category
+      DayColumn -> isoDay e.day
+      CategoryColumn -> literalCell e.category
       AmountColumn -> writeAmount (minorDigits settings.currency) e.amount
       PaidByColumn -> case e.payer of
         Unknown -> ""
         Login l -> "@" <> l
-        Named t -> cellText t
+        Named t -> literalCell t
       NoteColumn -> cellText e.note
       OtherColumn -> ""
 
@@ -595,8 +718,11 @@ rowLine settings columns e = "| " <> T.intercalate " | " (map cell columns) <> "
 -- without a "Note" column refuses an expense with a note, so that no
 -- payer and no note is lost. The result is read again ('readMonth') and
 -- checked: the same rows, each line where it was, and the new row last,
--- read as the expense; the same lines outside the table. Anything that
--- does not fit is an error, and nothing is written.
+-- read as the expense; the same lines outside the table. The new row's
+-- category cell, and its payer's cell when the payer is a name, must
+-- hold no mention: a mention's plain text is its @\@login@, so the
+-- reading alone would not show one, and saving the page would tell that
+-- user. Anything that does not fit is an error, and nothing is written.
 appendExpense :: Settings -> YearMonth -> Expense -> Maybe Text -> Either WriteError Text
 appendExpense settings m expense page = do
   let wanted = writtenExpense settings expense
@@ -623,15 +749,31 @@ appendExpense settings m expense page = do
       let row = rowLine settings [DayColumn, CategoryColumn, AmountColumn, PaidByColumn, NoteColumn] wanted
           newTable = T.intercalate pageEnding [headerLine, delimiterLine, row] <> pageEnding
           lastEnding = maybe "" snd (lastMay splits)
-          lastBlank = maybe True (T.null . T.strip . fst) (lastMay splits)
-          lead = (if not (null splits) && T.null lastEnding then pageEnding else "") <> (if lastBlank then "" else pageEnding)
+          lastBlank = maybe True (T.all isSpaceOrTab . fst) (lastMay splits)
+          -- The blank line takes the last line's own ending: after a
+          -- lone carriage return, a line feed would make one line ending
+          -- of the two, and no blank line.
+          lead
+            | null splits = ""
+            | T.null lastEnding = pageEnding <> (if lastBlank then "" else pageEnding)
+            | otherwise = if lastBlank then "" else lastEnding
           firstNew = length splits + (if lastBlank then 1 else 2)
       pure (text <> lead <> newTable, firstNew + 2)
   when (T.length written > longestMonth) (Left PageTooLong)
-  after <- first (const NotOnlyTheRow) (readMonth settings m written)
+  (after, cells) <- first (const NotOnlyTheRow) (readMonthCells settings m written)
   when (isNothing before.table && fmap (\p -> p.firstLine) after.table /= Just (newLine - 2)) (Left NoPlaceForTable)
   let (kept, added) = splitAt (length before.rows) after.rows
-      newSource = rowLine settings (maybe [] (\p -> p.columns) after.table) wanted
+      newColumns = maybe [] (\p -> p.columns) after.table
+      newSource = rowLine settings newColumns wanted
+      -- Whether the new row's cell of this column holds a mention, at
+      -- any depth of its inlines.
+      mentionIn c = any isMention (allInlines [Plain (fromMaybe [] (elemIndex c newColumns >>= \i -> lastMay cells >>= (`atMay` i)))])
+      isMention = \case
+        Mention _ -> True
+        _ -> False
+      named = \case
+        Named _ -> True
+        _ -> False
   case added of
     [new]
       | kept == before.rows
@@ -641,6 +783,8 @@ appendExpense settings m expense page = do
       , new.source == newSource
       , new.occurrence == length (filter (\r -> r.source == new.source) kept) -> case new.reading of
           Right got
+            | mentionIn CategoryColumn -> Left (NotWritable "category")
+            | named wanted.payer && mentionIn PaidByColumn -> Left (NotWritable "payer")
             | got {noteInlines = []} == wanted {noteInlines = []} -> Right written
             | got.category /= wanted.category -> Left (NotWritable "category")
             | got.payer /= wanted.payer -> Left (NotWritable "payer")

@@ -28,7 +28,8 @@
 --   opened ("Wiki.App.View.Encrypted"'s @sealScreen@).
 -- * A budget's sheet made from its template: an expense added with its
 --   form, its month's page made and sealed in the browser, its row and the
---   total shown; a second one added and a link followed at once, while its
+--   total shown; a second one, typed while the first is being added (who
+--   paid among it), kept as typed; it is added and a link followed at once, while its
 --   save is held: the page says the change is being saved, goes on to the
 --   link once the save answers, and both rows are there on coming back.
 -- * The canary ("Server.Canary"): none of the markers is found anywhere.
@@ -780,6 +781,7 @@ encryptedWalk w step' = do
         form = locator page "#app .budget-add"
         amount = locator page "#app .budget-add input[name=amount]"
         note = locator page "#app .budget-add input[name=note]"
+        paidBy = locator page "#app .budget-add input[name=paid-by]"
     withFailureContext page $ do
       sheetTitle <- markerOf w "budget sheet title"
       firstNote <- markerOf w "budget note"
@@ -801,26 +803,32 @@ encryptedWalk w step' = do
       -- made the sheet, names who paid, herself to start with.
       day <- inputValue (locator page "#app .budget-add input[name=day]")
       expect (Text.length day == 10) ("the form's day is not today's date: " <> show day)
-      inputValue (locator page "#app .budget-add input[name=paid-by]") `shouldReturn` ("@" <> adminLogin)
+      inputValue paidBy `shouldReturn` ("@" <> adminLogin)
       count form `shouldReturn` 1
       fill amount "12,30"
       fill note firstNote
       -- Enter in a field adds the expense.
       pressOn note "Enter"
+      -- The second expense is typed at once, while the first is written,
+      -- its month's page made, the pages listed again and the month read:
+      -- the renders those bring take back nothing typed.
+      fill paidBy "Mama"
+      fill amount "7"
+      fill note secondNote
       waitQuiet page
       hasText (locator page "#app .budget-expense .budget-note") firstNote
       hasText (locator page "#app .budget-expense .budget-payer") ("@" <> adminLogin)
       hasText (locator page "#app .budget-total") "12.30"
-      inputValue amount `shouldReturn` ""
-      -- A second expense, whose save the page holds: everything the
-      -- program asks before it (the reads of the sheet and of the month's
-      -- page) passes, and the save waits until the suite lets it go.
+      inputValue paidBy `shouldReturn` "Mama"
+      inputValue amount `shouldReturn` "7"
+      inputValue note `shouldReturn` secondNote
+      -- Its save the page holds: everything the program asks before it
+      -- (the reads of the sheet and of the month's page) passes, and the
+      -- save waits until the suite lets it go.
       holding <- newTVarIO True
       held' <- route page "**/api/v1/**" $ \request -> do
         when (request.method /= "GET") $ atomically (readTVar holding >>= STM.check . not)
         pure Continue
-      fill amount "7"
-      fill note secondNote
       pressOn note "Enter"
       hasText (locator page "#app .budget-pending-state") "Adding…"
       -- A link followed at once: the address is the link's, and the page
@@ -839,6 +847,7 @@ encryptedWalk w step' = do
       waitQuiet page
       hasText (locator page "#app .budget-expense .budget-note") firstNote
       hasText (locator page "#app .budget-expense .budget-note") secondNote
+      hasText (locator page "#app .budget-expense .budget-payer") "Mama"
       hasText (locator page "#app .budget-total") "19.30"
       count (locator page "#app .budget-month") `shouldReturn` 1
       readBack w page

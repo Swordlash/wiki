@@ -29,7 +29,7 @@
 -- properties ("Test.BudgetMachine").
 module Test.BudgetDom (spec) where
 
-import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
+import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as T
@@ -270,12 +270,15 @@ monthText w title = do
 writesTold :: View q i KindOutput -> IO [WritesState]
 writesTold view = outputs view <&> \os -> [x | Writes x <- os]
 
--- | The value of the form's field the selector names.
+-- | The text the form's field the selector names shows: its @value@
+-- property, which typing sets, or else, in a field nothing typed into, its
+-- @value@ attribute, as in a browser.
 valueOf :: View q i o -> Text -> IO Text
-valueOf view selector =
-  element view selector >>= property "value" <&> \case
-    Just (N.ScalarText t) -> t
-    _ -> ""
+valueOf view selector = do
+  field <- element view selector
+  property "value" field >>= \case
+    Just (N.ScalarText t) -> pure t
+    _ -> fromMaybe "" <$> N.attribute "value" field
 
 -- | The titles of the pages the gate holds reads of, in order.
 heldOf :: Wiki -> Gate PageId r -> IO [Text]
@@ -517,7 +520,9 @@ spec = describe "a budget's sheet" $ do
         findAll view ".budget-add label > span" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["Day", "Category", "Amount in PLN", "Note"])
         valueOf view ".budget-add input[name=day]" `shouldReturn` "2026-12-02"
         findAll view ".budget-add select option" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["home", "transport", "food", "pets"])
-        (findAll view ".budget-add select option" >>= traverse (property "selected")) `shouldReturn` [Just (N.ScalarBool True), Just (N.ScalarBool False), Just (N.ScalarBool False), Just (N.ScalarBool False)]
+        -- The first category is the default: its option's attribute, which
+        -- a reader's choice outlasts.
+        (findAll view ".budget-add select option" >>= traverse (N.attribute "selected")) `shouldReturn` [Just "", Nothing, Nothing, Nothing]
         valueOf view ".budget-add input[name=amount]" `shouldReturn` ""
         -- With settlement on, a reader who administers nothing pays
         -- themselves: no field asks.
@@ -556,11 +561,16 @@ spec = describe "a budget's sheet" $ do
         quiet
         typeInto view ".budget-add input[name=amount]" "12,30"
         typeInto view ".budget-add input[name=note]" "Bread"
+        oldFields <- findAll view ".budget-add input"
         click view ".budget-add button[type=submit]"
         quiet
+        -- A new form: its fields are new elements, with the defaults, and
+        -- the focus is in its amount, for the next expense.
+        traverse N.isConnected oldFields `shouldReturn` map (const False) oldFields
         valueOf view ".budget-add input[name=amount]" `shouldReturn` ""
         valueOf view ".budget-add input[name=note]" `shouldReturn` ""
         valueOf view ".budget-add input[name=day]" `shouldReturn` "2026-12-02"
+        (element view ".budget-add input[name=amount]" >>= N.performedOn) `shouldReturn` [N.Called "focus"]
         textOf view ".budget-pending-what" `shouldReturn` "Wed 2 Dec · home · 12.30 PLN · @editor · Bread"
         textOf view ".budget-pending-state" `shouldReturn` "Adding…"
         held writes >>= (`shouldBe` ["2026-12"]) . map (\h -> h.asked)
@@ -661,6 +671,37 @@ spec = describe "a budget's sheet" $ do
       withView (run w.wiki) surface editor $ \view -> do
         settleHolding view (holds gate <> holds writes)
         isJust <$> find view ".budget-add input[name=paid-by]" `shouldReturn` False
+
+    -- The race the walk met in a browser: the reader types while the
+    -- sheet renders for another reason, and the field's input event is
+    -- handled after that render. Here the field's value is set as typing
+    -- sets it, with no event at all, and a read's answer renders the sheet.
+    it "keeps what is typed in a field through a render for another reason, and sends it, though no input event told it" $ withWiki sheetText household $ \w -> do
+      gate <- newGate
+      writes <- newGate
+      admin <- writingInput w gate writes (Just (stopped noon)) adminReading
+      withView (run w.wiki) surface admin $ \view -> do
+        let quiet = settleHolding view (holds gate <> holds writes)
+        quiet
+        typeInto view ".budget-add input[name=amount]" "12,30"
+        click view ".budget-add button[type=submit]"
+        quiet
+        paidBy <- element view ".budget-add input[name=paid-by]"
+        atomicModifyIORef' paidBy.props (\ps -> (Map.insert "value" (N.ScalarText "Mama") ps, ()))
+        -- The months' reads answer: the sheet renders its rows.
+        answerHeld w gate
+        quiet
+        column view "budget-amount" `shouldReturn` ["2100.00 PLN", "42.50 PLN", "10.00 PLN"]
+        valueOf view ".budget-add input[name=paid-by]" `shouldReturn` "Mama"
+        typeInto view ".budget-add input[name=amount]" "7"
+        click view ".budget-add button[type=submit]"
+        quiet
+        -- The first write, then the second, which waited its turn.
+        writeHeld writes
+        quiet
+        writeHeld writes
+        quiet
+      monthText w "2026-12" >>= (`shouldSatisfy` T.isInfixOf "| 2026-12-02 | home | 7.00 | Mama |  |")
 
     it "reads who paid from the field: @ and a login is that user, other text a name, nothing unknown" $
       map payerOfField ["@ania", " @ania ", "Mama", "", "  ", "@", "@x y", "ania"]

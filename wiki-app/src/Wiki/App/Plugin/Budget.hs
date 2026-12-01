@@ -32,7 +32,8 @@
 -- the day (today by default, from the reader's clock), a category of the
 -- sheet, the amount (a comma or a point, read with 'readAmount'), a note,
 -- and with "Settlement" on who paid. The form is cleared at once, and the
--- expense is shown as being added ("Adding…") until its month's page is
+-- focus is put in the new form's amount, so that the next expense can be
+-- typed at once; the expense is shown as being added ("Adding…") until its month's page is
 -- read again with it. The host writes it ('KindInput''s @write@): it
 -- appends the row to the first page under the sheet titled with the
 -- expense's month, or makes that page, reading the sheet's settings from
@@ -40,7 +41,17 @@
 -- shown with why, "Try again" and "Discard". The writes are the
 -- machine's too: one out at a time, in the order asked. The surface tells
 -- the page view their state ('Writes'), so that a link followed while one
--- is under way waits for it.
+-- is under way waits for it, and one followed while a refused expense is
+-- shown asks first.
+--
+-- The form's fields hold what the reader types; no render writes it. A
+-- field's default is its @value@ attribute, which a browser shows only
+-- until the reader types: a render that comes between a key and the
+-- program's handling of its input event (an answer of a read, a write,
+-- the pages listed again) leaves the text alone. Halogen's @value@
+-- property would put the text the state had back on such a render
+-- ('Form'). So the submit reads the fields from the elements, and a new
+-- form is new elements ('Form''s @number@).
 --
 -- Who paid: the reader, by their login. The sheet's administrators (the
 -- space's administrators, and the sheet's author) have a field "Paid by"
@@ -62,6 +73,8 @@ module Wiki.App.Plugin.Budget
   )
 where
 
+import Control.Monad.UUID (MonadUUID)
+import DOM.HTML.Indexed qualified as I
 import Data.Map.Strict qualified as Map
 import Data.Row (Empty)
 import Data.Text qualified as T
@@ -71,10 +84,14 @@ import Data.Time.Format.ISO8601 (iso8601ParseM, iso8601Show)
 import Halogen qualified as H
 import Halogen.HTML qualified as HH
 import Halogen.HTML.Events qualified as HE
+import Halogen.HTML.Properties qualified as HP
 import Halogen.Machine qualified as Machine
 import Halogen.Sync qualified as Sync
 import Halogen.TH (hh)
 import Protolude hiding (State)
+import Web.DOM.Internal.Types (Element)
+import Web.HTML.HTMLElement qualified as HTMLElement
+import Web.HTML.HTMLInputElement qualified as HTMLInputElement
 import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindOutput (..), KindView (..), Link, LinkClick, Manifest (..), PageText (..), PageWrite (..), Plugin (..), PluginId, ReaderClock (..), Target (..), WritesState (..), attr, builtin, followLink, kindData, linkAddress, linkProps)
 import Wiki.App.Plugin.Budget.Machine qualified as M
 import Wiki.Core.Budget (Category (..), Expense (..), Month (..), Payer (..), Row (..), Settings (..), YearMonth, appendExpense, categoryOf, monthName, readSettings, rowProblemText, writeErrorText)
@@ -90,7 +107,7 @@ import Wiki.Core.User qualified as User
 import Wiki.Core.Version (Author (..))
 
 -- | The plugin.
-budget :: (Typeable m, MonadIO m) => Plugin m
+budget :: (Typeable m, MonadUUID m, MonadIO m) => Plugin m
 budget =
   Plugin
     { manifest
@@ -130,23 +147,49 @@ data State m = State
   -- ^ The reads of the months' pages, what they gave, the reader's
   -- choices of view, order and summary, and the expenses being added.
   , form :: Form
+  , formRef :: H.RefLabel
+  -- ^ The form's element, which stays while its fields are made anew:
+  -- the submit reads the fields in it, and focuses the new amount.
   }
 
--- | 'Form' is what the form to add an expense holds: the text of each
--- field, and what is wrong with one of them, after a submit that sent
--- nothing.
+-- | 'Form' is what the surface keeps of the form to add an expense. The
+-- text typed in a field is not kept: the field's element holds it, and
+-- the submit reads it there ('fieldsIn'). The reason: Halogen sets a
+-- rendered @value@ property again on every render where the element's
+-- value differs, and on wasm an input event's value is read when the
+-- program handles the event, not when the browser sends it. A render
+-- between the two (the sheet renders when a read or a write answers)
+-- would put the state's older text back, and the event would then read
+-- that text. So the fields have no @value@ property, only their default
+-- as the @value@ attribute, which does not replace what was typed.
 data Form = Form
+  { number :: Int
+  -- ^ Which form this is. The fields are keyed by it: a submit, and
+  -- another reader or sheet, make a new form, whose fields are new
+  -- elements with the defaults. An event from a field of an earlier form
+  -- is ignored.
+  , defaultDay :: Maybe Day
+  -- ^ The day field's default: today, where there is a clock; none in
+  -- the page the server renders.
+  , chosen :: Maybe Text
+  -- ^ The category chosen in this form's list, if the reader chose one;
+  -- the sheet's first category otherwise. A list's choice is not typed,
+  -- and no render sets it: the options' @selected@ is an attribute.
+  , problem :: Maybe (Field, Text)
+  -- ^ What is wrong with a field, after a submit that sent nothing.
+  }
+
+-- | 'Typed' is what the form's fields hold at a submit, as their elements
+-- give it, with the category chosen.
+data Typed = Typed
   { typedDay :: Text
-  -- ^ The day, as the date input gives it (@2026-12-02@): today when the
-  -- form is shown, where there is a clock; empty in the page the server
-  -- renders.
+  -- ^ The day, as the date input gives it (@2026-12-02@).
   , chosenCategory :: Text
   , typedAmount :: Text
   , typedNote :: Text
   , typedPayer :: Text
   -- ^ Who paid, as an administrator of the sheet types it: their own
   -- login as @\@login@ to start with.
-  , problem :: Maybe (Field, Text)
   }
 
 -- | 'Field' is a field of the form that can be wrong.
@@ -161,7 +204,11 @@ data Action m
   | ChoseSummary M.Summary
   | TryAgain
   | Followed Link LinkClick
-  | Typed (Form -> Form)
+  | -- | A field of the form with this number was typed in: what is
+    -- wrong is said no more.
+    Edited Int
+  | -- | A category was chosen in the list of the form with this number.
+    Chose Int Text
   | Submit
   | AddAgain M.WriteTicket
   | Discard M.WriteTicket
@@ -170,11 +217,13 @@ data Action m
 -- ("Wiki.App.Plugin.Budget.Machine"): the surface steps it with its input,
 -- today's date, the reader's choices and "Try again", and carries out its
 -- reads.
-surface :: forall m. (Typeable m, MonadIO m) => H.Component (Const Void) (KindInput m) KindOutput m
+surface :: forall m. (Typeable m, MonadUUID m, MonadIO m) => H.Component (Const Void) (KindInput m) KindOutput m
 surface =
   H.mkComponent
     H.ComponentSpec
-      { initialState = \input -> pure State {input, machine = Machine.new (M.initial (machineInput (kindData input))), form = blankForm input Nothing}
+      { initialState = \input -> do
+          formRef <- H.newRefLabel "budget-add"
+          pure State {input, machine = Machine.new (M.initial (machineInput (kindData input))), form = newForm 0 Nothing, formRef}
       , render
       , eval =
           H.mkEval
@@ -213,52 +262,78 @@ surface =
           | otherwise = [hh|<p class="budget-empty">No expenses yet.</p>|]
 
         -- The form to add an expense, for a reader who may edit the sheet.
-        -- Each field has its label; Enter in a field submits.
+        -- Each field has its label; Enter in a field submits. The form's
+        -- element stays; its fields are keyed by the form's number, each
+        -- by its name too, so that a new form is new fields, and "Paid by"
+        -- shown or not moves no other field's text to another field.
         ids = "budget-add-" <> st.input.page.id.text
         problemOf f = case st.form.problem of
           Just (g, why) | g == f -> Just why
           _ -> Nothing
         invalid f = [attr "aria-invalid" "true" | isJust (problemOf f)] <> [attr "aria-describedby" (ids <> fieldName f) | isJust (problemOf f)]
+        current = st.form.number
         addForm
           | not st.input.mayEdit = []
           | otherwise =
               [ [hh|
-                  <form class="budget-add" aria-label="Add an expense" {{ HE.preventingDefault (HE.onSubmit (const Submit)) }}>
+                  <form class="budget-add" aria-label="Add an expense" ref={{ st.formRef }} {{ HE.preventingDefault (HE.onSubmit (const Submit)) }}>
                     <h4>Add an expense</h4>
-                    <div class="budget-add-fields">
-                      <label class="field budget-add-day">
-                        <span>Day</span>
-                        <input type="date" name="day" value={{ st.form.typedDay }} {{ invalid DayField }} onValueInput={{ \t -> Typed (\f -> f {typedDay = t}) }}>
-                        {% for why in maybeToList (problemOf DayField) %}<span class="budget-add-problem" id={{ ids <> fieldName DayField }}>{{ why }}</span>{% end %}
-                      </label>
-                      <label class="field budget-add-category">
-                        <span>Category</span>
-                        <select name="category" onValueChange={{ \t -> Typed (\f -> f {chosenCategory = t}) }}>
-                          {% for c in settings.categories %}
-                            <option value={{ c.name }} selected={{ c.name == st.form.chosenCategory }}>{{ c.name }}</option>
-                          {% end %}
-                        </select>
-                      </label>
-                      <label class="field budget-add-amount">
-                        <span>Amount{{ maybe "" ((" in " <>) . currencyCode) settings.currency :: Text }}</span>
-                        <input type="text" name="amount" inputmode="decimal" autocomplete="off" value={{ st.form.typedAmount }} {{ invalid AmountField }} onValueInput={{ \t -> Typed (\f -> f {typedAmount = t}) }}>
-                        {% for why in maybeToList (problemOf AmountField) %}<span class="budget-add-problem" id={{ ids <> fieldName AmountField }}>{{ why }}</span>{% end %}
-                      </label>
-                      {% if settings.settlement && administers st.input %}
-                        <label class="field budget-add-payer">
-                          <span>Paid by</span>
-                          <input type="text" name="paid-by" autocomplete="off" value={{ st.form.typedPayer }} onValueInput={{ \t -> Typed (\f -> f {typedPayer = t}) }}>
-                        </label>
-                      {% end %}
-                      <label class="field budget-add-note">
-                        <span>Note</span>
-                        <input type="text" name="note" autocomplete="off" value={{ st.form.typedNote }} onValueInput={{ \t -> Typed (\f -> f {typedNote = t}) }}>
-                      </label>
-                    </div>
+                    {{ fields }}
                     <button type="submit" class="primary">Add</button>
                   </form>
                 |]
               ]
+        fields =
+          HH.keyed
+            @I.HTMLdiv
+            (HH.ElemName "div")
+            [HP.class_ "budget-add-fields"]
+            ( [(keyOf "day", dayField), (keyOf "category", categoryField), (keyOf "amount", amountField)]
+                <> [(keyOf "paid-by", payerField) | settings.settlement && administers st.input]
+                <> [(keyOf "note", noteField)]
+            )
+        keyOf name = name <> "-" <> show current
+        dayField =
+          [hh|
+            <label class="field budget-add-day">
+              <span>Day</span>
+              <input type="date" name="day" {{ attr "value" (maybe "" isoText st.form.defaultDay) }} {{ invalid DayField }} onValueInput={{ const (Edited current) }}>
+              {% for why in maybeToList (problemOf DayField) %}<span class="budget-add-problem" id={{ ids <> fieldName DayField }}>{{ why }}</span>{% end %}
+            </label>
+          |]
+        -- The sheet's categories, keyed by name, so that a change of the
+        -- settings keeps the reader's choice on its option. The first is
+        -- the default, marked by the attribute.
+        categoryField =
+          [hh|
+            <label class="field budget-add-category">
+              <span>Category</span>
+              {{ HH.keyed @I.HTMLselect (HH.ElemName "select") [attr "name" "category", HE.onValueChange (Chose current)] [(c.name, categoryOption (i == 0) c) | (i, c) <- zip [0 :: Int ..] settings.categories] }}
+            </label>
+          |]
+        categoryOption isDefault c = [hh|<option {{ [attr "value" c.name] <> [attr "selected" "" | isDefault] }}>{{ c.name }}</option>|]
+        amountField =
+          [hh|
+            <label class="field budget-add-amount">
+              <span>Amount{{ maybe "" ((" in " <>) . currencyCode) settings.currency :: Text }}</span>
+              <input type="text" name="amount" inputmode="decimal" autocomplete="off" {{ invalid AmountField }} onValueInput={{ const (Edited current) }}>
+              {% for why in maybeToList (problemOf AmountField) %}<span class="budget-add-problem" id={{ ids <> fieldName AmountField }}>{{ why }}</span>{% end %}
+            </label>
+          |]
+        payerField =
+          [hh|
+            <label class="field budget-add-payer">
+              <span>Paid by</span>
+              <input type="text" name="paid-by" autocomplete="off" {{ attr "value" (loginField st.input) }} onValueInput={{ const (Edited current) }}>
+            </label>
+          |]
+        noteField =
+          [hh|
+            <label class="field budget-add-note">
+              <span>Note</span>
+              <input type="text" name="note" autocomplete="off" onValueInput={{ const (Edited current) }}>
+            </label>
+          |]
 
         -- The expenses being added, in the order asked: being added, or
         -- refused with why, "Try again" and "Discard".
@@ -477,12 +552,13 @@ surface =
     handleAction :: Action m -> H.HalogenM (State m) (Action m) Empty KindOutput m ()
     handleAction = \case
       -- Today, read once as the surface starts: the period is known, and
-      -- its months are read; the form's day is today.
+      -- its months are read; the form's day is today. That is the day
+      -- field's attribute: a reader who typed a day before keeps it.
       Initialize ->
         today
           >>= traverse_
             ( \day -> do
-                modify (\st -> st {form = if T.null st.form.typedDay then st.form {typedDay = isoText day} else st.form})
+                modify (\st -> st {form = if isNothing st.form.defaultDay then st.form {defaultDay = Just day} else st.form})
                 happen (M.Clock day)
             )
       -- The page view gives its input at each of its renders: taken only
@@ -496,24 +572,29 @@ surface =
           -- Another reader, or another sheet: the form starts again, for
           -- them, as the machine forgets the expenses being added.
           let another = input.reader /= st.input.reader || input.page.id /= st.input.page.id
-          put st {input, form = if another then blankForm input day else st.form}
+          put st {input, form = if another then newForm (st.form.number + 1) day else st.form}
           happen (M.Inputs (machineInput (kindData input)) day)
       ChoseView v -> today >>= happen . M.Viewed v
       ChoseSort s -> happen (M.Sorted s)
       ChoseSummary k -> happen (M.Summed k)
       TryAgain -> happen M.Retry
       Followed l click -> followLink l click
-      Typed change -> modify (\st -> st {form = (change st.form) {problem = Nothing}})
-      -- The form read: what is wrong is said beside its field, and
-      -- nothing is sent; or the expense is asked of the machine, and the
-      -- form cleared in the same step, with today read again.
+      Edited k -> modify (\st -> if k == st.form.number then st {form = st.form {problem = Nothing}} else st)
+      Chose k c -> modify (\st -> if k == st.form.number then st {form = st.form {chosen = Just c, problem = Nothing}} else st)
+      -- The form read, its fields from their elements, in place: what is
+      -- wrong is said beside its field, and nothing is sent; or the
+      -- expense is asked of the machine, and a new form made in the same
+      -- step, with today read again, and the focus put in its amount.
       Submit -> do
         st <- get
-        case formExpense st.input (Machine.current st.machine).input.settings st.form of
+        let settings = (Machine.current st.machine).input.settings
+        typed <- H.getRef st.formRef >>= traverse (H.sync . liftIO . fieldsIn)
+        for_ typed $ \t -> case formExpense st.input settings t {chosenCategory = chosenOf settings st.form} of
           Left problem -> modify (\s -> s {form = s.form {problem = Just problem}})
           Right expense -> do
             day <- today
-            modify (\s -> s {form = blankForm s.input day})
+            modify (\s -> s {form = newForm (s.form.number + 1) day})
+            H.getRef st.formRef >>= traverse_ (H.sync . liftIO . focusAmount)
             happen (M.Submitted expense)
       AddAgain t -> happen (M.AddAgain t)
       Discard t -> happen (M.Discarded t)
@@ -595,24 +676,52 @@ writesState = \case
 administers :: KindInput m -> Bool
 administers input = input.mayAdminister || (isJust input.user && ((\a -> a.id) <$> input.page.createdBy) == input.user)
 
--- | The form, empty: the day given, the sheet's first category, and, for
--- an administrator of the sheet, their own login as who paid.
-blankForm :: KindInput m -> Maybe Day -> Form
-blankForm input day =
-  Form
-    { typedDay = maybe "" isoText day
-    , chosenCategory = maybe "" (\c -> c.name) (head (readSettings input.page.body).categories)
-    , typedAmount = ""
-    , typedNote = ""
-    , typedPayer = maybe "" (\l -> "@" <> l.text) input.login
-    , problem = Nothing
-    }
+-- | A new form, with this number: the day given as its default, the
+-- sheet's first category, nothing wrong.
+newForm :: Int -> Maybe Day -> Form
+newForm number defaultDay = Form {number, defaultDay, chosen = Nothing, problem = Nothing}
+
+-- | The category the form says: the one chosen while it is one of the
+-- sheet's, else the sheet's first, as the list shows it then.
+chosenOf :: Settings -> Form -> Text
+chosenOf settings form = case form.chosen of
+  Just c | c `elem` names -> c
+  _ -> fromMaybe "" (head names)
+  where
+    names = map (\c -> c.name) settings.categories
+
+-- | The default of the field "Paid by": the reader's own login as
+-- @\@login@.
+loginField :: KindInput m -> Text
+loginField input = maybe "" (\l -> "@" <> l.text) input.login
+
+-- | What the form's fields hold now, read from their elements in the form:
+-- what the reader sees, typed or the default. A field the form does not
+-- show ("Paid by" for a reader who pays themselves) is empty. The
+-- category is not read here ('chosenOf').
+fieldsIn :: Element -> IO Typed
+fieldsIn form = do
+  typedDay <- field "day"
+  typedAmount <- field "amount"
+  typedNote <- field "note"
+  typedPayer <- field "paid-by"
+  pure Typed {typedDay, chosenCategory = "", typedAmount, typedNote, typedPayer}
+  where
+    field name =
+      form.querySelector ("input[name=" <> name <> "]")
+        >>= maybe (pure "") (\i -> i.value)
+        . (>>= HTMLInputElement.fromElement)
+
+-- | Give the focus to the amount of the form, as made anew by a submit:
+-- the field that took the focus went with the form before.
+focusAmount :: Element -> IO ()
+focusAmount form = form.querySelector "input[name=amount]" >>= traverse_ HTMLElement.focus . (>>= HTMLElement.fromElement)
 
 -- | The expense the form says, under the sheet's settings, or the field
 -- that is wrong and why. The amount is read under the sheet's currency
 -- ('readAmount'). Who paid is the reader, or, for an administrator of the
 -- sheet, what they typed ('payerOfField'); nobody while settlement is off.
-formExpense :: KindInput m -> Settings -> Form -> Either (Field, Text) Expense
+formExpense :: KindInput m -> Settings -> Typed -> Either (Field, Text) Expense
 formExpense input settings form = do
   day <- maybeToRight (DayField, "Choose the day of the expense.") (iso8601ParseM (toS (T.strip form.typedDay)))
   amount <- case T.strip form.typedAmount of

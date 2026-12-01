@@ -3265,6 +3265,73 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   says so and needs a second click; "Add calendar" is under the
   settings' "Plugins" and subscribes to a calendar already in the
   personal space before it makes one.
+  **The day's brief, as merged (#406 to #409; the owner, 2026-12-01:
+  "scalaj"):** (#406) the subscriptions are page and space ids in
+  the plugin's options, at most 50. A surface changes the options by
+  raising a function of the stored value (`ChangeOptions`), which the
+  shell's plugins machine runs against a read made for it: `GET
+  api/v1/account/plugins/<id>/options` answers the user, the state,
+  the options and a tag, `PUT` and `DELETE` take `If-Match`, an edit
+  is tried three times, and it is refused when the read's user is
+  not the reader. A read follows every write's answer, as before
+  #406 (rounds 3 to 5 tried to save that read and each found another
+  case; the rule of `main` was put back). (#407) The interface gains
+  `start`, a section of the start page, with `OwnPages`: the pages
+  of the plugin's kind by id, their children and a read of each. The
+  brief is a machine (`Calendar/Brief/Machine.hs`): the lists, four
+  reads out, today's pages first and no earlier day asked while one
+  of today's is out or owed or a list is out or wanted, one wake. A
+  flag of the shell (`surfacesShut`) takes the start sections, and
+  since #409 the built-in plugins' options except the assistant's,
+  off the screen in the step that takes a sign-out here, another
+  tab's, or the session's end, before anything waits; only the
+  answer of a load of the world asked after that step shows them
+  again. The sections are mounted under the reader's number, so a
+  change of reader ends their forks. Found on the way: after
+  `forgetEncrypted` a listing of an encrypted space decrypts again
+  from the device's keys, and only a closed gate keeps it shut, so
+  unmounting a section hides nothing by itself; a calendar behind a
+  gate is never opened from the start page. (#408) A tick from
+  "Today" goes through `ownSetTasks`: the host reads the page,
+  checks that its parent is of the plugin's kind, writes the clicks
+  in the order made as the page view does (`clicksWritten`) and
+  saves on the version read; one write of a page out at a time. The
+  save keeps the saver's draft: `PageEdit` has an optional
+  `keepDraft`, and the server leaves the draft in the save's
+  transaction (`savePageKeepingDraft` in every backend; a request
+  without the field deletes the draft as before). A check for a
+  draft in the tab was tried first and could not be atomic. (#409)
+  The settings' "Plugins" shows the options of the plugins that are
+  on. "Add calendar" (`Personal {pages, make}`) subscribes to a
+  calendar anywhere in the personal space that is not subscribed to,
+  else makes one at its top from the create's answer and subscribes;
+  at 50 it makes nothing; every row can be unsubscribed, a failed
+  list has "Try again". Left (the owner, 2026-12-01; six, four,
+  four and four rounds, none clean): (a) another tab changed the
+  account or moved a space, and this tab has not heard: an edit's
+  read, a tick's save or the create of a calendar goes out as the
+  new account if it may write there, and links and edit rights
+  follow the tab's old tree (every write of `main` goes out under
+  the cookie of the moment); (b) WP5.139 and WP5.140 below; (c) two
+  tabs at once, or leaving in the middle: two calendars made by two
+  presses, a calendar made and not subscribed to (the next press
+  finds it), a tick lost without a note when a link is followed in
+  the moment its write takes, "Add calendar" while a slow write
+  turns the plugin off; (d) in "Today": a child's box follows its
+  parent only when the save answers; after "The page changed; tick
+  again" the focus can be on another task at the same place; a read
+  kept from an older version is shown until the newer one answers; a
+  list read before a tick and answered after it, then a failed read,
+  shows the day as not read until "Try again"; the parent's kind is
+  checked before the save, not in its transaction; a calendar turned
+  into a document refuses each tick until the next list; entries on
+  the screen stay after the reader lost the space, until the next
+  list; at midnight a day already listed is read at its old
+  reference while the new list is out; (e) each visit of the start
+  page reads everything again; (f) `toolchain/browser-test-env.sh`
+  sets the tests' font for the suites node runs, not for
+  hspec-halogen's Chromium, so locally those run in the machine's
+  font.
   **Later, each when something needs it:** making
   a day's page that does not exist from a click; `pageAction` and
   `sidebar` contributions (the days folded in the tree); dragging
@@ -3323,6 +3390,33 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   not: said to the owner); the one sealed record of today is migrated
   at the first unlock; managing the vault itself (password, passkeys,
   "ask each time") leaves the assistant's view for the host's.
+- **WP5.139 A kept copy told from a fresh answer (found by #406 and
+  #407, 2026-12-01; on `main` before them).** `web/src/sw.js`
+  answers an API `GET` with the copy it kept when the network fails
+  (`answer`; a kept answer carries `X-Wiki-Kept-At`). The HTTP
+  backend does not pass that on, so no view can tell a kept copy
+  from a fresh answer: the read after a write of a plugin's options
+  can show the state before the write, and the brief can hold an
+  older copy of a day's page as the version the list named. To
+  settle in its design: which reads must fail rather than take a
+  kept copy (a read made to confirm a write, a read of a version a
+  list named), and whether the backend says so in the request or
+  reads the header.
+- **WP5.140 What a load may show while a sign-out is out (found by
+  #407, 2026-12-01; on `main` before it).** `sealScreen` drops the
+  reads out at that moment only. A `reload` asked while the
+  sign-out's request is out reads the encrypted space again and
+  shows the page again, and "Today" likewise, until the sign-out
+  answers. The shell is not told that a sign-out failed (the sign-in
+  view raises `SigningOut` before the request and `AccountChanged`
+  only when it succeeds), so the package starts there: the outcome
+  raised both ways, and nothing of an encrypted space shown between
+  the two.
+- **WP5.141 A tick on a day's page keeps the draft (found by #408,
+  2026-12-01; on `main` before it).** The page view's `SaveTicks`
+  saves with `savePage`, which deletes the saver's draft of the page
+  with the tick. The server's half exists since #408: save with
+  `savePageKeepingDraft`, and a test that the draft stays.
 - **WP5.84 Plugins, the first package (#186, decision 69; stage 4).** The
   registry of plugins in the application and the two interfaces of the
   first step, an editing agent and diagnostics. The assistant moves behind

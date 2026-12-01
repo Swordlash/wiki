@@ -481,8 +481,8 @@ data PageText = PageText
 -- surface is mounted on, made or changed. The plugin names a title, which
 -- page ('Target'), and the change. It names no space, no path and no
 -- parent: the host has them. So a plugin writes only a page directly
--- under a page of its own kind. The host checks the kind and the parent
--- when the write runs.
+-- under a page of its own kind, and never a template. The host checks the
+-- kind, the parent and the template flag when the write runs.
 --
 -- 'change' is given the text of the surface's page as the host reads it
 -- when the write runs, then the text of the target page ('Nothing': there
@@ -494,18 +494,19 @@ data PageText = PageText
 -- and appends an expense to the second.
 data PageWrite = PageWrite
   { title :: Text
-  -- ^ The title of the target page. A page made has it; for 'FirstTitled'
-  -- it is the title looked for.
+  -- ^ The title of the target page, trimmed by the host as a create
+  -- trims it. A page made has it; for 'FirstTitled' it is the title looked
+  -- for. A title blank once trimmed is refused.
   , target :: Target
   , change :: Text -> Maybe Text -> Either Text Text
   }
 
 -- | 'Target' is the page a 'PageWrite' changes. 'FirstTitled' is the
 -- first page directly under the surface's page with exactly the write's
--- title, in the space's order; when there is none, the host makes it (an
--- add). 'Exactly' is that page and no other; when it is no longer directly
--- under the surface's page, the write is refused and nothing is made (an
--- edit).
+-- title, in the space's order, templates left out; when there is none,
+-- the host makes it (an add). 'Exactly' is that page and no other; when it
+-- is no longer directly under the surface's page, or is a template, the
+-- write is refused and nothing is made (an edit).
 data Target = FirstTitled | Exactly PageId
   deriving stock (Eq, Show)
 

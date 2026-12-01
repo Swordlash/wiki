@@ -18,6 +18,7 @@ where
 
 import Control.Monad.IO.Unlift (MonadUnliftIO, withRunInIO)
 import Data.Map.Strict qualified as Map
+import Data.Text qualified as T
 import Data.Time (UTCTime)
 import Protolude
 import Web.DOM.Internal.Types (Element)
@@ -329,12 +330,26 @@ ownWrite context kind at w = writeUnder kind at w <&> fmap childOf
 -- space; or why nothing was written, in words for the reader.
 --
 -- The rule: a plugin writes only a page directly under a page of its own
--- kind, which is the page its surface is mounted on. The plugin names a
--- title, a 'Target' and a change; the host chooses the space and the
--- parent. The host checks the kind and the parent when the write runs,
--- before the save, not in the save's transaction: a page turned into a
--- document between the check and the save still has the page under it
--- written once. This gap is accepted, as for 'ownSetTasks'.
+-- kind, which is the page its surface is mounted on, and never a
+-- template. The plugin names a title, a 'Target' and a change; the host
+-- chooses the space and the parent. The host checks the kind, the parent
+-- and the template flag when the write runs, before the save, not in the
+-- save's transaction: a page turned into a document, or a target made a
+-- template, between the check and the save is still written once. This
+-- gap is accepted, as for 'ownSetTasks'.
+--
+-- The write's title is trimmed first, as a create stores a title (the
+-- in-memory backend, the server, and the sealed create of an encrypted
+-- space all trim it and change nothing else), so that the title looked for
+-- is the title a page made by the same write has. A title that is blank
+-- once trimmed is refused before anything is read, for 'Exactly' too.
+--
+-- The pages a write may target are the pages directly under the kind's
+-- page that are not templates. The budget's sheet lists its months from
+-- the same pages ("Wiki.App.Plugin.Budget"'s @machineInput@), of any
+-- kind, and keeps those whose title names a month. That last test
+-- is the plugin's own: the host compares the title as given (trimmed), and
+-- the plugin asks for a title its list reads as a month.
 --
 -- One try goes as follows. The backend's preload is ended first, as for
 -- every read of a plugin ('childRead'). The kind's page is read at its
@@ -342,31 +357,41 @@ ownWrite context kind at w = writeUnder kind at w <&> fmap childOf
 -- write. The space's pages are listed again, since the page view's list
 -- is older than the write, and the target is looked for among the pages
 -- directly under the kind's page, in the space's order. 'FirstTitled' is
--- the first with exactly the write's title; 'Exactly' is that page. A
--- target found is read at its path and must still be that page, directly
--- under the kind's page. The change is applied to the two texts. A text
--- equal to the page's saves nothing, and the answer is the page as read.
--- Otherwise it is saved on the version read with 'savePageKeepingDraft':
--- the reader's draft of the page stays, and in an encrypted space the
--- save is sealed with the page's key this browser holds after the read.
--- A 'FirstTitled' target not found is made under the kind's page, a
--- document with the write's title and the change of no text as its first
--- text: one request ('createPageOf', sealed in an encrypted space). An
--- 'Exactly' target not found is refused, and nothing is made.
+-- the first with exactly the write's title that is not a template;
+-- 'Exactly' is that page. A target found is
+-- read at its path and must still be that page, directly under the kind's
+-- page. A 'FirstTitled' target whose read shows another title, or a
+-- template, changed since the list: the try ends and the next one starts
+-- from the list. An 'Exactly' target is named by id and may have any
+-- title; its read showing a template refuses the write. The change is
+-- applied to the two texts. A text equal to the page's saves nothing, and
+-- the answer is the page as read. Otherwise it is saved on the version
+-- read with 'savePageKeepingDraft': the reader's draft of the page stays,
+-- and in an encrypted space the save is sealed with the page's key this
+-- browser holds after the read. A 'FirstTitled' target not found is made
+-- under the kind's page, a document with the write's title and the change
+-- of no text as its first text: one request ('createPageOf', sealed in an
+-- encrypted space). An 'Exactly' target not found is refused, and nothing
+-- is made.
 --
 -- A save answered 'Conflict' is tried again, from the start, when a read
 -- of the page shows another version than the one saved on: someone saved
 -- the page in between. A 'Conflict' can mean other things (a sealed page
 -- without its key, a space no longer encrypted), and then the page's
 -- version is the same, and the write is refused with the conflict's
--- words. At most 'writeTries' tries are made; at the bound the write is
--- refused, and says that the page kept changing. Any other refusal of the
--- backend ('Stale' included) is the answer at once, and a create that
+-- words. At most 'writeTries' tries are made, counting the tries started
+-- again for a target renamed or made a template; at the bound the write
+-- is refused, and says that the page kept changing. Any other refusal of
+-- the backend ('Stale' included) is the answer at once, and a create that
 -- fails is not tried again: the reader's "Try again" finds the page if it
 -- was made after all. Nothing reloads the shell after a create.
 writeUnder :: forall m. (MonadLoad m) => PageKind -> PageRef -> PageWrite -> m (Either Text (Page, [Slug]))
-writeUnder kind at w = tryWrite 1
+writeUnder kind at w
+  | T.null title = pure (Left "A page's title cannot be blank.")
+  | otherwise = tryWrite 1
   where
+    -- The write's title as a create stores it: trimmed.
+    title = T.strip w.title
     tryWrite :: Int -> m (Either Text (Page, [Slug]))
     tryWrite n = do
       endPreload
@@ -384,19 +409,24 @@ writeUnder kind at w = tryWrite 1
                     Exactly _ -> pure (Left targetGone)
                     FirstTitled -> create own
                   Just found -> changeFound n own (at.path <> [found.slug]) found.id
-    -- The target among the pages directly under the kind's page.
+    -- The target among the pages directly under the kind's page. A
+    -- template of the title is passed over; a template named exactly is
+    -- found, and refused on its read.
     isTarget own c =
       c.parent == Just own.id && case w.target of
-        FirstTitled -> c.title == w.title
+        FirstTitled -> c.title == title && not c.template
         Exactly p -> c.id == p
     -- The target read at its path, still the page found and still directly
-    -- under the kind's page; its text changed and saved.
+    -- under the kind's page; its text changed and saved. A 'FirstTitled'
+    -- target renamed or made a template since the list is looked for again.
     changeFound n own path pid =
       readAt path >>= \case
         Left NotFound -> pure (Left targetGone)
         Left e -> pure (Left (errorMessage e))
         Right p
           | p.id /= pid || p.parent /= Just own.id -> pure (Left targetGone)
+          | FirstTitled <- w.target, p.title /= title || p.template -> again n title
+          | p.template -> pure (Left isTemplate)
           | otherwise -> case w.change own.body (Just p.body) of
               Left why -> pure (Left why)
               Right body
@@ -408,23 +438,25 @@ writeUnder kind at w = tryWrite 1
                       -- read shows another version of the same page.
                       Left (Conflict why) ->
                         readAt path >>= \case
-                          Right q
-                            | q.id == p.id && q.updatedAt /= p.updatedAt ->
-                                if n < writeTries
-                                  then tryWrite (n + 1)
-                                  else pure (Left ("The page “" <> p.title <> "” kept changing while this was written, so nothing was written."))
+                          Right q | q.id == p.id && q.updatedAt /= p.updatedAt -> again n p.title
                           _ -> pure (Left why)
                       Left e -> pure (Left (errorMessage e))
+    -- The next try, or the refusal at the bound, which names the page by
+    -- this title.
+    again n name
+      | n < writeTries = tryWrite (n + 1)
+      | otherwise = pure (Left ("The page “" <> name <> "” kept changing while this was written, so nothing was written."))
     -- The target made under the kind's page, with its first text.
     create own = case w.change own.body Nothing of
       Left why -> pure (Left why)
       Right body ->
-        join <$> attempt (createPageOf Kind.Document at.space (Just own.id) w.title body) <&> \case
+        join <$> attempt (createPageOf Kind.Document at.space (Just own.id) title body) <&> \case
           Right made -> Right (made, at.path <> [made.slug])
           Left e -> Left (errorMessage e)
     readAt path = join <$> attempt (getPage at.space path)
     ownMoved = "This page was moved or deleted since it was shown, so nothing was written under it."
     targetGone = "The page moved or was deleted, so nothing was written."
+    isTemplate = "The page is a template, so nothing was written."
 
 -- | How many times 'writeUnder' tries a write whose save found the page
 -- saved by someone else since its read, as an edit of a plugin's options

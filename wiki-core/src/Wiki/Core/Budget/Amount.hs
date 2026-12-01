@@ -28,7 +28,7 @@ module Wiki.Core.Budget.Amount
   )
 where
 
-import Data.Char (isAsciiUpper)
+import Data.Char (isAsciiLower, isAsciiUpper)
 import Data.Text qualified as T
 import Protolude
 
@@ -44,13 +44,15 @@ currencyCode :: Currency -> Text
 currencyCode (Currency code) = code
 
 -- | A currency read from a sheet's settings: three ASCII letters, in either
--- case, with white space around them. The code is kept in upper case.
--- Anything else names no currency.
+-- case, with white space around them. The letters are checked as written,
+-- before their case is changed: @uſd@ is no code, though @ſ@ in upper
+-- case is @S@. The code is kept in upper case. Anything else names no
+-- currency.
 readCurrency :: Text -> Maybe Currency
 readCurrency t = do
-  let code = T.toUpper (T.strip t)
-  guard (T.length code == 3 && T.all isAsciiUpper code)
-  Just (Currency code)
+  let written = T.strip t
+  guard (T.length written == 3 && T.all (\c -> isAsciiUpper c || isAsciiLower c) written)
+  Just (Currency (T.toUpper written))
 
 -- | How many minor digits a sheet's amounts have: two, for every currency
 -- and for none. A currency with no minor unit (JPY) or with three (KWD)
@@ -113,7 +115,7 @@ readAmount m currency cell = do
       Just (Currency code)
         | after <- T.takeWhileEnd (not . isSpace') t
         , before <- T.dropEnd (T.length after) t
-        , T.toUpper after == code
+        , readCurrency after == Just (Currency code)
         , not (T.null (T.strip before)) ->
             T.strip before
       _ -> t

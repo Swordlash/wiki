@@ -558,7 +558,9 @@ fill m
           -- one of today's is out or not read at its version (a failed
           -- read is a read).
           isToday d = Just d == today m
-          todayOwed = any (\(d, l) -> isToday d && owed l) (wanted m) || any (\a -> isToday a.date) (Map.elems m.out)
+          -- A list out or wanted may bring today's pages (at midnight, the
+          -- new day's): it counts as one of today's owed.
+          todayOwed = isJust m.listing || m.relist || any (\(d, l) -> isToday d && owed l) (wanted m) || any (\a -> isToday a.date) (Map.elems m.out)
           sendable = if todayOwed then filter (isToday . fst) todo else todo
        in foldl' send (m, []) (take (outAtOnce - inFlight m) sendable)
   where

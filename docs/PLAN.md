@@ -2756,34 +2756,74 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   own: no plugin reaches the database, and a host-owned store of
   records would have to learn sealing, rotation, conversion, archives
   and import again. The issue holds the design and what is assumed.
-  **A design stage first, nothing built in it:** the written format
-  of a month's page and of the sheet's settings, read by one pure
-  function of wiki-core; what the interface must gain (the calendar
-  left a plugin able to read the pages under its page, tick a task
-  and make a page in the personal space: a budget must make a
-  month's page under its sheet and rewrite one, behind the guard of
-  a plain write and sealed in an encrypted space); the form as a
-  machine, with the stale save read again and appended again; the
-  parser's time on a month's table in the browser and what a year of
-  expenses costs in page versions, both measured; the cut into pull
-  requests. To settle in it, since the calendar's reviews raised
-  each in every round: where the write runs (a read, an append and a
-  save, after a create for a month's first expense: in the host under
-  the reader's session, so that leaving the page does not stop it
-  halfway, or in the surface); two readers adding a month's first
-  expense at once; a write changes its own row and no other, and a
-  row that cannot be read is shown as such and never dropped (a
-  month's page is an ordinary page, edited by hand too); the save
-  keeps the saver's draft (`savePageKeepingDraft`) and is sealed in
-  an encrypted space; the retry after a stale save is bounded and
-  says so when the bound is reached. Accepted from the start, as on
-  the calendar (the owner, 2026-12-01): a write sent before this tab
-  hears that another tab changed the account goes out as the new
-  account, and offline the service worker's kept copy can stand for
-  a fresh read (WP5.139). To ask the owner: "who paid" is text of
-  the page, so whoever may edit the page can change it in the
-  editor; the rule "only an administrator enters an expense for
-  another person" can hold in the form only.
+  **Designed (2026-12-01; read against `main` at 623abf45, nothing
+  built).** *The format.* A month's page is a document titled
+  `2026-11` under the sheet, holding one pipe table, `| Day |
+  Category | Amount | Paid by | Note |`, found by its header's names
+  (the parser drops a `{.class}` line before a table, so a class
+  cannot mark it). A row is one line. A day is an ISO date of the
+  page's month, or a day's number. An amount is a whole number of
+  minor units; the reader takes a comma or a point, groups and a
+  sign, the writer writes `-1234.50`. "Paid by" is empty for unknown,
+  `@login` for a user, any other text a person without an account;
+  the column is in every table, empty while "Settlement" is off, so
+  that turning it on changes no page. A `|` in a note is written
+  `\|`. The settings are a list marked `{.budget}` in the sheet's own
+  text (currency, settlement, categories; a renamed category is
+  `new (was old)`, and no row is rewritten). A row that cannot be
+  read is shown as such, with a link to its page, and survives every
+  write byte for byte; so does a line of a table cut off by a blank
+  line. A row is named for an edit by its exact line and its place
+  among equal lines, and the edit is applied to the page as it is
+  when the write runs; a line no longer there refuses it. Readers and
+  writers are pure functions of wiki-core (`Wiki.Core.Budget`), each
+  writer splicing lines and parsing its result again, as `applyTicks`
+  does. A page over 64 KB (about 1,000 rows) is not read or written.
+  *Two readers adding a month's first expense at once* make two pages
+  of one title (the create asks no slug; in an encrypted space the
+  server sees no title, so a create-only-if-absent cannot work
+  there): the sheet reads every child titled with the month, appends
+  to the first in the space's order, and says when a month has two.
+  *The save* is `createPageOf` with the first row as the page's text
+  (one request for a month's first expense) and
+  `savePageKeepingDraft`; both go by the sealed route in an encrypted
+  space. *A stale save* is tried three times, each on a fresh read
+  with the preload ended; at the bound the expense is shown as not
+  added, with "Try again" and "Discard". *The sheet is a machine:* at
+  most four reads out, never two of one page; the week reads one or
+  two months, the month one, the year up to twelve; a failed read is
+  kept until "Try again" and the sums say what they leave out.
+  *"Settlement" when the sheet is made* is two built-in templates of
+  the kind, which "New page" offers by kind already. *"Only an
+  administrator enters an expense for another person"* holds in the
+  form only: permissions are a space's, and whoever may edit can
+  change the cell in the editor. *Measured:* the parser on a month of
+  100 rows takes 5 ms natively and 40 to 47 ms on wasm (500 rows: 27
+  and about 200 ms); each expense is a new version of the month's
+  page, so stored bytes grow with the square of the month's expenses:
+  0.4 MB for a month of 100 in a plain space, about 5 MB a year (300
+  a month: about 37 MB a year). *The cut:* (1) wiki-core only, the
+  settings' and the month's readers, the append, amounts and payers,
+  with their properties; (2) the kind, the two templates and the
+  read-only sheet with sums and sorting; (3) the write; (4) the add
+  form and the package's one browser walk, in an encrypted space;
+  (5) correcting and deleting an expense; (6) the settings changed
+  from the sheet, which widens the write to the sheet's own page.
+  **Open before (3):** where the write runs. The design has the host
+  run it in a machine of the shell, so that leaving the page does
+  not stop it; the lighter way is the surface running it (one request
+  an expense, made whole or not at all) with the shell's question
+  before a route is left ("unsaved changes") asked while a write is
+  out, which costs one output of the surface and one case of
+  `Unsaved`. Accepted from the start, as on the calendar (the owner,
+  2026-12-01): a write sent before this tab hears that another tab
+  changed the account goes out as the new account; offline the
+  service worker's kept copy can stand for a fresh read (WP5.139);
+  the sheet's kind is checked before the save, not in its
+  transaction. Asked of the owner: who is a sheet's administrator
+  (proposed: the space's administrators and the sheet's author);
+  whether a notice in the bell for the space's watchers at every
+  expense is acceptable (each expense is a save).
 - **WP5.84 is started (the owner, 2026-11-24: "myślę że można zacząć
   pluginy").** Cut into three pull requests, each leaving `main` whole:
   **A**, the application only: the interface, with the assistant and

@@ -28,6 +28,7 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as T
 import Data.Time (Day, UTCTime (..), addDays, addUTCTime, fromGregorian)
+import Data.Time.Calendar (DayPeriod (..))
 import Data.Time.Calendar.Month qualified as Time
 import Protolude hiding (Read)
 import Test.Hspec
@@ -58,11 +59,12 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
             . cover 5 (sim.twoMonthWeeks > 0) "a week over two months, both months read"
             . cover 5 (sim.renamedRefused > 0) "a page renamed since the list was read, its read refused"
             . cover 5 (sim.deletedRead > 0) "a page deleted since the list was read, its read failed"
+            . cover 10 (sim.monthWithChange > 0) "the day moved into another month with a change of input or view"
             $ conjoin (reverse checks)
 
   it "reads nothing before today is known, then the pages of the period's months, both pages of a month" $ do
     let input = inputOf (serverOf startPages startSettings) 0 SheetA
-        (m0, e0) = step (Viewed YearView) (initial input)
+        (m0, e0) = step (Viewed YearView Nothing) (initial input)
     e0 `shouldBe` []
     shown m0 `shouldBe` Nothing
     let (m1, e1) = step (Clock (fromGregorian 2026 11 20)) m0
@@ -79,7 +81,7 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
     [m | ReadMonth _ _ m _ <- e1] `shouldBe` [ym 2026 12]
     let (m2, _) = step (Answered (Ticket 0) (Right emptyMonth)) m1
         -- The week of Monday 30 November: November too, not December again.
-        (_, e3) = step (Viewed WeekView) m2
+        (_, e3) = step (Viewed WeekView Nothing) m2
     [m | ReadMonth _ _ m _ <- e3] `shouldBe` [ym 2026 11, ym 2026 11]
 
   it "keeps a failed read until the reader tries again, and says the sums leave it out" $ do
@@ -88,16 +90,16 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
         (m2, e2) = step (Answered (Ticket 0) (Left "unreachable")) m1
     e2 `shouldBe` []
     ((\s -> (s.failed, isJust s.sums)) <$> shown m2) `shouldBe` Just ([(Listed (PageId "p") (ym 2026 12) (versionOf 1), "unreachable")], True)
-    snd (step (Viewed WeekView) m2) `shouldBe` []
+    snd (step (Viewed WeekView Nothing) m2) `shouldBe` []
     snd (step Retry m2) `shouldBe` [ReadMonth (Ticket 1) (PageId "p") (ym 2026 12) input.settings]
 
   it "drops what was read when the reader changes, and keeps the reads out for the reader before in flight until they answer" $ do
     let input = inputOf (serverOf startPages startSettings) 0 SheetB
-        (m1, e1) = step (Clock (fromGregorian 2026 11 20)) (fst (step (Viewed YearView) (initial input)))
+        (m1, e1) = step (Clock (fromGregorian 2026 11 20)) (fst (step (Viewed YearView Nothing) (initial input)))
         (m2, _) = step (Answered (Ticket 0) (Right emptyMonth)) m1
     length [() | ReadMonth {} <- e1] `shouldBe` 3
     Map.size m2.reads `shouldBe` 1
-    let (m3, e3) = step (Inputs input {reader = 1}) m2
+    let (m3, e3) = step (Inputs input {reader = 1} Nothing) m2
     (m3.reads, Map.keys m3.out, Map.keys m3.dropped) `shouldBe` (mempty, [Ticket 3], [Ticket 1, Ticket 2])
     length e3 `shouldBe` 1
     -- A dropped read answers: nothing of it is kept.
@@ -109,9 +111,19 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
         (m1, _) = step (Clock (fromGregorian 2026 12 3)) (initial input)
         (m2, _) = step (Answered (Ticket 0) (Right emptyMonth)) m1
         withPln = Input {reader = input.reader, sheet = input.sheet, months = input.months, settings = pln}
-        (m3, e3) = step (Inputs withPln) m2
+        (m3, e3) = step (Inputs withPln Nothing) m2
     e3 `shouldBe` [ReadMonth (Ticket 1) (PageId "p") (ym 2026 12) pln]
     (map snd . (\s -> s.pages) <$> shown m3) `shouldBe` Just [Reading]
+
+  it "takes a new input and a day of another month in one step, and asks its reads under both" $ do
+    let input = (inputOf (serverOf startPages startSettings) 0 SheetA) {months = [Listed (PageId "n") (ym 2026 11) (versionOf 1), Listed (PageId "d") (ym 2026 12) (versionOf 2)]}
+        (m1, e1) = step (Clock (fromGregorian 2026 11 30)) (initial input)
+        withPln = Input {reader = input.reader, sheet = input.sheet, months = input.months, settings = pln}
+    e1 `shouldBe` [ReadMonth (Ticket 0) (PageId "n") (ym 2026 11) defaultSettings]
+    let (m2, _) = step (Answered (Ticket 0) (Right emptyMonth)) m1
+        (_, e3) = step (Inputs withPln (Just (fromGregorian 2026 12 1))) m2
+    -- December, under the new settings: no read of it under the old ones.
+    e3 `shouldBe` [ReadMonth (Ticket 1) (PageId "d") (ym 2026 12) pln]
 
   it "takes a month's page only while its title names the month it was read for" $ do
     monthOfPage defaultSettings (ym 2026 11) "2026-11" firstText `shouldSatisfy` isRight
@@ -326,6 +338,10 @@ data Sim = Sim
   , twoMonthWeeks :: Int
   , renamedRefused :: Int
   , deletedRead :: Int
+  , movedAsks :: [(PageId, YearMonth, Settings)]
+  -- ^ The reads asked in the move being played: by one action of the
+  -- surface, which may be more than one step.
+  , monthWithChange :: Int
   }
 
 -- | A version and settings as keys of the counts.
@@ -365,6 +381,8 @@ start =
       , twoMonthWeeks = 0
       , renamedRefused = 0
       , deletedRead = 0
+      , movedAsks = []
+      , monthWithChange = 0
       }
     []
     (Clock (fromGregorian 2026 11 20))
@@ -375,10 +393,10 @@ start =
 given :: Sim -> Input
 given sim = inputOf sim.server sim.signedIn sim.shownSheet
 
--- | Step an event after the day read in place, as the surface does before
--- a change of its input or of the view.
-timed :: Sim -> [Property] -> Event -> (Sim, [Property])
-timed sim checks event = let (s, cs) = stepped sim checks (Clock sim.wall) in stepped s cs event
+-- | Step an event with the day read in place, in one step, as the surface
+-- tells a change of its input or of the view.
+timed :: Sim -> [Property] -> (Maybe Day -> Event) -> (Sim, [Property])
+timed sim checks event = stepped sim checks (event (Just sim.wall))
 
 -- | A page of the server, by its place among the pages.
 pageAt :: Sim -> Int -> Maybe PageId
@@ -390,8 +408,34 @@ changed sim pid f =
   let s = sim.server
    in sim {server = s {onServer = Map.adjust (\p -> (f p) {revision = s.versions}) pid s.onServer, versions = s.versions + 1}}
 
+-- | Play a move, and check every read asked in it against where the move
+-- left the model: a move is one action of the surface (a change of its
+-- input, a choice of view, an answer), and a read asked in it under an
+-- input, settings or period the same action then replaced would be
+-- dropped when it answers, and the right reads would wait behind it.
 play :: (Sim, [Property]) -> Move -> (Sim, [Property])
-play (sim, checks) = \case
+play (sim, checks) move =
+  let (sim', checks') = playMove (sim {movedAsks = []}, checks) move
+      model = sim'.model
+      covered m = maybe False (\p -> m `elem` monthsOf p) (period model)
+      wrong =
+        [ a
+        | a@(p, m, s) <- sim'.movedAsks
+        , not (any (\l -> l.page == p && l.month == m) model.input.months) || s /= model.input.settings || not (covered m)
+        ]
+      -- The day moved into another month in an action that changed the
+      -- input or the view too.
+      monthMoved =
+        isJust sim.model.today
+          && fmap dayPeriod sim.model.today /= (fmap dayPeriod model.today :: Maybe YearMonth)
+          && (model.input /= sim.model.input || model.view /= sim.model.view)
+   in ( sim' {monthWithChange = sim'.monthWithChange + (if monthMoved then 1 else 0)}
+      , counterexample ("every read asked in one action is for a page listed in the input the action ended with, under its settings, for a month its period covers, after " <> show move <> ": " <> show wrong) (null wrong)
+          : checks'
+      )
+
+playMove :: (Sim, [Property]) -> Move -> (Sim, [Property])
+playMove (sim, checks) = \case
   Show view -> timed sim {viewChanges = sim.viewChanges + (if view /= sim.model.view then 1 else 0)} checks (Viewed view)
   Answer n ok -> case splitAt (n `mod` max 1 (length sim.pending)) sim.pending of
     (earlier, (ticket, sent) : later) ->
@@ -430,15 +474,13 @@ play (sim, checks) = \case
     let failed = [keyOf sim.era l.page l.version sim.model.input.settings | (l, Failed _) <- maybe [] (\s -> s.pages) (shown sim.model)]
      in stepped sim {allowed = foldl' (\m k -> Map.insertWith (+) k 1 m) sim.allowed failed, retried = sim.retried + length failed} checks Retry
   where
-    -- A new reader or sheet, with the list of the pages as it reads them:
-    -- a new era when either changed.
-    -- The day is read first, under the reader and sheet before; the new
-    -- era starts with the step that takes the new input.
+    -- A new reader or sheet, with the list of the pages as it reads them
+    -- and the day: a new era when either changed, which starts with the
+    -- step that takes the new input.
     told s cs =
       let epochChanged = s.signedIn /= sim.signedIn || s.shownSheet /= sim.shownSheet
-          (s1, cs1) = stepped s cs (Clock s.wall)
-          s' = if epochChanged then s1 {era = s1.era + 1, epochWithOut = s1.epochWithOut + (if null s1.pending then 0 else 1)} else s1
-       in stepped s' cs1 (Inputs (given s'))
+          s' = if epochChanged then s {era = s.era + 1, epochWithOut = s.epochWithOut + (if null s.pending then 0 else 1)} else s
+       in timed s' cs (Inputs (given s'))
 
 -- | Step the machine with an event, carry out its effects on the test's
 -- side, and check them.
@@ -557,6 +599,7 @@ carry sim = \case
           { pending = sim.pending <> [(t, sent)]
           , sentLog = Map.insert t sent sim.sentLog
           , readCounts = Map.insertWith (+) (keyOf sim.era p version s) 1 sim.readCounts
+          , movedAsks = sim.movedAsks <> [(p, m, s)]
           }
 
 -- | When the events stop: the list is read again, the reader tries the

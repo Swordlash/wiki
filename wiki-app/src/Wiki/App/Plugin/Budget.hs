@@ -35,6 +35,7 @@ module Wiki.App.Plugin.Budget
   ( budget
   , budgetId
   , machineInput
+  , noteShown
   , surface
   )
 where
@@ -54,8 +55,9 @@ import Wiki.App.Plugin.Budget.Machine qualified as M
 import Wiki.Core.Budget (Category (..), Expense (..), Month (..), Payer (..), Row (..), Settings (..), YearMonth, categoryOf, monthName, readSettings, rowProblemText)
 import Wiki.Core.Budget.Amount (currencyCode, minorDigits, writeAmount)
 import Wiki.Core.Budget.Sums (CategorySum (..), Period (..), SortBy (..), Stretch (..), Sums (..), View (..), monthOfTitle)
-import Wiki.Core.Markdown.Ast (Block (..))
-import Wiki.Core.Markdown.Render (defaultOptions, renderBlocks)
+import Wiki.Core.Markdown.Ast (Block (..), Inline (..), classes, plainText)
+import Wiki.Core.Markdown.Link (LinkTarget (..))
+import Wiki.Core.Markdown.Render (Options (..), defaultOptions, renderBlocks)
 import Wiki.Core.Page (Page (..), PageSummary (..))
 import Wiki.Core.PageKind (budgetKind)
 
@@ -177,7 +179,7 @@ surface =
                 <h3 class="budget-period">{{ periodName s.period }}</h3>
                 {{ failures s }}
                 {% for (m, ls) in s.doubled %}
-                  <p class="budget-doubled">{{ monthName m }} has {{ countText (length ls) }} pages; {{ if length ls == 2 then "both are" else "all are" :: Text }} counted:{% for (i, l) in zip [1 :: Int ..] ls %} {{ pageLink l ("page " <> show i) }}{% end %}.</p>
+                  <p class="budget-doubled">{{ monthName m }} has {{ countText (length ls) }} pages: {{ intersperse (HH.text ", ") [pageLink l ("page " <> show i) | (i, l) <- zip [1 :: Int ..] ls] }}.</p>
                 {% end %}
                 {{ expenses s }}
                 {{ notCounted s }}
@@ -237,12 +239,13 @@ surface =
           Just c -> [HH.text c.name]
           Nothing -> [HH.text (T.strip written <> " "), [hh|<small class="budget-foreign">not a category of this sheet</small>|]]
 
-        -- The rows that could not be read, and the lines outside a table
-        -- that look like rows: each shown as written, with why, and a
-        -- link to its page.
+        -- The rows that could not be read, the lines outside a table
+        -- that look like rows, and the pages read that hold no table of
+        -- expenses: each shown as written, with why, and a link to its
+        -- page.
         notCounted s =
           let unreadable = [(l, r, why) | (l, r) <- s.rows, Left why <- [r.reading]]
-           in if null unreadable && null s.outside
+           in if null unreadable && null s.outside && null s.noTable
                 then []
                 else
                   [ [hh|
@@ -254,6 +257,9 @@ surface =
                           {% end %}
                           {% for (l, (n, line)) in s.outside %}
                             <li class="budget-outside"><code>{{ line }}</code> <span>Line {{ show n :: Text }} looks like an expense and is not in the table, so it is not counted.</span> {{ pageLink l (monthName l.month) }}</li>
+                          {% end %}
+                          {% for l in s.noTable %}
+                            <li class="budget-no-table"><span>{{ monthName l.month }}'s page has no table of expenses: a table whose header names Day, Category and Amount.</span> {{ pageLink l (monthName l.month) }}</li>
                           {% end %}
                         </ul>
                       </div>
@@ -337,17 +343,17 @@ surface =
     handleAction = \case
       -- Today, read once as the surface starts: the period is known, and
       -- its months are read.
-      Initialize -> tellToday
+      Initialize -> today >>= traverse_ (happen . M.Clock)
       -- The page view gives its input at each of its renders: taken only
       -- when its data changed. The machine is told every change: of the
-      -- months, the reader, the sheet or its settings.
+      -- months, the reader, the sheet or its settings, with today in the
+      -- same event.
       Receive input -> do
         st <- get
         unless (input == st.input) $ do
           put st {input}
-          tellToday
-          happen (M.Inputs (machineInput (kindData input)))
-      ChoseView v -> tellToday >> happen (M.Viewed v)
+          today >>= happen . M.Inputs (machineInput (kindData input))
+      ChoseView v -> today >>= happen . M.Viewed v
       ChoseSort s -> happen (M.Sorted s)
       ChoseSummary k -> happen (M.Summed k)
       TryAgain -> happen M.Retry
@@ -356,11 +362,12 @@ surface =
     happen :: M.Event -> H.HalogenM (State m) (Action m) Empty OptionsChange m ()
     happen = Machine.happen machineSpec
 
-    -- Tell the machine today's date, read from the reader's clock in
-    -- place, where there is one: before a change of the input or the view,
-    -- so that the period follows the day as it is then.
-    tellToday :: H.HalogenM (State m) (Action m) Empty OptionsChange m ()
-    tellToday = gets (\st -> st.input.clock) >>= traverse_ (\clock -> H.sync (liftIO clock.readNow) >>= happen . M.Clock . localDay)
+    -- Today's date, read from the reader's clock in place, where there is
+    -- one ('Nothing' where there is none). It goes with a change of the
+    -- input or the view in one event, so that the step that takes the
+    -- change takes the day as it is then, and asks its reads under both.
+    today :: H.HalogenM (State m) (Action m) Empty OptionsChange m (Maybe Day)
+    today = gets (\st -> st.input.clock) >>= traverse (\clock -> localDay <$> H.sync (liftIO clock.readNow))
 
     -- The machine's step runs in one change of the state, and its effects
     -- are carried out in their order, none waiting: a read is an ask, whose
@@ -422,11 +429,49 @@ payerText = \case
   Login l -> "@" <> l
   Named t -> t
 
--- | An expense's note, drawn as the wiki draws a paragraph's inlines: a
--- link, emphasis, code. Mentions and links to the wiki's pages are drawn
--- as the renderer draws them where nothing resolves them: as text.
+-- | An expense's note, drawn as the wiki draws a paragraph's inlines:
+-- emphasis, code, and links to an absolute address ('noteShown'). A link
+-- in raw HTML to any other address is drawn without its address, as a
+-- link that leads nowhere. Mentions are drawn as text.
 noteOf :: Expense -> [HH.HTML w i]
-noteOf e = renderBlocks defaultOptions [Plain e.noteInlines]
+noteOf e = renderBlocks defaultOptions {resolveLink = \dest -> if absoluteAddress dest then External dest else Unresolved} [Plain (noteShown e.noteInlines)]
+
+-- | A note's inlines as the sheet draws them: a link only when its
+-- destination is an absolute address ('absoluteAddress'), and every other
+-- link, a wiki link (@[[…]]@) and an image as its text. A note is written
+-- on its month's page, and a link relative to that page, or one that
+-- starts with @/@, would lead elsewhere from the sheet: the browser
+-- resolves it against the wiki's base address, and a wiki served under a
+-- prefix is bypassed. A plugin's surface has no resolver for a page's
+-- links. The note as written, with its links, is on the month's page,
+-- which the sheet links to.
+noteShown :: [Inline] -> [Inline]
+noteShown = joinText . concatMap shownInline
+  where
+    shownInline = \case
+      Link attrs dest title xs
+        | "wikilink" `notElem` classes attrs
+        , absoluteAddress dest ->
+            [Link attrs dest title (noteShown xs)]
+        | otherwise -> noteShown xs
+      Image _ _ _ xs -> [Str t | let t = plainText xs, not (T.null t)]
+      Emph xs -> [Emph (noteShown xs)]
+      Strong xs -> [Strong (noteShown xs)]
+      Strikeout xs -> [Strikeout (noteShown xs)]
+      Hidden xs -> [Hidden (noteShown xs)]
+      Marked attrs xs -> [Marked attrs (noteShown xs)]
+      x -> [x]
+    -- Adjacent text made one 'Str', as the parser makes it.
+    joinText = \case
+      Str a : Str b : rest -> joinText (Str (a <> b) : rest)
+      x : rest -> x : joinText rest
+      [] -> []
+
+-- | Whether a link's destination is an absolute address, which leads to
+-- the same place from any page: @http://@, @https://@ or @mailto:@, in
+-- any case. @http:page@, without the two slashes, is relative.
+absoluteAddress :: Text -> Bool
+absoluteAddress dest = any (`T.isPrefixOf` T.toLower (T.strip dest)) ["http://", "https://", "mailto:"]
 
 -- | A day in the list: "Tue 3 Nov".
 dayText :: Day -> Text

@@ -17,9 +17,13 @@
 --
 -- * The sheet shows one period: the week, the month or the year of today
 --   ('View', 'Wiki.Core.Budget.Sums.periodOf'). Today is the day last read
---   from the reader's clock ('Clock'). Before it is read, there is no
---   period and nothing is read: the page the server renders ahead of the
---   program has no clock.
+--   from the reader's clock: when the surface starts ('Clock'), and with
+--   each change of its input or of the view, in the event that tells the
+--   change ('Inputs', 'Viewed'). So the step that takes a new input or
+--   view takes the day as it is then too, and asks its reads under both:
+--   no read is asked under the input or the period before. Before the day
+--   is read, there is no period and nothing is read: the page the server
+--   renders ahead of the program has no clock.
 -- * A month's page is read only while its month is one the period covers
 --   ('Wiki.Core.Budget.Sums.monthsOf'), so a change of view asks only the
 --   months it covers that are not read yet.
@@ -179,14 +183,16 @@ outAtOnce :: Int
 outAtOnce = 4
 
 data Event
-  = -- | The surface's input, as it is now. Told at every change of it; one
-    -- equal to the input before changes nothing.
-    Inputs Input
-  | -- | Today, read from the reader's clock: when the surface starts, and
-    -- before it tells a change of its input or of the view.
+  = -- | The surface's input, as it is now, and today, read from the
+    -- reader's clock just before ('Nothing' where there is no clock). Told
+    -- at every change of the input; one equal to the input before, on the
+    -- same day, changes nothing.
+    Inputs Input (Maybe Day)
+  | -- | Today, read from the reader's clock when the surface starts.
     Clock Day
-  | -- | The reader chose a view.
-    Viewed View
+  | -- | The reader chose a view; and today, read from the reader's clock
+    -- just before ('Nothing' where there is no clock).
+    Viewed View (Maybe Day)
   | -- | The reader chose an order.
     Sorted SortBy
   | -- | The reader chose what the summary sums apart.
@@ -207,21 +213,25 @@ data Effect
 
 step :: Event -> Model -> (Model, [Effect])
 step event model = case event of
-  Inputs input
-    | input == model.input -> (model, [])
+  Inputs input day
+    | input == model.input && dated.today == model.today -> (model, [])
     -- Another reader, or another sheet: nothing read or asked before is
     -- theirs. The reads out are dropped, but still in flight.
     | input.reader /= model.input.reader || input.sheet /= model.input.sheet ->
-        fill model {input, reads = mempty, out = mempty, dropped = model.dropped <> map (\a -> a.page) model.out}
+        fill dated {input, reads = mempty, out = mempty, dropped = model.dropped <> map (\a -> a.page) model.out}
     -- What was read stays, of pages no longer listed too: such a page that
     -- comes back at the same version is not read again.
-    | otherwise -> fill model {input}
+    | otherwise -> fill dated {input}
+    where
+      dated = onDay day model
   Clock day
     | Just day == model.today -> (model, [])
     | otherwise -> fill model {today = Just day}
-  Viewed view
-    | view == model.view -> (model, [])
-    | otherwise -> fill model {view}
+  Viewed view day
+    | view == model.view && dated.today == model.today -> (model, [])
+    | otherwise -> fill dated {view}
+    where
+      dated = onDay day model
   Sorted by -> (model {sortBy = by}, [])
   Summed summary -> (model {summary}, [])
   Answered ticket answer -> case Map.lookup ticket model.out of
@@ -239,6 +249,11 @@ step event model = case event of
   Retry ->
     let failed = Set.fromList [l.page | (l, Failed _) <- map (\l -> (l, stateOf model l)) (listedIn model)]
      in fill model {reads = Map.withoutKeys model.reads failed}
+
+-- | The model on the day read with an event, if one was read: without a
+-- clock, today stays unknown.
+onDay :: Maybe Day -> Model -> Model
+onDay day model = model {today = day <|> model.today}
 
 -- | Send the reads wanted, in the order of the months and of the space's
 -- list, while fewer than 'outAtOnce' are in flight (out, or dropped and not
@@ -292,15 +307,18 @@ stateOf model l = case (\r -> r.answer) <$> held model l of
 -- of its months with what is shown of it; the rows to list, in the order
 -- chosen, each with its page (the readable rows dated in the period, and
 -- every row that cannot be read of the pages read, last); the lines
--- outside each page's table that look like rows; the sums, once no page
--- is being read ('Nothing' while one is); the pages that could not be
--- read, whose expenses the sums leave out; and the months that have more
--- than one page.
+-- outside each page's table that look like rows; the pages read that hold
+-- no table of expenses ('Wiki.Core.Budget.Month''s @table@ is 'Nothing':
+-- no table, or one whose header misses a column's name), whose rows, if
+-- any, are not counted; the sums, once no page is being read ('Nothing'
+-- while one is); the pages that could not be read, whose expenses the sums
+-- leave out; and the months that have more than one page.
 data Shown = Shown
   { period :: Period
   , pages :: [(Listed, MonthState)]
   , rows :: [(Listed, Row)]
   , outside :: [(Listed, (Int, Text))]
+  , noTable :: [Listed]
   , sums :: Maybe Sums
   , failed :: [(Listed, Text)]
   , doubled :: [(YearMonth, [Listed])]
@@ -321,6 +339,7 @@ shown model = do
       , pages
       , rows = sortedBy settings model.sortBy (\(_, r) -> r.reading) listedRows
       , outside = [(l, o) | (l, m) <- got, o <- m.outside]
+      , noTable = [l | (l, m) <- got, isNothing m.table]
       , sums = if any (\(_, s) -> s == Reading) pages then Nothing else Just (sums settings p [r.reading | (_, r) <- listedRows])
       , failed = [(l, why) | (l, Failed why) <- pages]
       , doubled = [(m, ls) | m <- monthsOf p, let ls = [l | l <- model.input.months, l.month == m], length ls > 1]

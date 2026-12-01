@@ -115,7 +115,7 @@ import Wiki.Api.Links (interactiveParameter, searchQueryOf)
 import Wiki.Api.Notifications (Watching (..))
 import Wiki.Api.Opaque (LoginChallenge (..), LoginFinish (..), LoginStart (..), Message, NewAccountRecord (..), OldPasswordProof (..), PasswordRecordChange (..), ProofStart (..), RegistrationFor (..), RegistrationStart (..), Stretch)
 import Wiki.Api.Opaque qualified as Opaque
-import Wiki.Api.Plugins (PluginOptions (..), PluginStateChange (..))
+import Wiki.Api.Plugins (PluginOptions (..), PluginStateChange (..), ifMatchTag)
 import Wiki.Api.Plugins.External (ExternalPolicyChange (..), checkBundle, maxBundleBytes, parseManifest)
 import Wiki.Api.Security (CurrentPassword (..), EmailChange (..), EmailState (..), OneTimeCode (..), RecoveryCodes (..), ResetRequest (..), ResetToken (..), TotpEnrolment (..), VerificationToken)
 import Wiki.Api.ServerSettings (Discovered (..), HomePage (showAnonymous), MailTest (..), MailTestResult (..), ProviderChange, ProviderCheck (..), ProviderSettingsOf (..), ServerSettingsOf (..), defaultHomePage, named, providerProblems, providerWith, redirectUri, secretState, serviceOrigin)
@@ -419,6 +419,14 @@ apiError e = ServerError {errHTTPCode = code, errReasonPhrase = toS (decodeUtf8 
 
 refuse :: ApiError -> Handler a
 refuse = throwError . apiError
+
+-- | The answer to a write made only under a precondition (@If-Match@,
+-- @If-None-Match: *@): a 'Conflict' is the precondition failing, 412, and
+-- nothing was written; any other refusal is the write's own.
+preconditioned :: Either WikiError a -> Handler a
+preconditioned = \case
+  Left (Conflict why) -> throwError (apiError (ApiError.Conflict why)) {errHTTPCode = 412, errReasonPhrase = "Precondition Failed"}
+  other -> either (throwError . wikiError) pure other
 
 -- | A refusal as a raw response.
 refusal :: ApiError -> Response
@@ -798,15 +806,18 @@ handlers env caller =
             setPluginState = \p body -> signedInUser >>= \u -> liftIO (Plugins.setPluginState env.storage u p body.state) >>= either (throwError . wikiError) pure
           , -- With If-None-Match: * only where the user has none: options
             -- there are 412, as a create-only write of a page is.
-            setPluginOptions = \p condition body ->
-              signedInUser >>= \u -> case condition of
-                Nothing -> liftIO (Plugins.setPluginOptions env.storage u p (Just body.value)) >>= either (throwError . wikiError) pure
-                Just "*" ->
-                  liftIO (Plugins.setPluginOptionsIfNone env.storage u p body.value) >>= \case
-                    Left (Conflict why) -> throwError (apiError (ApiError.Conflict why)) {errHTTPCode = 412, errReasonPhrase = "Precondition Failed"}
-                    other -> either (throwError . wikiError) pure other
-                Just _ -> refuse (ApiError.Invalid "The If-None-Match header here is * (write the options only where there are none), or nothing.")
-          , clearPluginOptions = \p -> signedInUser >>= \u -> liftIO (Plugins.setPluginOptions env.storage u p Nothing) >>= either (throwError . wikiError) pure
+            pluginOptions = \p -> signedInUser >>= \u -> liftIO (Plugins.pluginOptionsRead env.storage u p)
+          , setPluginOptions = \p condition match body ->
+              signedInUser >>= \u -> case (condition, match) of
+                (Nothing, Nothing) -> liftIO (Plugins.setPluginOptions env.storage u p (Just body.value)) >>= either (throwError . wikiError) pure
+                (Nothing, Just tag) -> liftIO (Plugins.setPluginOptionsIfMatch env.storage u p (ifMatchTag tag) (Just body.value)) >>= preconditioned
+                (Just "*", Nothing) -> liftIO (Plugins.setPluginOptionsIfNone env.storage u p body.value) >>= preconditioned
+                (Just _, Just _) -> refuse (ApiError.Invalid "If-None-Match and If-Match are not both given here.")
+                (Just _, Nothing) -> refuse (ApiError.Invalid "The If-None-Match header here is * (write the options only where there are none), or nothing.")
+          , clearPluginOptions = \p match ->
+              signedInUser >>= \u -> case match of
+                Nothing -> liftIO (Plugins.setPluginOptions env.storage u p Nothing) >>= either (throwError . wikiError) pure
+                Just tag -> liftIO (Plugins.setPluginOptionsIfMatch env.storage u p (ifMatchTag tag) Nothing) >>= preconditioned
           , secondFactorState = signedInUser >>= liftIO . secondFactorState env.storage
           , enrolTotp = \body -> do
               u <- signedInUser

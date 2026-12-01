@@ -133,6 +133,7 @@ where
 
 import Control.Monad.IO.Unlift (MonadUnliftIO, withRunInIO)
 import Control.Monad.UUID (MonadUUID)
+import Data.Aeson (Value)
 import Data.Map.Strict qualified as Map
 import Data.Row.Internal (LT (..), Row (R))
 import Data.Set qualified as Set
@@ -168,7 +169,7 @@ import Wiki.App.Backend.Admin (MonadAdmin)
 import Wiki.App.Backend.Comments (MonadComments)
 import Wiki.App.Backend.Encrypted (MonadEncryption (..))
 import Wiki.App.Backend.Notifications (MonadNotifications)
-import Wiki.App.Backend.Plugins (MonadPlugins (..))
+import Wiki.App.Backend.Plugins (MonadPlugins (..), editPluginOptions)
 import Wiki.App.Backend.Stars (MonadStars)
 import Wiki.App.Backend.WhatsNew (MonadWhatsNew)
 import Wiki.App.Browser (absoluteUrl, download, historyEntry, historyGo, keepContents, keepHeights, readerClock, redirectKeepingFragment, replacingEntry, revealFragment, setDocumentTitle, setFavicon, unzipFiles, zipFiles)
@@ -528,6 +529,14 @@ data State m = State
   -- ("Wiki.App.View.Migration.Machine"). The shell runs it, so that a run
   -- goes on whatever view is shown, and gives the options it finds to
   -- the plugins' state.
+  , edits :: Map Int (UserId, Maybe Value -> Either Text (Maybe Value))
+  -- ^ The edits of plugins' options asked for and not carried out yet, by
+  -- the number the plugins' state knows them by
+  -- ("Wiki.App.View.Plugins.Machine"'s @OptionsEdited@): a function cannot
+  -- be in the machine's model. Taken out when the edit's write goes.
+  , nextEdit :: Int
+  -- ^ The number the next edit gets: never reset, so that no two edits of
+  -- the tab have the same.
   , optionsLearnt :: Maybe (HS.Listener IO ())
   -- ^ Where a step of the plugins' state tells the shell that what it
   -- knows of the assistant's options changed
@@ -678,6 +687,8 @@ component =
                   , droppedUnsaved = False
                   , pluginState = Machine.new (PluginsMachine.initialRead readPlugins readInstalled 0)
                   , assistantMove = MigrationMachine.initial
+                  , edits = mempty
+                  , nextEdit = 0
                   , optionsLearnt = Nothing
                   , worldAsks = noAsks
                   , hereAsks = noAsks
@@ -1828,6 +1839,18 @@ component =
       -- cut the write off, and gives them to the plugin while the write is
       -- out ('PluginsMachine.held').
       FromView (PluginOptions p o) -> Machine.happen pluginsSpec (PluginsMachine.OptionsChosen p o)
+      -- An edit is kept by its number in the step that numbers it, with the
+      -- user signed in, for whom alone it is made; the plugin is given
+      -- meanwhile the edit applied to the options it has. Nobody signed in
+      -- has no options to edit.
+      FromView (PluginOptionsEdit p edit) -> do
+        numbered <- state $ \st -> case st.session.user of
+          Nothing -> (Nothing, st)
+          Just u ->
+            let n = st.nextEdit
+                now' = optionsFor p (context st).plugins
+             in (Just (n, either (const now') identity (edit now')), st {edits = Map.insert n (u.id, edit) st.edits, nextEdit = n + 1})
+        for_ numbered $ \(n, given') -> Machine.happen pluginsSpec (PluginsMachine.OptionsEdited p n given')
       FromPluginOptions p (SaveOptions o) -> Machine.happen pluginsSpec (PluginsMachine.OptionsChosen p o)
       FromView Entered -> do
         now <- H.liftEffect historyEntry
@@ -2190,6 +2213,18 @@ component =
       PluginsMachine.LoadInstalled asked -> Machine.Ask (Machine.run externalPluginsNow) (PluginsMachine.LoadedInstalled asked . answerOf)
       PluginsMachine.WriteState asked p s -> Machine.Ask (Machine.run (setPluginState p s)) (PluginsMachine.Written asked p . answerOf)
       PluginsMachine.WriteOptions asked p o -> Machine.Ask (Machine.run (maybe (clearPluginOptions p) (setPluginOptions p) o)) (PluginsMachine.OptionsWritten asked p . answerOf)
+      -- The edit taken out of the shell's state as its write goes, applied
+      -- to the plugin's options as the server keeps them now, and the
+      -- result written; a refusal of the edit, or of the read, is the
+      -- write's answer, and nothing is written.
+      PluginsMachine.EditOptions asked p n ->
+        Machine.AskWith
+          (state (\st -> (Map.lookup n st.edits, st {edits = Map.delete n st.edits})))
+          (Machine.run . maybe (pure (Left (Invalid "The change was dropped before it could be made."))) (\(u, edit) -> editPluginOptions u p edit))
+          (PluginsMachine.OptionsWritten asked p . answerOf)
+      -- The edits dropped with a session before are forgotten in the step
+      -- that drops them.
+      PluginsMachine.EditsDropped dropped -> Machine.Now (modify (\st -> st {edits = Map.withoutKeys st.edits (Set.fromList dropped)}))
       PluginsMachine.WriteOptionsIfNone asked p v -> Machine.Ask (Machine.run (setPluginOptionsIfNone p v)) (PluginsMachine.AdoptWritten asked p . answerOf)
       PluginsMachine.SaveOff asked off -> Machine.Ask (Machine.run (setWikiPluginsOff WikiPlugins {off})) (PluginsMachine.Saved asked . answerOf)
       PluginsMachine.SetPolicy asked policy -> Machine.Ask (Machine.run (setExternalPolicy policy)) (PluginsMachine.PolicySaved asked . answerOf)
@@ -2471,7 +2506,7 @@ sameUser :: Session -> Session -> Bool
 sameUser a b = ((\u -> u.id) <$> a.user) == ((\u -> u.id) <$> b.user)
 
 context :: State m -> Context
-context st = Context {router = st.router, session = st.session, sessionNumber = st.sessionNumber, spaces = available, icons = st.icons, revision = st.generation, pageWidth = st.chosenWidth, plugins = PluginsMachine.held (Machine.current st.pluginState), external = PluginsMachine.heldInstalled (Machine.current st.pluginState), optionsRefused = (Machine.current st.pluginState).optionsRefused, pluginsRead = PluginsMachine.readIn st.sessionNumber (Machine.current st.pluginState), settingsRead = PluginsMachine.settingsReadIn st.sessionNumber (Machine.current st.pluginState)}
+context st = Context {router = st.router, session = st.session, sessionNumber = st.sessionNumber, spaces = available, icons = st.icons, revision = st.generation, pageWidth = st.chosenWidth, plugins = PluginsMachine.held (Machine.current st.pluginState), external = PluginsMachine.heldInstalled (Machine.current st.pluginState), optionsRefused = (Machine.current st.pluginState).optionsRefused, optionsWriting = Map.keysSet (Machine.current st.pluginState).writingOptions, pluginsRead = PluginsMachine.readIn st.sessionNumber (Machine.current st.pluginState), settingsRead = PluginsMachine.settingsReadIn st.sessionNumber (Machine.current st.pluginState)}
   where
     available =
       st.spaces <> case st.here of

@@ -39,7 +39,7 @@ import Wiki.Api.Info (Capabilities (..), SearchKind (..), ServerInfo (..))
 import Wiki.Api.Links (attachmentUrl, avatarUrl, links, pageExportUrl, searchQueryOf, searchUrl, spaceExportUrl, spaceIconUrl)
 import Wiki.Api.Notifications (FeedAddress (..), NotificationSettings (..), NotificationSettingsChange (..), Notifications (..), ReadMark (..), Watching (..), feedAddressOf)
 import Wiki.Api.Opaque (LoginChallenge (..), LoginFinish (..), LoginStart (..), Message (..), NewAccountRecord (..), OldPasswordProof (..), PasswordRecord (..), PasswordRecordChange (..), ProofStart (..), RegistrationChallenge (..), RegistrationFor (..), RegistrationStart (..), Stretch (..))
-import Wiki.Api.Plugins (PluginChoice (..), PluginId (..), PluginOptions (..), PluginState (..), PluginStateChange (..), WikiPlugins (..))
+import Wiki.Api.Plugins (PluginChoice (..), PluginId (..), PluginOptions (..), PluginOptionsRead (..), PluginState (..), PluginStateChange (..), WikiPlugins (..))
 import Wiki.Api.Plugins.External (ExternalManifest (..), ExternalPlugin (..), ExternalPlugins (..), ExternalPolicy (..), ExternalPolicyChange (..), parseManifest)
 import Wiki.Api.Security (CurrentPassword (..), EmailChange (..), EmailState (..), OneTimeCode (..), RecoveryCodes (..), ResetRequest (..), ResetToken (..), SecondFactorState (..), SessionRef (..), UnsubscribeToken (..), VerificationToken (..))
 import Wiki.Api.ServerSettings (MailTest (..), MailTestResult (..), ProviderChange, ProviderCheck (..), ProviderSettingsOf (..), SecretState (..), ServerSettingsOf (..))
@@ -171,8 +171,9 @@ stubs =
           , -- The assistant's options are the sample's; another plugin has
             -- none, so each answer shows which plugin and what body arrived.
             setPluginState = \p body -> pure PluginChoice {state = body.state, options = if p == PluginId "assistant" then Just "kept" else Nothing}
-          , setPluginOptions = \p _ body -> pure PluginChoice {state = if p == PluginId "assistant" then PluginOn else PluginDefault, options = Just body.value}
-          , clearPluginOptions = \p -> pure PluginChoice {state = if p == PluginId "assistant" then PluginOn else PluginDefault, options = Nothing}
+          , pluginOptions = \p -> pure PluginOptionsRead {user = UserId "u-1", state = PluginDefault, options = Nothing, tag = p.text}
+          , setPluginOptions = \p _ _ body -> pure PluginChoice {state = if p == PluginId "assistant" then PluginOn else PluginDefault, options = Just body.value}
+          , clearPluginOptions = \p _ -> pure PluginChoice {state = if p == PluginId "assistant" then PluginOn else PluginDefault, options = Nothing}
           , secondFactorState = pure Sample.secondFactor
           , enrolTotp = \body -> if body.password == Just (Password "the current one") then pure Sample.enrolment else refuse Unauthenticated
           , confirmTotp = \body -> if body.code == "287082" then pure RecoveryCodes {codes = ["abcd-efgh-ijkl-mnop"]} else refuse Unauthenticated

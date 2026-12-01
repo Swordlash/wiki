@@ -39,6 +39,12 @@
 -- could not be read, a line under the month says how many, with "Try
 -- again".
 --
+-- A reader who is signed in subscribes to the calendar with the button
+-- above the month, "Subscribe", and stops with the same button, then named
+-- "Unsubscribe". The subscriptions are the plugin's options for the reader
+-- ("Wiki.App.Plugin.Calendar.Options"), which the host writes; the start
+-- page's "Today" shows the entries of the calendars subscribed to.
+--
 -- With the plugin off, "New page" offers no calendar, and a calendar's
 -- page is shown as a document.
 module Wiki.App.Plugin.Calendar
@@ -73,9 +79,10 @@ import Halogen.TH (hh)
 import Protolude hiding (State)
 import Web.DOM.Internal.Types (Element)
 import Web.Event.Event (EventType (..))
-import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindView (..), Link, LinkClick, Manifest (..), PageText (..), Plugin (..), PluginId, ReaderClock (..), attr, builtin, followLink, kindData, linkAddress, linkProps, openLink)
+import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindView (..), Link, LinkClick, Manifest (..), OptionsChange (..), PageText (..), Plugin (..), PluginId, ReaderClock (..), attr, builtin, followLink, kindData, linkAddress, linkProps, openLink)
 import Wiki.App.Plugin.Calendar.Island (Marked (..), clickedDay, drawnProblem, dropMonth, foldList, showEntries, showMonth, shownRange)
 import Wiki.App.Plugin.Calendar.Machine qualified as M
+import Wiki.App.Plugin.Calendar.Options (Subscription (..), isSubscribed, subscribe, unsubscribe)
 import Wiki.Core.Markdown.Day (DayEntry, dayOfTitle)
 import Wiki.Core.Page (Page (..), PageSummary (..))
 import Wiki.Core.PageKind (calendarKind)
@@ -178,6 +185,13 @@ data State m = State
   , machine :: Machine.Machine () M.Event M.Model
   -- ^ The reads of the days' pages, what they gave, and the entries the
   -- month was told.
+  , sent :: Bool
+  -- ^ Whether "Subscribe" or "Unsubscribe" told the host new options that
+  -- the input has not shown yet. Until it does, the button takes no other
+  -- click.
+  , problem :: Maybe Text
+  -- ^ Why the last click of the button changed nothing (the reader's
+  -- options are not read yet), until the input changes.
   }
 
 -- | Where the month is: not drawn yet (the page the server rendered, the
@@ -193,6 +207,7 @@ data Action m
   | RangeShown M.Range
   | DayClicked Day
   | TryAgain
+  | ToggleSubscription
   | Followed Link LinkClick
   | Finalize
 
@@ -201,14 +216,14 @@ data Action m
 -- ("Wiki.App.Plugin.Calendar.Machine"): the surface steps it with its
 -- input, the range the month tells and "Try again", and carries out its
 -- effects.
-surfaceWith :: forall m. (Typeable m, MonadUUID m, MonadIO m) => Island -> H.Component (Const Void) (KindInput m) Void m
+surfaceWith :: forall m. (Typeable m, MonadUUID m, MonadIO m) => Island -> H.Component (Const Void) (KindInput m) OptionsChange m
 surfaceWith island =
   H.mkComponent
     H.ComponentSpec
       { initialState = \input -> do
           host <- H.newRefLabel "calendar-month"
           allDays <- H.newRefLabel "calendar-all-days"
-          pure State {input, host, allDays, shown = Nothing, marks = marked input.under, month = Waiting, listOpen = True, machine = Machine.new (M.initial (machineInput (kindData input)))}
+          pure State {input, host, allDays, shown = Nothing, marks = marked input.under, month = Waiting, listOpen = True, machine = Machine.new (M.initial (machineInput (kindData input))), sent = False, problem = Nothing}
       , render
       , eval =
           H.mkEval
@@ -224,6 +239,7 @@ surfaceWith island =
     render st =
       [hh|
         <section class="calendar-days" aria-label="Days">
+          {{ subscription }}
           <div class="calendar-month" ref={{ st.host }} {{ HE.handler' (EventType "wiki-island-drawn") (Just . MonthDrawn . drawnProblem) }} {{ HE.handler' (EventType "wiki-calendar-range") (fmap RangeShown . shownRange) }} {{ HE.handler' (EventType "wiki-calendar-day") (fmap DayClicked . clickedDay) }}></div>
           <p class="calendar-month-failed" role="status">{% if st.month == Failed %}The month could not be shown.{% end %}</p>
           <div class="calendar-entries-failed" role="alert">{{ unread }}</div>
@@ -231,6 +247,27 @@ surfaceWith island =
         </section>
       |]
       where
+        -- "Subscribe" or "Unsubscribe", for a reader who is signed in: a
+        -- row of its own above the month, at the right, so that a change of
+        -- its name or of the line beside it moves nothing else. The name
+        -- follows the options the input holds, which the host changes when
+        -- it takes the click. While the host writes them the button is busy
+        -- and takes no click; so it is until the reader's options have been
+        -- read, since a change made from none would replace theirs. Why the
+        -- last write was refused, or why the click changed nothing, is said
+        -- in the line at its left, whose place is always there.
+        subscription = case st.input.user of
+          Nothing -> []
+          Just _ ->
+            let subscribed = isSubscribed st.input.page.id st.input.options
+                busy = st.sent || st.input.writingOptions || not st.input.settingsRead
+             in [ [hh|
+                    <div class="calendar-subscription">
+                      <p class="calendar-subscription-problem" role="alert">{% for why in maybeToList (st.problem <|> st.input.refused) %}{{ why }}{% end %}</p>
+                      <button type="button" class="calendar-subscribe" {{ [attr "title" (if st.input.settingsRead then subscribeHint else notRead)] }} {{ [attr "aria-busy" "true" | busy] }} {{ [attr "aria-disabled" "true" | busy] }} onClick={{ const ToggleSubscription }}>{{ if subscribed then "Unsubscribe" else "Subscribe" :: Text }}</button>
+                    </div>
+                  |]
+                ]
         -- The days in the range shown whose entries could not be read,
         -- said under the month, with a button that reads them again. The
         -- line's place is always there, empty when every day was read, so
@@ -261,7 +298,7 @@ surfaceWith island =
               </details>
             |]
 
-    handleAction :: Action m -> H.HalogenM (State m) (Action m) Empty Void m ()
+    handleAction :: Action m -> H.HalogenM (State m) (Action m) Empty OptionsChange m ()
     handleAction = \case
       -- The month is asked for in the browser once the element is there,
       -- and the element is kept in the same step, so that 'Finalize' takes
@@ -285,7 +322,10 @@ surfaceWith island =
         unless (input == st.input) $ do
           let marks = marked input.under
               listOpen = if null st.marks && not (null marks) then st.month /= Drawn else st.listOpen
-          put st {input, marks, listOpen}
+          -- The click's change is shown once the options or their write
+          -- change; another reader starts with nothing sent or said.
+          let moved = input.options /= st.input.options || input.writingOptions /= st.input.writingOptions || input.settingsRead /= st.input.settingsRead || input.reader /= st.input.reader
+          put st {input, marks, listOpen, sent = st.sent && not moved, problem = if moved then Nothing else st.problem}
           when (marks /= st.marks) $
             for_ st.shown (\el -> H.sync (liftIO (island.showDays el marks)))
           tellTime
@@ -300,17 +340,36 @@ surfaceWith island =
       MonthDrawn (Just _) -> modify (\st -> st {month = Failed})
       RangeShown range -> tellTime >> happen (M.Ranged range)
       TryAgain -> happen M.Retry
+      -- The calendar taken out of the options, when the options of the
+      -- input as they are in this step hold it, or else put in: told to
+      -- the host as an edit, which it applies to the options as the
+      -- server keeps them when it writes them (a subscription made on
+      -- another device since this tab read them stays). Nothing while a
+      -- change is under way, and nothing before the reader's options are
+      -- read: the line says why.
+      ToggleSubscription -> do
+        st <- get
+        let here = st.input.page
+            edit
+              | isSubscribed here.id st.input.options = Right . unsubscribe here.id
+              | otherwise = subscribe Subscription {page = here.id, space = here.space}
+        when (isJust st.input.user && not st.sent && not st.input.writingOptions) $
+          if st.input.settingsRead
+            then do
+              modify (\s -> s {sent = True, problem = Nothing})
+              H.raise (ChangeOptions edit)
+            else modify (\s -> s {problem = Just notRead})
       DayClicked d -> gets (\st -> dayLink st.input.under d) >>= traverse_ openLink
       Followed l click -> followLink l click
       Finalize -> gets (\st -> st.shown) >>= traverse_ (H.sync . liftIO . island.dropDays)
 
-    happen :: M.Event -> H.HalogenM (State m) (Action m) Empty Void m ()
+    happen :: M.Event -> H.HalogenM (State m) (Action m) Empty OptionsChange m ()
     happen = Machine.happen machineSpec
 
     -- Tell the machine the time, read from the reader's clock in place,
     -- where there is one: before a change of the input or the range, so
     -- that the entries drawn after it are marked by the time as it is.
-    tellTime :: H.HalogenM (State m) (Action m) Empty Void m ()
+    tellTime :: H.HalogenM (State m) (Action m) Empty OptionsChange m ()
     tellTime = gets (\st -> st.input.clock) >>= traverse_ (\clock -> H.sync (liftIO clock.readNow) >>= happen . M.Clock Nothing)
 
     -- The machine's step runs in one change of the state, and its effects
@@ -326,10 +385,10 @@ surfaceWith island =
     -- away), under the key '()', which 'M.StopWake' cancels, killing the
     -- pause's fork; then the clock is read in a fork, and its time
     -- stepped.
-    machineSpec :: Machine.Spec () (State m) (Action m) Empty Void m M.Event M.Effect M.Model
+    machineSpec :: Machine.Spec () (State m) (Action m) Empty OptionsChange m M.Event M.Effect M.Model
     machineSpec = Machine.Spec {Machine.step = M.step, Machine.carry = carry, Machine.get = \st -> st.machine, Machine.set = \machine st -> st {machine}}
 
-    carry :: M.Effect -> Machine.Carry () (State m) (Action m) Empty Void m M.Event
+    carry :: M.Effect -> Machine.Carry () (State m) (Action m) Empty OptionsChange m M.Event
     carry = \case
       M.ReadDay ticket page day ->
         Machine.AskWith
@@ -371,6 +430,17 @@ pauseUntil clock at byLocalTime = do
   if left > 0
     then pure left
     else clock.readNow <&> \now -> if now >= at then 0 else byLocalTime
+
+-- | What the button's title says it does.
+subscribeHint :: Text
+subscribeHint = "Keep this calendar among your subscriptions, with your account, or take it out."
+
+-- | What the button says, in its title and when it is clicked, before the
+-- reader's options are read. The shell reads them with the session, and
+-- again when the page is reloaded or the settings' "Plugins" are opened;
+-- it does not try again by itself after a read that failed.
+notRead :: Text
+notRead = "Your settings are still being read. If this lasts, reload the page."
 
 -- | What the line under the month says when the entries of some days in
 -- the range shown could not be read.

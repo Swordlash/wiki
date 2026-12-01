@@ -15,6 +15,7 @@ import Test.Blog qualified as Blog
 import Test.CalendarDom qualified as CalendarDom
 import Test.CalendarEntriesDom qualified as CalendarEntriesDom
 import Test.CalendarMachine qualified as CalendarMachine
+import Test.CalendarOptions qualified as CalendarOptions
 import Test.CommentsDom qualified as CommentsDom
 import Test.Complete qualified as Complete
 import Test.DayPageDom qualified as DayPageDom
@@ -45,6 +46,7 @@ import Test.PluginImports qualified as PluginImports
 import Test.PluginSecrets qualified as PluginSecrets
 import Test.Plugins qualified as Plugins
 import Test.PluginsDom qualified as PluginsDom
+import Test.PluginsEdits qualified as PluginsEdits
 import Test.PluginsExternal qualified as PluginsExternal
 import Test.PluginsExternalDom qualified as PluginsExternalDom
 import Test.PluginsSettings qualified as PluginsSettings
@@ -97,6 +99,7 @@ main = do
       CommentsDom.spec
       CalendarDom.spec
       CalendarMachine.spec
+      CalendarOptions.spec
       CalendarEntriesDom.spec
       DayPageDom.spec
       DeckDom.spec
@@ -119,6 +122,7 @@ main = do
       Plugins.spec
       PluginsSettings.spec
       PluginsDom.spec
+      PluginsEdits.spec
       PluginsExternal.spec
       PluginsExternalDom.spec
       PluginImports.spec

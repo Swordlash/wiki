@@ -1288,6 +1288,18 @@ instance (MonadIO m) => MonadWhatsNew (HttpWiki m) where
 instance (MonadIO m) => MonadPlugins (HttpWiki m) where
   pluginsNow = cached (\c -> c.plugins) endpoints.plugins (\a c -> c {Cache.plugins = Just a})
 
+  -- Asked of the server each time; what is on, as this tab kept it, is
+  -- forgotten when the answer comes, so that the read of what is on
+  -- after an edit asks the server too, and shows what it now keeps.
+  pluginOptionsRead p =
+    send (endpoints.account.pluginOptions p) <* HttpWiki (ask >>= \env -> liftIO (atomicModifyIORef' env.cache (\s -> (changedBy (\c -> c {Cache.plugins = Nothing}) s, ()))))
+  setPluginOptionsIfMatch p tag = \case
+    Just v -> write (endpoints.account.setPluginOptions p Nothing (Just (quoted tag)) (PluginOptions v))
+    Nothing -> write (endpoints.account.clearPluginOptions p (Just (quoted tag)))
+    where
+      -- The tag as an entity tag is written in @If-Match@.
+      quoted t = "\"" <> t <> "\""
+
   -- Cached as the plugins that are on are: a page the server prerendered
   -- carries both, read with the first load, and asks for neither as it is
   -- adopted; a write or a sign-in empties the cache.
@@ -1303,9 +1315,9 @@ instance (MonadIO m) => MonadPlugins (HttpWiki m) where
     TheWiki -> endpoints.externalPlugins.removeForWiki p
     Mine -> endpoints.externalPlugins.removeMine p
   setPluginState p s = write (endpoints.account.setPluginState p PluginStateChange {state = s})
-  setPluginOptions p v = write (endpoints.account.setPluginOptions p Nothing (PluginOptions v))
-  setPluginOptionsIfNone p v = write (endpoints.account.setPluginOptions p (Just "*") (PluginOptions v))
-  clearPluginOptions p = write (endpoints.account.clearPluginOptions p)
+  setPluginOptions p v = write (endpoints.account.setPluginOptions p Nothing Nothing (PluginOptions v))
+  setPluginOptionsIfNone p v = write (endpoints.account.setPluginOptions p (Just "*") Nothing (PluginOptions v))
+  clearPluginOptions p = write (endpoints.account.clearPluginOptions p Nothing)
   wikiPluginsOff = send endpoints.admin.plugins
   setWikiPluginsOff new = write (endpoints.admin.setPlugins new)
 

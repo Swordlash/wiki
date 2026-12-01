@@ -158,6 +158,7 @@ import Control.Monad.IO.Unlift (MonadUnliftIO)
 import Control.Monad.UUID (MonadUUID)
 import Data.Map.Strict qualified as Map
 import Data.Row (type (.+), type (.==))
+import Data.Set qualified as Set
 import Data.Text qualified as T
 import Data.Time (Day, LocalTime, NominalDiffTime, UTCTime, diffLocalTime)
 import Data.Time.Format.ISO8601 (iso8601Show)
@@ -185,9 +186,9 @@ import Wiki.App.Editor.Browser (focusInView, guardUnload)
 import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Live (Feed (..), Heard)
 import Wiki.App.Live qualified as Live
-import Wiki.App.Plugin (Child (..), KindInput (..), KindView (..), Manifest (..), PluginId, linkTo)
+import Wiki.App.Plugin (Child (..), KindInput (..), KindView (..), Manifest (..), OptionsChange (..), PluginId, linkTo)
 import Wiki.App.Plugin.Host (childRead)
-import Wiki.App.Plugin.Registry (Contributed (..), contributed, optionsFor, plugins, pluginsOn)
+import Wiki.App.Plugin.Registry (Contributed (..), contributed, optionsFor, plugins, pluginsOn, refusalFor)
 import Wiki.App.Route (Against (..), Route (..), pageRoute)
 import Wiki.App.Route qualified as Route
 import Wiki.App.View.Body qualified as Body
@@ -245,7 +246,7 @@ data Input = Input
   -- 'Nothing' in the server's prerender, which marks nothing.
   }
 
-type Slots = Body.IslandSlots .+ ("deck" .== H.Slot (Const Void) Void Md.IslandKey) .+ ("deckView" .== H.Slot (Const Void) Void ()) .+ ("kindView" .== H.Slot (Const Void) Void PluginId) .+ ("comments" .== H.Slot CommentsView.Query CommentsView.Output CommentsView.Placement) .+ ("watch" .== H.Slot (Const Void) Void ()) .+ ("star" .== H.Slot (Const Void) Void ()) .+ ("export" .== H.Slot (Const Void) Void ())
+type Slots = Body.IslandSlots .+ ("deck" .== H.Slot (Const Void) Void Md.IslandKey) .+ ("deckView" .== H.Slot (Const Void) Void ()) .+ ("kindView" .== H.Slot (Const Void) OptionsChange PluginId) .+ ("comments" .== H.Slot CommentsView.Query CommentsView.Output CommentsView.Placement) .+ ("watch" .== H.Slot (Const Void) Void ()) .+ ("star" .== H.Slot (Const Void) Void ()) .+ ("export" .== H.Slot (Const Void) Void ())
 
 data Loaded
   = Loading
@@ -390,6 +391,7 @@ data Action
   | DiscardTicks
   | ReloadLosingTicks
   | DismissTickNote
+  | KindOptions PluginId OptionsChange
 
 component :: forall m. (Typeable m, MonadLoad m, MonadComments m, MonadNotifications m, MonadStars m, MonadEncryption m, MonadIslands m, MonadUUID m, MonadUnliftIO m) => H.Component ViewQuery Input ViewOutput m
 component =
@@ -670,7 +672,25 @@ component =
     -- reads none for it.
     kindViewOf :: Input -> Page -> [H.ComponentHTML Action Slots m]
     kindViewOf input page =
-      [ HH.slot_ "kindView" owner.id k.surface KindInput {page, under, options = optionsFor owner.id input.context.plugins, mayEdit = mayEdit input.context page.space, reader = input.context.sessionNumber, clock = input.clock}
+      [ HH.slot
+          "kindView"
+          owner.id
+          k.surface
+          KindInput
+            { page
+            , under
+            , -- A user of the wiki: not the server's operator, who has no
+              -- account to keep options for, as Watch and Star tell.
+              user = guard (notified input.context) *> ((\u -> u.id) <$> input.context.session.user)
+            , options = optionsFor owner.id input.context.plugins
+            , refused = refusalFor owner.id input.context.optionsRefused
+            , writingOptions = Set.member owner.id input.context.optionsWriting
+            , settingsRead = input.context.settingsRead
+            , mayEdit = mayEdit input.context page.space
+            , reader = input.context.sessionNumber
+            , clock = input.clock
+            }
+          (KindOptions owner.id)
       | isNothing input.version
       , Just (owner, k) <- [find (\(_, v) -> v.kind == page.kind) (contributed (pluginsOn input.context) (plugins @m)).pageKinds]
       ]
@@ -1144,6 +1164,10 @@ component =
         stage (Ticking.Clear ReloadConfirmed)
         H.raise (Changed Nothing)
       DismissTickNote -> stage Ticking.Dismissed
+      -- The surface of the page's kind asked for an edit of the plugin's
+      -- options for the reader (the calendar's "Subscribe"): the shell
+      -- makes it.
+      KindOptions owner (ChangeOptions edit) -> H.raise (PluginOptionsEdit owner edit)
       -- A write that makes the shell reload, so, as a form, only without
       -- unsaved ticks.
       SetTemplate template -> withPage $ \page ->

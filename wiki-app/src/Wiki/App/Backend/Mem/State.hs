@@ -178,6 +178,8 @@ module Wiki.App.Backend.Mem.State
   , setPluginStateIn
   , setPluginOptionsIn
   , setPluginOptionsIfNoneIn
+  , pluginOptionsReadIn
+  , setPluginOptionsIfMatchIn
   , wikiPluginsIn
   , setWikiPluginsIn
   )
@@ -217,7 +219,7 @@ import Wiki.Api.ApiKeys qualified as Key
 import Wiki.Api.Backups (Backups (..), defaultBackupSettings)
 import Wiki.Api.Notifications (NotificationSettings (NotificationSettings), NotificationSettingsChange, Notifications (Notifications), ReadMark)
 import Wiki.Api.Notifications qualified as N
-import Wiki.Api.Plugins (PluginChoice (..), PluginId (..), PluginState (..), Plugins (..), WikiPlugins (..), maxOptionsBytes, maxPluginsOff, maxPluginsPerUser, optionsNull, optionsTooLarge, parsePluginId)
+import Wiki.Api.Plugins (PluginChoice (..), PluginId (..), PluginOptionsRead (..), PluginState (..), Plugins (..), WikiPlugins (..), maxOptionsBytes, maxPluginsOff, maxPluginsPerUser, optionsChanged, optionsNull, optionsTag, optionsTooLarge, parsePluginId)
 import Wiki.Api.Plugins.External (ExternalManifest (..), ExternalPlugin (..), ExternalPlugins (..), ExternalPolicy (..), Owner (..), checkBundle, maxBundleBytes, maxOwnPlugins, maxWikiPlugins, parseManifest)
 import Wiki.Api.ServerSettings (HomePage, MailTestResult, ProviderChange, ProviderCheck (ProviderCheck), ServerSettings, ServerSettingsChange, ServerSettingsOf, applyChange, checkHomePage, checkServerSettings, named, noServerSettings, providerProblems, providerWith, redirectUri, secretState)
 import Wiki.Api.ServerSettings qualified as SS
@@ -2572,11 +2574,18 @@ setPluginStateIn p wanted st = do
 -- choice for the plugin after it.
 setPluginOptionsIn :: PluginId -> Maybe Value -> Write PluginChoice
 setPluginOptionsIn p options st = do
+  u <- optionsAsked p options st
+  choiceIn u p (\before -> PluginChoice {state = maybe PluginDefault (\c -> c.state) before, options}) st
+
+-- | The checks of a write of a plugin's options that come before anything
+-- kept is looked at, in the server's order: the id, the size, @null@, and
+-- someone signed in, who is the result.
+optionsAsked :: PluginId -> Maybe Value -> MemState -> Either WikiError UserId
+optionsAsked p options st = do
   void (first Invalid (parsePluginId p.text))
   when (maybe False (\v -> BSL.length (encode v) > fromIntegral maxOptionsBytes) options) (Left (Invalid optionsTooLarge))
   when (options == Just Null) (Left (Invalid optionsNull))
-  u <- signedIn st
-  choiceIn u p (\before -> PluginChoice {state = maybe PluginDefault (\c -> c.state) before, options}) st
+  signedIn st
 
 -- | 'setPluginOptionsIn' with a value, only if the signed-in user has no
 -- options for the plugin, as the server's @setPluginOptionsIfNone@ does
@@ -2589,6 +2598,32 @@ setPluginOptionsIfNoneIn p options st = do
   case Map.lookup p (Map.findWithDefault mempty u st.pluginChoices) of
     Just before | isJust before.options -> Left (Conflict "You have options for this plugin already, and If-None-Match: * asks to write them only where there are none. Nothing was written.")
     _ -> setPluginOptionsIn p (Just options) st
+
+-- | The signed-in user's options for a plugin as they are now, with their
+-- tag, as the server's @pluginOptionsRead@ answers them
+-- (@GET api\/v1\/account\/plugins\/\<id>\/options@). An id that is not
+-- of the form of one is 'Invalid', with the rule, as the route refuses it
+-- before anything else; nobody signed in is 'Forbidden'.
+pluginOptionsReadIn :: PluginId -> MemState -> Either WikiError PluginOptionsRead
+pluginOptionsReadIn p st = do
+  void (first Invalid (parsePluginId p.text))
+  u <- signedIn st
+  let choice = Map.lookup p (Map.findWithDefault mempty u st.pluginChoices)
+      options = choice >>= \c -> c.options
+  pure PluginOptionsRead {user = u, state = maybe PluginDefault (\c -> c.state) choice, options, tag = optionsTag u p options}
+
+-- | 'setPluginOptionsIn' only while the signed-in user's options for the
+-- plugin are those of the tag, as the server's @setPluginOptionsIfMatch@
+-- does for @If-Match@: other options are 'Conflict', after the checks of
+-- the request and before the most choices a user keeps is counted, and
+-- nothing is written.
+setPluginOptionsIfMatchIn :: PluginId -> Text -> Maybe Value -> Write PluginChoice
+setPluginOptionsIfMatchIn p expected options st = do
+  void (optionsAsked p options st)
+  before <- pluginOptionsReadIn p st
+  if before.tag /= expected
+    then Left (Conflict optionsChanged)
+    else setPluginOptionsIn p options st
 
 -- | Keep a user's choice for a plugin, made from the one kept before, as
 -- the server's @writeColumn@ does: a choice of the default with no

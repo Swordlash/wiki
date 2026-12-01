@@ -13,6 +13,8 @@
 -- themselves, are "Test.Server.Accounts"' and "Test.Server.Api"'s.
 module Test.Server.Http (spec, withApiEnv) where
 
+import Data.Aeson (Value (..), toJSON)
+import Data.Map.Strict qualified as Map
 import Data.Time (getCurrentTime)
 import Ki qualified
 import MCP.Server (ephemeralStateCodec)
@@ -21,6 +23,7 @@ import Test.Database (Backing)
 import Test.Hspec (Spec, describe, it, shouldBe, shouldReturn)
 import Test.Storage.Fixture (demoArchive, ok, path, whoFor, withDemo)
 import Wiki.Api.Import
+import Wiki.Api.Plugins (PluginChoice (..), PluginId (..), PluginOptionsRead (..), PluginState (..), Plugins (..))
 import Wiki.App.Backend (MonadWiki (..))
 import Wiki.App.Backend.Contract (Fixture (..))
 import Wiki.App.Backend.Contract qualified as Contract
@@ -33,6 +36,7 @@ import Wiki.App.Backend.Contract.Plugins qualified as Plugins
 import Wiki.App.Backend.Contract.Stars qualified as Stars
 import Wiki.App.Backend.Contract.Titled qualified as Titled
 import Wiki.App.Backend.Http (HttpWiki, applyImport, newHttpEnv, previewImport, runHttpWiki)
+import Wiki.App.Backend.Plugins (MonadPlugins (..), editPluginOptions)
 import Wiki.App.Demo (demoNow)
 import Wiki.Core.Export (Archive (..), writeArchive)
 import Wiki.Core.Export.Zip (zipFiles)
@@ -67,10 +71,41 @@ spec backing = describe "HttpWiki against the server's API" $ do
   Titled.spec (type (HttpWiki IO)) fixture
   Plain.spec (type (HttpWiki IO)) fixture
   importing backing
+  cachedOptions backing
   where
     fixture example =
       withDemo backing $ \st -> withApiEnv st $ \env ->
         example (Fixture (\as program -> whoFor st as >>= \who -> newHttpEnv (inProcess env who) >>= \http -> runHttpWiki http program))
+
+-- | An edit of a plugin's options ("Wiki.App.Backend.Plugins"'s
+-- 'editPluginOptions') in a tab whose backend kept what is on, older than
+-- what the server now keeps: the edit is made on the server's options, an
+-- edit that changes nothing writes nothing and answers the server's, and
+-- the next read of what is on asks the server, so the shell then holds
+-- what the server keeps.
+cachedOptions :: Backing -> Spec
+cachedOptions backing = describe "a plugin's options in a tab with an older copy of what is on" $
+  it "are edited on what the server keeps, and read from the server after the edit" $
+    withDemo backing $ \st -> withApiEnv st $ \env -> do
+      who <- whoFor st (Contract.As "editor")
+      tab <- newHttpEnv (inProcess env who)
+      elsewhere <- newHttpEnv (inProcess env who)
+      let calendar = PluginId "calendar"
+          listOf xs = Just (toJSON (xs :: [Text]))
+      -- The tab reads what is on, and keeps it; another device writes.
+      _ <- runHttpWiki tab pluginsNow >>= ok
+      _ <- runHttpWiki elsewhere (setPluginOptions calendar (toJSON ["elsewhere" :: Text])) >>= ok
+      -- The tab's copy is older: it still says none.
+      (\p -> Map.lookup calendar p.mine) <$> (runHttpWiki tab pluginsNow >>= ok) `shouldReturn` Nothing
+      me <- (\r -> r.user) <$> (runHttpWiki elsewhere (pluginOptionsRead calendar) >>= ok)
+      -- An edit that changes nothing writes nothing, answers the server's
+      -- options, and the tab's next read of what is on is the server's.
+      runHttpWiki tab (editPluginOptions me calendar Right) `shouldReturn` Right PluginChoice {state = PluginDefault, options = listOf ["elsewhere"]}
+      (\p -> (\c -> c.options) <$> Map.lookup calendar p.mine) <$> (runHttpWiki tab pluginsNow >>= ok) `shouldReturn` Just (listOf ["elsewhere"])
+      -- An edit that adds keeps what the other device wrote.
+      let adding x o = Right (Just (toJSON (maybe [] (\v -> case v of Array a -> [y | String y <- toList a]; _ -> []) o <> [x :: Text])))
+      _ <- runHttpWiki elsewhere (setPluginOptions calendar (toJSON ["elsewhere" :: Text, "again"])) >>= ok
+      runHttpWiki tab (editPluginOptions me calendar (adding "here")) `shouldReturn` Right PluginChoice {state = PluginDefault, options = listOf ["elsewhere", "again", "here"]}
 
 -- | The import's two steps, as the administration's dialog makes them: the
 -- forms 'previewImport' and 'applyImport' write, read by the server as the

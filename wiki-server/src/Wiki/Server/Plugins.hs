@@ -23,6 +23,8 @@ module Wiki.Server.Plugins
   , setPluginOptions
   , setPluginOptionsIfNone
   , optionsThere
+  , pluginOptionsRead
+  , setPluginOptionsIfMatch
   )
 where
 
@@ -31,7 +33,7 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as BSL
 import Data.Map.Strict qualified as Map
 import Protolude
-import Wiki.Api.Plugins (PluginChoice (..), PluginId, PluginState, Plugins (..), maxOptionsBytes, optionsTooLarge)
+import Wiki.Api.Plugins (PluginChoice (..), PluginId, PluginOptionsRead (..), PluginState, Plugins (..), maxOptionsBytes, optionsChanged, optionsTag, optionsTooLarge)
 import Wiki.App.Backend (WikiError (..))
 import Wiki.Core.Id (UserId)
 import Wiki.Server.Storage (Storage, Who (..), reading, writingEither)
@@ -88,6 +90,27 @@ setPluginOptionsIfNone st u p options = case BSL.toStrict (encode options) of
             if isJust before.options
               then pure (Left (Conflict optionsThere))
               else writeOptions u p (Just (decodeUtf8 bytes))
+
+-- | A user's options for a plugin as they are now, with their tag
+-- ("Wiki.Api.Plugins"'s 'optionsTag'), made from what is stored.
+pluginOptionsRead :: Storage -> UserId -> PluginId -> IO PluginOptionsRead
+pluginOptionsRead st u p = reading st $ loadChoice u p <&> \c -> PluginOptionsRead {user = u, state = c.state, options = c.options, tag = optionsTag u p c.options}
+
+-- | 'setPluginOptions' only while the user's options for the plugin are
+-- those of the tag (the request's @If-Match@): the options are read, their
+-- tag made and compared, and the write made, in one transaction on the
+-- writer, where no other write runs between. Another tag is 'Conflict'
+-- ('optionsChanged'), and nothing is written. The tag names the user, so
+-- a tag read for one user never matches another's options.
+setPluginOptionsIfMatch :: Storage -> UserId -> PluginId -> Text -> Maybe Value -> IO (Either WikiError PluginChoice)
+setPluginOptionsIfMatch st u p expected options = case BSL.toStrict . encode <$> options of
+  Just bytes | BS.length bytes > maxOptionsBytes -> pure (Left (Invalid optionsTooLarge))
+  text ->
+    writingEither st $
+      loadChoice u p >>= \before ->
+        if optionsTag u p before.options /= expected
+          then pure (Left (Conflict optionsChanged))
+          else writeOptions u p (decodeUtf8 <$> text)
 
 -- | Why options written only where there are none were not written.
 optionsThere :: Text

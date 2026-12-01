@@ -74,6 +74,28 @@
 -- write, and a refusal (the server has options) is no failure; the read
 -- that follows gives the plugin the server's.
 --
+-- = An edit of a plugin's options
+--
+-- A plugin's surface may ask for an edit of its options rather than give
+-- the options it wants ('OptionsEdited'): the calendar's "Subscribe" adds
+-- one calendar to the list, whatever else the list holds. The edit is a
+-- function, which the shell keeps by the number it gives it; the model
+-- knows the number alone. The edit is a write of the one flight
+-- ('EditWrite'), in its turn. When its turn comes, the shell reads the
+-- plugin's options from the server, as they are then, applies the edit to
+-- them, and writes the result ('EditOptions'): so a tab open for days
+-- does not write back options another device changed since it read
+-- them. Its answer is a write's ('OptionsWritten'): a refusal of the edit
+-- itself (the calendar's fifty-first subscription) or of the read is a
+-- refusal of the write, and nothing was written. While the edit is out or
+-- waits, the plugin is given the edit applied to the options it was given
+-- before (the event's options), as for a write. An edit never takes the
+-- place of another that waits: each is the reader's own act, and they
+-- compose. A change of reader drops the edits that wait, as it drops
+-- every write that waits, and tells the shell their numbers in the same
+-- step ('EditsDropped'), so that it keeps no function of theirs. An edit
+-- that goes leaves the shell's keeping as it goes, whatever its answer.
+--
 -- = External plugins
 --
 -- The administrator sets who may add external plugins ('PolicyChosen'),
@@ -286,6 +308,9 @@ data Write
   | -- | The user's options for a plugin: a value, or 'Nothing' to clear
     -- them.
     OptionsWrite PluginId (Maybe Value)
+  | -- | An edit of the user's options for a plugin, by the number the
+    -- shell gave it.
+    EditWrite PluginId Int
   | -- | Options found by a move of the plugin's legacy settings, written
     -- only if the server keeps none for the plugin ('OptionsAdopted').
     AdoptWrite PluginId Value
@@ -319,6 +344,10 @@ data Event
   | -- | A plugin's surface set the plugin's options: a value, or 'Nothing'
     -- to clear them.
     OptionsChosen PluginId (Maybe Value)
+  | -- | A plugin's surface asked for an edit of the plugin's options, which
+    -- the shell numbered: with the options the edit gives from those the
+    -- plugin was given, to give it while the edit is out or waits.
+    OptionsEdited PluginId Int (Maybe Value)
   | -- | The answer to the write of a plugin's options sent under this
     -- ticket: the user's choice for it after the write.
     OptionsWritten Ask PluginId (Either WikiError PluginChoice)
@@ -372,6 +401,13 @@ data Effect
   | -- | Set the user's options for a plugin, or clear them ('Nothing');
     -- the answer comes back as 'OptionsWritten'.
     WriteOptions Ask PluginId (Maybe Value)
+  | -- | Read the user's options for a plugin from the server, apply the
+    -- edit of this number to them, and write the result; the answer comes
+    -- back as 'OptionsWritten'.
+    EditOptions Ask PluginId Int
+  | -- | Forget the edits of these numbers: they waited their turn, and were
+    -- dropped with the session they were asked for in. No ask.
+    EditsDropped [Int]
   | -- | Set the user's options for a plugin only if the server keeps none;
     -- the answer comes back as 'AdoptWritten'.
     WriteOptionsIfNone Ask PluginId Value
@@ -437,7 +473,8 @@ step event m = case event of
   Given session
     | session /= m.session ->
         let behind = supersede m.asks
-         in ((initial session) {asks = behind, sessionFrom = behind, flight = m.flight, offBefore = (held m).offForWiki, picks = m.picks}, [])
+            dropped = [n | (_, EditWrite _ n) <- m.queued]
+         in ((initial session) {asks = behind, sessionFrom = behind, flight = m.flight, offBefore = (held m).offForWiki, picks = m.picks}, [EditsDropped dropped | not (null dropped)])
     | otherwise -> (m, [])
   Loaded asked answer
     | ofSession asked m ->
@@ -460,6 +497,7 @@ step event m = case event of
     -- plugin's last, and a refusal of earlier options is told no more.
     | shownOptions m p == wanted' -> (m {optionsRefused = Map.delete p m.optionsRefused}, [])
     | otherwise -> writingNow (OptionsWrite p wanted') m {writingOptions = Map.insert p wanted' m.writingOptions, optionsRefused = Map.delete p m.optionsRefused}
+  OptionsEdited p n given' -> writingNow (EditWrite p n) m {writingOptions = Map.insert p given' m.writingOptions, optionsRefused = Map.delete p m.optionsRefused}
   OptionsWritten asked _ _
     | not (ofSession asked m) -> landed asked m
   OptionsWritten asked p answer ->
@@ -726,6 +764,7 @@ writes w p = case w of
   StateWrite q _ -> q == p
   OffWrite _ -> False
   OptionsWrite _ _ -> False
+  EditWrite _ _ -> False
   AdoptWrite _ _ -> False
   PolicyWrite _ -> False
   InstallWrite _ -> False
@@ -735,6 +774,7 @@ writes w p = case w of
 writesOptions :: Write -> PluginId -> Bool
 writesOptions w p = case w of
   OptionsWrite q _ -> q == p
+  EditWrite q _ -> q == p
   AdoptWrite q _ -> q == p
   StateWrite {} -> False
   OffWrite _ -> False
@@ -747,6 +787,7 @@ isOffWrite = \case
   OffWrite _ -> True
   StateWrite {} -> False
   OptionsWrite {} -> False
+  EditWrite {} -> False
   AdoptWrite {} -> False
   PolicyWrite _ -> False
   InstallWrite _ -> False
@@ -758,6 +799,7 @@ isPolicyWrite = \case
   OffWrite _ -> False
   StateWrite {} -> False
   OptionsWrite {} -> False
+  EditWrite {} -> False
   AdoptWrite {} -> False
   InstallWrite _ -> False
   RemoveWrite {} -> False
@@ -772,6 +814,7 @@ touches w key = case w of
   OffWrite _ -> False
   StateWrite {} -> False
   OptionsWrite {} -> False
+  EditWrite {} -> False
   AdoptWrite {} -> False
 
 -- | The answer to a read taken, if no answer to a later ask was. A failure
@@ -865,6 +908,7 @@ send w m =
             StateWrite p s -> WriteState ticket p s
             OffWrite off -> SaveOff ticket off
             OptionsWrite p o -> WriteOptions ticket p o
+            EditWrite p n -> EditOptions ticket p n
             AdoptWrite p v -> WriteOptionsIfNone ticket p v
             PolicyWrite p -> SetPolicy ticket p
             InstallWrite u -> Install ticket u
@@ -879,6 +923,8 @@ askOf = \case
   LoadInstalled a -> Just a
   WriteState a _ _ -> Just a
   WriteOptions a _ _ -> Just a
+  EditOptions a _ _ -> Just a
+  EditsDropped _ -> Nothing
   WriteOptionsIfNone a _ _ -> Just a
   SaveOff a _ -> Just a
   SetPolicy a _ -> Just a

@@ -235,6 +235,9 @@ handled u e st0 = case e of
   WriteOptions _ p o -> case setPluginOptionsIn p o st of
     Left err -> (st0, Wrote (Left err))
     Right (st', c) -> (st' {current = st0.current}, Wrote (Right c))
+  -- These runs ask for no edit of options ("Test.PluginsEdits" does).
+  EditOptions {} -> panic "an edit of options in a run that makes none"
+  EditsDropped {} -> panic "an edit of options in a run that makes none"
   WriteOptionsIfNone _ p v -> case setPluginOptionsIfNoneIn p v st of
     Left err -> (st0, Wrote (Left err))
     Right (st', c) -> (st' {current = st0.current}, Wrote (Right c))
@@ -783,6 +786,8 @@ playing w = \case
       LoadInstalled _ -> ReadInstalled (Left (Unreachable "lost"))
       WriteState {} -> Wrote (Left (Unreachable "lost"))
       WriteOptions {} -> Wrote (Left (Unreachable "lost"))
+      EditOptions {} -> Wrote (Left (Unreachable "lost"))
+      EditsDropped {} -> Wrote (Left (Unreachable "lost"))
       WriteOptionsIfNone {} -> Wrote (Left (Unreachable "lost"))
       SaveOff {} -> SetSaved (Left (Unreachable "lost"))
       SetPolicy {} -> PolicyWritten (Left (Unreachable "lost"))
@@ -814,6 +819,8 @@ writeOf = \case
   WriteState _ p s -> Just (StateWrite p s)
   SaveOff _ off -> Just (OffWrite off)
   WriteOptions _ p o -> Just (OptionsWrite p o)
+  EditOptions _ p n -> Just (EditWrite p n)
+  EditsDropped _ -> Nothing
   WriteOptionsIfNone _ p v -> Just (AdoptWrite p v)
   SetPolicy _ policy -> Just (PolicyWrite policy)
   Install _ up -> Just (InstallWrite up)

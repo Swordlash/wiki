@@ -26,21 +26,24 @@ import Protolude hiding (find)
 import Test.Harness.MemDom
 import Test.Hspec hiding (pending)
 import Wiki.Api.Plugins (PluginChoice (..), PluginId (..), PluginState (..), Plugins (..), noPlugins)
-import Wiki.App.Backend (MonadWiki (..), Session, WikiError (..), session)
+import Wiki.App.Backend (MonadWiki (..), Session (..), WikiError (..), anonymousIn, session)
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki, switchUser)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
+import Wiki.App.Plugin.Calendar.Options (tooMany)
 import Wiki.App.Route (Route (..), route)
 import Wiki.App.Route qualified as R
-import Wiki.App.View.Common (Context (..), pageRouteOf)
+import Wiki.App.View.Common (Context (..), ViewOutput (..), pageRouteOf)
 import Wiki.App.View.NewPage qualified as NewPage
 import Wiki.App.View.Page qualified as Page
+import Wiki.Core.Access (Access (..))
 import Wiki.Core.Id (UserId (..))
 import Wiki.Core.Page (PageSummary)
 import Wiki.Core.Page qualified as P
 import Wiki.Core.PageKind (PageKind (..), calendarKind)
 import Wiki.Core.Slug (Slug, mkSlug)
 import Wiki.Core.Space (Space (..))
+import Wiki.Core.User (Standing (..))
 
 slugs :: [Text] -> [Slug]
 slugs = mapMaybe (rightToMaybe . mkSlug)
@@ -358,3 +361,128 @@ spec = describe "the calendar, a plugin's kind of page" $ do
       withView (run w.wiki) Page.component (pageInput w rita noPlugins w.projects ps ["plans"]) $ \view -> do
         settle view
         textOf view ".calendar-empty" `shouldReturn` "No days yet."
+
+  describe "Subscribe" $ do
+    let withOptions o = noPlugins {mine = Map.fromList [(PluginId "calendar", PluginChoice {state = PluginDefault, options = o})]}
+        other = object ["theme" .= ("dark" :: Text)]
+        entryOf w = object ["page" .= w.days.id, "space" .= w.team.id]
+        -- The edits of the options the page view told the shell, in order,
+        -- each applied to these options, as the shell applies it to the
+        -- server's.
+        told view server = (\os -> [(p, edit server) | PluginOptionsEdit p edit <- os]) <$> outputs view
+        button view = textOf view ".calendar-subscribe"
+        busy view = find view ".calendar-subscribe" >>= maybe (pure Nothing) (fmap (\as -> head [v | ((_, k), v) <- as, k == "aria-busy"]) . N.attributeList)
+        -- The page view's input for the calendar "Days", for the
+        -- administrator, with the plugins and the context changed.
+        given w known f ps = let i = pageInput w w.admin known w.team ps ["days"] in i {Page.context = f i.context}
+    it "tells an edit that adds the calendar and keeps every other key, and its name follows the options the shell holds" $ withWiki $ \w -> do
+      ps <- pagesOf w w.team
+      let subscribed = object ["theme" .= ("dark" :: Text), "subscriptions" .= [entryOf w]]
+      withView (run w.wiki) Page.component (given w (withOptions (Just other)) identity ps) $ \view -> do
+        settle view
+        button view `shouldReturn` "Subscribe"
+        busy view `shouldReturn` Nothing
+        click view ".calendar-subscribe"
+        settle view
+        told view (Just other) `shouldReturn` [(PluginId "calendar", Right (Just subscribed))]
+        -- The click changes no name: the options the input holds do. Until
+        -- they change, the button is busy, and takes no second click.
+        button view `shouldReturn` "Subscribe"
+        busy view `shouldReturn` Just "true"
+        click view ".calendar-subscribe"
+        settle view
+        length <$> told view Nothing `shouldReturn` 1
+        -- The shell holds the options the edit gives while its write is
+        -- out.
+        setInput view (given w (withOptions (Just subscribed)) (\c -> c {optionsWriting = Set.singleton (PluginId "calendar")}) ps)
+        settle view
+        button view `shouldReturn` "Unsubscribe"
+        busy view `shouldReturn` Just "true"
+        click view ".calendar-subscribe"
+        settle view
+        length <$> told view Nothing `shouldReturn` 1
+        -- Written: the button takes a click again, an edit that takes the
+        -- calendar out and gives the options back as they were.
+        setInput view (given w (withOptions (Just subscribed)) identity ps)
+        settle view
+        busy view `shouldReturn` Nothing
+        click view ".calendar-subscribe"
+        settle view
+        drop 1 <$> told view (Just subscribed) `shouldReturn` [(PluginId "calendar", Right (Just other))]
+
+    it "makes its edit on the options the server keeps, which another device changed since the page was read" $ withWiki $ \w -> do
+      ps <- pagesOf w w.team
+      let elsewhere = object ["page" .= ("page-of-another-device" :: Text), "space" .= w.team.id]
+      withView (run w.wiki) Page.component (given w (withOptions Nothing) identity ps) $ \view -> do
+        settle view
+        click view ".calendar-subscribe"
+        settle view
+        -- The tab read no options; the server has one subscription made on
+        -- another device since: the edit keeps it, and adds this calendar.
+        told view (Just (object ["subscriptions" .= [elsewhere]]))
+          `shouldReturn` [(PluginId "calendar", Right (Just (object ["subscriptions" .= [elsewhere, entryOf w]])))]
+
+    it "names the button Unsubscribe for a calendar subscribed to, and clears options left empty" $ withWiki $ \w -> do
+      ps <- pagesOf w w.team
+      let only = Just (object ["subscriptions" .= [entryOf w]])
+      withView (run w.wiki) Page.component (given w (withOptions only) identity ps) $ \view -> do
+        settle view
+        button view `shouldReturn` "Unsubscribe"
+        click view ".calendar-subscribe"
+        settle view
+        told view only `shouldReturn` [(PluginId "calendar", Right Nothing)]
+
+    it "shows no button to someone not signed in" $ withWiki $ \w -> do
+      ps <- pagesOf w w.team
+      withView (run w.wiki) Page.component (pageInput w (anonymousIn Open) noPlugins w.team ps ["days"]) $ \view -> do
+        settle view
+        listedDays view `shouldReturn` ["Friday, 27 November 2026", "Wednesday, 25 November 2026"]
+        isJust <$> find view ".calendar-subscribe" `shouldReturn` False
+
+    -- The operator on the server's admin listener has a session whose user
+    -- is no account: the server refuses an account's options to it.
+    it "shows no button to the server's operator" $ withWiki $ \w -> do
+      ps <- pagesOf w w.team
+      withView (run w.wiki) Page.component (pageInput w w.admin {standing = Operator} noPlugins w.team ps ["days"]) $ \view -> do
+        settle view
+        listedDays view `shouldReturn` ["Friday, 27 November 2026", "Wednesday, 25 November 2026"]
+        isJust <$> find view ".calendar-subscribe" `shouldReturn` False
+
+    it "takes no click before the reader's settings are read, and says so" $ withWiki $ \w -> do
+      ps <- pagesOf w w.team
+      withView (run w.wiki) Page.component (given w noPlugins (\c -> c {settingsRead = False}) ps) $ \view -> do
+        settle view
+        busy view `shouldReturn` Just "true"
+        click view ".calendar-subscribe"
+        settle view
+        told view Nothing `shouldReturn` []
+        textOf view ".calendar-subscription-problem" `shouldReturn` "Your settings are still being read. If this lasts, reload the page."
+        -- Read: the button takes the click.
+        setInput view (given w noPlugins identity ps)
+        settle view
+        busy view `shouldReturn` Nothing
+        textOf view ".calendar-subscription-problem" `shouldReturn` ""
+        click view ".calendar-subscribe"
+        settle view
+        length <$> told view Nothing `shouldReturn` 1
+
+    it "says why the last write was refused beside the button, which shows the options the shell holds" $ withWiki $ \w -> do
+      ps <- pagesOf w w.team
+      withView (run w.wiki) Page.component (given w (withOptions (Just other)) (\c -> c {optionsRefused = Map.singleton (PluginId "calendar") (Invalid "A plugin's options are at most 16 kB.")}) ps) $ \view -> do
+        settle view
+        button view `shouldReturn` "Subscribe"
+        textOf view ".calendar-subscription-problem" `shouldReturn` "A plugin's options are at most 16 kB."
+        busy view `shouldReturn` Nothing
+
+    it "tells an edit the shell refuses for a fifty-first subscription, with the words the line then shows" $ withWiki $ \w -> do
+      ps <- pagesOf w w.team
+      let fifty = Just (object ["subscriptions" .= [object ["page" .= ("elsewhere-" <> show i :: Text), "space" .= w.team.id] | i <- [1 :: Int .. 50]]])
+      withView (run w.wiki) Page.component (given w (withOptions Nothing) identity ps) $ \view -> do
+        settle view
+        click view ".calendar-subscribe"
+        settle view
+        -- Fifty on the server, whatever this tab read.
+        told view fifty `shouldReturn` [(PluginId "calendar", Left tooMany)]
+        setInput view (given w (withOptions Nothing) (\c -> c {optionsRefused = Map.singleton (PluginId "calendar") (Invalid tooMany)}) ps)
+        settle view
+        textOf view ".calendar-subscription-problem" `shouldReturn` tooMany

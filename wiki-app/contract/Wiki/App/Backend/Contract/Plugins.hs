@@ -20,7 +20,7 @@ import Data.Text qualified as T
 import Protolude hiding (reader)
 import Test.HUnit (assertFailure)
 import Test.Hspec
-import Wiki.Api.Plugins (PluginChoice (..), PluginId (..), PluginState (..), Plugins (..), maxOptionsBytes, maxPluginsPerUser, optionsNull, optionsTooLarge)
+import Wiki.Api.Plugins (PluginChoice (..), PluginId (..), PluginOptionsRead (..), PluginState (..), Plugins (..), maxOptionsBytes, maxPluginsPerUser, optionsChanged, optionsNull, optionsTooLarge)
 import Wiki.Api.Plugins.External (ExternalManifest (..), ExternalPlugin (..), ExternalPlugins (..), ExternalPolicy (..), Owner (..), maxBundleBytes, maxOwnPlugins)
 import Wiki.App.Backend (WikiError (..))
 import Wiki.App.Backend.Contract (As (..), Fixture (..), Run)
@@ -102,6 +102,41 @@ options = describe "a plugin's options" $ do
     run editor (setPluginOptionsIfNone errors other) `shouldReturn` Right (chose PluginDefault (Just other))
     run editor (setPluginOptionsIfNone errors Null) >>= (`shouldFailWith` Invalid optionsNull)
 
+  it "are written over the options read only, by their tag, and only for the user who read them" $ \(Fixture run) -> do
+    none <- run editor (pluginOptionsRead assistant) >>= ok
+    (none.options, none.state) `shouldBe` (Nothing, PluginDefault)
+    run editor (setPluginOptionsIfMatch assistant none.tag (Just someOptions)) `shouldReturn` Right (chose PluginDefault (Just someOptions))
+    -- The tag read before is stale now: nothing is written.
+    (run editor (setPluginOptionsIfMatch assistant none.tag (Just (sized 10))) >>= (`shouldFailWith` Conflict optionsChanged))
+    seen <- run editor (pluginOptionsRead assistant) >>= ok
+    seen.options `shouldBe` Just someOptions
+    -- The same options under another user have another tag, which the
+    -- editor's does not match.
+    _ <- run reader (setPluginOptions assistant someOptions) >>= ok
+    theirs <- run reader (pluginOptionsRead assistant) >>= ok
+    theirs.tag `shouldNotBe` seen.tag
+    (run reader (setPluginOptionsIfMatch assistant seen.tag Nothing) >>= (`shouldFailWith` Conflict optionsChanged))
+    -- Cleared over the tag read.
+    run editor (setPluginOptionsIfMatch assistant seen.tag Nothing) `shouldReturn` Right (chose PluginDefault Nothing)
+
+  it "are not read for an id that is not of the form of one, signed in or not" $ \(Fixture run) -> do
+    for_ [editor, Anonymous] $ \who ->
+      run who (pluginOptionsRead (PluginId "Calendar")) >>= \case
+        Left (Invalid _) -> pass
+        other -> expectationFailure ("expected Invalid, got " <> show other)
+
+  it "are edited on the options read, the edit made again when they changed between, and not for another account" $ \(Fixture run) -> do
+    me <- (\o -> o.user) <$> (run editor (pluginOptionsRead errors) >>= ok)
+    let adding k = \o -> Right (Just (toJSON (k : maybe [] (\v -> case v of Array a -> [x | String x <- toList a]; _ -> []) o)))
+    run editor (editPluginOptions me errors (adding "a")) `shouldReturn` Right (chose PluginDefault (Just (toJSON ["a" :: Text])))
+    -- An edit that changes nothing writes nothing, and answers the choice.
+    run editor (editPluginOptions me errors (Right)) `shouldReturn` Right (chose PluginDefault (Just (toJSON ["a" :: Text])))
+    -- A refusal of the edit is said in its words.
+    (run editor (editPluginOptions me errors (const (Left "Too many."))) >>= (`shouldFailWith` Invalid "Too many."))
+    -- For another account than the one signed in: nothing is written.
+    (run reader (editPluginOptions me errors (adding "b")) >>= (`shouldFailWith` Conflict anotherAccount))
+    ((\p -> Map.lookup errors p.mine) <$> (run reader pluginsNow >>= ok)) `shouldReturn` Nothing
+
   it "are at most 16 kB of JSON" $ \(Fixture run) -> do
     run editor (setPluginOptions assistant (sized maxOptionsBytes)) `shouldReturn` Right (chose PluginDefault (Just (sized maxOptionsBytes)))
     run editor (setPluginOptions assistant (sized (maxOptionsBytes + 1))) >>= (`shouldFailWith` Invalid optionsTooLarge)
@@ -131,6 +166,10 @@ refusing = describe "refuses" $ do
     why <- run reader (setPluginState (PluginId "one-more") PluginOn)
     run reader (setPluginOptions (PluginId "one-more") (object [])) `shouldReturn` why
     isLeft why `shouldBe` True
+    -- Options written over a tag that is not theirs are refused for the
+    -- tag first, before the most a user keeps is counted: an edit reads
+    -- and tries again on that answer.
+    run reader (setPluginOptionsIfMatch (PluginId "one-more") "not-the-tag" (Just (object []))) >>= (`shouldFailWith` Conflict optionsChanged)
     -- A plugin kept already may change, and one cleared makes room.
     run reader (setPluginOptions (PluginId "p1") someOptions) `shouldReturn` Right (chose PluginDefault (Just someOptions))
     _ <- run reader (clearPluginOptions (PluginId "p1")) >>= ok

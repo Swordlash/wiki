@@ -152,6 +152,11 @@ data Context = Context
   -- ^ Why the reader's last write of each plugin's options was refused,
   -- for the plugin's surfaces ('Wiki.App.Plugin.Registry.refusalFor');
   -- "Wiki.App.View.Plugins.Machine"'s @optionsRefused@.
+  , optionsWriting :: Set PluginId
+  -- ^ The plugins whose options for the reader are being written: the
+  -- write is out, or waits its turn behind another write of the plugins'.
+  -- A plugin's surface shows its change as under way meanwhile;
+  -- "Wiki.App.View.Plugins.Machine"'s @writingOptions@.
   , pluginsRead :: Bool
   -- ^ Whether 'plugins' and 'external' are what this session's read
   -- answered, and not the defaults held until it does, or when it failed
@@ -194,6 +199,10 @@ data ViewOutput
   | -- | A plugin's surface in the view set the plugin's options ('Nothing'
     -- clears them): the shell writes them ("Wiki.App.Plugin").
     PluginOptions PluginId (Maybe Value)
+  | -- | A plugin's surface in the view asked for an edit of the plugin's
+    -- options ("Wiki.App.Plugin"'s @OptionsChange@): the shell applies it
+    -- to the options it reads from the server, and writes the result.
+    PluginOptionsEdit PluginId (Maybe Value -> Either Text (Maybe Value))
 
 -- | What the shell asks a view. A view that does not answer is taken to
 -- have nothing to say.

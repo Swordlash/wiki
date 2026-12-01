@@ -2407,6 +2407,12 @@ pre.numbered > code {
   white-space: nowrap;
 }
 
+/* On a phone the table scrolls sideways rather than squeezing the note
+   into a column of one word a line. */
+.budget-note {
+  min-width: 10rem;
+}
+
 .budget-sheet .budget-amount {
   text-align: right;
   font-variant-numeric: tabular-nums;

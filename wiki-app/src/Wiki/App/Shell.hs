@@ -114,8 +114,9 @@
 --
 -- The one route change the shell does not simply follow is one away from
 -- unsaved changes: an editor's, or the ticks of a page's tasks not saved
--- yet ("Wiki.App.View.Page"). It asks the editor ('Editor.IsDirty') and
--- the view ('HasUnsaved') and, if something would be lost, asks the reader
+-- yet ("Wiki.App.View.Page"), or a write a plugin's surface shows refused
+-- (a budget's expense not added). It asks the editor ('Editor.IsDirty') and
+-- the view ('HasUnsaved', 'KindWritesNow') and, if something would be lost, asks the reader
 -- in place whether to leave. By then the browser's address is already the new route's (a link
 -- was followed, or the back button pressed). So staying goes back through
 -- the session history to the editor's entry, by as many entries as lie in
@@ -571,6 +572,10 @@ data Unsaved
     -- route is followed once the page view says they are made
     -- ('KindWrites').
     KindWritesOut
+  | -- | A write that the surface of a plugin's kind of page asked for,
+    -- refused and shown with why (a budget's expense not added), which
+    -- leaving the page loses.
+    KindWritesRefused
 
 -- | What the administration's section on the wiki's data shows.
 data Panel
@@ -1689,6 +1694,7 @@ component =
         question = case unsaved of
           EditorChanges -> "This page has changes that are not saved. Leave the editor and lose them?"
           PageTicks -> "This page has ticked tasks that are not saved. Leave the page and lose them?"
+          KindWritesRefused -> "This page has an expense that was not added. Leave the page and lose it?"
 
     notFound :: State m -> H.ComponentHTML Action Slots m
     notFound st =
@@ -2371,7 +2377,7 @@ component =
 
     -- Whose changes not saved the content shown holds, if any: an
     -- editor's, or a page view's ticks; or, after them, writes a plugin's
-    -- surface in a page view asked for, under way. Asked before a route
+    -- surface in a page view asked for, under way, or one refused. Asked before a route
     -- away ('leaving'), and when a reload fails ('stale') or a space is
     -- taken off the screen ('sealScreen'), which count only what would be
     -- lost ('loses').
@@ -2379,16 +2385,17 @@ component =
     unsavedShown = do
       editing <- or <$> H.queryAll "editor" (Editor.IsDirty identity)
       ticked <- or <$> H.queryAll "view" (HasUnsaved identity)
-      writing <- or <$> H.queryAll "view" (HasWritesOut identity)
+      writes <- H.queryAll "view" (KindWritesNow identity)
       pure $
         if
           | editing -> Just EditorChanges
           | ticked -> Just PageTicks
-          | writing -> Just KindWritesOut
+          | WritesUnderWay `elem` writes -> Just KindWritesOut
+          | WritesRefused `elem` writes -> Just KindWritesRefused
           | otherwise -> Nothing
 
     -- Whether the content shown holds changes that taking it off the
-    -- screen would lose: an editor's text, or ticks. Writes under way are
+    -- screen would lose: an editor's text, ticks, or a write refused. Writes under way are
     -- not lost so: they are out, and may be made. A space sealed or a
     -- reload that failed takes the content away as it would without them.
     loses :: H.HalogenM (State m) Action Slots output m Bool
@@ -2397,6 +2404,7 @@ component =
         Just EditorChanges -> True
         Just PageTicks -> True
         Just KindWritesOut -> False
+        Just KindWritesRefused -> True
         Nothing -> False
 
     -- Load the space the route is in, unless it is the one loaded already

@@ -9,7 +9,11 @@
 -- page stays. The write made, the shell goes on to the route by itself; the
 -- write refused, the question closes and the sheet shows the refusal;
 -- "Leave without waiting" leaves at once; back at the sheet's address
--- while it waits, the reader stays there once the write is made. The page view's own rule, that
+-- while it waits, the reader stays there once the write is made. While
+-- the sheet shows a refused expense, a link followed asks whether to leave
+-- and lose it ('Wiki.App.Shell.KindWritesRefused'): Stay keeps the page
+-- and the expense, Leave follows the link; discarded, nothing is asked.
+-- The page view's own rule, that
 -- only the surface mounted now counts, and the machine's, that the state
 -- is told at each change, are tested with them ("Test.BudgetDom",
 -- "Test.BudgetMachine").
@@ -225,6 +229,42 @@ spec = describe "a route followed away from a budget's sheet while an expense is
     quiet
     decemberNow wiki >>= (`shouldSatisfy` T.isInfixOf "| 2026-12-02 | home | 4.00 |  |  |")
     sheetShown view `shouldReturn` True
+
+  it "asks before leaving a refused expense: Stay keeps it, Leave follows the link" $ withSheet $ \view _ _ gate quiet -> do
+    addExpense view "4"
+    quiet
+    held gate >>= traverse_ (\h -> answer gate h (Left (Unreachable "the network")))
+    quiet
+    textOf view ".budget-refused .budget-pending-state" >>= (`shouldSatisfy` T.isPrefixOf "Not added: ")
+    let asked = do
+          click view ".wiki-brand"
+          quiet
+          textOf view ".leave-confirm p" `shouldReturn` "This page has an expense that was not added. Leave the page and lose it?"
+          findAll view ".leave-confirm button" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["Leave", "Stay"])
+          sheetShown view `shouldReturn` True
+    asked
+    click view ".leave-confirm button:not(.danger)"
+    quiet
+    isJust <$> find view ".leave-confirm" `shouldReturn` False
+    isJust <$> find view ".budget-refused" `shouldReturn` True
+    asked
+    click view ".leave-confirm button.danger"
+    quiet
+    isJust <$> find view ".leave-confirm" `shouldReturn` False
+    sheetShown view `shouldReturn` False
+
+  it "follows a link at once once the refused expense is discarded" $ withSheet $ \view _ _ gate quiet -> do
+    addExpense view "4"
+    quiet
+    held gate >>= traverse_ (\h -> answer gate h (Left (Unreachable "the network")))
+    quiet
+    click view ".budget-refused button:not(.retry)"
+    quiet
+    isJust <$> find view ".budget-pending" `shouldReturn` False
+    click view ".wiki-brand"
+    quiet
+    isJust <$> find view ".leave-confirm" `shouldReturn` False
+    sheetShown view `shouldReturn` False
 
   it "follows a link at once when no expense is being written" $ withSheet $ \view _ _ _ quiet -> do
     click view ".wiki-brand"

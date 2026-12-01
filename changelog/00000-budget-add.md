@@ -16,7 +16,8 @@ title: Add an expense from a budget's sheet
   ```
 
   the expense shows at once under the form as "Adding…", the form is empty
-  again for the next one, and a moment later the row is in the sheet's
+  again for the next one, with the cursor in its amount (what you type
+  there stays while the first one is added), and a moment later the row is in the sheet's
   list and its sums. On December's page under the sheet the table has one
   more row:
 
@@ -34,7 +35,9 @@ title: Add an expense from a budget's sheet
   someone without an account (`Mama`), or leave it empty for nobody.
 
 - An expense that could not be added stays under the form with why, and
-  "Try again" and "Discard".
+  "Try again" and "Discard". While it is there, a link followed asks
+  first: "This page has an expense that was not added. Leave the page and
+  lose it?", with Leave and Stay; closing the tab asks too.
 
 - A link followed while an expense is being added waits for it: the page
   says a change is being saved, then opens the page you asked for once it

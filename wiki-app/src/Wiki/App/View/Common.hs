@@ -216,10 +216,12 @@ data ViewQuery a
     -- saved, which the shell then asks about before it follows a route
     -- away: the page view's unsaved ticks ("Wiki.App.View.Page").
     HasUnsaved (Bool -> a)
-  | -- | Whether writes that a plugin's surface in the view asked for are
-    -- under way ('WritesUnderWay'): a route followed away then waits for
-    -- them ("Wiki.App.View.Page", "Wiki.App.Plugin"'s @KindOutput@).
-    HasWritesOut (Bool -> a)
+  | -- | The state of the writes that a plugin's surface in the view asked
+    -- for ("Wiki.App.View.Page", "Wiki.App.Plugin"'s @KindOutput@);
+    -- 'WritesMade' when there are none. Under way, a route followed away
+    -- waits for them; one refused and still shown, the shell asks before
+    -- the route is followed, since leaving loses it.
+    KindWritesNow (WritesState -> a)
 
 -- | 'WritesState' is the state of the writes a plugin's surface asked of
 -- the host ("Wiki.App.Plugin"'s @KindInput@'s @write@): some are out or

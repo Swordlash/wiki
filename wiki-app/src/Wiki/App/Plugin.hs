@@ -345,7 +345,9 @@ data KindView m = KindView
 -- through its input's @write@, told each time it changes ('WritesState').
 -- The page view keeps the last state told while the surface stays mounted.
 -- While writes are under way, a route followed away from the page waits
--- for them, and the browser asks before the tab is closed.
+-- for them, and the browser asks before the tab is closed. While one
+-- refused is shown ('WritesRefused'), a route followed away asks whether
+-- to leave and lose it, and the browser asks too.
 --
 -- 'PageMade' says that a write made a page under the surface's page that
 -- the input's @under@ does not hold: the page view reads the space's pages

@@ -351,7 +351,7 @@ data State = State
   -- ^ The state of the writes the surface of the page's kind last told
   -- ('Wiki.App.Plugin.Writes'), with the surface and the visit it was
   -- told on. It counts only while that surface is the one mounted, on that
-  -- visit ('writesOut'), and is forgotten once it is not ('settleWrites').
+  -- visit ('writesNow'), and is forgotten once it is not ('settleWrites').
   }
 
 -- | 'Told' is the state of the writes a kind's surface told the view: the
@@ -1159,7 +1159,7 @@ component =
       KindOut _ PageMade -> H.raise (Changed Nothing)
       -- The state of the surface's writes: kept for the surface mounted
       -- now, on this visit, for the shell's question before a route is
-      -- left ('HasWritesOut') and the browser's before the tab is closed;
+      -- left ('KindWritesNow') and the browser's before the tab is closed;
       -- and told to the shell, which may be waiting for them.
       KindOut owner (Writes w) -> withPage $ \page -> do
         before <- get
@@ -1485,7 +1485,7 @@ component =
 
     handleQuery :: forall a. ViewQuery a -> H.HalogenM State Action Slots ViewOutput m (Maybe a)
     handleQuery (HasUnsaved answer) = Just . answer <$> gets unsaved
-    handleQuery (HasWritesOut answer) = Just . answer <$> gets writesOut
+    handleQuery (KindWritesNow answer) = Just . answer <$> gets writesNow
 
     -- The plugin and the page of the kind's surface mounted now, if one
     -- is: as 'kindViewOf' mounts it, on the page as it is now, while its
@@ -1495,20 +1495,25 @@ component =
       (Ready page _ _ _, Nothing) -> (\(owner, _) -> (owner.id, page.id)) <$> find (\(_, v) -> v.kind == page.kind) (contributed (pluginsOn st.input.context) (plugins @m)).pageKinds
       _ -> Nothing
 
-    -- Whether writes the kind's surface asked for are under way, as it
-    -- last told: only while that surface is the one mounted, on the visit
-    -- it told on.
+    -- The state of the writes the kind's surface asked for, as it last
+    -- told: only while that surface is the one mounted, on the visit it
+    -- told on; 'WritesMade' otherwise, as for a surface with no write.
+    writesNow :: State -> WritesState
+    writesNow st = case st.kindWrites of
+      Just t | t.visit == st.visit && kindMounted st == Just (t.owner, t.page) -> t.state
+      _ -> WritesMade
+
+    -- Whether writes the kind's surface asked for are under way.
     writesOut :: State -> Bool
-    writesOut st = case st.kindWrites of
-      Just t -> t.state == WritesUnderWay && t.visit == st.visit && kindMounted st == Just (t.owner, t.page)
-      Nothing -> False
+    writesOut st = writesNow st == WritesUnderWay
 
     -- Whether the browser asks before the tab is closed or reloaded: while
-    -- there are ticks not saved, or writes of the kind's surface under way.
+    -- there are ticks not saved, writes of the kind's surface under way,
+    -- or one it shows refused, which closing the tab would lose.
     asksFirst :: State -> Bool
-    asksFirst st = unsaved st || writesOut st
+    asksFirst st = unsaved st || writesNow st /= WritesMade
 
-    -- After a change of the state that may change 'writesOut', from the
+    -- After a change of the state that may change 'writesNow', from the
     -- state before it: writes told by a surface no longer mounted are
     -- forgotten, the browser's question follows 'asksFirst', and the shell,
     -- which may be waiting for writes no longer under way here, is told

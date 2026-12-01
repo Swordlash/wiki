@@ -7,9 +7,10 @@
 -- The surface's first render draws from its input alone and reads
 -- nothing without a clock, as in the page the server renders. With a
 -- clock it reads the pages of the period's months, both pages of a month
--- that has two; lists the period's expenses, by date or by category; says
--- which rows and lines it could not count, and which page could not be
--- read, with "Try again"; and sums the period per category or per stretch
+-- that has two; lists the period's expenses, by date or by category, a
+-- note's link only to an absolute address; says which rows and lines it
+-- could not count, which page holds no table of expenses, and which page
+-- could not be read, with "Try again"; and sums the period per category or per stretch
 -- once no page is being read. A change of view reads only the months not
 -- read yet. "Paid by" is shown with settlement on only. An empty sheet
 -- says so.
@@ -37,12 +38,13 @@ import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Plugin (Child (..), KindInput (..), PageText (..), ReaderClock (..), linkTo)
-import Wiki.App.Plugin.Budget (surface)
+import Wiki.App.Plugin.Budget (noteShown, surface)
 import Wiki.App.Route (Route (..), route)
 import Wiki.App.View.Common (Context (..), pageRouteOf)
 import Wiki.App.View.NewPage qualified as NewPage
 import Wiki.App.View.Page qualified as Page
 import Wiki.Core.Id (PageId, UserId (..))
+import Wiki.Core.Markdown.Ast (Inline (..))
 import Wiki.Core.Page (PageSummary (..))
 import Wiki.Core.Page qualified as P
 import Wiki.Core.PageKind (budgetKind)
@@ -104,6 +106,22 @@ october =
     , ""
     , "| 2026-10-09 | pets | 3.00 |  | cut off |"
     ]
+
+-- | A December page whose note has a link of each kind: to an absolute
+-- address, relative to the page, from the wiki's root, a wiki link, an
+-- image, an e-mail address, and a link in raw HTML.
+noted :: Text
+noted =
+  T.unlines
+    [ "| Day | Category | Amount | Paid by | Note |"
+    , "|---|---|--:|---|---|"
+    , "| 2026-12-01 | home | 2100.00 | @ania | [Rent](https://example.org/rent), [receipt](receipt.pdf), [team](/team), [[Groceries]], ![photo](photo.png), [mail](mailto:ann@example.org), <a href=\"/x\">raw</a> |"
+    ]
+
+-- | A December page whose table's header has a typo: no table of
+-- expenses.
+typo :: Text
+typo = "| Day | Categry | Amount |\n|---|---|---|\n| 2026-12-01 | food | 2.00 |\n"
 
 -- | The demo's team space, with a sheet "Household" under its home page
 -- holding December, two pages of November, October and a page whose title
@@ -267,7 +285,7 @@ spec = describe "a budget's sheet" $ do
         -- The rows of the week, from both pages of November: not the 3rd.
         column view "budget-day" `shouldReturn` ["Mon 30 Nov", "Mon 30 Nov", "Tue 1 Dec", "Wed 2 Dec", "Sat 5 Dec"]
         column view "budget-note" `shouldReturn` ["Bus", "Second page", "Rent for December", "Market, fresh", "Flowers"]
-        textOf view ".budget-doubled" `shouldReturn` "November 2026 has two pages; both are counted: page 1 page 2."
+        textOf view ".budget-doubled" `shouldReturn` "November 2026 has two pages: page 1, page 2."
         lastMay <$> summaryRows view `shouldReturn` Just ("Total", "2164.50 PLN")
         press' view "Per day"
         settle view
@@ -299,6 +317,35 @@ spec = describe "a budget's sheet" $ do
         settle view
       ps <- orPanic <$> runMemDOM (run w.wiki (listPages w.team.id))
       readIORef w.went `shouldReturn` [pageRouteOf w.spaces w.team ps c.id | c <- ps, c.title == "2026-10"]
+
+    it "draws a note's links only to an absolute address, and every other link, wiki link and image as its text" $ withWiki sheetText [("2026-12", noted)] $ \w -> do
+      gate <- newGate
+      input <- inputOf w gate (Just (stopped noon))
+      withView (run w.wiki) surface input $ \view -> do
+        settleHolding view (holds gate)
+        answerHeld w gate
+        settleHolding view (holds gate)
+        column view "budget-note" `shouldReturn` ["Rent, receipt, team, Groceries, photo, mail, raw"]
+        anchors <- findAll view ".budget-note a"
+        hrefs <- traverse (N.attribute "href") anchors
+        catMaybes hrefs `shouldBe` ["https://example.org/rent", "mailto:ann@example.org"]
+        isJust <$> find view ".budget-note img" `shouldReturn` False
+
+    it "says, under Not counted, which page has no table of expenses, one entry a page" $ withWiki sheetText [("2026-12", typo), ("2026-12", "Just notes, no table.\n")] $ \w -> do
+      gate <- newGate
+      input <- inputOf w gate (Just (stopped noon))
+      withView (run w.wiki) surface input $ \view -> do
+        settleHolding view (holds gate)
+        answerHeld w gate
+        settleHolding view (holds gate)
+        let sentence = "December 2026's page has no table of expenses: a table whose header names Day, Category and Amount. December 2026"
+        findAll view ".budget-not-counted .budget-no-table" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` [sentence, sentence])
+        lastMay <$> summaryRows view `shouldReturn` Just ("Total", "0.00 PLN")
+        -- Each entry's link opens its own page.
+        click view ".budget-no-table a"
+        settle view
+      ps <- orPanic <$> runMemDOM (run w.wiki (listPages w.team.id))
+      readIORef w.went `shouldReturn` take 1 [pageRouteOf w.spaces w.team ps c.id | c <- ps, c.title == "2026-12"]
 
     it "lists the expenses by category, the sheet's first, and by date again" $ withWiki sheetText household $ \w -> do
       gate <- newGate
@@ -362,6 +409,50 @@ spec = describe "a budget's sheet" $ do
         setInput view input {mayEdit = False}
         settle view
         textOf view ".budget-empty" `shouldReturn` "No expenses yet."
+
+  describe "a note's inlines (noteShown)" $ do
+    it "keeps a link to an absolute address, and makes every other link, a wiki link and an image their text" $ do
+      let wiki = [("class", "wikilink")]
+      map
+        noteShown
+        [ [Link [] "https://example.org/rent" "Rent" [Str "rent"]]
+        , [Link [] "HTTP://example.org" "" [Str "loud"]]
+        , [Link [] "mailto:ann@example.org" "" [Str "mail"]]
+        , [Link [] "receipt.pdf" "" [Emph [Str "receipt"]]]
+        , [Link [] "/team/groceries" "" [Str "root"]]
+        , [Link [] "../2026-11" "" [Str "up"]]
+        , [Link [] "#top" "" [Str "here"]]
+        , [Link [] "//example.org/x" "" [Str "no scheme"]]
+        , [Link [] "http:page" "" [Str "no slashes"]]
+        , [Link [] "attachment:bill.pdf" "" [Str "bill"]]
+        , [Link wiki "Groceries" "" [Str "Groceries"]]
+        , [Link wiki "https://example.org" "" [Str "wiki"]]
+        , [Image [] "photo.png" "" [Str "photo"]]
+        , [Image [] "https://example.org/photo.png" "" [Str "far"]]
+        , [Image [] "photo.png" "" []]
+        , [Str "a ", Strong [Link [] "x" "" [Str "b"]], Str " c ", Link [] "y" "" [Str "d"], Str " e"]
+        , [Link [] "https://example.org" "" [Str "see ", Image [] "i.png" "" [Str "it"]]]
+        , [Mention "ania", Code [] "x", Emoji "tada" "🎉"]
+        ]
+        `shouldBe` [ [Link [] "https://example.org/rent" "Rent" [Str "rent"]]
+                   , [Link [] "HTTP://example.org" "" [Str "loud"]]
+                   , [Link [] "mailto:ann@example.org" "" [Str "mail"]]
+                   , [Emph [Str "receipt"]]
+                   , [Str "root"]
+                   , [Str "up"]
+                   , [Str "here"]
+                   , [Str "no scheme"]
+                   , [Str "no slashes"]
+                   , [Str "bill"]
+                   , [Str "Groceries"]
+                   , [Str "wiki"]
+                   , [Str "photo"]
+                   , [Str "far"]
+                   , []
+                   , [Str "a ", Strong [Str "b"], Str " c d e"]
+                   , [Link [] "https://example.org" "" [Str "see it"]]
+                   , [Mention "ania", Code [] "x", Emoji "tada" "🎉"]
+                   ]
 
   describe "the page view" $ do
     let offForMe = noPlugins {mine = Map.fromList [(PluginId "budget", PluginChoice {state = PluginOff, options = Nothing})]}

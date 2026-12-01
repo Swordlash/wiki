@@ -203,33 +203,42 @@ firstOfEach key = go mempty
 -- @Food (was reimbursed) expenses@. A group in parentheses that does not
 -- start with @was@ is part of the name (@Car (shared)@). 'Nothing' for an
 -- empty name.
+--
+-- The groups are read from the end, over the text's characters reversed
+-- once: each group is walked once, so the work grows in proportion to the
+-- item, however many former names it has.
 readCategory :: Text -> Maybe Category
-readCategory written = go (T.strip written) []
+readCategory written = go (reverse (T.unpack (T.strip written))) []
   where
-    go t olds = case lastGroup t of
-      Just (before, inside)
-        | Just old <- T.stripPrefix "was " inside
+    -- The text left, reversed, with the spaces at its end dropped; and
+    -- the former names read so far, in the order written.
+    go reversed olds = case dropWhile isSpace reversed of
+      [] -> Nothing
+      rest@(')' : _)
+        | Just (inside, before) <- lastGroup rest
+        , Just old <- T.stripPrefix "was " (T.pack inside)
         , not (T.null (T.strip old)) ->
-            if T.null (T.strip before) then Nothing else go (T.strip before) (T.strip old : olds)
-      _ -> if T.null t then Nothing else Just (Category t olds)
+            go before (T.strip old : olds)
+      rest -> Just (Category (T.pack (reverse rest)) olds)
 
--- | The text before the group in parentheses that ends a text, and the
--- group's inside: the @(@ that matches the last @)@, counting the
--- parentheses between them. 'Nothing' when the text does not end with
--- @)@, or its @(@ is missing.
-lastGroup :: Text -> Maybe (Text, Text)
-lastGroup t = do
-  guard (")" `T.isSuffixOf` t)
-  fromEnd <- matching (0 :: Int) (zip [0 :: Int ..] (reverse (T.unpack t)))
-  let open = T.length t - 1 - fromEnd
-  Just (T.take open t, T.dropEnd 1 (T.drop (open + 1) t))
+-- | The group in parentheses that ends a text, from the text reversed:
+-- the group's inside, in reading order, and the text before the group,
+-- still reversed. The group's @(@ is the one that matches the last @)@,
+-- counting the parentheses between them. 'Nothing' when the text does not
+-- end with @)@, or its @(@ is missing. Only the group is walked.
+lastGroup :: [Char] -> Maybe ([Char], [Char])
+lastGroup = \case
+  ')' : rest -> matching (1 :: Int) [] rest
+  _ -> Nothing
   where
-    matching depth = \case
-      (i, c) : rest
-        | c == ')' -> matching (depth + 1) rest
-        | c == '(' && depth == 1 -> Just i
-        | c == '(' -> matching (depth - 1) rest
-        | otherwise -> matching depth rest
+    -- The depth of parentheses, the inside read so far (in reading
+    -- order, since the walk goes backwards) and the text left.
+    matching depth inside = \case
+      '(' : rest
+        | depth == 1 -> Just (inside, rest)
+        | otherwise -> matching (depth - 1) ('(' : inside) rest
+      ')' : rest -> matching (depth + 1) (')' : inside) rest
+      c : rest -> matching depth (c : inside) rest
       [] -> Nothing
 
 -- | The sheet's category a row's category names, compared without case:
@@ -266,6 +275,10 @@ data Month = Month
   -- parser made of it. The price: a line of prose with two pipes, a
   -- table inside a box or a list, and a fenced example inside a list item
   -- are reported too. On a month's page that is a notice, never a loss.
+  --
+  -- Every line after the delimiter row of a second expenses table, or of
+  -- any later one, is reported too, whatever its cells: only the first
+  -- table is read, and its rows would be lost without a word.
   }
   deriving stock (Eq, Show)
 
@@ -376,7 +389,9 @@ longestMonth = 64 * 1024
 -- order ('Column'). The parser gives the table's first and last lines;
 -- the header is the first, the delimiter row the second, and each line
 -- after them is one row. A row's cells are the parser's: a pipe after a
--- backslash splits no cell, a row with too few cells has empty ones.
+-- backslash splits no cell, a row with too few cells has empty ones. The
+-- rows of a later table whose header names the same columns are not read:
+-- they are in 'outside'.
 --
 -- A day is @YYYY-MM-DD@ within the month, or the day's number in it
 -- (@7@, @07@). A category is its cell's plain text, and an empty one
@@ -409,13 +424,16 @@ readMonthCells settings m source
               , isTable b || (isFenced b && opensFence (lineAt start))
               , n <- [start .. end]
               ]
+          expensesTables = [(start, end, header, body) | (Just (start, end), Table _ header body) <- blocks, isExpenses header]
+          -- The lines after the delimiter row of each expenses table but
+          -- the first: rows written in a table that is not read.
+          laterRows = IntSet.fromList [n | (start, end, _, _) <- drop 1 expensesTables, n <- [start + 2 .. end]]
           outside =
             [ (n, l)
             | (n, l) <- zip [1 ..] (toList pageLines)
-            , not (IntSet.member n kept)
-            , length (splitCells l) >= 3
+            , IntSet.member n laterRows || (not (IntSet.member n kept) && length (splitCells l) >= 3)
             ]
-      case head [(start, end, header, body) | (Just (start, end), Table _ header body) <- blocks, isExpenses header] of
+      case head expensesTables of
         Nothing -> Right (Month {table = Nothing, rows = [], outside}, [])
         Just (start, end, header, body) -> do
           let columns = columnsOf header

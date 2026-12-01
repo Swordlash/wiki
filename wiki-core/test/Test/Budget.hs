@@ -10,6 +10,7 @@ import Data.Text qualified as T
 import Data.Time (Day, addDays, fromGregorian)
 import Data.Time.Calendar.Month qualified as Time
 import Protolude
+import System.Mem (getAllocationCounter, setAllocationCounter)
 import Test.Cases (coverage)
 import Test.Hspec
 import Test.Hspec.QuickCheck (prop)
@@ -80,6 +81,18 @@ plain e = e {noteInlines = []}
 
 pln :: Maybe Currency
 pln = readCurrency "PLN"
+
+-- | What a piece of work answers for a text, and the bytes it allocates
+-- to answer: its cost, counted rather than timed, the same on a busy
+-- machine. The text is made before the count starts, and the work forces
+-- its answer as far as it needs to be counted.
+allocated :: (Text -> a) -> Text -> IO (a, Int64)
+allocated work input = do
+  _ <- evaluate (T.length input)
+  setAllocationCounter 0
+  answer <- evaluate (work input)
+  left <- getAllocationCounter
+  pure (answer, negate left)
 
 ----------------------------------------------------------------------
 -- Generators
@@ -230,7 +243,8 @@ data PageShape = PageShape
 
 -- | A month's page: paragraphs, lists, other tables, a fence holding a
 -- table, lines of a table cut off by a blank line, a table under a line
--- of text, and an expenses table or none, with readable and unreadable
+-- of text, and an expenses table or none, maybe with a second expenses
+-- table after it, with readable and unreadable
 -- rows, equal rows, rows with too few or too many cells. Its line ends
 -- are @\\n@, @\\r\\n@ or @\\r@, and its last line may have none.
 genPage :: Gen PageShape
@@ -238,10 +252,12 @@ genPage = do
   ending <- frequency [(3, pure "\n"), (2, pure "\r\n"), (1, pure "\r")]
   partsBefore <- resize 3 (listOf genOther)
   table <- frequency [(3, Just <$> genTable), (1, pure Nothing)]
+  -- A second expenses table, after the first: its rows are no rows.
+  secondTable <- frequency [(3, pure []), (1, (\(ls, _, _) -> [ls]) <$> genTable)]
   partsAfter <- resize 2 (listOf genOther)
   trapped <- frequency [(3, pure Nothing), (1, Just <$> elements [["```", "open fence"], ["[[!div]]{.box}", "inside a box"], ["## [[!spoiler]] Hidden"]])]
   final <- frequency [(3, pure ending), (1, pure ""), (1, pure "\r")]
-  let parts = partsBefore <> maybe [] (\(ls, _, _) -> [ls]) table <> partsAfter <> maybe [] pure trapped
+  let parts = partsBefore <> maybe [] (\(ls, _, _) -> ls : secondTable) table <> partsAfter <> maybe [] pure trapped
       body = T.intercalate (ending <> ending) (map (T.intercalate ending) parts)
       text = if T.null body then body else body <> final
   pure
@@ -322,21 +338,29 @@ genRow columns = do
 -- expenses table's columns: its lines, its header's names and its rows'
 -- cells.
 parserTable :: Text -> Maybe ((Int, Int), [Text], [[[Inline]]])
-parserTable page =
-  head
-    [ ((a, b), names, body)
-    | (Just (a, b), Table _ header body) <- spans page
-    , let names = map (T.toCaseFold . T.strip . plainText) header
-    , ("day" `elem` names || "date" `elem` names) && "category" `elem` names && "amount" `elem` names
-    ]
+parserTable page = head (parserTables page)
+
+-- | Every table at the top of a page whose header names the expenses
+-- table's columns, in the order of the page.
+parserTables :: Text -> [((Int, Int), [Text], [[[Inline]]])]
+parserTables page =
+  [ ((a, b), names, body)
+  | (Just (a, b), Table _ header body) <- spans page
+  , let names = map (T.toCaseFold . T.strip . plainText) header
+  , ("day" `elem` names || "date" `elem` names) && "category" `elem` names && "amount" `elem` names
+  ]
 
 -- | The lines that look like rows and are no rows, by the rule stated
 -- apart from the module's: every line of the page cut into three cells or
 -- more as the parser cuts a row, but the lines of the page's top-level
--- tables and of its top-level blocks that open with a fence.
+-- tables and of its top-level blocks that open with a fence; and every
+-- line after the delimiter row of each top-level table that names the
+-- expenses table's columns, after the first such table, whatever its
+-- cells.
 rowLikeLines :: Text -> [(Int, Text)]
-rowLikeLines page = [(n, l) | (n, l) <- zip [1 ..] lines', n `notElem` covered, cellCount l >= 3]
+rowLikeLines page = [(n, l) | (n, l) <- zip [1 ..] lines', (n `notElem` covered && cellCount l >= 3) || n `elem` laterRows]
   where
+    laterRows = concat [[a + 2 .. b] | ((a, b), _, _) <- drop 1 (parserTables page)]
     lines' = case textLines page of
       -- A text that ends with a line ending has no line after it.
       ls | Just (front, "") <- unsnoc' ls -> front
@@ -374,7 +398,8 @@ cellCount l =
 -- table's lines after its delimiter row; a readable row's category, payer
 -- and note are its parser's cells; a note's source, written in a cell of
 -- its own, reads as the same inlines; the lines outside are the
--- paragraphs' lines that start with @|@.
+-- row-like lines outside the tables and fences, and the rows of every
+-- later expenses table ('rowLikeLines').
 agreesWithParser :: Settings -> Text -> Property
 agreesWithParser settings page = case readMonth settings november page of
   Left e -> counterexample (toS e) False
@@ -585,6 +610,23 @@ spec = describe "Wiki.Core.Budget" $ do
       forAll genSettings $ \settings -> forAll (shuffle settings.categories) $ \cs ->
         let shuffled = settings {categories = cs <> [Category w [] | c <- cs, w <- c.was]}
          in conjoin [fmap (\x -> x.name) (categoryOf shuffled c.name) === Just c.name | c <- shuffled.categories]
+    -- A category with thousands of former names. Each @(was …)@ group
+    -- found by a walk over the whole text before it made the work grow
+    -- with the square of the item: these 4,000 groups, about 64 KB,
+    -- allocated about 13 GB natively. The cost is counted, not timed
+    -- ('allocated'), against the cost of parsing the same page, which
+    -- grows in proportion to it. Reading the settings parses the page and
+    -- then reads the groups: in one pass, it allocates about as much as
+    -- the parse alone (881 and 871 MiB natively on 2026-12-01); walked
+    -- from the end once a group, fifteen times as much.
+    it "reads a category with thousands of former names at a cost in proportion to the item" $ do
+      let groups = 4000 :: Int
+          page = "{.budget}\n- Categories:\n  - Meals" <> T.concat [" (was name " <> show k <> ")" | k <- [1 .. groups]] <> "\n"
+      (named, reading) <- allocated (\p -> let s = readSettings p in length (show s :: [Char]) `seq` map (\c -> (c.name, c.was)) s.categories) page
+      (_, parsing) <- allocated (\p -> either (const 0) (\bs -> length (show bs :: [Char])) (parseMarkdown p)) page
+      putStrLn ("parsing allocates " <> show (parsing `div` (1024 * 1024)) <> " MiB, reading the settings " <> show (reading `div` (1024 * 1024)) <> " MiB" :: Text)
+      named `shouldBe` [("Meals", ["name " <> show k | k <- [1 .. groups]])]
+      reading `shouldSatisfy` (< 3 * parsing)
     it "reads several former names, and finds a category by any of its names without case" $ do
       let s = readSettings "{.budget}\n- Categories:\n  - meals (was food) (was Groceries)\n  - home\n"
       s.categories `shouldBe` [Category "meals" ["food", "Groceries"], Category "home" []]
@@ -629,6 +671,31 @@ spec = describe "Wiki.Core.Budget" $ do
           m = monthOf defaultSettings page
       map (\r -> r.line) m.rows `shouldBe` [7]
       m.outside `shouldBe` [(9, "| 2 | food | 3 |"), (10, "| 3 | food | 4 |")]
+    it "reads the first expenses table, and reports each body line of a later one, whatever its cells" $ do
+      let page =
+            T.unlines
+              [ "| Day | Category | Amount |"
+              , "|---|---|---|"
+              , "| 1 | food | 2 |"
+              , ""
+              , "| Date | Amount | Category | Note |"
+              , "|---|---|---|---|"
+              , "| 2 | 3 | food | x |"
+              , "| 4 |"
+              , ""
+              , "| Name | Value | More |"
+              , "|---|---|---|"
+              , "| x | 1 | 2 |"
+              , ""
+              , "| day | AMOUNT | category |"
+              , "|---|---|---|"
+              ]
+          m = monthOf defaultSettings page
+      map (\r -> r.line) m.rows `shouldBe` [3]
+      fmap (\p -> (p.firstLine, p.lastLine)) m.table `shouldBe` Just (1, 3)
+      m.outside `shouldBe` [(7, "| 2 | 3 | food | x |"), (8, "| 4 |")]
+      appendExpense defaultSettings november (Expense (nov 5) "food" 100 Unknown "" []) (Just page)
+        `shouldBe` Right (T.unlines (take 3 (T.lines page) <> ["| 2026-11-05 | food | 1.00 |"] <> drop 3 (T.lines page)))
     it "reports a line cut off from the table that has a cell's pipe, though it does not start with one" $
       (monthOf defaultSettings "| Day | Category | Amount |\n|---|---|---|\n| 1 | food | 2 |\n\n2 | food | 3\nNo pipe here, or an escaped \\| one.\n").outside
         `shouldBe` [(5, "2 | food | 3")]
@@ -689,6 +756,7 @@ spec = describe "Wiki.Core.Budget" $ do
          in cover 50 (got (\x -> isJust x.table)) "a table"
               . cover 10 (got (\x -> isNothing x.table)) "no table"
               . cover 3 (tablesBefore > 0) "another table before the expenses table"
+              . cover 5 (length (parserTables shape.text) > 1) "a second expenses table"
               . cover 5 ("| 1 | food | 2 |" `T.isInfixOf` shape.text) "a fence holding a table"
               . cover 10 (not (T.null shape.text) && not (any (`T.isSuffixOf` shape.text) ["\n", "\r"])) "a last line without an ending"
               . cover 5 (got (any (\r -> length (T.splitOn " | " r.source) /= columnCount) . (\x -> x.rows))) "a row with too few or too many cells"

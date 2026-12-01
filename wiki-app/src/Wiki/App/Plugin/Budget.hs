@@ -1,4 +1,5 @@
 {-# LANGUAGE QuasiQuotes #-}
+{-# LANGUAGE TemplateHaskell #-}
 
 -- | Budgets, a built-in plugin ("Wiki.App.Plugin"; WP5.142 of
 -- docs/PLAN.md, issue #399): a kind of page, "budget", whose page is a
@@ -54,8 +55,9 @@
 -- program's handling of its input event (an answer of a read, a write,
 -- the pages listed again) leaves the text alone. Halogen's @value@
 -- property would put the text the state had back on such a render
--- ('Form'). So the submit reads the fields from the elements, and a new
--- form is new elements ('Form''s @number@).
+-- ('Form'). So the submit reads every field from its element, the list of
+-- categories and "Paid by" included, and a new form is new elements
+-- ('Form''s @number@): what is sent is what the reader sees.
 --
 -- Who paid: the reader, by their login. The sheet's administrators (the
 -- space's administrators, and the sheet's author) have a field "Paid by"
@@ -78,6 +80,7 @@ module Wiki.App.Plugin.Budget
 where
 
 import Control.Monad.UUID (MonadUUID)
+import Data.Coerce (coerce)
 import DOM.HTML.Indexed qualified as I
 import Data.Map.Strict qualified as Map
 import Data.Row (Empty)
@@ -89,11 +92,14 @@ import Halogen qualified as H
 import Halogen.HTML qualified as HH
 import Halogen.HTML.Events qualified as HE
 import Halogen.HTML.Properties qualified as HP
+import Halogen.JSBits (Inert)
+import Halogen.JSBits.Fields (Member (..), jsFields)
 import Halogen.Machine qualified as Machine
 import Halogen.Sync qualified as Sync
 import Halogen.TH (hh)
 import Protolude hiding (State)
-import Web.DOM.Internal.Types (Element)
+import Web.DOM.Element qualified as Element
+import Web.DOM.Internal.Types (Element (..))
 import Web.HTML.HTMLElement qualified as HTMLElement
 import Web.HTML.HTMLInputElement qualified as HTMLInputElement
 import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindOutput (..), KindView (..), Link, LinkClick, Manifest (..), PageText (..), PageWrite (..), Plugin (..), PluginId, ReaderClock (..), Target (..), WriteFailure (..), WritesState (..), attr, builtin, followLink, kindData, linkAddress, linkProps)
@@ -109,6 +115,19 @@ import Wiki.Core.Page (Page (..), PageSummary (..))
 import Wiki.Core.PageKind (budgetKind)
 import Wiki.Core.User qualified as User
 import Wiki.Core.Version (Author (..))
+
+-- | 'CategoryList' is the form's list of categories, a @\<select>@
+-- element. haskell-halogen has no type for a list, so the wiki reads its
+-- @value@ through this one: the value of the option shown as chosen.
+newtype CategoryList = CategoryList Element
+  deriving newtype (Inert)
+
+$( jsFields
+     ''CategoryList
+     [ -- The value of the option chosen.
+       Live "value" ''Text
+     ]
+ )
 
 -- | The plugin.
 budget :: (Typeable m, MonadUUID m, MonadIO m) => Plugin m
@@ -175,25 +194,23 @@ data Form = Form
   , defaultDay :: Maybe Day
   -- ^ The day field's default: today, where there is a clock; none in
   -- the page the server renders.
-  , chosen :: Maybe Text
-  -- ^ The category chosen in this form's list, if the reader chose one;
-  -- the sheet's first category otherwise. A list's choice is not typed,
-  -- and no render sets it: the options' @selected@ is an attribute.
   , problem :: Maybe (Field, Text)
   -- ^ What is wrong with a field, after a submit that sent nothing.
   }
 
 -- | 'Typed' is what the form's fields hold at a submit, as their elements
--- give it, with the category chosen.
+-- give it.
 data Typed = Typed
   { typedDay :: Text
   -- ^ The day, as the date input gives it (@2026-12-02@).
   , chosenCategory :: Text
+  -- ^ The category the list shows as chosen.
   , typedAmount :: Text
   , typedNote :: Text
-  , typedPayer :: Text
+  , typedPayer :: Maybe Text
   -- ^ Who paid, as an administrator of the sheet types it: their own
-  -- login as @\@login@ to start with.
+  -- login as @\@login@ to start with. 'Nothing' when the form shows no
+  -- such field.
   }
 
 -- | 'Field' is a field of the form that can be wrong.
@@ -208,11 +225,9 @@ data Action m
   | ChoseSummary M.Summary
   | TryAgain
   | Followed Link LinkClick
-  | -- | A field of the form with this number was typed in: what is
-    -- wrong is said no more.
+  | -- | A field of the form with this number was typed in, or its list
+    -- of categories changed: what is wrong is said no more.
     Edited Int
-  | -- | A category was chosen in the list of the form with this number.
-    Chose Int Text
   | Submit
   | AddAgain M.WriteTicket
   | Discard M.WriteTicket
@@ -312,7 +327,7 @@ surface =
           [hh|
             <label class="field budget-add-category">
               <span>Category</span>
-              {{ HH.keyed @I.HTMLselect (HH.ElemName "select") [attr "name" "category", HE.onValueChange (Chose current)] [(c.name, categoryOption (i == 0) c) | (i, c) <- zip [0 :: Int ..] settings.categories] }}
+              {{ HH.keyed @I.HTMLselect (HH.ElemName "select") [attr "name" "category", HE.onValueChange (const (Edited current))] [(c.name, categoryOption (i == 0) c) | (i, c) <- zip [0 :: Int ..] settings.categories] }}
             </label>
           |]
         categoryOption isDefault c = [hh|<option {{ [attr "value" c.name] <> [attr "selected" "" | isDefault] }}>{{ c.name }}</option>|]
@@ -343,8 +358,9 @@ surface =
         -- refused with why, "Try again" and "Discard"; or, when the write's
         -- answer did not arrive, said to be maybe added, with what
         -- happened, a link to the month's page to look at (or, while the
-        -- sheet lists no page for the month, that it reads its pages again:
-        -- the write may have made one), "Add again" and "Discard".
+        -- sheet lists no page for the month, that it lists none: the write
+        -- may have made one, and the pages are listed again), "Add again"
+        -- and "Discard".
         pendingList = case model.adding of
           [] -> []
           as ->
@@ -363,7 +379,7 @@ surface =
                       {% for what in maybeToList (unconfirmedOf a.state) %}
                         <span class="budget-pending-state" role="alert">It may have been added: {{ what }}</span>
                         {% for l in maybeToList (monthPageOf a.expense) %}<span class="budget-pending-page">{{ pageLink l (monthName l.month) }}</span>{% end %}
-                        {% if isNothing (monthPageOf a.expense) %}<span class="budget-pending-page">The sheet is reading its pages again.</span>{% end %}
+                        {% if isNothing (monthPageOf a.expense) %}<span class="budget-pending-page">The sheet lists no page for this month.</span>{% end %}
                         <span class="budget-pending-actions">
                           <button type="button" class="retry" onClick={{ const (AddAgain a.ticket) }}>Add again</button>
                           <button type="button" onClick={{ const (Discard a.ticket) }}>Discard</button>
@@ -602,7 +618,6 @@ surface =
       TryAgain -> happen M.Retry
       Followed l click -> followLink l click
       Edited k -> modify (\st -> if k == st.form.number then st {form = st.form {problem = Nothing}} else st)
-      Chose k c -> modify (\st -> if k == st.form.number then st {form = st.form {chosen = Just c, problem = Nothing}} else st)
       -- The form read, its fields from their elements, in place: what is
       -- wrong is said beside its field, and nothing is sent; or the
       -- expense is asked of the machine, and a new form made in the same
@@ -611,7 +626,7 @@ surface =
         st <- get
         let settings = (Machine.current st.machine).input.settings
         typed <- H.getRef st.formRef >>= traverse (H.sync . liftIO . fieldsIn)
-        for_ typed $ \t -> case formExpense st.input settings t {chosenCategory = chosenOf settings st.form} of
+        for_ typed $ \t -> case formExpense st.input settings t of
           Left problem -> modify (\s -> s {form = s.form {problem = Just problem}})
           Right expense -> do
             day <- today
@@ -701,19 +716,10 @@ writesState = \case
 administers :: KindInput m -> Bool
 administers input = input.mayAdminister || (isJust input.user && ((\a -> a.id) <$> input.page.createdBy) == input.user)
 
--- | A new form, with this number: the day given as its default, the
--- sheet's first category, nothing wrong.
+-- | A new form, with this number: the day given as its default, nothing
+-- wrong. Its list shows the sheet's first category.
 newForm :: Int -> Maybe Day -> Form
-newForm number defaultDay = Form {number, defaultDay, chosen = Nothing, problem = Nothing}
-
--- | The category the form says: the one chosen while it is one of the
--- sheet's, else the sheet's first, as the list shows it then.
-chosenOf :: Settings -> Form -> Text
-chosenOf settings form = case form.chosen of
-  Just c | c `elem` names -> c
-  _ -> fromMaybe "" (head names)
-  where
-    names = map (\c -> c.name) settings.categories
+newForm number defaultDay = Form {number, defaultDay, problem = Nothing}
 
 -- | The default of the field "Paid by": the reader's own login as
 -- @\@login@.
@@ -721,21 +727,32 @@ loginField :: KindInput m -> Text
 loginField input = maybe "" (\l -> "@" <> l.text) input.login
 
 -- | What the form's fields hold now, read from their elements in the form:
--- what the reader sees, typed or the default. A field the form does not
--- show ("Paid by" for a reader who pays themselves) is empty. The
--- category is not read here ('chosenOf').
+-- what the reader sees, typed, chosen or the default. A field the form
+-- does not show ("Paid by" for a reader who pays themselves) is 'Nothing'.
 fieldsIn :: Element -> IO Typed
 fieldsIn form = do
-  typedDay <- field "day"
-  typedAmount <- field "amount"
-  typedNote <- field "note"
+  typedDay <- fromMaybe "" <$> field "day"
+  typedAmount <- fromMaybe "" <$> field "amount"
+  typedNote <- fromMaybe "" <$> field "note"
   typedPayer <- field "paid-by"
-  pure Typed {typedDay, chosenCategory = "", typedAmount, typedNote, typedPayer}
+  chosenCategory <- category
+  pure Typed {typedDay, chosenCategory, typedAmount, typedNote, typedPayer}
   where
     field name =
       form.querySelector ("input[name=" <> name <> "]")
-        >>= maybe (pure "") (\i -> i.value)
+        >>= traverse (\i -> i.value)
         . (>>= HTMLInputElement.fromElement)
+    -- The list's value. A browser always gives the value of an option, the
+    -- default one if the reader chose none. The in-memory DOM of the tests
+    -- gives a list's value only once one is set, so an empty one is read
+    -- as the option marked as the default, which is what a browser shows.
+    category =
+      form.querySelector "select[name=category]" >>= \case
+        Nothing -> pure ""
+        Just categories ->
+          (coerce categories :: CategoryList).value >>= \case
+            "" -> form.querySelector "select[name=category] option[selected]" >>= maybe (pure Nothing) (`Element.getAttribute` "value") <&> fromMaybe ""
+            chosen -> pure chosen
 
 -- | Give the focus to the amount of the form, as made anew by a submit:
 -- the field that took the focus went with the form before.
@@ -744,8 +761,10 @@ focusAmount form = form.querySelector "input[name=amount]" >>= traverse_ HTMLEle
 
 -- | The expense the form says, under the sheet's settings, or the field
 -- that is wrong and why. The amount is read under the sheet's currency
--- ('readAmount'). Who paid is the reader, or, for an administrator of the
--- sheet, what they typed ('payerOfField'); nobody while settlement is off.
+-- ('readAmount'). Who paid is what "Paid by" holds, where the form shows
+-- it (to an administrator of the sheet, with settlement on;
+-- 'payerOfField'); otherwise the reader, or nobody while settlement is
+-- off.
 formExpense :: KindInput m -> Settings -> Typed -> Either (Field, Text) Expense
 formExpense input settings form = do
   day <- maybeToRight (DayField, "Choose the day of the expense.") (iso8601ParseM (toS (T.strip form.typedDay)))
@@ -762,10 +781,13 @@ formExpense input settings form = do
       , noteInlines = []
       }
   where
-    payer
-      | not settings.settlement = Unknown
-      | administers input = payerOfField form.typedPayer
-      | otherwise = maybe Unknown (\l -> Login l.text) input.login
+    -- "Paid by" shown: what it holds. Otherwise the reader, with
+    -- settlement on.
+    payer = case form.typedPayer of
+      Just typed -> payerOfField typed
+      Nothing
+        | settings.settlement -> maybe Unknown (\l -> Login l.text) input.login
+        | otherwise -> Unknown
 
 -- | Who paid, from the text of the field "Paid by": @\@@ and a login is
 -- that user; empty is unknown; any other text is a person named so.

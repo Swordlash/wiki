@@ -724,7 +724,7 @@ spec = describe "a budget's sheet" $ do
       december' `shouldSatisfy` T.isInfixOf "| 2026-12-02 | home | 3.00 | @editor |  |"
       december' `shouldSatisfy` (not . T.isInfixOf "| 4.00 |")
 
-    it "asks the page view to list the pages again when a lost answer's month has no page, and says the sheet reads its pages again" $ withWiki sheetText [] $ \w -> do
+    it "asks the page view to list the pages again when a lost answer's month has no page, and says the sheet lists none" $ withWiki sheetText [] $ \w -> do
       gate <- newGate
       writes <- newGate
       input <- writingInput w gate writes (Just (stopped noon)) editorReading
@@ -736,7 +736,7 @@ spec = describe "a budget's sheet" $ do
         quiet
         held writes >>= traverse_ (\h -> answer writes h (Left (Unconfirmed "The connection dropped.")))
         quiet
-        textOf view ".budget-unconfirmed .budget-pending-page" `shouldReturn` "The sheet is reading its pages again."
+        textOf view ".budget-unconfirmed .budget-pending-page" `shouldReturn` "The sheet lists no page for this month."
         isJust <$> find view ".budget-unconfirmed .budget-pending-page a" `shouldReturn` False
         (\os -> length [() | PageMade <- os]) <$> outputs view `shouldReturn` 1
 
@@ -826,6 +826,29 @@ spec = describe "a budget's sheet" $ do
       december' <- monthText w "2026-12"
       december' `shouldSatisfy` T.isInfixOf "| 2026-12-02 | food | 8.00 | @editor |  |"
       december' `shouldSatisfy` T.isInfixOf "| 2026-12-02 | home | 9.00 | @editor |  |"
+
+    -- The list's value changed with no change event the program handled:
+    -- as when the sheet's categories were reordered under the reader's
+    -- choice, and the browser kept another option selected.
+    it "adds the expense in the category the list shows, not the one the form last heard of" $ withWiki sheetText household $ \w -> do
+      gate <- newGate
+      writes <- newGate
+      input <- writingInput w gate writes (Just (stopped noon)) editorReading
+      withView (run w.wiki) surface input $ \view -> do
+        let quiet = settleHolding view (holds gate <> holds writes)
+        quiet
+        categories <- element view ".budget-add select"
+        atomicModifyIORef' categories.props (\ps -> (Map.insert "value" (N.ScalarText "food") ps, ()))
+        N.dispatch "change" (object []) categories
+        quiet
+        atomicModifyIORef' categories.props (\ps -> (Map.insert "value" (N.ScalarText "pets") ps, ()))
+        typeInto view ".budget-add input[name=amount]" "6"
+        click view ".budget-add button[type=submit]"
+        quiet
+        textOf view ".budget-pending-what" `shouldReturn` "Wed 2 Dec · pets · 6.00 PLN · @editor"
+        writeHeld writes
+        quiet
+      monthText w "2026-12" >>= (`shouldSatisfy` T.isInfixOf "| 2026-12-02 | pets | 6.00 | @editor |  |")
 
     it "reads who paid from the field: @ and a login is that user, other text a name, nothing unknown" $
       map payerOfField ["@ania", " @ania ", "Mama", "", "  ", "@", "@x y", "ania"]

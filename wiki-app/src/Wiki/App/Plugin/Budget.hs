@@ -56,6 +56,7 @@ import Wiki.Core.Budget (Category (..), Expense (..), Month (..), Payer (..), Ro
 import Wiki.Core.Budget.Amount (currencyCode, minorDigits, writeAmount)
 import Wiki.Core.Budget.Sums (CategorySum (..), Period (..), SortBy (..), Stretch (..), Sums (..), View (..), monthOfTitle)
 import Wiki.Core.Markdown.Ast (Block (..), Inline (..), classes, plainText)
+import Wiki.Core.Markdown.Html qualified as Html
 import Wiki.Core.Markdown.Render (defaultOptions, renderBlocks)
 import Wiki.Core.Page (Page (..), PageSummary (..))
 import Wiki.Core.PageKind (budgetKind)
@@ -439,15 +440,16 @@ noteOf e = renderBlocks defaultOptions [Plain (noteShown e.noteInlines)]
 
 -- | A note's inlines as the sheet draws them. 'noteShown' is a
 -- whitelist: it keeps text, spaces and line breaks, emphasis, strong,
--- strikeout, an inline spoiler, an emoji, inline code, math, a mention,
--- and a link whose destination is an absolute address
--- ('absoluteAddress'), each with this rule applied to the inlines inside.
--- Any other link, a wiki link (@[[…]]@) included, is drawn as its text,
--- with the rule applied inside. Every other inline becomes its plain text
--- ('plainText'). That is the case of raw HTML, a footnote reference, an
--- image, a pause, and any kind of inline the wiki's tree gains later: the
--- last case of the function is a wildcard to plain text, so a new kind is
--- shown as text until it is added to the whitelist.
+-- strikeout, an emoji, inline code, math, a mention, and a link whose
+-- destination is an absolute address ('absoluteAddress'), each with this
+-- rule applied to the inlines inside. Any other link, a wiki link
+-- (@[[…]]@) included, is drawn as its text, with the rule applied inside.
+-- An image and a presentation's marked step are drawn as the plain text
+-- ('plainText') of what the rule keeps of the inlines inside. Every other
+-- inline becomes its plain text. That is the case of a footnote
+-- reference, a pause, and any kind of inline the wiki's tree gains later:
+-- the last case of the function is a wildcard to plain text, so a new
+-- kind is shown as text until it is added to the whitelist.
 --
 -- Why: a note is written on its month's page, and the sheet shows it
 -- elsewhere. A link relative to that page, or one that starts with @/@,
@@ -458,20 +460,44 @@ noteOf e = renderBlocks defaultOptions [Plain (noteShown e.noteInlines)]
 -- load an image or a video when the sheet is opened. The note as written
 -- is on the month's page, which the sheet links to.
 --
--- Raw HTML becomes nothing, which is its plain text: each tag is an
--- inline of its own, so the text between the tags stays, as the month's
--- page shows it, and the tags, which that page never shows, go.
+-- What the month's page hides stays hidden. A spoiler (@||…||@) is
+-- shown as "(hidden)": the styles and the handlers that hide and reveal
+-- a spoiler apply only in a page's body, and the sheet is drawn outside
+-- it, while 'plainText' of a spoiler is its text. Raw HTML is read with
+-- the inlines around it as the renderer reads it ('Html.parseFragments'),
+-- so an element the page drops is dropped with what is in it (a
+-- @\<template>@, a @\<style>@), an element of the class @spoiler@ is
+-- "(hidden)", and any other element is replaced by what is in it: the
+-- text between the tags stays, as the month's page shows it, and the
+-- tags go.
 noteShown :: [Inline] -> [Inline]
-noteShown = joinText . concatMap shownInline
+noteShown = joinText . shownIn Html.Phrasing
   where
-    shownInline = \case
+    -- Inlines among which raw HTML is read in this context: in a link's
+    -- text, an @a@ element is not one.
+    shownIn context xs
+      | any isRawHtml xs = concatMap (shownNode context) (Html.parseFragments context (map fragment xs))
+      | otherwise = concatMap (shownInline context) xs
+    fragment = \case
+      RawHtml raw -> Html.Markup raw
+      x -> Html.Markdown x
+    isRawHtml = \case
+      RawHtml _ -> True
+      _ -> False
+    shownNode context = \case
+      Html.TextNode t -> [Str t]
+      Html.Content x -> shownInline context x
+      Html.Element _ attrs children
+        | "spoiler" `elem` classes attrs -> [hidden]
+        | otherwise -> concatMap (shownNode context) children
+    shownInline context = \case
       Str t -> [Str t]
       SoftBreak -> [SoftBreak]
       LineBreak -> [LineBreak]
-      Emph xs -> [Emph (noteShown xs)]
-      Strong xs -> [Strong (noteShown xs)]
-      Strikeout xs -> [Strikeout (noteShown xs)]
-      Hidden xs -> [Hidden (noteShown xs)]
+      Emph xs -> [Emph (inside context xs)]
+      Strong xs -> [Strong (inside context xs)]
+      Strikeout xs -> [Strikeout (inside context xs)]
+      Hidden _ -> [hidden]
       Emoji keyword emoji -> [Emoji keyword emoji]
       Code attrs code -> [Code attrs code]
       Math kind tex -> [Math kind tex]
@@ -479,10 +505,15 @@ noteShown = joinText . concatMap shownInline
       Link attrs dest title xs
         | "wikilink" `notElem` classes attrs
         , absoluteAddress dest ->
-            [Link attrs dest title (noteShown xs)]
-        | otherwise -> noteShown xs
+            [Link attrs dest title (inside Html.PhrasingInLink xs)]
+        | otherwise -> shownIn context xs
+      Image _ _ _ xs -> textOf (inside context xs)
+      Marked _ xs -> textOf (inside context xs)
       -- Everything else, and any kind of inline added later.
-      x -> [Str t | let t = plainText [x], not (T.null t)]
+      x -> textOf [x]
+    inside context = joinText . shownIn context
+    hidden = Str "(hidden)"
+    textOf xs = [Str t | let t = plainText xs, not (T.null t)]
     -- Adjacent text made one 'Str', as the parser makes it.
     joinText = \case
       Str a : Str b : rest -> joinText (Str (a <> b) : rest)

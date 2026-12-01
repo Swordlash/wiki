@@ -39,7 +39,7 @@ import Wiki.App.Backend (MonadWiki (..), Session, session)
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
-import Wiki.App.Plugin (Child (..), KindInput (..), PageText (..), ReaderClock (..), linkTo)
+import Wiki.App.Plugin (Child (..), KindInput (..), PageText (..), ReaderClock (..), WriteFailure (..), linkTo)
 import Wiki.App.Plugin.Calendar (Island (..), surfaceWith)
 import Wiki.App.Plugin.Calendar.Island (Marked (..), rangeText)
 import Wiki.App.Plugin.Calendar.Machine (Entry (..))
@@ -125,7 +125,11 @@ inputOf w gate who time = do
     KindInput
       { page = w.calendarPage
       , under = [Child {page = c, link = linkTo w.router (pageRouteOf w.spaces w.team ps c.id), readText = liftIO (hold gate c.id)} | c <- ps, c.parent == Just w.calendarPage.id]
+      , write = \_ -> pure (Left (Refused "No write in this test."))
       , user = Nothing
+      , login = Nothing
+      , displayName = Nothing
+      , mayAdminister = False
       , options = Nothing
       , refused = Nothing
       , writingOptions = False

@@ -151,6 +151,7 @@ module Wiki.App.View.Page
   , Slots
   , component
   , takesPage
+  , kindInputOf
   )
 where
 
@@ -187,7 +188,8 @@ import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Live (Feed (..), Heard)
 import Wiki.App.Live qualified as Live
 import Wiki.App.Plugin (Child (..), KindInput (..), KindView (..), Manifest (..), OptionsChange (..), PluginId, linkTo)
-import Wiki.App.Plugin.Host (childRead)
+import Wiki.App.Plugin.Host (childRead, ownWrite)
+import Wiki.App.Plugin.Host.Ref (PageRef (..))
 import Wiki.App.Plugin.Registry (Contributed (..), contributed, optionsFor, plugins, pluginsOn, refusalFor)
 import Wiki.App.Route (Against (..), Route (..), pageRoute)
 import Wiki.App.Route qualified as Route
@@ -222,7 +224,7 @@ import Wiki.Core.PageKind (PageKind (..), isPresentation)
 import Wiki.Core.Permission (mayMovePage)
 import Wiki.Core.Slug (Slug)
 import Wiki.Core.Space (Space (encryption, homePage, id, name), pagePath, rootPage)
-import Wiki.Core.User (Avatar, User (id))
+import Wiki.Core.User (Avatar, User (displayName, id, login))
 import Wiki.Core.Version (Author (..), Version (..))
 
 -- | The page view's input: the page at a path in a space the shell has
@@ -672,47 +674,10 @@ component =
     -- reads none for it.
     kindViewOf :: Input -> Page -> [H.ComponentHTML Action Slots m]
     kindViewOf input page =
-      [ HH.slot
-          "kindView"
-          owner.id
-          k.surface
-          KindInput
-            { page
-            , under
-            , -- A user of the wiki: not the server's operator, who has no
-              -- account to keep options for, as Watch and Star tell.
-              user = guard (notified input.context) *> ((\u -> u.id) <$> input.context.session.user)
-            , options = optionsFor owner.id input.context.plugins
-            , refused = refusalFor owner.id input.context.optionsRefused
-            , writingOptions = Set.member owner.id input.context.optionsWriting
-            , settingsRead = input.context.settingsRead
-            , mayEdit = mayEdit input.context page.space
-            , reader = input.context.sessionNumber
-            , clock = input.clock
-            }
-          (KindOptions owner.id)
+      [ HH.slot "kindView" owner.id k.surface (kindInputOf input owner.id k.kind page) (KindOptions owner.id)
       | isNothing input.version
       , Just (owner, k) <- [find (\(_, v) -> v.kind == page.kind) (contributed (pluginsOn input.context) (plugins @m)).pageKinds]
       ]
-      where
-        -- The pages under it, each with the link to its address and the
-        -- read of its text at that address. The space's pages are indexed
-        -- by id once a render, and only for a page a plugin shows (the
-        -- view keeps nothing derived from its input between renders): a
-        -- calendar has a page a day, and a search of the list for each day
-        -- and each page above it took seconds a render for years of days.
-        index = Map.fromList [(p.id, p) | p <- input.pages]
-        spacePath = spacePathOf input.context.spaces input.space.id
-        under =
-          [ Child
-              { page = c
-              , link = linkTo input.context.router (maybe Route.Unknown (pageRoute spacePath) path)
-              , readText = maybe (pure (Left (errorMessage NotFound))) (\at -> childRead input.space.id at c.id) path
-              }
-          | c <- input.pages
-          , c.parent == Just page.id
-          , let path = pagePath input.space (`Map.lookup` index) c.id
-          ]
 
     -- A presentation's viewer, above the page shown as a document (WP5.97
     -- of docs/PLAN.md), fed with the page the view has loaded.
@@ -1760,6 +1725,55 @@ copiedLabel c = case c.outcome of
 
 -- | Whether the reader may edit the page shown: the right that unsaved
 -- ticks need ('Ticking.MayNoLongerEdit' when it is gone).
+-- | The input of the surface of a plugin's kind of page
+-- ('Wiki.App.Plugin.KindInput'), for the plugin with this id and kind, on
+-- this page, as the page view gives it at a render.
+--
+-- The reader is a user of the wiki: not the server's operator, who has no
+-- account to keep options for, as Watch and Star tell. Their id, login and
+-- name are given together, or none of them. The write of a page under the
+-- page is the host's ("Wiki.App.Plugin.Host"'s 'ownWrite'), for the page
+-- at the path shown.
+--
+-- The pages under the page each have the link to their address and the
+-- read of their text at that address. The space's pages are indexed by id
+-- once a render, and only for a page a plugin shows (the view keeps
+-- nothing derived from its input between renders): a calendar has a page
+-- a day, and a search of the list for each day and each page above it took
+-- seconds a render for years of days.
+kindInputOf :: (MonadLoad m) => Input -> PluginId -> PageKind -> Page -> KindInput m
+kindInputOf input owner kind page =
+  KindInput
+    { page
+    , under
+    , write = ownWrite input.context kind PageRef {space = input.space.id, path = input.path, page = page.id, route = pageRoute spacePath input.path}
+    , user = (\u -> u.id) <$> signedIn
+    , login = (\u -> u.login) <$> signedIn
+    , displayName = (\u -> u.displayName) <$> signedIn
+    , mayAdminister = mayAdminister input.context page.space
+    , options = optionsFor owner input.context.plugins
+    , refused = refusalFor owner input.context.optionsRefused
+    , writingOptions = Set.member owner input.context.optionsWriting
+    , settingsRead = input.context.settingsRead
+    , mayEdit = mayEdit input.context page.space
+    , reader = input.context.sessionNumber
+    , clock = input.clock
+    }
+  where
+    signedIn = guard (notified input.context) *> input.context.session.user
+    index = Map.fromList [(p.id, p) | p <- input.pages]
+    spacePath = spacePathOf input.context.spaces input.space.id
+    under =
+      [ Child
+          { page = c
+          , link = linkTo input.context.router (maybe Route.Unknown (pageRoute spacePath) path)
+          , readText = maybe (pure (Left (errorMessage NotFound))) (\at -> childRead input.space.id at c.id) path
+          }
+      | c <- input.pages
+      , c.parent == Just page.id
+      , let path = pagePath input.space (`Map.lookup` index) c.id
+      ]
+
 mayEditShown :: State -> Bool
 mayEditShown st = maybe False (\p -> mayEditPage st.input.context p.space p.id) (pageOf st.loaded)
 

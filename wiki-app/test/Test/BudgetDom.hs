@@ -15,6 +15,14 @@
 -- read yet. "Paid by" is shown with settlement on only. An empty sheet
 -- says so.
 --
+-- The form to add an expense, with the host's real write held in a gate
+-- of its own: its fields and defaults; an amount that cannot be read said
+-- beside its field, with nothing sent; a submit that clears the form and
+-- shows the expense as being added, then its row and the sums once the
+-- write and the read have answered; a refusal, tried again and
+-- discarded; who paid, for a reader, for an administrator and for the
+-- sheet's author; and no form for a reader who may not edit.
+--
 -- The rules over every order of answers and changes are the machine's
 -- properties ("Test.BudgetMachine").
 module Test.BudgetDom (spec) where
@@ -37,10 +45,14 @@ import Wiki.App.Backend (MonadWiki (..), Session, session)
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
-import Wiki.App.Plugin (Child (..), KindInput (..), PageText (..), ReaderClock (..), linkTo)
-import Wiki.App.Plugin.Budget (noteShown, surface)
-import Wiki.App.Route (Route (..), route)
-import Wiki.App.View.Common (Context (..), pageRouteOf)
+import Wiki.App.Plugin (Child (..), KindInput (..), KindOutput (..), PageText (..), PageWrite (..), ReaderClock (..), WritesState (..), linkTo)
+import Wiki.App.Plugin.Budget (noteShown, payerOfField, surface)
+import Wiki.App.Plugin.Host (ownWrite)
+import Wiki.App.Plugin.Host.Ref (PageRef (..))
+import Wiki.Core.Budget qualified as Budget
+import Wiki.Core.User qualified as User
+import Wiki.App.Route (Route (..), pageRoute, route)
+import Wiki.App.View.Common (Context (..), pageRouteOf, spacePathOf)
 import Wiki.App.View.NewPage qualified as NewPage
 import Wiki.App.View.Page qualified as Page
 import Wiki.Core.Id (PageId, UserId (..))
@@ -190,14 +202,67 @@ noon = LocalTime (fromGregorian 2026 12 2) (TimeOfDay 12 0 0)
 stopped :: LocalTime -> ReaderClock
 stopped t = ReaderClock {readNow = pure t, waitUntil = \at -> pure (diffLocalTime at t)}
 
--- | Answer every read the gate holds with the page's own text.
+-- | Answer every read the gate holds with the page's text as the wiki
+-- holds it now: as made, or with the expenses written since.
 answerHeld :: Wiki -> Gate PageId (Either Text PageText) -> IO ()
 answerHeld w gate = do
   ps <- orPanic <$> runMemDOM (run w.wiki (listPages w.team.id))
   hs <- held gate
-  for_ hs $ \h -> for_ (find' h.asked ps) $ \c -> answer gate h (Right PageText {id = c.id, title = c.title, body = Map.findWithDefault "" c.id w.texts, updatedAt = c.updatedAt})
+  for_ hs $ \h -> for_ (find' h.asked ps) $ \c -> do
+    page <- orPanic <$> runMemDOM (run w.wiki (getPage w.team.id [w.sheet.slug, c.slug]))
+    answer gate h (Right PageText {id = c.id, title = page.title, body = page.body, updatedAt = page.updatedAt})
   where
     find' p = headMay . filter (\c -> c.id == p)
+
+-- | 'Reading' is who the surface's input says reads the sheet: their id,
+-- login and name, and whether they administer the space.
+data Reading = Reading {id :: Text, login :: Text, name :: Text, administers :: Bool}
+
+-- | The editor, who may edit the space and administers nothing; and the
+-- administrator, who made the sheet.
+editorReading, adminReading :: Reading
+editorReading = Reading {id = "user-editor", login = "editor", name = "Edgar Editor", administers = False}
+adminReading = Reading {id = "user-admin", login = "admin", name = "Ada Admin", administers = True}
+
+-- | The surface's input for a reader, with the host's real write of a page
+-- under the sheet, held in a gate by the month's title until the test
+-- lets it run ('Right') or refuses it with why ('Left').
+writingInput :: Wiki -> Gate PageId (Either Text PageText) -> Gate Text (Either Text ()) -> Maybe ReaderClock -> Reading -> IO (KindInput (MemWiki MemDOM))
+writingInput w gate writes time who = do
+  base <- inputOf w gate time
+  let ctx = viewContextAs w.router w.admin w.spaces 0
+      ref = PageRef {space = w.team.id, path = [w.sheet.slug], page = w.sheet.id, route = pageRoute (spacePathOf w.spaces w.team.id) [w.sheet.slug]}
+  pure
+    base
+      { write = \pw -> liftIO (hold writes pw.title) >>= either (pure . Left) (const (ownWrite ctx budgetKind ref pw))
+      , user = Just (UserId who.id)
+      , login = Just (User.Login who.login)
+      , displayName = Just who.name
+      , mayAdminister = who.administers
+      }
+
+-- | Let every write the gate holds run.
+writeHeld :: Gate Text (Either Text ()) -> IO ()
+writeHeld writes = held writes >>= traverse_ (\h -> answer writes h (Right ()))
+
+-- | The month page's text under the sheet, as the wiki holds it now.
+monthText :: Wiki -> Text -> IO Text
+monthText w title = do
+  ps <- orPanic <$> runMemDOM (run w.wiki (listPages w.team.id))
+  case [c | c <- ps, c.parent == Just w.sheet.id, c.title == title] of
+    c : _ -> (\p -> p.body) . orPanic <$> runMemDOM (run w.wiki (getPage w.team.id [w.sheet.slug, c.slug]))
+    [] -> pure ""
+
+-- | The states of the writes the surface told, in order.
+writesTold :: View q i KindOutput -> IO [WritesState]
+writesTold view = outputs view <&> \os -> [x | Writes x <- os]
+
+-- | The value of the form's field the selector names.
+valueOf :: View q i o -> Text -> IO Text
+valueOf view selector =
+  element view selector >>= property "value" <&> \case
+    Just (N.ScalarText t) -> t
+    _ -> ""
 
 -- | The titles of the pages the gate holds reads of, in order.
 heldOf :: Wiki -> Gate PageId r -> IO [Text]
@@ -400,7 +465,7 @@ spec = describe "a budget's sheet" $ do
       input <- inputOf w gate (Just (stopped noon))
       withView (run w.wiki) surface input $ \view -> do
         settleHolding view (holds gate)
-        textOf view ".budget-empty" `shouldReturn` "No expenses yet. To add some, make a page under this sheet titled with the month, such as 2026-12, holding a table with the columns Day, Category, Amount, Paid by and Note."
+        textOf view ".budget-empty" `shouldReturn` "No expenses yet. Add the first one below; it goes on a page under this sheet titled with its month, such as 2026-12."
         heldOf w gate `shouldReturn` []
         -- The defaults: no currency, settlement off, the seven categories.
         findAll view ".budget-settings dd"
@@ -409,6 +474,162 @@ spec = describe "a budget's sheet" $ do
         setInput view input {mayEdit = False}
         settle view
         textOf view ".budget-empty" `shouldReturn` "No expenses yet."
+
+  describe "adding an expense" $ do
+    it "offers the form to a reader who may edit: today, the sheet's categories in their order, the amount in the sheet's currency, a note" $ withWiki sheetText household $ \w -> do
+      gate <- newGate
+      writes <- newGate
+      input <- writingInput w gate writes (Just (stopped noon)) editorReading
+      withView (run w.wiki) surface input $ \view -> do
+        settleHolding view (holds gate <> holds writes)
+        findAll view ".budget-add label > span" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["Day", "Category", "Amount in PLN", "Note"])
+        valueOf view ".budget-add input[name=day]" `shouldReturn` "2026-12-02"
+        findAll view ".budget-add select option" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["home", "transport", "food", "pets"])
+        (findAll view ".budget-add select option" >>= traverse (property "selected")) `shouldReturn` [Just (N.ScalarBool True), Just (N.ScalarBool False), Just (N.ScalarBool False), Just (N.ScalarBool False)]
+        valueOf view ".budget-add input[name=amount]" `shouldReturn` ""
+        -- With settlement on, a reader who administers nothing pays
+        -- themselves: no field asks.
+        isJust <$> find view ".budget-add input[name=paid-by]" `shouldReturn` False
+        setInput view input {mayEdit = False}
+        settleHolding view (holds gate <> holds writes)
+        isJust <$> find view ".budget-add" `shouldReturn` False
+
+    it "says beside the amount that it cannot be read, and sends nothing" $ withWiki sheetText household $ \w -> do
+      gate <- newGate
+      writes <- newGate
+      input <- writingInput w gate writes (Just (stopped noon)) editorReading
+      withView (run w.wiki) surface input $ \view -> do
+        settleHolding view (holds gate <> holds writes)
+        click view ".budget-add button[type=submit]"
+        settleHolding view (holds gate <> holds writes)
+        textOf view ".budget-add-problem" `shouldReturn` "Write the amount."
+        typeInto view ".budget-add input[name=amount]" "12,3,4"
+        click view ".budget-add button[type=submit]"
+        settleHolding view (holds gate <> holds writes)
+        textOf view ".budget-add-problem" `shouldReturn` "“12,3,4” is not an amount. Write it as 12.50 or 12,50."
+        (find view ".budget-add input[name=amount]" >>= traverse (N.attribute "aria-invalid")) `shouldReturn` Just (Just "true")
+        held writes >>= (`shouldBe` []) . map (\h -> h.asked)
+        isJust <$> find view ".budget-pending" `shouldReturn` False
+        -- What is typed stays, to be corrected.
+        valueOf view ".budget-add input[name=amount]" `shouldReturn` "12,3,4"
+
+    it "clears the form at a submit and shows the expense as being added, then its row and the sums once written and read" $ withWiki sheetText household $ \w -> do
+      gate <- newGate
+      writes <- newGate
+      input <- writingInput w gate writes (Just (stopped noon)) editorReading
+      withView (run w.wiki) surface input $ \view -> do
+        let quiet = settleHolding view (holds gate <> holds writes)
+        quiet
+        answerHeld w gate
+        quiet
+        typeInto view ".budget-add input[name=amount]" "12,30"
+        typeInto view ".budget-add input[name=note]" "Bread"
+        click view ".budget-add button[type=submit]"
+        quiet
+        valueOf view ".budget-add input[name=amount]" `shouldReturn` ""
+        valueOf view ".budget-add input[name=note]" `shouldReturn` ""
+        valueOf view ".budget-add input[name=day]" `shouldReturn` "2026-12-02"
+        textOf view ".budget-pending-what" `shouldReturn` "Wed 2 Dec · home · 12.30 PLN · @editor · Bread"
+        textOf view ".budget-pending-state" `shouldReturn` "Adding…"
+        held writes >>= (`shouldBe` ["2026-12"]) . map (\h -> h.asked)
+        writesTold view >>= (`shouldSatisfy` elem WritesUnderWay)
+        -- The write runs: December's page has the row; the page is read
+        -- again, and until that read answers the expense is still being
+        -- added.
+        writeHeld writes
+        quiet
+        monthText w "2026-12" >>= (`shouldSatisfy` T.isInfixOf "| 2026-12-02 | home | 12.30 | @editor | Bread |")
+        heldOf w gate `shouldReturn` ["2026-12"]
+        textOf view ".budget-pending-state" `shouldReturn` "Adding…"
+        answerHeld w gate
+        quiet
+        isJust <$> find view ".budget-pending" `shouldReturn` False
+        column view "budget-note" `shouldReturn` ["Rent for December", "Market, fresh", "Bread", "Flowers"]
+        lastMay <$> summaryRows view `shouldReturn` Just ("Total", "2164.80 PLN")
+        lastMay <$> writesTold view `shouldReturn` Just WritesMade
+
+    it "makes the month's page for a month that has none, and asks the page view to list the pages again" $ withWiki sheetText [] $ \w -> do
+      gate <- newGate
+      writes <- newGate
+      input <- writingInput w gate writes (Just (stopped noon)) editorReading
+      withView (run w.wiki) surface input $ \view -> do
+        let quiet = settleHolding view (holds gate <> holds writes)
+        quiet
+        textOf view ".budget-empty" `shouldReturn` "No expenses yet. Add the first one below; it goes on a page under this sheet titled with its month, such as 2026-12."
+        typeInto view ".budget-add input[name=amount]" "5"
+        click view ".budget-add button[type=submit]"
+        quiet
+        writeHeld writes
+        quiet
+        -- The page made is read through the write's answer, not the input.
+        monthText w "2026-12" `shouldReturn` "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n| 2026-12-02 | home | 5.00 | @editor |  |\n"
+        isJust <$> find view ".budget-pending" `shouldReturn` False
+        column view "budget-amount" `shouldReturn` ["5.00 PLN"]
+        findAll view ".budget-month" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["December 2026"])
+        (\os -> length [() | PageMade <- os]) <$> outputs view `shouldReturn` 1
+
+    it "keeps a refused expense with why, adds it again on \"Try again\" and takes it away on \"Discard\"" $ withWiki sheetText household $ \w -> do
+      gate <- newGate
+      writes <- newGate
+      input <- writingInput w gate writes (Just (stopped noon)) editorReading
+      withView (run w.wiki) surface input $ \view -> do
+        let quiet = settleHolding view (holds gate <> holds writes)
+        quiet
+        answerHeld w gate
+        quiet
+        typeInto view ".budget-add input[name=amount]" "3"
+        click view ".budget-add button[type=submit]"
+        quiet
+        held writes >>= traverse_ (\h -> answer writes h (Left "The server could not be reached."))
+        quiet
+        textOf view ".budget-refused .budget-pending-state" `shouldReturn` "Not added: The server could not be reached."
+        lastMay <$> writesTold view `shouldReturn` Just WritesRefused
+        click view ".budget-refused button.retry"
+        quiet
+        held writes >>= (`shouldBe` ["2026-12"]) . map (\h -> h.asked)
+        textOf view ".budget-pending-state" `shouldReturn` "Adding…"
+        held writes >>= traverse_ (\h -> answer writes h (Left "Still not."))
+        quiet
+        textOf view ".budget-refused .budget-pending-state" `shouldReturn` "Not added: Still not."
+        findAll view ".budget-refused button" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["Try again", "Discard"])
+        click view ".budget-refused button:not(.retry)"
+        quiet
+        isJust <$> find view ".budget-pending" `shouldReturn` False
+        monthText w "2026-12" >>= (`shouldSatisfy` (not . T.isInfixOf "| 3.00 |"))
+
+    it "writes the reader as who paid, and gives the sheet's administrators and its author a field for it" $ withWiki sheetText household $ \w -> do
+      gate <- newGate
+      writes <- newGate
+      -- The space's administrator: the field holds their own login, and
+      -- a name typed there is who paid.
+      admin <- writingInput w gate writes (Just (stopped noon)) adminReading
+      withView (run w.wiki) surface admin $ \view -> do
+        let quiet = settleHolding view (holds gate <> holds writes)
+        quiet
+        findAll view ".budget-add label > span" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["Day", "Category", "Amount in PLN", "Paid by", "Note"])
+        valueOf view ".budget-add input[name=paid-by]" `shouldReturn` "@admin"
+        typeInto view ".budget-add input[name=paid-by]" "Mama"
+        typeInto view ".budget-add input[name=amount]" "7"
+        click view ".budget-add button[type=submit]"
+        quiet
+        valueOf view ".budget-add input[name=paid-by]" `shouldReturn` "@admin"
+        writeHeld writes
+        quiet
+      monthText w "2026-12" >>= (`shouldSatisfy` T.isInfixOf "| 2026-12-02 | home | 7.00 | Mama |  |")
+      -- The sheet's author, who administers nothing: the field too.
+      author <- writingInput w gate writes (Just (stopped noon)) adminReading {administers = False}
+      withView (run w.wiki) surface author $ \view -> do
+        settleHolding view (holds gate <> holds writes)
+        valueOf view ".budget-add input[name=paid-by]" `shouldReturn` "@admin"
+      -- Someone else, who administers nothing: no field.
+      editor <- writingInput w gate writes (Just (stopped noon)) editorReading
+      withView (run w.wiki) surface editor $ \view -> do
+        settleHolding view (holds gate <> holds writes)
+        isJust <$> find view ".budget-add input[name=paid-by]" `shouldReturn` False
+
+    it "reads who paid from the field: @ and a login is that user, other text a name, nothing unknown" $
+      map payerOfField ["@ania", " @ania ", "Mama", "", "  ", "@", "@x y", "ania"]
+        `shouldBe` [Budget.Login "ania", Budget.Login "ania", Budget.Named "Mama", Budget.Unknown, Budget.Unknown, Budget.Named "@", Budget.Named "@x y", Budget.Named "ania"]
 
   describe "a note's inlines (noteShown)" $ do
     it "keeps a link to an absolute address, and makes every other link, a wiki link and an image their text" $ do

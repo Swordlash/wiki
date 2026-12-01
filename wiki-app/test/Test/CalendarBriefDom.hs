@@ -48,6 +48,7 @@ import Wiki.App.Plugin.Host (ownPages)
 import Wiki.App.Plugin.Host.Ref (PageRef (..))
 import Wiki.App.Route (Route (..), route)
 import Wiki.App.View.Common (Context)
+import Wiki.Core.Draft (Draft (..))
 import Wiki.Core.Id (PageId (..), UserId (..))
 import Wiki.Core.Page (PageSummary (..))
 import Wiki.Core.Page qualified as P
@@ -183,6 +184,13 @@ spec = describe "the start page's Today" $ do
         (\x -> x.body) <$> saved `shouldBe` Right "{.day}\n- 15:00 Review\n- ! Plan the week\n- [ ] ! 09:00 Call the bank\n- [ ] 08:00 Coffee\n- [x] 18:00 Shop\n"
         bodyOf w w.today.id `shouldReturn` ((\x -> x.body) <$> rightToMaybe saved)
         ((\x -> x.updatedAt) <$> saved) `shouldSatisfy` either (const False) (> w.today.updatedAt)
+      it "writes nothing while the reader keeps a draft of the page, which a save would delete, and keeps the draft" $ withWiki $ \w -> do
+        (_, todayRef) <- todayOf w
+        _ <- runMemDOM (run w.wiki (orPanic <$> saveDraft w.today.id w.today.updatedAt w.today.title "Unpublished words."))
+        refused <- setIn w todayRef w.today.updatedAt [(2, True)]
+        refused `shouldSatisfy` \case Left (NotSaved why) -> "draft" `T.isInfixOf` why; _ -> False
+        ((\d -> d.body) <$>) <$> runMemDOM (run w.wiki (orPanic <$> getDraft w.today.id)) `shouldReturn` Just "Unpublished words."
+        bodyOf w w.today.id `shouldReturn` Just w.today.body
       it "writes nothing on a version saved since, and answers the page as it is now" $ withWiki $ \w -> do
         (_, todayRef) <- todayOf w
         let older = addUTCTime (-60) w.today.updatedAt

@@ -335,7 +335,7 @@ dayReadOf day p
 forced :: (MonadIO m) => Either Text M.DayRead -> m (Either Text M.DayRead)
 forced r = liftIO . evaluate $ case r of
   Left why -> T.length why `seq` r
-  Right got -> foldl' (flip seq) () got.entries `seq` r
+  Right got -> foldl' (\acc (e, i) -> e `seq` i `seq` acc) () got.entries `seq` r
 
 -- | A write's answer as the machine takes it. The page saved, or as it is
 -- now, is read as the day's page; one that cannot be read so lists the

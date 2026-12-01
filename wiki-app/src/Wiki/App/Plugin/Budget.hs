@@ -50,7 +50,7 @@ import Halogen.HTML qualified as HH
 import Halogen.Machine qualified as Machine
 import Halogen.TH (hh)
 import Protolude hiding (State)
-import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindView (..), Link, LinkClick, Manifest (..), OptionsChange, PageText (..), Plugin (..), PluginId, ReaderClock (..), attr, builtin, followLink, kindData, linkProps)
+import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindView (..), Link, LinkClick, Manifest (..), OptionsChange, PageText (..), Plugin (..), PluginId, ReaderClock (..), attr, builtin, followLink, kindData, linkAddress, linkProps)
 import Wiki.App.Plugin.Budget.Machine qualified as M
 import Wiki.Core.Budget (Category (..), Expense (..), Month (..), Payer (..), Row (..), Settings (..), YearMonth, categoryOf, monthName, readSettings, rowProblemText)
 import Wiki.Core.Budget.Amount (currencyCode, minorDigits, writeAmount)
@@ -83,14 +83,16 @@ manifest = builtin "budget" "Budgets" "A kind of page that sums expenses by cate
 -- | What the machine is told of the surface's input, made from the
 -- input's data, without the reads and the clock: the reader's session,
 -- the sheet's page, every page under it whose title is a month (a
--- template is none) with the time of its latest version as the list gives
--- it, in the space's order, and the settings read from the sheet's text.
+-- template is none) with its address and the time of its latest version
+-- as the list gives them, in the space's order, and the settings read from
+-- the sheet's text. The address is the one 'Child''s link leads to: the
+-- host makes the child's read at the same address.
 machineInput :: KindData -> M.Input
 machineInput given =
   M.Input
     { reader = given.reader
     , sheet = given.page.id
-    , months = [M.Listed {page = c.page.id, month = m, version = M.Version c.page.updatedAt} | c <- given.under, not c.page.template, Just m <- [monthOfTitle c.page.title]]
+    , months = [M.Listed {page = c.page.id, address = M.Address (linkAddress c.link), month = m, version = M.Version c.page.updatedAt} | c <- given.under, not c.page.template, Just m <- [monthOfTitle c.page.title]]
     , settings = readSettings given.page.body
     }
 

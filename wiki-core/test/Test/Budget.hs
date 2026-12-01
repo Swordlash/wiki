@@ -1,0 +1,563 @@
+-- | A budget's written format ("Wiki.Core.Budget", "Wiki.Core.Budget.Amount"):
+-- the parser as the format relies on it, the two pages of the design,
+-- amounts, the settings, the month's reader and the append. The pages are
+-- parsed by the real parser. These run on both backends: the browser
+-- reads and writes the pages.
+module Test.Budget (spec) where
+
+import Data.List (elemIndex)
+import Data.Text qualified as T
+import Data.Time (Day, addDays, fromGregorian)
+import Protolude
+import Test.Cases (coverage)
+import Test.Hspec
+import Test.Hspec.QuickCheck (prop)
+import Test.QuickCheck hiding (label)
+import Wiki.Core.Budget
+import Wiki.Core.Budget.Amount
+import Wiki.Core.Markdown.Ast
+
+-- | The month of the examples.
+november :: YearMonth
+november = YearMonth 2026 11
+
+-- | A day of November 2026.
+nov :: Int -> Day
+nov = fromGregorian 2026 11
+
+-- | The design's month page: six rows, two of them equal, a refund with
+-- a pipe in its note and no payer, a payer without an account, and a row
+-- written by hand.
+designMonth :: Text
+designMonth =
+  T.unlines
+    [ "| Day | Category | Amount | Paid by | Note |"
+    , "|---|---|--:|---|---|"
+    , "| 2026-11-01 | home | 2100.00 | @ania | Rent for [November](https://example.org/rent) |"
+    , "| 2026-11-03 | food | 42.50 | @bartek | Groceries at the market |"
+    , "| 2026-11-03 | food | 42.50 | @bartek | Groceries at the market |"
+    , "| 2026-11-04 | transport | -5.00 |  | Refund: bus ticket \\| wrong zone |"
+    , "| 2026-11-07 | pets | 180.00 | Mama | Vet: vaccination for **Burek** |"
+    , "| 11 | food | 12,30 | @ania | written by hand |"
+    ]
+
+-- | The design's sheet: the author's text and the settings.
+designSheet :: Text
+designSheet =
+  T.unlines
+    [ "Our household's expenses. Rent is paid on the first."
+    , ""
+    , "{.budget}"
+    , "- Currency: PLN"
+    , "- Settlement: on"
+    , "- Categories:"
+    , "  - home"
+    , "  - transport"
+    , "  - food (was groceries)"
+    , "  - health"
+    , "  - entertainment"
+    , "  - pets"
+    , "  - other"
+    ]
+
+-- | A page's blocks with their lines, which must parse.
+spans :: Text -> [(Maybe (Int, Int), Block)]
+spans = either (panic . show) identity . parseWithSpans
+
+-- | A month read with the defaults, which must succeed.
+monthOf :: Settings -> Text -> Month
+monthOf settings = either (panic . ("not read: " <>)) identity . readMonth settings november
+
+-- | The lines of a text, split another way than the module splits them.
+textLines :: Text -> [Text]
+textLines = T.splitOn "\n" . T.replace "\r" "\n" . T.replace "\r\n" "\n"
+
+-- | An expense without its note's inlines, which the writer does not
+-- read.
+plain :: Expense -> Expense
+plain e = e {noteInlines = []}
+
+pln :: Maybe Currency
+pln = readCurrency "PLN"
+
+----------------------------------------------------------------------
+-- Generators
+
+-- | Settings: maybe a currency, settlement on or off, and one to five
+-- categories, some with former names.
+genSettings :: Gen Settings
+genSettings = do
+  currency <- elements [Nothing, readCurrency "PLN", readCurrency "EUR", readCurrency "JPY"]
+  settlement <- arbitrary
+  names <- take 5 <$> shuffle ["home", "transport", "food", "health", "pets", "żywność", "dom i ogród", "Car"]
+  count <- choose (1, 5)
+  categories <- for (take count names) $ \n -> Category n <$> resize 2 (sublistOf ["groceries", "meals", "flat"])
+  pure Settings {currency, settlement, categories}
+
+-- | A note as a person types it: text, pipes, backslashes, Markdown, a
+-- mention, line breaks and spaces around it.
+genNote :: Gen Text
+genNote =
+  T.concat
+    <$> resize
+      4
+      ( listOf
+          ( elements
+              [ "Groceries"
+              , " at the market"
+              , " | "
+              , "|"
+              , "\\"
+              , "\\|"
+              , "**bold**"
+              , "[link](https://example.org/x)"
+              , " @ania "
+              , "\n"
+              , "\r\n"
+              , "  "
+              , "`a|b`"
+              , "<b>x</b>"
+              , "$x$"
+              , ":tada:"
+              ]
+          )
+      )
+
+-- | An expense that can be written and read back: a day of November,
+-- any amount within bounds, a category of the sheet or another, a payer
+-- of each kind (a login that cannot be mentioned too), and a note.
+genExpense :: Settings -> Gen Expense
+genExpense settings = do
+  day <- (`addDays` nov 1) <$> choose (0, 29)
+  category <- elements (map (\c -> c.name) settings.categories <> ["Gifts", "  padded  "])
+  amount <- oneof [choose (-largestAmount, largestAmount), choose (-100000, 100000), elements [0, -1, 1, largestAmount, -largestAmount]]
+  payer <-
+    elements
+      [Unknown, Login "ania", Login "bartek", Login "jan.kowalski", Login "github:123 Ann", Login "ann@example.org", Named "Mama", Named " Jan Kowalski ", Named ""]
+  noteText <- genNote
+  pure Expense {day, category, amount, payer, note = noteText, noteInlines = []}
+
+-- | 'PageShape' is a generated page and what it holds, for the
+-- properties to know what an append must do.
+data PageShape = PageShape
+  { text :: Text
+  , hasTable :: Bool
+  , paidBy :: Bool
+  , noteColumn :: Bool
+  , trap :: Bool
+  -- ^ The page ends inside something that would hold a new table: an
+  -- unclosed fence or box, or a heading spoiler's section.
+  }
+  deriving stock (Show)
+
+-- | A month's page: paragraphs, lists, other tables, a fence holding a
+-- table, lines of a table cut off by a blank line, a table under a line
+-- of text, and an expenses table or none, with readable and unreadable
+-- rows, equal rows, rows with too few or too many cells. Its line ends
+-- are @\\n@, @\\r\\n@ or @\\r@, and its last line may have none.
+genPage :: Gen PageShape
+genPage = do
+  ending <- frequency [(3, pure "\n"), (2, pure "\r\n"), (1, pure "\r")]
+  partsBefore <- resize 3 (listOf genOther)
+  table <- frequency [(3, Just <$> genTable), (1, pure Nothing)]
+  partsAfter <- resize 2 (listOf genOther)
+  trapped <- frequency [(3, pure Nothing), (1, Just <$> elements [["```", "open fence"], ["[[!div]]{.box}", "inside a box"], ["## [[!spoiler]] Hidden"]])]
+  final <- frequency [(3, pure True), (1, pure False)]
+  let parts = partsBefore <> maybe [] (\(ls, _, _) -> [ls]) table <> partsAfter <> maybe [] pure trapped
+      body = T.intercalate (ending <> ending) (map (T.intercalate ending) parts)
+      text = if final && not (T.null body) then body <> ending else body
+  pure
+    PageShape
+      { text
+      , hasTable = isJust table
+      , paidBy = maybe False (\(_, p, _) -> p) table
+      , noteColumn = maybe False (\(_, _, n) -> n) table
+      , trap = isJust trapped
+      }
+
+-- | A part of a page that is not the expenses table.
+genOther :: Gen [Text]
+genOther =
+  elements
+    [ ["Some text.", "More of it."]
+    , ["Text", "| a | b |", "|---|---|", "| 1 | 2 |"]
+    , ["- one", "- two"]
+    , ["| Name | Value |", "|---|---|", "| x | 1 |"]
+    , ["```", "| Day | Category | Amount |", "|---|---|---|", "| 1 | food | 2 |", "```"]
+    , ["| x $$a$$ y"]
+    , ["| cut | off | 1.00 |"]
+    , ["> quoted", "> | Day | Category | Amount |", "> |---|---|---|"]
+    ]
+
+-- | An expenses table, and whether it has a "Paid by" and a "Note"
+-- column. The header's names are in any order and case; a paragraph may
+-- follow its last row directly.
+genTable :: Gen ([Text], Bool, Bool)
+genTable = do
+  paidBy <- frequency [(3, pure True), (1, pure False)]
+  noteColumn <- frequency [(3, pure True), (1, pure False)]
+  extra <- frequency [(4, pure False), (1, pure True)]
+  dayName <- elements ["Day", "Date", "day", " DAY "]
+  let named =
+        [(dayName, "d"), ("Category", "c"), ("Amount", "a")]
+          <> [("Paid by", "p") | paidBy]
+          <> [("Note", "n") | noteColumn]
+          <> [("Extra", "x") | extra]
+  columns <- shuffle named
+  classLine <- frequency [(4, pure []), (1, pure ["{.expenses}"])]
+  rows <- resize 6 (listOf (genRow (map snd columns)))
+  withCopies <- concat <$> for rows (\r -> frequency [(4, pure [r]), (1, pure [r, r])])
+  trailer <- frequency [(4, pure []), (1, pure ["A paragraph right after the rows."])]
+  let header = "| " <> T.intercalate " | " (map fst columns) <> " |"
+      delimiter = "|" <> T.concat ["---|" | _ <- columns]
+  pure (classLine <> [header, delimiter] <> withCopies <> trailer, paidBy, noteColumn)
+
+-- | A row for these columns: readable or not, its cells written in the
+-- spellings people use, sometimes with too few or too many cells.
+genRow :: [Text] -> Gen Text
+genRow columns = do
+  cells <- for columns $ \case
+    "d" -> elements ["2026-11-01", "2026-11-30", "7", "07", "2026-12-01", "Monday", ""]
+    "c" -> elements ["food", "Food", "home", "Gifts", "**pets**", ""]
+    "a" -> elements ["42.50", "42,50", "1 234,50", "1,234.50", "−5", "+5", "-0.01", "4,2,1", "abc", "42,50 PLN", ""]
+    "p" -> elements ["@ania", "@bartek", "Mama", "", "@ania and @bartek"]
+    "n" -> frequency [(3, elements ["Refund \\| wrong zone", "a \\\\| b"]), (5, elements ["Groceries", "**Burek**", "[rent](https://example.org)", "`x`", "@ania", ""])]
+    _ -> elements ["kept", ""]
+  shape <- frequency [(6, pure identity), (1, pure (take 2)), (1, pure (<> ["more"]))]
+  pure ("| " <> T.intercalate " | " (shape cells) <> " |")
+
+----------------------------------------------------------------------
+-- What the tests check against the parser
+
+-- | The first table at the top of a page whose header names the
+-- expenses table's columns: its lines, its header's names and its rows'
+-- cells.
+parserTable :: Text -> Maybe ((Int, Int), [Text], [[[Inline]]])
+parserTable page =
+  head
+    [ ((a, b), names, body)
+    | (Just (a, b), Table _ header body) <- spans page
+    , let names = map (T.toCaseFold . T.strip . plainText) header
+    , ("day" `elem` names || "date" `elem` names) && "category" `elem` names && "amount" `elem` names
+    ]
+
+-- | The lines of a page's top-level paragraphs that start with @|@.
+pipeLines :: Text -> [(Int, Text)]
+pipeLines page =
+  ordNub
+    [ (n, l)
+    | (Just (a, b), Para _) <- spans page
+    , n <- [a .. b]
+    , Just l <- [atMay (textLines page) (n - 1)]
+    , "|" `T.isPrefixOf` T.stripStart l
+    ]
+
+-- | Property 6: the reader agrees with the parser. The rows are the
+-- table's lines after its delimiter row; a readable row's category, payer
+-- and note are its parser's cells; a note's source, written in a cell of
+-- its own, reads as the same inlines; the lines outside are the
+-- paragraphs' lines that start with @|@.
+agreesWithParser :: Settings -> Text -> Property
+agreesWithParser settings page = case readMonth settings november page of
+  Left e -> counterexample (toS e) False
+  Right m ->
+    let tableRows = case parserTable page of
+          Nothing -> property (null m.rows && isNothing m.table)
+          Just ((a, b), names, body) ->
+            let column n = elemIndex n names
+                cellAt n cells = maybe [] (\i -> fromMaybe [] (atMay cells i)) (column n)
+             in map (\r -> (r.line, r.source)) m.rows
+                  === [(n, fromMaybe "" (atMay (textLines page) (n - 1))) | n <- [a + 2 .. b]]
+                  .&&. conjoin
+                    [ case r.reading of
+                        Left _ -> property True
+                        Right e ->
+                          e.category === T.strip (plainText (cellAt "category" cells))
+                            .&&. e.noteInlines === cellAt "note" cells
+                            .&&. (if isJust (column "note") then noteAlone e.note === e.noteInlines else e.note === "")
+                            .&&. e.payer === payerIn (cellAt "paid by" cells)
+                    | (r, cells) <- zip m.rows body
+                    ]
+     in tableRows .&&. m.outside === pipeLines page
+  where
+    noteAlone n = case spans ("| x |\n|---|\n| " <> T.replace "|" "\\|" n <> " |\n") of
+      [(_, Table _ _ [[cell]])] -> cell
+      _ -> []
+    payerIn = \case
+      [Mention l] -> Login l
+      cell -> case T.strip (plainText cell) of
+        "" -> Unknown
+        t -> Named t
+
+-- | Properties 2, 3 and 5: an append changes no byte of the page but
+-- adds its row or its table, and the rows after are the rows before, each
+-- on its line and read as before (an unreadable one too), and the new one
+-- last, read as the expense written.
+appendChecks :: Settings -> Expense -> Text -> Text -> Property
+appendChecks settings expense page written =
+  let old = monthOf settings page
+      new = monthOf settings written
+      wanted = plain (writtenExpense settings expense)
+      ending = fromMaybe "\n" (head [e | e <- ["\r\n", "\n", "\r"], e `T.isInfixOf` page])
+      unended = not (T.null page) && not (any (`T.isSuffixOf` page) ["\n", "\r"])
+      -- The page as it is, or, the one exception, with a line ending
+      -- after a last line that had none, the text added after it.
+      base
+        | isNothing (insertion page written), unended, (page <> ending) `T.isPrefixOf` written = page <> ending
+        | otherwise = page
+      inserted = fromMaybe "" (insertion base written)
+      newRow = lastMay new.rows
+   in counterexample (toS written) $
+        counterexample "one insertion" (isJust (insertion base written))
+          .&&. ( if isNothing old.table
+                   then counterexample "a new table" (T.isInfixOf (headerLine <> ending <> delimiterLine <> ending) (ending <> inserted <> ending))
+                   else counterexample "one line" (T.length inserted === maybe 0 (\r -> T.length r.source) newRow + (if base == page then T.length ending else 0))
+               )
+          .&&. take (length old.rows) new.rows === old.rows
+          .&&. length new.rows === length old.rows + 1
+          .&&. fmap (fmap plain . (\r -> r.reading)) newRow === Just (Right wanted)
+          .&&. map snd new.outside === map snd old.outside
+          .&&. conjoin [counterexample ("unreadable row " <> show r.line) (atMay (textLines written) (r.line - 1) === Just r.source) | r <- old.rows, isLeft r.reading]
+
+-- | The text a longer text holds in one place more than a shorter one:
+-- 'Just' when the longer is the shorter with one run of text put in.
+insertion :: Text -> Text -> Maybe Text
+insertion short long = do
+  let prefix = maybe 0 (\(p, _, _) -> T.length p) (T.commonPrefixes short long)
+      rest = T.drop prefix short
+      suffix = maybe 0 (\(p, _, _) -> T.length p) (T.commonPrefixes (T.reverse rest) (T.reverse (T.drop prefix long)))
+  guard (T.length long >= T.length short && prefix + suffix >= T.length short)
+  Just (T.take (T.length long - T.length short) (T.drop prefix long))
+
+----------------------------------------------------------------------
+
+spec :: Spec
+spec = describe "Wiki.Core.Budget" $ do
+  describe "the parser, as the format relies on it" $ do
+    it "drops a {.class} line before a table: the table starts after it and has no attributes" $
+      spans "{.expenses}\n| Day | Amount |\n|---|---|\n| 1 | 2 |\n"
+        `shouldBe` [(Just (2, 4), Table [AlignDefault, AlignDefault] [[Str "Day"], [Str "Amount"]] [[[Str "1"], [Str "2"]]])]
+    it "ends a table at a line without a pipe, which is a paragraph" $
+      map fst (spans "| a | b |\n|---|---|\n| 1 | 2 |\nnext line\n") `shouldBe` [Just (1, 3), Just (4, 4)]
+    it "reads no table right under a line of text: a table cannot interrupt a paragraph" $
+      spans "Text\n| a | b |\n|---|---|\n" `shouldBe` [(Just (1, 3), Para [Str "Text", SoftBreak, Str "| a | b |", SoftBreak, Str "|---|---|"])]
+    it "splits no cell at a pipe after a backslash, whatever is before the backslash; splits one in code" $
+      spans "| a | b |\n|---|---|\n| x \\| y | z |\n| x \\\\| y | z |\n| `c|d` | e |\n"
+        `shouldBe` [(Just (1, 5), Table [AlignDefault, AlignDefault] [[Str "a"], [Str "b"]] [[[Str "x | y"], [Str "z"]], [[Str "x | y"], [Str "z"]], [[Str "`c"], [Str "d`"]]])]
+    it "drops a row's extra cells and gives a short row empty ones" $
+      spans "| a | b |\n|---|---|\n| 1 | 2 | 3 |\n| only |\n"
+        `shouldBe` [(Just (1, 4), Table [AlignDefault, AlignDefault] [[Str "a"], [Str "b"]] [[[Str "1"], [Str "2"]], [[Str "only"], []]])]
+    it "reads a mention in a cell, a table in a fence as code, and the rows after a blank line as a paragraph" $
+      map snd (spans "| a | b |\n|---|---|\n| @ania | x |\n\n| cut | off |\n\n```\n| a | b |\n|---|---|\n```\n")
+        `shouldBe` [ Table [AlignDefault, AlignDefault] [[Str "a"], [Str "b"]] [[[Mention "ania"], [Str "x"]]]
+                   , Para [Str "| cut | off |"]
+                   , CodeBlock [] Nothing "| a | b |\n|---|---|\n"
+                   ]
+    it "gives a table's lines without the blank lines after it" $
+      map fst (spans "| a | b |\r\n|---|---|\r\n| 1 | 2 |\r\n\r\n\r\nText") `shouldBe` [Just (1, 3), Just (6, 6)]
+    it "reads a list marked {.budget} as a box of that class around the list" $
+      spans "{.budget}\n- Currency: PLN\n- Categories:\n  - home\n"
+        `shouldBe` [
+                     ( Just (2, 4)
+                     , Div [("class", "budget")] [List BulletList [ListItem Nothing [Plain [Str "Currency: PLN"]], ListItem Nothing [Plain [Str "Categories:"], List BulletList [ListItem Nothing [Plain [Str "home"]]]]]]
+                     )
+                   ]
+
+  describe "amounts (Wiki.Core.Budget.Amount)" $ do
+    let readTwo = readAmount 2 pln
+    it "reads the spellings people type" $
+      map
+        readTwo
+        ["42,50", "42.5", "1 234,50", "1.234,50", "1,234.50", "−5", "+5", "42,50 PLN", "42,50 pln", "1,234", "0", "-0", "1\x00A0\&234", "1\x202F\&234.5", "1'234", " 7 ", "1 234 PLN"]
+        `shouldBe` map Just [4250, 4250, 123450, 123450, 123450, -500, 500, 4250, 4250, 123400, 0, 0, 123400, 123450, 123400, 700, 123400]
+    it "refuses what is not an amount" $
+      map
+        readTwo
+        ["4,2,1", "42.505", "1e3", "abc", "", "1.234", "- 5", "5.", ".5", "42,50 EUR", "1,23,456", "1 234,567", "١٢", "1,234 567", "1234567890123456", "PLN"]
+        `shouldBe` replicate 16 Nothing
+    it "reads no code when the sheet has no currency" $
+      readAmount 2 Nothing "42,50 PLN" `shouldBe` Nothing
+    it "reads a comma or a point as the mark only when as many digits as the currency has follow" $ do
+      readAmount 0 Nothing "1,234" `shouldBe` Just 1234
+      readAmount 0 Nothing "42,5" `shouldBe` Nothing
+      readAmount 3 Nothing "1,234" `shouldBe` Just 1234
+      readAmount 3 Nothing "42.505" `shouldBe` Just 42505
+    it "reads fifteen digits and no more" $ do
+      readTwo "9999999999999.99" `shouldBe` Just largestAmount
+      readTwo "99999999999999.99" `shouldBe` Nothing
+    it "writes an ASCII minus, the point and the minor digits, no groups and no code" $ do
+      map (writeAmount 2) [-123450, 5, 0, 4250] `shouldBe` ["-1234.50", "0.05", "0.00", "42.50"]
+      writeAmount 0 1234 `shouldBe` "1234"
+      writeAmount 3 (-1) `shouldBe` "-0.001"
+    it "has two minor digits for every currency" $
+      map minorDigits [Nothing, readCurrency "JPY", readCurrency "KWD"] `shouldBe` [2, 2, 2]
+    prop "reads back what it writes, within bounds, with or without the code (property 8)" $
+      forAll (elements [0, 2, 3]) $ \m -> forAll (oneof [choose (-largestAmount, largestAmount), choose (-1000, 1000)]) $ \n ->
+        readAmount m pln (writeAmount m n) === Just n .&&. readAmount m pln (writeAmount m n <> " PLN") === Just n
+
+  describe "the settings (readSettings)" $ do
+    it "reads the design's sheet" $
+      readSettings designSheet
+        `shouldBe` Settings
+          { currency = readCurrency "PLN"
+          , settlement = True
+          , categories = [Category "home" [], Category "transport" [], Category "food" ["groceries"], Category "health" [], Category "entertainment" [], Category "pets" [], Category "other" []]
+          }
+    it "has the defaults without a {.budget} list, and for a list that is not marked" $ do
+      readSettings "Just text.\n" `shouldBe` defaultSettings
+      readSettings "- Currency: PLN\n- Settlement: on\n" `shouldBe` defaultSettings
+      map (\c -> c.name) defaultSettings.categories `shouldBe` ["home", "transport", "food", "health", "entertainment", "pets", "other"]
+    it "reads a [[!div]]{.budget} around the list, and a loose list" $
+      readSettings "[[!div]]{.budget}\n- Currency: eur\n\n- Settlement: ON\n[[/div]]\n"
+        `shouldBe` defaultSettings {currency = readCurrency "EUR", settlement = True}
+    it "takes the first item of each name, ignores others, and keeps the defaults for what it cannot read" $
+      readSettings "{.budget}\n- Currency: euro\n- Settlement: maybe\n- Colour: red\n- Categories:\n  - (was x)\n- Currency: PLN\n"
+        `shouldBe` defaultSettings
+    it "reads several former names, and finds a category by any of its names without case" $ do
+      let s = readSettings "{.budget}\n- Categories:\n  - meals (was food) (was Groceries)\n  - home\n"
+      s.categories `shouldBe` [Category "meals" ["food", "Groceries"], Category "home" []]
+      fmap (\c -> c.name) (categoryOf s "groceries") `shouldBe` Just "meals"
+      fmap (\c -> c.name) (categoryOf s " MEALS ") `shouldBe` Just "meals"
+      categoryOf s "pets" `shouldBe` Nothing
+    prop "is total" $ \s -> let settings = readSettings (T.pack s) in length (show settings :: [Char]) > 0
+    prop "reads each item as written, in a page with other lists (property 10)" $
+      forAll genSettings $ \settings -> forAll (settingsPage settings) $ \page ->
+        readSettings page === settings
+
+  describe "a month's page (readMonth)" $ do
+    let month = monthOf defaultSettings {currency = pln, settlement = True} designMonth
+        rowAt i = fromMaybe (panic "no row") (atMay month.rows i)
+    it "reads the design's page: six rows, the third equal to the second" $ do
+      map (\r -> (r.line, r.occurrence)) month.rows `shouldBe` [(3, 0), (4, 0), (5, 1), (6, 0), (7, 0), (8, 0)]
+      map (fmap plain . (\r -> r.reading)) month.rows
+        `shouldBe` map
+          Right
+          [ Expense (nov 1) "home" 210000 (Login "ania") "Rent for [November](https://example.org/rent)" []
+          , Expense (nov 3) "food" 4250 (Login "bartek") "Groceries at the market" []
+          , Expense (nov 3) "food" 4250 (Login "bartek") "Groceries at the market" []
+          , Expense (nov 4) "transport" (-500) Unknown "Refund: bus ticket | wrong zone" []
+          , Expense (nov 7) "pets" 18000 (Named "Mama") "Vet: vaccination for **Burek**" []
+          , Expense (nov 11) "food" 1230 (Login "ania") "written by hand" []
+          ]
+      month.table `shouldBe` Just TablePlace {firstLine = 1, lastLine = 8, columns = [DayColumn, CategoryColumn, AmountColumn, PaidByColumn, NoteColumn]}
+      month.outside `shouldBe` []
+    it "keeps the note's Markdown as the parser reads it" $
+      fmap (\e -> e.noteInlines) (rowAt 4).reading `shouldBe` Right [Str "Vet: vaccination for ", Strong [Str "Burek"]]
+    it "says why a row cannot be read, and reads a row of another category" $ do
+      let rowsOf t = map (\r -> r.reading) (monthOf defaultSettings ("| Date | Amount | Category |\n|---|---|---|\n" <> t)).rows
+      rowsOf "| 2026-12-01 | 1 | food |\n| Monday | 1 | food |\n| 31 | 1 | food |\n| 2 | 1 |  |\n| 2 | 1,2,3 | food |\n"
+        `shouldBe` [Left (NotInMonth (fromGregorian 2026 12 1)), Left (NotADay "Monday"), Left (NotADay "31"), Left NoCategory, Left (NotAnAmount "1,2,3")]
+      fmap (\e -> (e.category, e.payer, e.note)) <$> rowsOf "| 2 | 1 | Gifts |\n" `shouldBe` [Right ("Gifts", Unknown, "")]
+      rowProblemText november (NotADay "Monday") `shouldBe` "\"Monday\" is not a day of November 2026."
+    it "reports the lines of a table cut off by a blank line, and finds the table after another table" $ do
+      let page = "| Name | Value |\n|---|---|\n| x | 1 |\n\n| Day | Category | Amount |\n|---|---|---|\n| 1 | food | 2 |\n\n| 2 | food | 3 |\n| 3 | food | 4 |\n"
+          m = monthOf defaultSettings page
+      map (\r -> r.line) m.rows `shouldBe` [7]
+      m.outside `shouldBe` [(9, "| 2 | food | 3 |"), (10, "| 3 | food | 4 |")]
+    it "reads no table in a fence, and refuses a page over the cap" $ do
+      (monthOf defaultSettings "```\n| Day | Category | Amount |\n|---|---|---|\n```\n").table `shouldBe` Nothing
+      readMonth defaultSettings november (T.replicate (longestMonth + 1) "x") `shouldSatisfy` isLeft
+    prop "agrees with the parser (property 6)" $
+      coverage . forAll genPage $ \shape ->
+        let m = readMonth defaultSettings november shape.text
+            got f = either (const False) f m
+         in cover 50 (got (\x -> isJust x.table)) "a table"
+              . cover 20 (got (any (isLeft . (\r -> r.reading)) . (\x -> x.rows))) "an unreadable row"
+              . cover 20 (got (any (\r -> r.occurrence > 0) . (\x -> x.rows))) "equal rows"
+              . cover 10 (got (any (\r -> either (const False) (\e -> "|" `T.isInfixOf` e.note) r.reading) . (\x -> x.rows))) "a pipe in a note"
+              . cover 20 (got (not . null . (\x -> x.outside))) "lines outside the table"
+              . cover 10 ("\r" `T.isInfixOf` shape.text) "carriage returns"
+              $ agreesWithParser defaultSettings shape.text
+
+  describe "an append (appendExpense)" $ do
+    let settings = readSettings designSheet
+        expense = Expense (nov 20) "food" 1999 (Login "ania") "Bread | butter" []
+    it "adds one line after the table's last row" $
+      appendExpense settings november expense (Just designMonth)
+        `shouldBe` Right (designMonth <> "| 2026-11-20 | food | 19.99 | @ania | Bread \\| butter |\n")
+    it "adds the row before a paragraph right after the table, with the line's own ending" $
+      appendExpense settings november expense (Just "| Day | Category | Amount | Paid by | Note |\r\n|---|---|--:|---|---|\r\nAfter.\r\n")
+        `shouldBe` Right "| Day | Category | Amount | Paid by | Note |\r\n|---|---|--:|---|---|\r\n| 2026-11-20 | food | 19.99 | @ania | Bread \\| butter |\r\nAfter.\r\n"
+    it "makes the whole text for a month with no page, the Paid by column empty while settlement is off" $
+      appendExpense defaultSettings november expense Nothing
+        `shouldBe` Right "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n| 2026-11-20 | food | 19.99 |  | Bread \\| butter |\n"
+    it "makes a table at the end of a page without one, after a blank line" $
+      appendExpense settings november expense (Just "Intro")
+        `shouldBe` Right "Intro\n\n| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n| 2026-11-20 | food | 19.99 | @ania | Bread \\| butter |\n"
+    it "follows a table's own columns, with empty cells for those it does not fill" $
+      appendExpense defaultSettings november expense {payer = Unknown} (Just "| Amount | Extra | Note | Date | Category |\n|---|---|---|---|---|\n")
+        `shouldBe` Right "| Amount | Extra | Note | Date | Category |\n|---|---|---|---|---|\n| 19.99 |  | Bread \\| butter | 2026-11-20 | food |\n"
+    it "refuses rather than lose a payer or a note, or guess" $ do
+      let bare = Just "| Day | Category | Amount |\n|---|---|---|\n"
+      appendExpense settings november expense bare `shouldBe` Left NoPaidByColumn
+      appendExpense defaultSettings november expense bare `shouldBe` Left NoNoteColumn
+      appendExpense defaultSettings november expense {note = ""} bare `shouldBe` Right "| Day | Category | Amount |\n|---|---|---|\n| 2026-11-20 | food | 19.99 |\n"
+      appendExpense settings november expense {day = fromGregorian 2026 12 1} Nothing `shouldBe` Left (DayNotInMonth (fromGregorian 2026 12 1))
+      appendExpense settings november expense {amount = largestAmount + 1} Nothing `shouldBe` Left AmountTooLarge
+      appendExpense settings november expense {category = " "} Nothing `shouldBe` Left CategoryMissing
+      appendExpense settings november expense {category = "*food*"} Nothing `shouldBe` Left (NotWritable "category")
+      appendExpense settings november expense {payer = Named "@ania"} Nothing `shouldBe` Left (NotWritable "payer")
+      -- The parser reads text in Unicode's composed form.
+      appendExpense settings november expense {category = "cafe\x301"} Nothing `shouldBe` Left (NotWritable "category")
+      appendExpense settings november expense (Just "Intro\n\n```\nopen fence\n") `shouldBe` Left NotOnlyTheRow
+      appendExpense settings november expense (Just (T.replicate longestMonth "x")) `shouldBe` Left PageTooLong
+    it "writes a login that cannot be mentioned as plain text, read back as a name" $
+      fmap (\t -> map (fmap (\e -> e.payer) . (\r -> r.reading)) (monthOf settings t).rows) (appendExpense settings november expense {payer = Login "github:12 Ann"} Nothing)
+        `shouldBe` Right [Right (Named "github:12 Ann")]
+    prop "reads back as the expense written (property 1)" $
+      coverage . forAll genSettings $ \s -> forAll (genExpense s) $ \e ->
+        let wanted = plain (writtenExpense s e)
+            result = appendExpense s november e Nothing
+         in cover 10 ("|" `T.isInfixOf` e.note) "a pipe in the note"
+              . cover 10 ("\\" `T.isInfixOf` e.note) "a backslash in the note"
+              . cover 5 (s.settlement && isLogin e.payer && isNamed wanted.payer) "a login written as a name"
+              . cover 20 (e.amount < 0) "a refund"
+              $ case result of
+                Left err -> counterexample (show err) False
+                Right t -> map (fmap plain . (\r -> r.reading)) (monthOf s t).rows === [Right wanted]
+    prop "changes no byte but its own, reads back, and keeps the unreadable rows (properties 2, 3, 5, 7)" $
+      coverage . forAll genSettings $ \s -> forAll genPage $ \shape -> forAll (genExpense s) $ \e ->
+        let result = appendExpense s november e (Just shape.text)
+            wanted = writtenExpense s e
+            mustWrite = not (shape.hasTable && s.settlement && not shape.paidBy) && not (shape.hasTable && not (T.null wanted.note) && not shape.noteColumn) && not (not shape.hasTable && shape.trap)
+            unreadable = either (const False) (any (isLeft . (\r -> r.reading)) . (\m -> m.rows)) (readMonth s november shape.text)
+         in cover 50 (isRight result) "written"
+              . cover 5 (isLeft result) "refused"
+              . cover 10 (isRight result && unreadable) "written beside an unreadable row"
+              . cover 10 (isRight result && not shape.hasTable) "a new table"
+              . cover 3 (shape.trap && not shape.hasTable) "a page that would hold a new table"
+              $ case result of
+                Left err -> counterexample ("refused: " <> show err) (not mustWrite)
+                Right written -> appendChecks s e shape.text written
+  where
+    isLogin = \case
+      Login _ -> True
+      _ -> False
+    isNamed = \case
+      Named _ -> True
+      _ -> False
+
+-- | A page that holds these settings as a {.budget} list, its items in
+-- any order and the names in any case, tight or loose, among other text
+-- and other lists.
+settingsPage :: Settings -> Gen Text
+settingsPage settings = do
+  currencyItem <- case settings.currency of
+    Just c -> pure [currencyCode c]
+    Nothing -> elements [[], ["none"]]
+  settlementItem <- if settings.settlement then elements [["on"], ["On"]] else elements [[], ["off"]]
+  let categoryLine c = T.unwords (c.name : ["(was " <> w <> ")" | w <- c.was])
+      items =
+        [("Currency", v) | v <- currencyItem]
+          <> [("Settlement", v) | v <- settlementItem]
+  keyCase <- elements [identity, T.toLower, T.toUpper]
+  loose <- arbitrary
+  ordered <- shuffle (Left () : map Right items)
+  mark <- elements [["{.budget}"], ["[[!div]]{.budget}"]]
+  let gap = if loose then [""] else []
+      itemLines = \case
+        Right (k, v) -> ["- " <> keyCase k <> ": " <> v]
+        Left () -> ("- " <> keyCase "Categories" <> ":") : gap <> ["  - " <> categoryLine c | c <- settings.categories]
+      listLines = intercalate gap (map itemLines ordered)
+      close = if mark == ["{.budget}"] then [] else ["[[/div]]"]
+  pure (T.unlines (["Our expenses.", "", "- Currency: XYZ", "- Settlement: on", ""] <> mark <> listLines <> close <> ["", "{.day}", "- Settlement: off"]))

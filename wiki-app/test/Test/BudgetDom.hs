@@ -386,6 +386,21 @@ spec = describe "a budget's sheet" $ do
         isJust <$> find view ".budget-failed" `shouldReturn` False
         lastMay <$> summaryRows view `shouldReturn` Just ("Total", "2152.50 PLN")
 
+    it "reads a page again at its new address when its read made at the old one fails" $ withWiki sheetText [("2026-12", december)] $ \w -> do
+      gate <- newGate
+      input <- inputOf w gate (Just (stopped noon))
+      withView (run w.wiki) surface input $ \view -> do
+        settleHolding view (holds gate)
+        heldOf w gate `shouldReturn` ["2026-12"]
+        -- The page moves, at the same version, while its read is out.
+        setInput view input {under = [Child {page = c.page, link = linkTo w.router Unknown, readText = c.readText} | c <- input.under]}
+        settleHolding view (holds gate)
+        heldOf w gate `shouldReturn` ["2026-12"]
+        held gate >>= traverse_ (\h -> answer gate h (Left "Another page is at this page's address now."))
+        settleHolding view (holds gate)
+        isJust <$> find view ".budget-failed" `shouldReturn` False
+        heldOf w gate `shouldReturn` ["2026-12"]
+
     it "shows who paid only with settlement on" $ withWiki (T.replace "Settlement: on" "Settlement: off" sheetText) household $ \w -> do
       gate <- newGate
       input <- inputOf w gate (Just (stopped noon))

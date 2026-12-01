@@ -71,8 +71,8 @@ largestAmount = 10 ^ mostDigits - 1
 
 -- | An amount read from a cell's text, in minor units: the text with white
 -- space around it, an optional sign (@-@, the minus sign U+2212, or @+@),
--- a number, and optionally a space and the sheet's currency code (in
--- either case). The first argument is the currency's minor digits.
+-- a number, and optionally a space (or a no-break space, U+00A0 or
+-- U+202F) and the sheet's currency code (in either case). The first argument is the currency's minor digits.
 --
 -- The number is a whole part, then optionally a decimal mark and one to
 -- that many digits. The decimal mark is the last @.@ or @,@ of the number
@@ -83,8 +83,9 @@ largestAmount = 10 ^ mostDigits - 1
 -- or the one of @.@ and @,@ that is not the decimal mark. Without a
 -- decimal mark, the comma may cut groups and the point may not: @1,234@ is
 -- 1234 whole units, and @1.234@ is no amount, since a point followed by
--- three digits may as well be a decimal mark. ASCII digits only, at most
--- 'mostDigits' of them.
+-- three digits may as well be a decimal mark. ASCII digits only. The
+-- amount, in minor units, is at most 'largestAmount' either way, so
+-- every spelling of one amount is read or refused alike.
 --
 -- With two minor digits, @42,50@, @42.5@, @1 234,50@, @1.234,50@,
 -- @1,234.50@, @−5@, @+5@ and @42,50 PLN@ are read; @4,2,1@, @42.505@,
@@ -98,18 +99,25 @@ readAmount m currency cell = do
     _ -> Just (False, written)
   let (mark, whole, minor) = splitMark number
   wholeDigits <- grouped mark whole
-  guard (T.length wholeDigits + T.length minor <= mostDigits)
-  let value = digitsValue wholeDigits * 10 ^ m + digitsValue minor * 10 ^ (m - T.length minor)
+  -- Leading zeros do not count. More digits than the largest amount has
+  -- in whole units are refused before they are summed.
+  let significant = T.dropWhile (== '0') wholeDigits
+  guard (T.length significant <= mostDigits)
+  let value = digitsValue significant * 10 ^ m + digitsValue minor * 10 ^ (m - T.length minor)
+  guard (value <= largestAmount)
   Just (if negative then negate value else value)
   where
-    -- The currency's code at the end, after white space, taken off.
+    -- The currency's code at the end, after a space or a no-break space,
+    -- taken off.
     withoutCode t = case currency of
       Just (Currency code)
-        | (before, after) <- T.breakOnEnd " " t
+        | after <- T.takeWhileEnd (not . isSpace') t
+        , before <- T.dropEnd (T.length after) t
         , T.toUpper after == code
         , not (T.null (T.strip before)) ->
             T.strip before
       _ -> t
+    isSpace' c = c `elem` [' ', '\x00A0', '\x202F']
     -- The decimal mark, the whole part and the minor digits.
     splitMark :: Text -> (Maybe Char, Text, Text)
     splitMark number = case T.breakOnEnd "." number `latest` T.breakOnEnd "," number of

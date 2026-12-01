@@ -69,7 +69,7 @@ import Data.Map.Strict qualified as Map
 import Data.Sequence qualified as Seq
 import Data.Set qualified as Set
 import Data.Text qualified as T
-import Data.Time (Day, defaultTimeLocale, formatTime, fromGregorianValid)
+import Data.Time (Day, defaultTimeLocale, formatTime, fromGregorianValid, toGregorian)
 import Data.Time.Calendar (DayPeriod (..))
 import Data.Time.Calendar.Month (data YearMonth)
 import Data.Time.Calendar.Month qualified as Time
@@ -201,12 +201,16 @@ readCategory written = go (T.strip written) []
             go (T.strip (T.dropEnd 5 before)) (T.strip old : olds)
       _ -> if T.null t then Nothing else Just (Category t olds)
 
--- | The sheet's category a row's category names: the one whose name or a
--- former name it is, compared without case. 'Nothing' for a name that is
--- no category of the sheet, which is still read and summed under its own
--- name.
+-- | The sheet's category a row's category names, compared without case:
+-- the one whose name it is, or else the first whose former name it is. A
+-- category's own name comes first, so a former name never hides a
+-- category of the sheet that has that name now. 'Nothing' for a name
+-- that is no category of the sheet, which is still read and summed under
+-- its own name.
 categoryOf :: Settings -> Text -> Maybe Category
-categoryOf settings written = find (\c -> key `elem` map T.toCaseFold (c.name : c.was)) settings.categories
+categoryOf settings written =
+  find (\c -> key == T.toCaseFold c.name) settings.categories
+    <|> find (\c -> key `elem` map T.toCaseFold c.was) settings.categories
   where
     key = T.toCaseFold (T.strip written)
 
@@ -220,10 +224,11 @@ data Month = Month
   , rows :: [Row]
   -- ^ The table's rows, in the order of the source.
   , outside :: [(Int, Text)]
-  -- ^ The lines of the page's paragraphs (at its top level) that start
-  -- with @|@, with their line numbers from 1: rows cut off from a table
-  -- by a blank line, or a table written right under a line of text. They
-  -- are no rows, and the sheet says so.
+  -- ^ The lines of the page's paragraphs (at its top level) that hold a
+  -- pipe that would cut a row into cells (one not after a backslash),
+  -- with their line numbers from 1: rows cut off from a table by a blank
+  -- line, with or without a pipe at their start, or a table written right
+  -- under a line of text. They are no rows, and the sheet says so.
   }
   deriving stock (Eq, Show)
 
@@ -282,15 +287,21 @@ data RowProblem
     NoCategory
   | -- | The amount's cell is no amount ('readAmount'): its text.
     NotAnAmount Text
+  | -- | The line's cells, cut as the parser cuts them ('splitCells'), are
+    -- not the parser's: one is empty where the other is not. This is a
+    -- mistake of this module, and the row is shown as written rather
+    -- than read with another cell's note.
+    CellsDisagree
   deriving stock (Eq, Show)
 
 -- | What the sheet says of a row that cannot be read.
 rowProblemText :: YearMonth -> RowProblem -> Text
 rowProblemText m = \case
   NotADay t -> "\"" <> t <> "\" is not a day of " <> monthName m <> "."
-  NotInMonth d -> toS (formatTime defaultTimeLocale "%Y-%m-%d" d) <> " is not a day of " <> monthName m <> "."
+  NotInMonth d -> isoDay d <> " is not a day of " <> monthName m <> "."
   NoCategory -> "The expense has no category."
   NotAnAmount t -> "\"" <> t <> "\" is not an amount."
+  CellsDisagree -> "The row's cells could not be read as the table reads them."
 
 -- | 'Expense' is one row of the expenses table, read.
 data Expense = Expense
@@ -358,7 +369,7 @@ readMonth settings m source
               [ (n, lineAt n)
               | (Just (start, end), Para _) <- blocks
               , n <- [start .. end]
-              , "|" `T.isPrefixOf` T.stripStart (lineAt n)
+              , hasCellPipe (lineAt n)
               ]
       case head [(start, end, header, body) | (Just (start, end), Table _ header body) <- blocks, isExpenses header] of
         Nothing -> Right Month {table = Nothing, rows = [], outside}
@@ -406,14 +417,19 @@ readRow settings m columns cells source = do
   when (T.null category) (Left NoCategory)
   let amountText = T.strip (plainText (cellOf AmountColumn))
   amount <- maybe (Left (NotAnAmount amountText)) Right (readAmount (minorDigits settings.currency) settings.currency amountText)
+  -- The source's cells must be the parser's, empty where the parser's
+  -- are, or the note's source could be another cell's.
+  unless (and (zipWith (\written parsed -> T.null written == null parsed) sourceCells cells)) (Left CellsDisagree)
   let payer = payerOf (cellOf PaidByColumn)
       (noteSource, inlines) = case columnIndex NoteColumn of
-        Just i -> (T.replace "\\|" "|" (fromMaybe "" (atMay (splitCells source) i)), fromMaybe [] (atMay cells i))
+        Just i -> (T.replace "\\|" "|" (fromMaybe "" (atMay sourceCells i)), fromMaybe [] (atMay cells i))
         Nothing -> ("", [])
   Right Expense {day, category, amount, payer, note = noteSource, noteInlines = inlines}
   where
     columnIndex c = elemIndex c columns
     cellOf c = fromMaybe [] (columnIndex c >>= atMay cells)
+    -- As many as the header has, as the parser makes them.
+    sourceCells = take (length columns) (splitCells source <> repeat "")
 
 -- | A day's cell read in a month: an ISO date of the month, or the
 -- number of one of its days.
@@ -428,6 +444,14 @@ readDay m t
       Right d
   | otherwise = Left (NotADay t)
 
+-- | A day as the writer writes it, @YYYY-MM-DD@: the year with four
+-- digits at least (@0005-11-03@), as 'readDay' reads it.
+isoDay :: Day -> Text
+isoDay d =
+  let (y, mo, dd) = toGregorian d
+      padded n t = T.justifyRight n '0' t
+   in padded 4 (show y) <> "-" <> padded 2 (show mo) <> "-" <> padded 2 (show dd)
+
 -- | Who paid, from the "Paid by" cell.
 payerOf :: [Inline] -> Payer
 payerOf = \case
@@ -436,28 +460,45 @@ payerOf = \case
     "" -> Unknown
     t -> Named t
 
--- | The cells of a row's line as written, each trimmed: the line cut at
--- each @|@ that does not follow a backslash, without the pipe that starts
--- the line and the one that ends it. The parser cuts a row the same way,
--- before it reads its cells' Markdown.
+-- | The cells of a row's line as written, cut as the parser cuts a row
+-- (commonmark-extensions' pipe tables) before it reads each cell's
+-- Markdown: up to three spaces at the start are dropped; a @|@ right
+-- after them is the row's outer pipe, and anything else (a fourth space,
+-- a tab) is the start of the first cell; the rest is cut at each @|@
+-- that does not follow a backslash; a last part of spaces and tabs only
+-- is no cell. Each cell is trimmed of spaces and tabs, and of nothing
+-- else: a no-break space is the cell's text.
 splitCells :: Text -> [Text]
-splitCells line = map T.strip (cut (T.strip line))
+splitCells line =
+  let indent = T.length (T.takeWhile (== ' ') (T.take 3 line))
+      afterIndent = T.drop indent line
+      inner = fromMaybe afterIndent (T.stripPrefix "|" afterIndent)
+      parts = cutAtPipes inner
+      cells = case lastMay parts of
+        Just final | T.all isSpaceOrTab final -> take (length parts - 1) parts
+        _ -> parts
+   in map (T.dropAround isSpaceOrTab) cells
+
+-- | Text cut at each @|@ that does not follow a backslash: the parts
+-- between them, the escaped pipes kept as written.
+cutAtPipes :: Text -> [Text]
+cutAtPipes = go "" . T.unpack
   where
-    cut t =
-      let parts = go "" (T.unpack t)
-          dropFirst = case parts of
-            "" : rest | "|" `T.isPrefixOf` t -> rest
-            ps -> ps
-          dropLast = case unsnoc' dropFirst of
-            Just (ps, "") | "|" `T.isSuffixOf` t, not ("\\|" `T.isSuffixOf` t) -> ps
-            _ -> dropFirst
-       in dropLast
     go acc = \case
       '\\' : '|' : rest -> go ('|' : '\\' : acc) rest
       '|' : rest -> T.pack (reverse acc) : go "" rest
       c : rest -> go (c : acc) rest
       [] -> [T.pack (reverse acc)]
-    unsnoc' xs = (\l -> (take (length xs - 1) xs, l)) <$> lastMay xs
+
+-- | Whether a line holds a pipe that would cut a row into cells: one not
+-- after a backslash.
+hasCellPipe :: Text -> Bool
+hasCellPipe = (> 1) . length . cutAtPipes
+
+-- | A space or a tab: the white space commonmark trims and counts as
+-- blank.
+isSpaceOrTab :: Char -> Bool
+isSpaceOrTab c = c == ' ' || c == '\t'
 
 -- | The lines of a text, each with its line ending (@\\r\\n@, @\\r@ or
 -- @\\n@, as commonmark counts lines), the last one with an empty ending
@@ -557,10 +598,27 @@ writtenExpense settings e =
 oneLine :: Text -> Text
 oneLine = T.strip . T.intercalate " " . map fst . lineSplits
 
--- | Text as a cell writes it: on one line, trimmed, each @|@ written
--- @\\|@.
+-- | A note as a cell writes it: Markdown as typed, on one line,
+-- trimmed, each @|@ written @\\|@ so that it cuts no cell.
 cellText :: Text -> Text
 cellText = T.replace "|" "\\|" . oneLine
+
+-- | Text as a cell writes it to be read as that text and not as Markdown
+-- (a category, a person's name): on one line, trimmed, a backslash
+-- before each punctuation mark that Markdown or the wiki would read
+-- (@*food*@ is written @\\*food\\*@), but for @[@, since @\\[@ starts
+-- display math: a @]@ escaped is enough to make no link, image or wiki
+-- link of it. Each @|@ is written @\\\\|@: the table's own escape, then
+-- Markdown's, so that it cuts no cell and makes no inline spoiler. A
+-- mention cannot be escaped (the wiki finds them in the text after it is
+-- parsed): a name that holds one is refused by the writer's check.
+literalCell :: Text -> Text
+literalCell = T.concatMap escape . oneLine
+  where
+    escape c
+      | c == '|' = "\\\\|"
+      | c `elem` ("\\`*_{}]<>!~$&:^" :: [Char]) = T.pack ['\\', c]
+      | otherwise = T.singleton c
 
 -- | A row's line for these columns: each cell between @ | @, an empty
 -- cell for a column the writer does not fill.
@@ -568,13 +626,13 @@ rowLine :: Settings -> [Column] -> Expense -> Text
 rowLine settings columns e = "| " <> T.intercalate " | " (map cell columns) <> " |"
   where
     cell = \case
-      DayColumn -> toS (formatTime defaultTimeLocale "%Y-%m-%d" e.day)
-      CategoryColumn -> cellText e.category
+      DayColumn -> isoDay e.day
+      CategoryColumn -> literalCell e.category
       AmountColumn -> writeAmount (minorDigits settings.currency) e.amount
       PaidByColumn -> case e.payer of
         Unknown -> ""
         Login l -> "@" <> l
-        Named t -> cellText t
+        Named t -> literalCell t
       NoteColumn -> cellText e.note
       OtherColumn -> ""
 
@@ -623,7 +681,7 @@ appendExpense settings m expense page = do
       let row = rowLine settings [DayColumn, CategoryColumn, AmountColumn, PaidByColumn, NoteColumn] wanted
           newTable = T.intercalate pageEnding [headerLine, delimiterLine, row] <> pageEnding
           lastEnding = maybe "" snd (lastMay splits)
-          lastBlank = maybe True (T.null . T.strip . fst) (lastMay splits)
+          lastBlank = maybe True (T.all isSpaceOrTab . fst) (lastMay splits)
           lead = (if not (null splits) && T.null lastEnding then pageEnding else "") <> (if lastBlank then "" else pageEnding)
           firstNew = length splits + (if lastBlank then 1 else 2)
       pure (text <> lead <> newTable, firstNew + 2)
@@ -651,4 +709,5 @@ appendExpense settings m expense page = do
             NotInMonth _ -> "day"
             NoCategory -> "category"
             NotAnAmount _ -> "amount"
+            CellsDisagree -> "row"
     _ -> Left NotOnlyTheRow

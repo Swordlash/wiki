@@ -2822,8 +2822,8 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   2026-12-01): a write sent before this tab hears that another tab
   changed the account goes out as the new account; offline the
   service worker's kept copy can stand for a fresh read (WP5.139);
-  the sheet's kind is checked before the save, not in its
-  transaction. **The owner's answers (2026-12-01):** a sheet's
+  the sheet's kind and the written page's parent are checked before
+  the save, not in its transaction. **The owner's answers (2026-12-01):** a sheet's
   administrators are the space's administrators and the sheet's
   author, and the rule for entering another person's expense may be
   left out if it turns out complicated ("jeśli to zbyt skomplikowane

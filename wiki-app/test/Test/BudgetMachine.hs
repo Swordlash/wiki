@@ -1,5 +1,3 @@
-{-# LANGUAGE PatternSynonyms #-}
-
 -- | The rules of a budget sheet's reads of its months' pages
 -- ("Wiki.App.Plugin.Budget.Machine"), over generated orders of views,
 -- answers of the reads (in any order, failed or not), and changes on the
@@ -30,7 +28,7 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as T
 import Data.Time (Day, UTCTime (..), addDays, addUTCTime, fromGregorian)
-import Data.Time.Calendar.Month (data YearMonth)
+import Data.Time.Calendar.Month qualified as Time
 import Protolude hiding (Read)
 import Test.Hspec
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
@@ -162,7 +160,7 @@ startSettings :: Map Sheet Settings
 startSettings = Map.fromList [(SheetA, defaultSettings), (SheetB, pln)]
 
 ym :: Integer -> Int -> YearMonth
-ym = YearMonth
+ym = Time.YearMonth
 
 -- | The pages the server starts with: months of 2026 and 2027 under both
 -- sheets, two pages of November 2026 under the first, and a page whose

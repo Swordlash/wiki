@@ -288,7 +288,7 @@ spec = describe "a budget's sheet" $ do
           >>= (`shouldBe` ["| 2026-11-01 | pets | 1.00 |  | wrong month | 2026-11-01 is not a day of October 2026. October 2026"])
         findAll view ".budget-outside"
           >>= traverse (fmap T.strip . N.textContent)
-          >>= (`shouldBe` ["| 2026-10-09 | pets | 3.00 |  | cut off | Line 6 is outside the table: a blank line or a line of text before it ends the table. October 2026"])
+          >>= (`shouldBe` ["| 2026-10-09 | pets | 3.00 |  | cut off | Line 6 looks like an expense and is not in the table, so it is not counted. October 2026"])
         lastMay <$> summaryRows view `shouldReturn` Just ("Total", "2356.80 PLN")
         -- The link of a row not counted opens its month's page.
         click view ".budget-unreadable a"

@@ -1,5 +1,3 @@
-{-# LANGUAGE PatternSynonyms #-}
-
 -- | What a budget's sheet shows of its months ("Wiki.Core.Budget.Sums"):
 -- the period of a view and the months it covers, the stretches the
 -- summary sums apart, the sums themselves (the design's property 9: the
@@ -12,7 +10,7 @@ import Data.List (nub)
 import Data.Text qualified as T
 import Data.Time (Day, DayOfWeek (..), addDays, dayOfWeek, fromGregorian)
 import Data.Time.Calendar (DayPeriod (..))
-import Data.Time.Calendar.Month (data YearMonth)
+import Data.Time.Calendar.Month qualified as Time
 import Protolude
 import Test.Cases (coverage)
 import Test.Hspec
@@ -99,9 +97,9 @@ spec = describe "Wiki.Core.Budget.Sums" $ do
       periodOf MonthView d `shouldBe` Period MonthView (fromGregorian 2026 12 1) (fromGregorian 2026 12 31)
       periodOf YearView d `shouldBe` Period YearView (fromGregorian 2026 1 1) (fromGregorian 2026 12 31)
     it "of a week over the year's end read the months of both years" $
-      monthsOf (periodOf WeekView (fromGregorian 2027 1 2)) `shouldBe` [YearMonth 2026 12, YearMonth 2027 1]
+      monthsOf (periodOf WeekView (fromGregorian 2027 1 2)) `shouldBe` [Time.YearMonth 2026 12, Time.YearMonth 2027 1]
     it "of a year read its twelve months" $
-      monthsOf (periodOf YearView (fromGregorian 2026 6 15)) `shouldBe` [YearMonth 2026 m | m <- [1 .. 12]]
+      monthsOf (periodOf YearView (fromGregorian 2026 6 15)) `shouldBe` [Time.YearMonth 2026 m | m <- [1 .. 12]]
     prop "hold their day, and every day of each month they cover is the month's" $
       forAll ((,) <$> elements [minBound .. maxBound] <*> genDayIn (fromGregorian 2024 1 1) (fromGregorian 2028 12 31)) $ \(view, d) ->
         let p = periodOf view d
@@ -116,15 +114,15 @@ spec = describe "Wiki.Core.Budget.Sums" $ do
 
   describe "a month's title" $ do
     it "is four digits, a hyphen and the month's two" $ do
-      monthOfTitle "2026-11" `shouldBe` Just (YearMonth 2026 11)
-      monthOfTitle " 2026-01 " `shouldBe` Just (YearMonth 2026 1)
-      monthTitle (YearMonth 2026 1) `shouldBe` "2026-01"
+      monthOfTitle "2026-11" `shouldBe` Just (Time.YearMonth 2026 11)
+      monthOfTitle " 2026-01 " `shouldBe` Just (Time.YearMonth 2026 1)
+      monthTitle (Time.YearMonth 2026 1) `shouldBe` "2026-01"
     it "names no month with anything else in it" $
       for_ ["2026-13", "2026-00", "2026-1", "2026-11-01", "November 2026", "2026/11", "26-11", "2026-11 rent", ""] $ \t ->
         (t, monthOfTitle t) `shouldBe` (t, Nothing)
     prop "reads back the title written" $
       forAll ((,) <$> choose (1000, 9999) <*> choose (1, 12)) $ \(y, m) ->
-        monthOfTitle (monthTitle (YearMonth y m)) === Just (YearMonth y m)
+        monthOfTitle (monthTitle (Time.YearMonth y m)) === Just (Time.YearMonth y m)
 
   describe "stretches" $ do
     it "of a month are its weeks from Monday, cut at its ends" $
@@ -217,7 +215,7 @@ spec = describe "Wiki.Core.Budget.Sums" $ do
                 .&&. conjoin [counterexample (show (a, b)) (key a < key b || (key a == key b && fst a < fst b)) | (a, b) <- pairs]
   where
     dayOfYear' d = fromEnum d - fromEnum (fromGregorian (yearOf d) 1 1) + 1
-    yearOf d = let YearMonth y _ = dayPeriod d in y
+    yearOf d = let Time.YearMonth y _ = dayPeriod d in y
 
 -- | Whether a written name is a former name of a category of the sheet.
 isFormer :: Settings -> Text -> Bool

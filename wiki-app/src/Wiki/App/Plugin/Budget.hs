@@ -253,7 +253,7 @@ surface =
                             <li class="budget-unreadable"><code>{{ r.source }}</code> <span>{{ rowProblemText l.month why }}</span> {{ pageLink l (monthName l.month) }}</li>
                           {% end %}
                           {% for (l, (n, line)) in s.outside %}
-                            <li class="budget-outside"><code>{{ line }}</code> <span>Line {{ show n :: Text }} is outside the table: a blank line or a line of text before it ends the table.</span> {{ pageLink l (monthName l.month) }}</li>
+                            <li class="budget-outside"><code>{{ line }}</code> <span>Line {{ show n :: Text }} looks like an expense and is not in the table, so it is not counted.</span> {{ pageLink l (monthName l.month) }}</li>
                           {% end %}
                         </ul>
                       </div>

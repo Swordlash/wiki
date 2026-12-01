@@ -1,5 +1,3 @@
-{-# LANGUAGE PatternSynonyms #-}
-
 -- | What a budget's sheet shows of its months (WP5.142 of docs/PLAN.md):
 -- the period a view covers and the months in it, the sums of the
 -- expenses read in that period, and the order the expenses are listed in.
@@ -42,7 +40,7 @@ import Data.Map.Strict qualified as Map
 import Data.Text qualified as T
 import Data.Time (Day, DayOfWeek (..), addDays, defaultTimeLocale, formatTime, fromGregorian, toGregorian)
 import Data.Time.Calendar (DayPeriod (..), weekFirstDay)
-import Data.Time.Calendar.Month (data YearMonth)
+import Data.Time.Calendar.Month qualified as Time
 import Protolude
 import Wiki.Core.Budget (Category (..), Expense (..), RowProblem, Settings (..), YearMonth, categoryOf)
 
@@ -96,7 +94,7 @@ monthOfTitle title = do
   year <- readMaybe y
   month <- readMaybe m
   guard (month >= 1 && month <= 12)
-  pure (YearMonth year month)
+  pure (Time.YearMonth year month)
 
 -- | The title of a month's page, as 'monthOfTitle' reads it: @2026-11@.
 monthTitle :: YearMonth -> Text

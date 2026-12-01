@@ -277,6 +277,23 @@ spec = describe "the host's write of a page under a page of a plugin's kind" $ d
       (again, _) <- writeUnderSheet w [] (addTo "2026-11" "milk")
       (const () <$> again) `shouldBe` Right ()
 
+    it "refuses when another page is at the kind's page's path, or none, and writes nothing" $ withWiki $ \w -> do
+      ref <- refOf w w.team w.sheet
+      let moved = Left "This page was moved or deleted since it was shown, so nothing was written under it."
+      -- The sheet's path, with the id of another sheet: what the page view
+      -- holds after the sheet was moved and another took its address.
+      other <- runMemWiki w.wiki (orPanic <$> createPageOf budgetKind w.team.id Nothing "Other sheet" sheetText)
+      (another, calls) <- raced w [] (ownWrite (contextOf w) budgetKind PageRef {space = ref.space, path = ref.path, page = other.id, route = ref.route} (addTo "2026-11" "milk"))
+      (const () <$> another) `shouldBe` moved
+      (gone, calls') <- raced w [] (ownWrite (contextOf w) budgetKind PageRef {space = ref.space, path = slugs ["no-such-sheet"], page = ref.page, route = ref.route} (addTo "2026-11" "milk"))
+      (const () <$> gone) `shouldBe` moved
+      (count "save" (calls <> calls'), count "create" (calls <> calls'), count "list" (calls <> calls')) `shouldBe` (0, 0, 0)
+      bodyOf w w.november.id `shouldReturn` Just novemberText
+      childrenOf w other.id `shouldReturn` []
+      -- The reference as the page view made it is written under.
+      (written, _) <- raced w [] (ownWrite (contextOf w) budgetKind ref (addTo "2026-11" "milk"))
+      (const () <$> written) `shouldBe` Right ()
+
     it "refuses a reader who may not edit the space, and writes nothing; an editor's same writes are made" $ withWiki $ \w -> do
       projects <- runMemWiki w.wiki (orPanic <$> getSpace (slugs ["team", "projects"]))
       (plans, month) <- runMemWiki w.wiki $ do

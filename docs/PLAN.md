@@ -3370,6 +3370,32 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
 
 ### Later, or waiting for the owner
 
+- **GHC 9.14.2 and the build semaphore on wasm (the owner, 2026-12-01:
+  "W końcu jest ghc 9.14.2 i jsem"); tried 2026-12-02, blocked
+  upstream.** GHC 9.14.2 builds haskell-halogen with `-Werror` and
+  passes its native suites, with nothing changed. It speaks the
+  semaphore's protocol v2, as the pinned wasm GHC does; GHC 9.14.1,
+  9.12.4 and the JavaScript backend's 9.12.2 speak v1. cabal 3.16 offers
+  v1 only, so with 9.14.2 `semaphore: True` fails under `-Werror`; cabal
+  3.18.2 offers v2, and for a v1 compiler it warns and builds without
+  the semaphore. But cabal 3.18.2 still refuses the pinned wasm GHC: its
+  `--info` names two unit ids that its package database does not hold
+  (`ghc-internal` and `ghc`), and no newer wasm bindist of the 9.14
+  branch exists (ghc-wasm-bindists' newest is 20260731, which
+  ghc-wasm-meta still names). ghcup does not list 9.14.2 yet either, so
+  CI and `toolchain/bootstrap.sh` cannot install it by version. Measured
+  with a wrapper that rewrites the two ids in `--info` (a spike's hack,
+  not to be shipped): the semaphore saves about 5% of haskell-halogen's
+  wasm build (245 s against 260 s, one sample each). So the bump waits
+  for a wasm bindist that cabal 3.18 accepts and for ghcup's 9.14.2, and
+  then goes together, in the library first: GHC 9.14.2, cabal 3.18.2,
+  the new wasm GHC, the semaphore on everywhere. To fix with it:
+  `toolchain/check-semaphore.sh` answers "semaphore ok" for a v2
+  compiler that refuses the semaphore (GHC only warns there, and the
+  probe has no `-Werror`); `CABAL_MIN_VERSION=3.12` in
+  `toolchain/pins.env` is too low for a v2 compiler; the cache keys that
+  hold cabal's version go cold once. The spike's compilers are in
+  `/home/claude-user/spike-toolchains/`.
 - **The calendar, each when something needs it (decision 84):** making
   a day's page that does not exist from a click; `pageAction` and
   `sidebar` contributions (the days folded in the tree); dragging

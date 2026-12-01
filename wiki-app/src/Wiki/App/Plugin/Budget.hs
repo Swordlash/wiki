@@ -490,8 +490,12 @@ surface =
       Receive input -> do
         st <- get
         unless (input == st.input) $ do
-          put st {input}
-          today >>= happen . M.Inputs (machineInput (kindData input))
+          day <- today
+          -- Another reader, or another sheet: the form starts again, for
+          -- them, as the machine forgets the expenses being added.
+          let another = input.reader /= st.input.reader || input.page.id /= st.input.page.id
+          put st {input, form = if another then blankForm input day else st.form}
+          happen (M.Inputs (machineInput (kindData input)) day)
       ChoseView v -> today >>= happen . M.Viewed v
       ChoseSort s -> happen (M.Sorted s)
       ChoseSummary k -> happen (M.Summed k)

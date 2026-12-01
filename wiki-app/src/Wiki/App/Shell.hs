@@ -1837,6 +1837,14 @@ component =
             -- a footnote's reference that Back returns to
             -- ('Wiki.App.Browser.followArticleLink'), which is scrolled to.
             modify (\st -> st {entry = now})
+            -- Back at the route shown while it waited for writes to be
+            -- saved: the reader stays, and the route left is not followed
+            -- once they are.
+            modify
+              ( \st -> case st.leaving of
+                  Just (_, KindWritesOut) -> st {leaving = Nothing}
+                  _ -> st
+              )
             H.liftEffect revealFragment
           else do
             unsaved <- unsavedShown

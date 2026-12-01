@@ -8,7 +8,8 @@
 -- saved, with a busy mark and a way to leave without waiting, and the
 -- page stays. The write made, the shell goes on to the route by itself; the
 -- write refused, the question closes and the sheet shows the refusal;
--- "Leave without waiting" leaves at once. The page view's own rule, that
+-- "Leave without waiting" leaves at once; back at the sheet's address
+-- while it waits, the reader stays there once the write is made. The page view's own rule, that
 -- only the surface mounted now counts, and the machine's, that the state
 -- is told at each change, are tested with them ("Test.BudgetDom",
 -- "Test.BudgetMachine").
@@ -20,6 +21,7 @@ import Control.Monad.Trans.Class (MonadTrans (..))
 import Control.Monad.UUID (MonadUUID (..))
 import Data.IORef (IORef)
 import Data.Text qualified as T
+import Halogen.Router (Router)
 import Halogen.Router qualified as Router
 import Halogen.VDom.DOM.Monad (MemDOM, runMemDOM)
 import Halogen.VDom.DOM.Monad.Class (MonadAttributes, MonadBrowserDOM, MonadDOM)
@@ -122,9 +124,9 @@ december = "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\
 
 -- | The shell over the demo's wiki, the administrator signed in, with a
 -- sheet "Household" in the team space holding December's page, at the
--- sheet's page; the body gets the view, the wiki, the gate and a way to
+-- sheet's page; the body gets the view, the router, the wiki, the gate and a way to
 -- settle while the gate holds what it holds.
-withSheet :: (View Shell.Query (Shell.Input (Holder (MemWiki MemDOM))) Void -> IORef MemState -> Gate Text (Either WikiError ()) -> IO () -> IO a) -> IO a
+withSheet :: (View Shell.Query (Shell.Input (Holder (MemWiki MemDOM))) Void -> Router Route -> IORef MemState -> Gate Text (Either WikiError ()) -> IO () -> IO a) -> IO a
 withSheet body = do
   wiki <- newMemWiki ((demoState demoNow) {current = Just (UserId "user-admin")})
   gate <- newGate
@@ -139,7 +141,7 @@ withSheet body = do
   let quiet view = settleHolding view (holds gate)
   result <- withView run (component @Void) (input router) $ \view -> do
     quiet view
-    body view wiki gate (quiet view)
+    body view router wiki gate (quiet view)
   Router.stop router
   pure result
 
@@ -163,7 +165,7 @@ sheetShown view = isJust <$> find view ".budget-sheet"
 
 spec :: Spec
 spec = describe "a route followed away from a budget's sheet while an expense is written" $ do
-  it "waits, saying a change is being saved, and goes on to the route by itself once the expense is written" $ withSheet $ \view wiki gate quiet -> do
+  it "waits, saying a change is being saved, and goes on to the route by itself once the expense is written" $ withSheet $ \view _ wiki gate quiet -> do
     addExpense view "4"
     quiet
     held gate >>= (`shouldBe` ["save 2026-12"]) . map (\h -> h.asked)
@@ -183,7 +185,7 @@ spec = describe "a route followed away from a budget's sheet while an expense is
     isJust <$> find view ".leave-confirm" `shouldReturn` False
     sheetShown view `shouldReturn` False
 
-  it "closes the wait and stays on the sheet, which shows why, when the expense is refused" $ withSheet $ \view wiki gate quiet -> do
+  it "closes the wait and stays on the sheet, which shows why, when the expense is refused" $ withSheet $ \view _ wiki gate quiet -> do
     addExpense view "4"
     quiet
     click view ".wiki-brand"
@@ -196,7 +198,7 @@ spec = describe "a route followed away from a budget's sheet while an expense is
     textOf view ".budget-refused .budget-pending-state" >>= (`shouldSatisfy` T.isPrefixOf "Not added: ")
     decemberNow wiki `shouldReturn` december
 
-  it "leaves at once on \"Leave without waiting\"" $ withSheet $ \view _ gate quiet -> do
+  it "leaves at once on \"Leave without waiting\"" $ withSheet $ \view _ _ gate quiet -> do
     addExpense view "4"
     quiet
     click view ".wiki-brand"
@@ -209,7 +211,22 @@ spec = describe "a route followed away from a budget's sheet while an expense is
     held gate >>= traverse_ (\h -> answer gate h (Right ()))
     settle view
 
-  it "follows a link at once when no expense is being written" $ withSheet $ \view _ _ quiet -> do
+  it "stays, and follows nothing once the expense is written, when the reader goes back to the sheet's address while it waits" $ withSheet $ \view router wiki gate quiet -> do
+    addExpense view "4"
+    quiet
+    click view ".wiki-brand"
+    quiet
+    isJust <$> find view ".leave-waiting" `shouldReturn` True
+    -- Back, as the browser's button: the route shown again.
+    Router.redirect router (Page (slugs ["team"]) (slugs ["household"]))
+    quiet
+    isJust <$> find view ".leave-confirm" `shouldReturn` False
+    held gate >>= traverse_ (\h -> answer gate h (Right ()))
+    quiet
+    decemberNow wiki >>= (`shouldSatisfy` T.isInfixOf "| 2026-12-02 | home | 4.00 |  |  |")
+    sheetShown view `shouldReturn` True
+
+  it "follows a link at once when no expense is being written" $ withSheet $ \view _ _ _ quiet -> do
     click view ".wiki-brand"
     quiet
     isJust <$> find view ".leave-confirm" `shouldReturn` False

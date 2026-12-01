@@ -2809,21 +2809,26 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   form and the package's one browser walk, in an encrypted space;
   (5) correcting and deleting an expense; (6) the settings changed
   from the sheet, which widens the write to the sheet's own page.
-  **Open before (3):** where the write runs. The design has the host
-  run it in a machine of the shell, so that leaving the page does
-  not stop it; the lighter way is the surface running it (one request
-  an expense, made whole or not at all) with the shell's question
-  before a route is left ("unsaved changes") asked while a write is
-  out, which costs one output of the surface and one case of
-  `Unsaved`. Accepted from the start, as on the calendar (the owner,
+  **Where the write runs (the owner, 2026-12-01: "Poczekać, może
+  dać jakiś spinner czy coś"):** the surface runs it, one request an
+  expense, made whole or not at all, and a route followed while a
+  write is out waits for its answer: the shell's question before a
+  route is left ("unsaved changes") gains a case that shows the
+  write under way with a spinner and goes on by itself when the
+  write answers, or stays and shows why when it failed. That costs
+  one output of the surface and one case of `Unsaved`. The design's
+  machine of the shell, which ran the write after the page was
+  left, is not built. Accepted from the start, as on the calendar (the owner,
   2026-12-01): a write sent before this tab hears that another tab
   changed the account goes out as the new account; offline the
   service worker's kept copy can stand for a fresh read (WP5.139);
   the sheet's kind is checked before the save, not in its
-  transaction. Asked of the owner: who is a sheet's administrator
-  (proposed: the space's administrators and the sheet's author);
-  whether a notice in the bell for the space's watchers at every
-  expense is acceptable (each expense is a save).
+  transaction. **The owner's answers (2026-12-01):** a sheet's
+  administrators are the space's administrators and the sheet's
+  author, and the rule for entering another person's expense may be
+  left out if it turns out complicated ("jeśli to zbyt skomplikowane
+  to można olać"); a notice in the bell for the space's watchers at
+  every expense is accepted (each expense is a save).
 - **WP5.84 is started (the owner, 2026-11-24: "myślę że można zacząć
   pluginy").** Cut into three pull requests, each leaving `main` whole:
   **A**, the application only: the interface, with the assistant and

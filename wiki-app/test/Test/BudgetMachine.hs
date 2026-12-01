@@ -437,13 +437,20 @@ hostWrite server who s e
         Right text -> saved pid (p {body = text})
       [] -> case appendExpense settings month e Nothing of
         Left why -> (server, Left (writeErrorText month why))
-        Right text -> saved (pageIdOf (1000 + Map.size server.onServer + server.versions)) ServerPage {sheet = s, title = monthTitle month, body = text, revision = 0, place = 0}
+        Right text -> saved (newPageId server) ServerPage {sheet = s, title = monthTitle month, body = text, revision = 0, place = 0}
   where
     month = dayPeriod e.day
     settings = Map.findWithDefault defaultSettings s server.sheetSettings
     saved pid p =
       let n = server.versions
        in (server {onServer = Map.insert pid p {revision = n} server.onServer, versions = n + 1}, Right (pid, addressOf pid p.place, versionOf n, pid))
+
+-- | The id of a page made now: never one a page had before, deleted or
+-- not, since every page made takes a new version number ('versions').
+-- (An id counted from the number of pages came back after a delete, and
+-- the page made then replaced another page of that id.)
+newPageId :: Server -> PageId
+newPageId server = pageIdOf (1000 + server.versions)
 
 -- | The texts a month's page may have: a table; a table with an amount
 -- written with the code PLN, which reads only where the sheet names PLN,
@@ -867,7 +874,7 @@ playMove (sim, checks) = \case
   Edit n t -> (maybe sim (\pid -> if Set.member pid sim.writtenPages then sim else changed sim pid (\p -> p {body = textAt t})) (pageAt sim n), checks)
   Add s m t ->
     let sv = sim.server
-        pid = pageIdOf (1000 + Map.size sv.onServer + sv.versions)
+        pid = newPageId sv
      in (sim {server = sv {onServer = Map.insert pid ServerPage {sheet = s, title = monthTitle (monthAt m), body = textAt t, revision = sv.versions, place = 0} sv.onServer, versions = sv.versions + 1}}, checks)
   -- Someone else adds an expense to a page, as another tab does.
   OtherAdd n d -> case pageAt sim n >>= \pid -> (pid,) <$> Map.lookup pid sim.server.onServer of

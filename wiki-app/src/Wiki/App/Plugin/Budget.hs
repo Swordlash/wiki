@@ -80,8 +80,8 @@ module Wiki.App.Plugin.Budget
 where
 
 import Control.Monad.UUID (MonadUUID)
-import Data.Coerce (coerce)
 import DOM.HTML.Indexed qualified as I
+import Data.Coerce (coerce)
 import Data.Map.Strict qualified as Map
 import Data.Row (Empty)
 import Data.Text qualified as T

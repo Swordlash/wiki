@@ -56,8 +56,7 @@ import Wiki.Core.Budget (Category (..), Expense (..), Month (..), Payer (..), Ro
 import Wiki.Core.Budget.Amount (currencyCode, minorDigits, writeAmount)
 import Wiki.Core.Budget.Sums (CategorySum (..), Period (..), SortBy (..), Stretch (..), Sums (..), View (..), monthOfTitle)
 import Wiki.Core.Markdown.Ast (Block (..), Inline (..), classes, plainText)
-import Wiki.Core.Markdown.Link (LinkTarget (..))
-import Wiki.Core.Markdown.Render (Options (..), defaultOptions, renderBlocks)
+import Wiki.Core.Markdown.Render (defaultOptions, renderBlocks)
 import Wiki.Core.Page (Page (..), PageSummary (..))
 import Wiki.Core.PageKind (budgetKind)
 
@@ -431,38 +430,59 @@ payerText = \case
   Login l -> "@" <> l
   Named t -> t
 
--- | An expense's note, drawn as the wiki draws a paragraph's inlines:
--- emphasis, code, and links to an absolute address ('noteShown'). A link
--- in raw HTML to any other address is drawn without its address, as a
--- link that leads nowhere. Mentions are drawn as text.
+-- | An expense's note, drawn as the wiki draws a paragraph's inlines,
+-- from what 'noteShown' keeps of it. The renderer's own resolver is
+-- enough: the only links left are to an absolute address, and no raw HTML
+-- or image is left.
 noteOf :: Expense -> [HH.HTML w i]
-noteOf e = renderBlocks defaultOptions {resolveLink = \dest -> if absoluteAddress dest then External dest else Unresolved} [Plain (noteShown e.noteInlines)]
+noteOf e = renderBlocks defaultOptions [Plain (noteShown e.noteInlines)]
 
--- | A note's inlines as the sheet draws them: a link only when its
--- destination is an absolute address ('absoluteAddress'), and every other
--- link, a wiki link (@[[…]]@) and an image as its text. A note is written
--- on its month's page, and a link relative to that page, or one that
--- starts with @/@, would lead elsewhere from the sheet: the browser
--- resolves it against the wiki's base address, and a wiki served under a
--- prefix is bypassed. A plugin's surface has no resolver for a page's
--- links. The note as written, with its links, is on the month's page,
--- which the sheet links to.
+-- | A note's inlines as the sheet draws them. 'noteShown' is a
+-- whitelist: it keeps text, spaces and line breaks, emphasis, strong,
+-- strikeout, an inline spoiler, an emoji, inline code, math, a mention,
+-- and a link whose destination is an absolute address
+-- ('absoluteAddress'), each with this rule applied to the inlines inside.
+-- Any other link, a wiki link (@[[…]]@) included, is drawn as its text,
+-- with the rule applied inside. Every other inline becomes its plain text
+-- ('plainText'). That is the case of raw HTML, a footnote reference, an
+-- image, a pause, and any kind of inline the wiki's tree gains later: the
+-- last case of the function is a wildcard to plain text, so a new kind is
+-- shown as text until it is added to the whitelist.
+--
+-- Why: a note is written on its month's page, and the sheet shows it
+-- elsewhere. A link relative to that page, or one that starts with @/@,
+-- would lead elsewhere from the sheet: the browser resolves it against
+-- the wiki's base address, and a wiki served under a prefix is bypassed.
+-- A plugin's surface has no resolver for a page's links. A footnote
+-- reference links to a footnote that is not on the sheet. Raw HTML may
+-- load an image or a video when the sheet is opened. The note as written
+-- is on the month's page, which the sheet links to.
+--
+-- Raw HTML becomes nothing, which is its plain text: each tag is an
+-- inline of its own, so the text between the tags stays, as the month's
+-- page shows it, and the tags, which that page never shows, go.
 noteShown :: [Inline] -> [Inline]
 noteShown = joinText . concatMap shownInline
   where
     shownInline = \case
+      Str t -> [Str t]
+      SoftBreak -> [SoftBreak]
+      LineBreak -> [LineBreak]
+      Emph xs -> [Emph (noteShown xs)]
+      Strong xs -> [Strong (noteShown xs)]
+      Strikeout xs -> [Strikeout (noteShown xs)]
+      Hidden xs -> [Hidden (noteShown xs)]
+      Emoji keyword emoji -> [Emoji keyword emoji]
+      Code attrs code -> [Code attrs code]
+      Math kind tex -> [Math kind tex]
+      Mention login -> [Mention login]
       Link attrs dest title xs
         | "wikilink" `notElem` classes attrs
         , absoluteAddress dest ->
             [Link attrs dest title (noteShown xs)]
         | otherwise -> noteShown xs
-      Image _ _ _ xs -> [Str t | let t = plainText xs, not (T.null t)]
-      Emph xs -> [Emph (noteShown xs)]
-      Strong xs -> [Strong (noteShown xs)]
-      Strikeout xs -> [Strikeout (noteShown xs)]
-      Hidden xs -> [Hidden (noteShown xs)]
-      Marked attrs xs -> [Marked attrs (noteShown xs)]
-      x -> [x]
+      -- Everything else, and any kind of inline added later.
+      x -> [Str t | let t = plainText [x], not (T.null t)]
     -- Adjacent text made one 'Str', as the parser makes it.
     joinText = \case
       Str a : Str b : rest -> joinText (Str (a <> b) : rest)

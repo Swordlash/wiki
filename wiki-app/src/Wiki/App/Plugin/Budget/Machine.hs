@@ -44,6 +44,15 @@
 --   the input still lists the page at the address, month and version it
 --   was asked for, under the same settings. Any other answer is dropped,
 --   and the page is read again if the period still covers it.
+-- * A read is of what was listed when it was asked. In the step that
+--   takes an input, a read out whose page the input lists otherwise (at
+--   another address, month or version, or under other settings) or not
+--   at all is dropped ('dropped'): it still counts among the reads in
+--   flight, and its answer is never kept, even if a later input lists the
+--   page as asked again. A page that moves away and back between two
+--   inputs, with no input told while it was away, cannot be told from a
+--   page that never moved: a read that failed while it was away is kept,
+--   until "Try again".
 -- * A read that failed is kept as failed, and the page is not read again
 --   at the same version, until the reader asks to try again ('Retry').
 -- * A change of the reader or of the sheet empties what was read and what
@@ -167,7 +176,7 @@ data Summary = PerCategory | PerStretch
 -- from the reader's clock ('Nothing' before the first read, and always
 -- where there is no clock); the view, the order and the summary the
 -- reader chose; what was read, by page; the reads out, by ticket; the
--- reads of a reader or a sheet before, still out ('dropped'); and the next
+-- reads dropped and still out ('dropped'); and the next
 -- ticket.
 data Model = Model
   { input :: Input
@@ -178,8 +187,9 @@ data Model = Model
   , reads :: Map PageId Read
   , out :: Map Ticket Asked
   , dropped :: Map Ticket PageId
-  -- ^ The reads asked for a reader or a sheet before this one, by ticket,
-  -- with their pages, until they answer. They are still in flight, so
+  -- ^ The reads asked for a reader or a sheet before this one, or of a
+  -- page an input has listed otherwise since, by ticket, with their pages,
+  -- until they answer. They are still in flight, so
   -- they count among the 'outAtOnce' reads out, and a page of theirs is
   -- not read again until it answers; their answers are dropped.
   , next :: Ticket
@@ -235,8 +245,13 @@ step event model = case event of
     | input.reader /= model.input.reader || input.sheet /= model.input.sheet ->
         fill dated {input, reads = mempty, out = mempty, dropped = model.dropped <> map (\a -> a.page) model.out}
     -- What was read stays, of pages no longer listed too: such a page that
-    -- comes back at the same version is not read again.
-    | otherwise -> fill dated {input}
+    -- comes back at the same version is not read again. A read out whose
+    -- page the new input lists otherwise than it was asked for, or not at
+    -- all, is dropped: its answer may tell of the page as it was listed
+    -- before, even if a later input lists the page as asked again.
+    | otherwise ->
+        let (still, obsolete) = Map.partition (asListed input) model.out
+         in fill dated {input, out = still, dropped = model.dropped <> map (\a -> a.page) obsolete}
     where
       dated = onDay day model
   Clock day
@@ -256,14 +271,20 @@ step event model = case event of
       | otherwise -> (model, [])
     Just asked ->
       let freed = model {out = Map.delete ticket model.out}
-          stillListed = any (\l -> l.page == asked.page && l.address == asked.address && l.month == asked.month && l.version == asked.version) freed.input.months
        in fill $
-            if stillListed && asked.settings == freed.input.settings
+            if asListed freed.input asked
               then freed {reads = Map.insert asked.page Read {address = asked.address, month = asked.month, version = asked.version, settings = asked.settings, answer} freed.reads}
               else freed
   Retry ->
     let failed = Set.fromList [l.page | (l, Failed _) <- map (\l -> (l, stateOf model l)) (listedIn model)]
      in fill model {reads = Map.withoutKeys model.reads failed}
+
+-- | Whether an input lists a read's page as the read was asked for: at
+-- the same address, month and version, under the same settings.
+asListed :: Input -> Asked -> Bool
+asListed input asked =
+  asked.settings == input.settings
+    && any (\l -> l.page == asked.page && l.address == asked.address && l.month == asked.month && l.version == asked.version) input.months
 
 -- | The model on the day read with an event, if one was read: without a
 -- clock, today stays unknown.

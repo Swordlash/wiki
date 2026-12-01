@@ -79,7 +79,7 @@ import Halogen.TH (hh)
 import Protolude hiding (State)
 import Web.DOM.Internal.Types (Element)
 import Web.Event.Event (EventType (..))
-import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindView (..), Link, LinkClick, Manifest (..), Options (..), OptionsChange (..), PageText (..), Plugin (..), PluginId, ReaderClock (..), StartSection (..), attr, builtin, followLink, kindData, linkAddress, linkProps, openLink)
+import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindOutput (..), KindView (..), Link, LinkClick, Manifest (..), Options (..), OptionsChange (..), PageText (..), Plugin (..), PluginId, ReaderClock (..), StartSection (..), attr, builtin, followLink, kindData, linkAddress, linkProps, openLink)
 import Wiki.App.Plugin.Calendar.Brief qualified as Brief
 import Wiki.App.Plugin.Calendar.Clock (pauseUntil)
 import Wiki.App.Plugin.Calendar.Island (Marked (..), clickedDay, drawnProblem, dropMonth, foldList, showEntries, showMonth, shownRange)
@@ -220,7 +220,7 @@ data Action m
 -- ("Wiki.App.Plugin.Calendar.Machine"): the surface steps it with its
 -- input, the range the month tells and "Try again", and carries out its
 -- effects.
-surfaceWith :: forall m. (Typeable m, MonadUUID m, MonadIO m) => Island -> H.Component (Const Void) (KindInput m) OptionsChange m
+surfaceWith :: forall m. (Typeable m, MonadUUID m, MonadIO m) => Island -> H.Component (Const Void) (KindInput m) KindOutput m
 surfaceWith island =
   H.mkComponent
     H.ComponentSpec
@@ -302,7 +302,7 @@ surfaceWith island =
               </details>
             |]
 
-    handleAction :: Action m -> H.HalogenM (State m) (Action m) Empty OptionsChange m ()
+    handleAction :: Action m -> H.HalogenM (State m) (Action m) Empty KindOutput m ()
     handleAction = \case
       -- The month is asked for in the browser once the element is there,
       -- and the element is kept in the same step, so that 'Finalize' takes
@@ -361,19 +361,19 @@ surfaceWith island =
           if st.input.settingsRead
             then do
               modify (\s -> s {sent = True, problem = Nothing})
-              H.raise (ChangeOptions edit)
+              H.raise (OptionsEdit (ChangeOptions edit))
             else modify (\s -> s {problem = Just notRead})
       DayClicked d -> gets (\st -> dayLink st.input.under d) >>= traverse_ openLink
       Followed l click -> followLink l click
       Finalize -> gets (\st -> st.shown) >>= traverse_ (H.sync . liftIO . island.dropDays)
 
-    happen :: M.Event -> H.HalogenM (State m) (Action m) Empty OptionsChange m ()
+    happen :: M.Event -> H.HalogenM (State m) (Action m) Empty KindOutput m ()
     happen = Machine.happen machineSpec
 
     -- Tell the machine the time, read from the reader's clock in place,
     -- where there is one: before a change of the input or the range, so
     -- that the entries drawn after it are marked by the time as it is.
-    tellTime :: H.HalogenM (State m) (Action m) Empty OptionsChange m ()
+    tellTime :: H.HalogenM (State m) (Action m) Empty KindOutput m ()
     tellTime = gets (\st -> st.input.clock) >>= traverse_ (\clock -> H.sync (liftIO clock.readNow) >>= happen . M.Clock Nothing)
 
     -- The machine's step runs in one change of the state, and its effects
@@ -389,10 +389,10 @@ surfaceWith island =
     -- away), under the key '()', which 'M.StopWake' cancels, killing the
     -- pause's fork; then the clock is read in a fork, and its time
     -- stepped.
-    machineSpec :: Machine.Spec () (State m) (Action m) Empty OptionsChange m M.Event M.Effect M.Model
+    machineSpec :: Machine.Spec () (State m) (Action m) Empty KindOutput m M.Event M.Effect M.Model
     machineSpec = Machine.Spec {Machine.step = M.step, Machine.carry = carry, Machine.get = \st -> st.machine, Machine.set = \machine st -> st {machine}}
 
-    carry :: M.Effect -> Machine.Carry () (State m) (Action m) Empty OptionsChange m M.Event
+    carry :: M.Effect -> Machine.Carry () (State m) (Action m) Empty KindOutput m M.Event
     carry = \case
       M.ReadDay ticket page day ->
         Machine.AskWith

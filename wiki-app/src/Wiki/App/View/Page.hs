@@ -187,7 +187,7 @@ import Wiki.App.Editor.Browser (focusInView, guardUnload)
 import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Live (Feed (..), Heard)
 import Wiki.App.Live qualified as Live
-import Wiki.App.Plugin (Child (..), KindInput (..), KindView (..), Manifest (..), OptionsChange (..), PluginId, linkTo)
+import Wiki.App.Plugin (Child (..), KindInput (..), KindOutput (..), KindView (..), Manifest (..), OptionsChange (..), PluginId, linkTo)
 import Wiki.App.Plugin.Host (childRead, ownWrite)
 import Wiki.App.Plugin.Host.Ref (PageRef (..))
 import Wiki.App.Plugin.Registry (Contributed (..), contributed, optionsFor, plugins, pluginsOn, refusalFor)
@@ -248,7 +248,7 @@ data Input = Input
   -- 'Nothing' in the server's prerender, which marks nothing.
   }
 
-type Slots = Body.IslandSlots .+ ("deck" .== H.Slot (Const Void) Void Md.IslandKey) .+ ("deckView" .== H.Slot (Const Void) Void ()) .+ ("kindView" .== H.Slot (Const Void) OptionsChange PluginId) .+ ("comments" .== H.Slot CommentsView.Query CommentsView.Output CommentsView.Placement) .+ ("watch" .== H.Slot (Const Void) Void ()) .+ ("star" .== H.Slot (Const Void) Void ()) .+ ("export" .== H.Slot (Const Void) Void ())
+type Slots = Body.IslandSlots .+ ("deck" .== H.Slot (Const Void) Void Md.IslandKey) .+ ("deckView" .== H.Slot (Const Void) Void ()) .+ ("kindView" .== H.Slot (Const Void) KindOutput PluginId) .+ ("comments" .== H.Slot CommentsView.Query CommentsView.Output CommentsView.Placement) .+ ("watch" .== H.Slot (Const Void) Void ()) .+ ("star" .== H.Slot (Const Void) Void ()) .+ ("export" .== H.Slot (Const Void) Void ())
 
 data Loaded
   = Loading
@@ -347,6 +347,21 @@ data State = State
   -- it from the input's clock ('marksFor'), on a day's page. 'Nothing' in
   -- the initial state, so that the first render marks no task missed, and
   -- always where the input has no clock.
+  , kindWrites :: Maybe Told
+  -- ^ The state of the writes the surface of the page's kind last told
+  -- ('Wiki.App.Plugin.Writes'), with the surface and the visit it was
+  -- told on. It counts only while that surface is the one mounted, on that
+  -- visit ('writesOut'), and is forgotten once it is not ('settleWrites').
+  }
+
+-- | 'Told' is the state of the writes a kind's surface told the view: the
+-- plugin whose surface told it, the page and the visit the surface was
+-- mounted on, and the state.
+data Told = Told
+  { owner :: PluginId
+  , page :: PageId
+  , visit :: Int
+  , state :: WritesState
   }
 
 -- | An address put on the clipboard: by a click on a heading's or a box's
@@ -393,7 +408,7 @@ data Action
   | DiscardTicks
   | ReloadLosingTicks
   | DismissTickNote
-  | KindOptions PluginId OptionsChange
+  | KindOut PluginId KindOutput
 
 component :: forall m. (Typeable m, MonadLoad m, MonadComments m, MonadNotifications m, MonadStars m, MonadEncryption m, MonadIslands m, MonadUUID m, MonadUnliftIO m) => H.Component ViewQuery Input ViewOutput m
 component =
@@ -450,6 +465,7 @@ component =
               , present = Nothing
               , markTimer = 0
               , markFork = Nothing
+              , kindWrites = Nothing
               }
       , render
       , eval =
@@ -674,7 +690,7 @@ component =
     -- reads none for it.
     kindViewOf :: Input -> Page -> [H.ComponentHTML Action Slots m]
     kindViewOf input page =
-      [ HH.slot "kindView" owner.id k.surface (kindInputOf input owner.id k.kind page) (KindOptions owner.id)
+      [ HH.slot "kindView" owner.id k.surface (kindInputOf input owner.id k.kind page) (KindOut owner.id)
       | isNothing input.version
       , Just (owner, k) <- [find (\(_, v) -> v.kind == page.kind) (contributed (pluginsOn input.context) (plugins @m)).pageKinds]
       ]
@@ -873,11 +889,12 @@ component =
         Machine.finish threadsMachine Threads.Finished
         Body.releaseOwned ownersOf' setOwners
         disconnectFeed
-        whenM (gets unsaved) (H.liftEffect (guardUnload False))
+        whenM (gets asksFirst) (H.liftEffect (guardUnload False))
       Retry -> do
         modify (\st -> st {loaded = Loading})
         load
       Receive input -> do
+        before <- get
         old <- gets (\st -> st.input)
         let gainedFeed = isNothing old.feed && isJust input.feed
         when (isJust old.feed && isNothing input.feed) disconnectFeed
@@ -909,6 +926,9 @@ component =
           -- The page left, and its threads, are not taken after this.
           threadsStep Threads.Left'
           modify (\st -> st {loaded = Loading, fetches = Latest.supersede st.fetches, panelOpen = False, selected = Nothing, editors = [], readers = noReaders, visit = st.visit + 1})
+        -- Another page, or the plugin of the page's kind turned off: the
+        -- writes told by a surface no longer mounted count no more.
+        settleWrites before
         when (elsewhere || revised || respaced) $ do
           modify (\st -> st {mode = Viewing, problem = Nothing, changed = False})
           load
@@ -1132,7 +1152,20 @@ component =
       -- The surface of the page's kind asked for an edit of the plugin's
       -- options for the reader (the calendar's "Subscribe"): the shell
       -- makes it.
-      KindOptions owner (ChangeOptions edit) -> H.raise (PluginOptionsEdit owner edit)
+      KindOut owner (OptionsEdit (ChangeOptions edit)) -> H.raise (PluginOptionsEdit owner edit)
+      -- A write of the surface made a page under this one that the
+      -- space's list does not hold yet: the shell reads the list again,
+      -- with the page, as after any change.
+      KindOut _ PageMade -> H.raise (Changed Nothing)
+      -- The state of the surface's writes: kept for the surface mounted
+      -- now, on this visit, for the shell's question before a route is
+      -- left ('HasWritesOut') and the browser's before the tab is closed;
+      -- and told to the shell, which may be waiting for them.
+      KindOut owner (Writes w) -> withPage $ \page -> do
+        before <- get
+        modify (\st -> st {kindWrites = Just Told {owner, page = page.id, visit = st.visit, state = w}})
+        settleWrites before
+        H.raise (KindWrites w)
       -- A write that makes the shell reload, so, as a form, only without
       -- unsaved ticks.
       SetTemplate template -> withPage $ \page ->
@@ -1298,7 +1331,10 @@ component =
         _ -> do
           -- The addresses shown are this fetch's from now on.
           Body.settleOwned ownersOf' setOwners owner True
+          before <- get
           adopt loaded
+          -- A page of another kind now: its surface is another.
+          settleWrites before
           get >>= marksFor >>= traverse_ modify
           checkChain
           resolveAvatars
@@ -1347,8 +1383,8 @@ component =
       -- staging, so that a tick renders once.
       marks <- if staged.staging.shown /= st.staging.shown then fromMaybe identity <$> marksFor staged else pure identity
       modify (\now -> marks now {staging = staged.staging})
-      let before = unsaved st
-      after <- gets unsaved
+      let before = asksFirst st
+      after <- gets asksFirst
       when (before /= after) $ H.liftEffect (guardUnload after)
 
     -- The timer to the next change of a mark, set anew for a state about
@@ -1449,6 +1485,42 @@ component =
 
     handleQuery :: forall a. ViewQuery a -> H.HalogenM State Action Slots ViewOutput m (Maybe a)
     handleQuery (HasUnsaved answer) = Just . answer <$> gets unsaved
+    handleQuery (HasWritesOut answer) = Just . answer <$> gets writesOut
+
+    -- The plugin and the page of the kind's surface mounted now, if one
+    -- is: as 'kindViewOf' mounts it, on the page as it is now, while its
+    -- plugin is on.
+    kindMounted :: State -> Maybe (PluginId, PageId)
+    kindMounted st = case (st.loaded, st.input.version) of
+      (Ready page _ _ _, Nothing) -> (\(owner, _) -> (owner.id, page.id)) <$> find (\(_, v) -> v.kind == page.kind) (contributed (pluginsOn st.input.context) (plugins @m)).pageKinds
+      _ -> Nothing
+
+    -- Whether writes the kind's surface asked for are under way, as it
+    -- last told: only while that surface is the one mounted, on the visit
+    -- it told on.
+    writesOut :: State -> Bool
+    writesOut st = case st.kindWrites of
+      Just t -> t.state == WritesUnderWay && t.visit == st.visit && kindMounted st == Just (t.owner, t.page)
+      Nothing -> False
+
+    -- Whether the browser asks before the tab is closed or reloaded: while
+    -- there are ticks not saved, or writes of the kind's surface under way.
+    asksFirst :: State -> Bool
+    asksFirst st = unsaved st || writesOut st
+
+    -- After a change of the state that may change 'writesOut', from the
+    -- state before it: writes told by a surface no longer mounted are
+    -- forgotten, the browser's question follows 'asksFirst', and the shell,
+    -- which may be waiting for writes no longer under way here, is told
+    -- there is nothing more to wait for. Nothing here waits.
+    settleWrites :: State -> H.HalogenM State Action Slots ViewOutput m ()
+    settleWrites before = do
+      modify $ \st -> case st.kindWrites of
+        Just t | t.visit /= st.visit || kindMounted st /= Just (t.owner, t.page) -> st {kindWrites = Nothing}
+        _ -> st
+      after <- get
+      when (asksFirst before /= asksFirst after) $ H.liftEffect (guardUnload (asksFirst after))
+      when (writesOut before && isNothing after.kindWrites) $ H.raise (KindWrites WritesMade)
 
     withPage :: (Page -> H.HalogenM State Action Slots ViewOutput m ()) -> H.HalogenM State Action Slots ViewOutput m ()
     withPage k =

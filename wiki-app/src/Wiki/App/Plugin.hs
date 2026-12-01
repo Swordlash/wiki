@@ -55,6 +55,8 @@ module Wiki.App.Plugin
     -- * A kind of page
   , KindView (..)
   , KindInput (..)
+  , KindOutput (..)
+  , WritesState (..)
   , OptionsChange (..)
   , Child (..)
   , PageText (..)
@@ -132,7 +134,7 @@ import Wiki.App.Editor.Browser (clearField, focusElement)
 import Wiki.App.Plugin.Capability.Assistant (AssistantCapabilities)
 import Wiki.App.Plugin.Host.Ref (PageRef)
 import Wiki.App.Route (Route)
-import Wiki.App.View.Common (attr)
+import Wiki.App.View.Common (WritesState (..), attr)
 import Wiki.Core.Assistant.Edit (Change, Decision, Edit, Refusal, Replacement)
 import Wiki.Core.Assistant.Prompt (Span)
 import Wiki.Core.Id (PageId, SpaceId, UserId)
@@ -323,15 +325,37 @@ data Face = Logo Text (Maybe Text) | ChatGlyph | Letter Text
 -- is empty in it. It is not shown on an old version of the page: what the
 -- input holds is of the page as it is now.
 --
--- The surface changes the plugin's options for the reader by telling the
--- host ('OptionsChange'), as an agent does ('SetOptions'): the calendar's
--- "Subscribe".
+-- The surface tells the host what it needs of it ('KindOutput'): an edit
+-- of the plugin's options for the reader, as an agent does ('SetOptions'),
+-- the calendar's "Subscribe"; and the state of the writes it asked of the
+-- host ('KindInput''s @write@), the budget's expenses being added.
 data KindView m = KindView
   { kind :: PageKind
   , label :: Text
   , hint :: Text
-  , surface :: H.Component (Const Void) (KindInput m) OptionsChange m
+  , surface :: H.Component (Const Void) (KindInput m) KindOutput m
   }
+
+-- | 'KindOutput' is what a kind's surface tells the page view.
+--
+-- 'OptionsEdit' is an edit of the plugin's options for the reader
+-- ('OptionsChange').
+--
+-- 'Writes' is the state of the writes the surface asked of the host
+-- through its input's @write@, told each time it changes ('WritesState').
+-- The page view keeps the last state told while the surface stays mounted.
+-- While writes are under way, a route followed away from the page waits
+-- for them, and the browser asks before the tab is closed.
+--
+-- 'PageMade' says that a write made a page under the surface's page that
+-- the input's @under@ does not hold: the page view reads the space's pages
+-- again, so that the new page is listed, here and when the reader comes
+-- back to the page.
+data KindOutput
+  = OptionsEdit OptionsChange
+  | Writes WritesState
+  | PageMade
+
 
 -- | 'OptionsChange' is what a kind's surface tells the host: an edit of
 -- the plugin's options for the reader. The edit is a function from the

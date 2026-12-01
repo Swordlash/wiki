@@ -28,38 +28,66 @@
 -- Amounts are drawn as the wiki writes them ('writeAmount': @-1234.50@),
 -- followed by the sheet's currency code when it names one.
 --
--- Nothing here writes: an expense is added to its month's page in the
--- editor. With the plugin off, "New page" offers no budget, and a sheet's
--- page is shown as a document.
+-- A reader who may edit the page adds an expense with the sheet's form:
+-- the day (today by default, from the reader's clock), a category of the
+-- sheet, the amount (a comma or a point, read with 'readAmount'), a note,
+-- and with "Settlement" on who paid. The form is cleared at once, and the
+-- expense is shown as being added ("Adding…") until its month's page is
+-- read again with it. The host writes it ('KindInput''s @write@): it
+-- appends the row to the first page under the sheet titled with the
+-- expense's month, or makes that page, reading the sheet's settings from
+-- the sheet's text as it is when the write runs. A refused expense is
+-- shown with why, "Try again" and "Discard". The writes are the
+-- machine's too: one out at a time, in the order asked. The surface tells
+-- the page view their state ('Writes'), so that a link followed while one
+-- is under way waits for it.
+--
+-- Who paid: the reader, by their login. The sheet's administrators (the
+-- space's administrators, and the sheet's author) have a field "Paid by"
+-- instead, filled with their own login as @\@login@: @\@@ and a login is
+-- that user, any other text a person named so, nothing is unknown. That
+-- rule is the form's only: the cell is text of the page, which whoever may
+-- edit the page may change in the editor.
+--
+-- Correcting or deleting an expense, and changing the settings, are done
+-- in the editor. With the plugin off, "New page" offers no budget, and a
+-- sheet's page is shown as a document.
 module Wiki.App.Plugin.Budget
   ( budget
   , budgetId
   , machineInput
   , noteShown
+  , payerOfField
   , surface
   )
 where
 
+import Data.Map.Strict qualified as Map
 import Data.Row (Empty)
 import Data.Text qualified as T
 import Data.Time (Day, LocalTime (..), defaultTimeLocale, formatTime, toGregorian)
 import Data.Time.Calendar (DayPeriod (..))
-import Data.Time.Format.ISO8601 (iso8601Show)
+import Data.Time.Format.ISO8601 (iso8601ParseM, iso8601Show)
 import Halogen qualified as H
 import Halogen.HTML qualified as HH
+import Halogen.HTML.Events qualified as HE
 import Halogen.Machine qualified as Machine
+import Halogen.Sync qualified as Sync
 import Halogen.TH (hh)
 import Protolude hiding (State)
-import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindView (..), Link, LinkClick, Manifest (..), OptionsChange, PageText (..), Plugin (..), PluginId, ReaderClock (..), attr, builtin, followLink, kindData, linkProps)
+import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindOutput (..), KindView (..), Link, LinkClick, Manifest (..), PageText (..), PageWrite (..), Plugin (..), PluginId, ReaderClock (..), Target (..), WritesState (..), attr, builtin, followLink, kindData, linkProps)
 import Wiki.App.Plugin.Budget.Machine qualified as M
-import Wiki.Core.Budget (Category (..), Expense (..), Month (..), Payer (..), Row (..), Settings (..), YearMonth, categoryOf, monthName, readSettings, rowProblemText)
-import Wiki.Core.Budget.Amount (currencyCode, minorDigits, writeAmount)
-import Wiki.Core.Budget.Sums (CategorySum (..), Period (..), SortBy (..), Stretch (..), Sums (..), View (..), monthOfTitle)
-import Wiki.Core.Markdown.Ast (Block (..), Inline (..), classes, plainText)
+import Wiki.Core.Budget (Category (..), Expense (..), Month (..), Payer (..), Row (..), Settings (..), YearMonth, appendExpense, categoryOf, monthName, readSettings, rowProblemText, writeErrorText)
+import Wiki.Core.Budget.Amount (currencyCode, minorDigits, readAmount, writeAmount)
+import Wiki.Core.Budget.Sums (CategorySum (..), Period (..), SortBy (..), Stretch (..), Sums (..), View (..), monthOfTitle, monthTitle)
+import Wiki.Core.Id (PageId (..))
+import Wiki.Core.Markdown.Ast (Block (..), Inline (..), classes, mentionsWhole, plainText)
 import Wiki.Core.Markdown.Link (LinkTarget (..))
 import Wiki.Core.Markdown.Render (Options (..), defaultOptions, renderBlocks)
 import Wiki.Core.Page (Page (..), PageSummary (..))
 import Wiki.Core.PageKind (budgetKind)
+import Wiki.Core.User qualified as User
+import Wiki.Core.Version (Author (..))
 
 -- | The plugin.
 budget :: (Typeable m, MonadIO m) => Plugin m
@@ -96,10 +124,32 @@ machineInput given =
 
 data State m = State
   { input :: KindInput m
-  , machine :: Machine.Machine () M.Event M.Model
-  -- ^ The reads of the months' pages, what they gave, and the reader's
-  -- choices of view, order and summary.
+  , machine :: Machine.Machine () (M.Event (Child m)) (M.Model (Child m))
+  -- ^ The reads of the months' pages, what they gave, the reader's
+  -- choices of view, order and summary, and the expenses being added.
+  , form :: Form
   }
+
+-- | 'Form' is what the form to add an expense holds: the text of each
+-- field, and what is wrong with one of them, after a submit that sent
+-- nothing.
+data Form = Form
+  { typedDay :: Text
+  -- ^ The day, as the date input gives it (@2026-12-02@): today when the
+  -- form is shown, where there is a clock; empty in the page the server
+  -- renders.
+  , chosenCategory :: Text
+  , typedAmount :: Text
+  , typedNote :: Text
+  , typedPayer :: Text
+  -- ^ Who paid, as an administrator of the sheet types it: their own
+  -- login as @\@login@ to start with.
+  , problem :: Maybe (Field, Text)
+  }
+
+-- | 'Field' is a field of the form that can be wrong.
+data Field = DayField | AmountField
+  deriving stock (Eq)
 
 data Action m
   = Initialize
@@ -109,16 +159,20 @@ data Action m
   | ChoseSummary M.Summary
   | TryAgain
   | Followed Link LinkClick
+  | Typed (Form -> Form)
+  | Submit
+  | AddAgain M.WriteTicket
+  | Discard M.WriteTicket
 
 -- | The sheet. The reads of its months' pages are a machine's
 -- ("Wiki.App.Plugin.Budget.Machine"): the surface steps it with its input,
 -- today's date, the reader's choices and "Try again", and carries out its
 -- reads.
-surface :: forall m. (Typeable m, MonadIO m) => H.Component (Const Void) (KindInput m) OptionsChange m
+surface :: forall m. (Typeable m, MonadIO m) => H.Component (Const Void) (KindInput m) KindOutput m
 surface =
   H.mkComponent
     H.ComponentSpec
-      { initialState = \input -> pure State {input, machine = Machine.new (M.initial (machineInput (kindData input)))}
+      { initialState = \input -> pure State {input, machine = Machine.new (M.initial (machineInput (kindData input))), form = blankForm input Nothing}
       , render
       , eval =
           H.mkEval
@@ -133,10 +187,14 @@ surface =
     render st =
       [hh|
         <section class="budget-sheet" aria-label="Expenses">
-          {% if null model.input.months %}
+          {% if null (M.months model) %}
             {{ emptySheet }}
+            {{ addForm }}
+            {{ pendingList }}
           {% else %}
             {{ controls }}
+            {{ addForm }}
+            {{ pendingList }}
             {{ body }}
             {{ monthsList }}
           {% end %}
@@ -146,11 +204,86 @@ surface =
       where
         model = Machine.current st.machine
         settings = model.input.settings
-        linkOf l = (\c -> c.link) <$> find (\c -> c.page.id == l.page) st.input.under
+        linkOf l = (\c -> c.link) <$> childOf st l.page
 
         emptySheet
-          | st.input.mayEdit = [hh|<p class="budget-empty">No expenses yet. To add some, make a page under this sheet titled with the month, such as 2026-12, holding a table with the columns Day, Category, Amount, Paid by and Note.</p>|]
+          | st.input.mayEdit = [hh|<p class="budget-empty">No expenses yet. Add the first one below; it goes on a page under this sheet titled with its month, such as 2026-12.</p>|]
           | otherwise = [hh|<p class="budget-empty">No expenses yet.</p>|]
+
+        -- The form to add an expense, for a reader who may edit the sheet.
+        -- Each field has its label; Enter in a field submits.
+        ids = "budget-add-" <> st.input.page.id.text
+        problemOf f = case st.form.problem of
+          Just (g, why) | g == f -> Just why
+          _ -> Nothing
+        invalid f = [attr "aria-invalid" "true" | isJust (problemOf f)] <> [attr "aria-describedby" (ids <> fieldName f) | isJust (problemOf f)]
+        addForm
+          | not st.input.mayEdit = []
+          | otherwise =
+              [ [hh|
+                  <form class="budget-add" aria-label="Add an expense" {{ HE.preventingDefault (HE.onSubmit (const Submit)) }}>
+                    <h4>Add an expense</h4>
+                    <div class="budget-add-fields">
+                      <label class="field budget-add-day">
+                        <span>Day</span>
+                        <input type="date" name="day" value={{ st.form.typedDay }} {{ invalid DayField }} onValueInput={{ \t -> Typed (\f -> f {typedDay = t}) }}>
+                        {% for why in maybeToList (problemOf DayField) %}<span class="budget-add-problem" id={{ ids <> fieldName DayField }}>{{ why }}</span>{% end %}
+                      </label>
+                      <label class="field budget-add-category">
+                        <span>Category</span>
+                        <select name="category" onValueChange={{ \t -> Typed (\f -> f {chosenCategory = t}) }}>
+                          {% for c in settings.categories %}
+                            <option value={{ c.name }} selected={{ c.name == st.form.chosenCategory }}>{{ c.name }}</option>
+                          {% end %}
+                        </select>
+                      </label>
+                      <label class="field budget-add-amount">
+                        <span>Amount{{ maybe "" ((" in " <>) . currencyCode) settings.currency :: Text }}</span>
+                        <input type="text" name="amount" inputmode="decimal" autocomplete="off" value={{ st.form.typedAmount }} {{ invalid AmountField }} onValueInput={{ \t -> Typed (\f -> f {typedAmount = t}) }}>
+                        {% for why in maybeToList (problemOf AmountField) %}<span class="budget-add-problem" id={{ ids <> fieldName AmountField }}>{{ why }}</span>{% end %}
+                      </label>
+                      {% if settings.settlement && administers st.input %}
+                        <label class="field budget-add-payer">
+                          <span>Paid by</span>
+                          <input type="text" name="paid-by" autocomplete="off" value={{ st.form.typedPayer }} onValueInput={{ \t -> Typed (\f -> f {typedPayer = t}) }}>
+                        </label>
+                      {% end %}
+                      <label class="field budget-add-note">
+                        <span>Note</span>
+                        <input type="text" name="note" autocomplete="off" value={{ st.form.typedNote }} onValueInput={{ \t -> Typed (\f -> f {typedNote = t}) }}>
+                      </label>
+                    </div>
+                    <button type="submit" class="primary">Add</button>
+                  </form>
+                |]
+              ]
+
+        -- The expenses being added, in the order asked: being added, or
+        -- refused with why, "Try again" and "Discard".
+        pendingList = case model.adding of
+          [] -> []
+          as ->
+            [ [hh|
+                <ul class="budget-pending" aria-label="Expenses being added">
+                  {% for a in as %}
+                    <li class={{ pendingClass a.state }}>
+                      <span class="budget-pending-what">{{ pendingText a.expense }}</span>
+                      {% for why in maybeToList (refusalOf a.state) %}
+                        <span class="budget-pending-state" role="alert">Not added: {{ why }}</span>
+                        <span class="budget-pending-actions">
+                          <button type="button" class="retry" onClick={{ const (AddAgain a.ticket) }}>Try again</button>
+                          <button type="button" onClick={{ const (Discard a.ticket) }}>Discard</button>
+                        </span>
+                      {% end %}
+                      {% if isNothing (refusalOf a.state) %}
+                        <span class="budget-pending-state" role="status">Adding…</span>
+                      {% end %}
+                    </li>
+                  {% end %}
+                </ul>
+              |]
+            ]
+        pendingText e = T.intercalate " · " (filter (not . T.null) [dayText e.day, e.category, amountText settings e.amount, if settings.settlement then payerText e.payer else "", e.note])
 
         -- The view's switch, and the order of the list.
         controls =
@@ -305,7 +438,7 @@ surface =
 
         -- Every month's page under the sheet, newest first, each a link.
         monthsList =
-          let ls = sortOn (Down . (\l -> l.month)) model.input.months
+          let ls = sortOn (Down . (\l -> l.month)) (M.months model)
            in [hh|
                 <details class="budget-months">
                   <summary>All months ({{ show (length ls) :: Text }})</summary>
@@ -339,11 +472,14 @@ surface =
           Just target -> [hh|<a {{ linkProps target (Followed target) }}>{{ name :: Text }}</a>|]
           Nothing -> HH.text name
 
-    handleAction :: Action m -> H.HalogenM (State m) (Action m) Empty OptionsChange m ()
+    handleAction :: Action m -> H.HalogenM (State m) (Action m) Empty KindOutput m ()
     handleAction = \case
       -- Today, read once as the surface starts: the period is known, and
-      -- its months are read.
-      Initialize -> today >>= traverse_ (happen . M.Clock)
+      -- its months are read; the form's day is today.
+      Initialize ->
+        today >>= traverse_ (\day -> do
+          modify (\st -> st {form = if T.null st.form.typedDay then st.form {typedDay = isoText day} else st.form})
+          happen (M.Clock day))
       -- The page view gives its input at each of its renders: taken only
       -- when its data changed. The machine is told every change: of the
       -- months, the reader, the sheet or its settings, with today in the
@@ -358,35 +494,163 @@ surface =
       ChoseSummary k -> happen (M.Summed k)
       TryAgain -> happen M.Retry
       Followed l click -> followLink l click
+      Typed change -> modify (\st -> st {form = (change st.form) {problem = Nothing}})
+      -- The form read: what is wrong is said beside its field, and
+      -- nothing is sent; or the expense is asked of the machine, and the
+      -- form cleared in the same step, with today read again.
+      Submit -> do
+        st <- get
+        case formExpense st.input (Machine.current st.machine).input.settings st.form of
+          Left problem -> modify (\s -> s {form = s.form {problem = Just problem}})
+          Right expense -> do
+            day <- today
+            modify (\s -> s {form = blankForm s.input day})
+            happen (M.Submitted expense)
+      AddAgain t -> happen (M.AddAgain t)
+      Discard t -> happen (M.Discarded t)
 
-    happen :: M.Event -> H.HalogenM (State m) (Action m) Empty OptionsChange m ()
+    happen :: M.Event (Child m) -> H.HalogenM (State m) (Action m) Empty KindOutput m ()
     happen = Machine.happen machineSpec
 
     -- Today's date, read from the reader's clock in place, where there is
     -- one ('Nothing' where there is none). It goes with a change of the
     -- input or the view in one event, so that the step that takes the
     -- change takes the day as it is then, and asks its reads under both.
-    today :: H.HalogenM (State m) (Action m) Empty OptionsChange m (Maybe Day)
+    today :: H.HalogenM (State m) (Action m) Empty KindOutput m (Maybe Day)
     today = gets (\st -> st.input.clock) >>= traverse (\clock -> localDay <$> H.sync (liftIO clock.readNow))
 
     -- The machine's step runs in one change of the state, and its effects
     -- are carried out in their order, none waiting: a read is an ask, whose
     -- work, forked ('Machine.run', in 'H.async'), reads the month's page
-    -- found in the input of this step and parses it, and whose answer is
-    -- stepped when it comes.
-    machineSpec :: Machine.Spec () (State m) (Action m) Empty OptionsChange m M.Event M.Effect M.Model
+    -- found in the input of this step (or as a write made it) and parses
+    -- it, and whose answer is stepped when it comes; a write is an ask too,
+    -- of the input's write of this step; a state of the writes, and a page
+    -- made, are told the page view in place.
+    machineSpec :: Machine.Spec () (State m) (Action m) Empty KindOutput m (M.Event (Child m)) M.Effect (M.Model (Child m))
     machineSpec = Machine.Spec {Machine.step = M.step, Machine.carry = carry, Machine.get = \st -> st.machine, Machine.set = \machine st -> st {machine}}
 
-    carry :: M.Effect -> Machine.Carry () (State m) (Action m) Empty OptionsChange m M.Event
+    carry :: M.Effect -> Machine.Carry () (State m) (Action m) Empty KindOutput m (M.Event (Child m))
     carry = \case
       M.ReadMonth ticket page month settings ->
         Machine.AskWith
-          (gets (\st -> find (\c -> c.page.id == page) st.input.under))
+          (gets (`childOf` page))
           (Machine.run . readMonthOf settings month)
           ( \case
               Right answer -> M.Answered ticket answer
               Left _ -> M.Answered ticket (Left (monthName month <> "'s page could not be read."))
           )
+      M.WriteExpense ticket expense ->
+        Machine.AskWith
+          (gets (\st -> st.input.write))
+          (\write -> Machine.run (write (expenseWrite expense)))
+          ( \case
+              Right (Right c) -> M.Wrote ticket (Right (c.page.id, M.Version c.page.updatedAt, c))
+              Right (Left why) -> M.Wrote ticket (Left why)
+              Left _ -> M.Wrote ticket (Left "The expense could not be written.")
+          )
+      M.TellWrites now -> Machine.Now (Sync.raise (Writes (writesState now)))
+      M.ListAgain -> Machine.Now (Sync.raise PageMade)
+
+-- | The page under the sheet with this id, as the input lists it, or else
+-- as a write made it ('M.made'): what it is read through, and its link.
+childOf :: State m -> PageId -> Maybe (Child m)
+childOf st page = find (\c -> c.page.id == page) st.input.under <|> ((\w -> w.child) <$> Map.lookup page (Machine.current st.machine).made)
+
+-- | The write of an expense: to the first page under the sheet titled with
+-- its month, or a page made so. The settings are read from the sheet's
+-- text the host gives when the write runs, so that a change of them since
+-- the click counts; the expense is appended to the month's text the host
+-- gives ('appendExpense'), and why it cannot be is said in the reader's
+-- words ('writeErrorText').
+expenseWrite :: Expense -> PageWrite
+expenseWrite expense =
+  PageWrite
+    { title = monthTitle month
+    , target = FirstTitled
+    , change = \sheetText monthText -> first (writeErrorText month) (appendExpense (readSettings sheetText) month expense monthText)
+    }
+  where
+    month = dayPeriod expense.day
+
+-- | The state of the writes as the page view is told it.
+writesState :: M.WritesNow -> WritesState
+writesState = \case
+  M.UnderWay -> WritesUnderWay
+  M.AllMade -> WritesMade
+  M.SomeRefused -> WritesRefused
+
+-- | Whether the reader administers the sheet: an administrator of its
+-- space, or the sheet's author. Such a reader names who paid an expense.
+administers :: KindInput m -> Bool
+administers input = input.mayAdminister || (isJust input.user && ((\a -> a.id) <$> input.page.createdBy) == input.user)
+
+-- | The form, empty: the day given, the sheet's first category, and, for
+-- an administrator of the sheet, their own login as who paid.
+blankForm :: KindInput m -> Maybe Day -> Form
+blankForm input day =
+  Form
+    { typedDay = maybe "" isoText day
+    , chosenCategory = maybe "" (\c -> c.name) (head (readSettings input.page.body).categories)
+    , typedAmount = ""
+    , typedNote = ""
+    , typedPayer = maybe "" (\l -> "@" <> l.text) input.login
+    , problem = Nothing
+    }
+
+-- | The expense the form says, under the sheet's settings, or the field
+-- that is wrong and why. The amount is read under the sheet's currency
+-- ('readAmount'). Who paid is the reader, or, for an administrator of the
+-- sheet, what they typed ('payerOfField'); nobody while settlement is off.
+formExpense :: KindInput m -> Settings -> Form -> Either (Field, Text) Expense
+formExpense input settings form = do
+  day <- maybeToRight (DayField, "Choose the day of the expense.") (iso8601ParseM (toS (T.strip form.typedDay)))
+  amount <- case T.strip form.typedAmount of
+    "" -> Left (AmountField, "Write the amount.")
+    written -> maybeToRight (AmountField, "“" <> written <> "” is not an amount. Write it as 12.50 or 12,50.") (readAmount (minorDigits settings.currency) settings.currency written)
+  pure
+    Expense
+      { day
+      , category = form.chosenCategory
+      , amount
+      , payer
+      , note = T.strip form.typedNote
+      , noteInlines = []
+      }
+  where
+    payer
+      | not settings.settlement = Unknown
+      | administers input = payerOfField form.typedPayer
+      | otherwise = maybe Unknown (\l -> Login l.text) input.login
+
+-- | Who paid, from the text of the field "Paid by": @\@@ and a login is
+-- that user; empty is unknown; any other text is a person named so.
+payerOfField :: Text -> Payer
+payerOfField typed = case T.stripPrefix "@" t of
+  Just l | mentionsWhole l -> Login l
+  _ | T.null t -> Unknown
+  _ -> Named t
+  where
+    t = T.strip typed
+
+-- | The suffix of a field's message's id.
+fieldName :: Field -> Text
+fieldName = \case
+  DayField -> "-day-problem"
+  AmountField -> "-amount-problem"
+
+-- | A day as the date input writes it: @2026-12-02@.
+isoText :: Day -> Text
+isoText = toS . iso8601Show
+
+-- | The class of an expense being added: refused or not.
+pendingClass :: M.AddState -> Text
+pendingClass st = if isJust (refusalOf st) then "budget-pending-expense budget-refused" else "budget-pending-expense"
+
+-- | Why an expense was not added, if it was refused.
+refusalOf :: M.AddState -> Maybe Text
+refusalOf = \case
+  M.NotAdded why -> Just why
+  _ -> Nothing
 
 -- | A month's page, read for a month and parsed under the sheet's
 -- settings ('M.monthOfPage': nothing when the page's title names that

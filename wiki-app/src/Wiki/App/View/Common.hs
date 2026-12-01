@@ -38,6 +38,7 @@ module Wiki.App.View.Common
   , PageWidth (..)
   , ViewOutput (..)
   , ViewQuery (..)
+  , WritesState (..)
 
     -- * Permissions, as the client hides what they forbid
   , principalOf
@@ -203,6 +204,10 @@ data ViewOutput
     -- options ("Wiki.App.Plugin"'s @OptionsChange@): the shell applies it
     -- to the options it reads from the server, and writes the result.
     PluginOptionsEdit PluginId (Maybe Value -> Either Text (Maybe Value))
+  | -- | The state of the writes the plugin's surface in the page view asked
+    -- for changed: the shell goes on to a route it holds back while they
+    -- were under way, once they are made, and stays when one is refused.
+    KindWrites WritesState
 
 -- | What the shell asks a view. A view that does not answer is taken to
 -- have nothing to say.
@@ -211,6 +216,20 @@ data ViewQuery a
     -- saved, which the shell then asks about before it follows a route
     -- away: the page view's unsaved ticks ("Wiki.App.View.Page").
     HasUnsaved (Bool -> a)
+  | -- | Whether writes that a plugin's surface in the view asked for are
+    -- under way ('WritesUnderWay'): a route followed away then waits for
+    -- them ("Wiki.App.View.Page", "Wiki.App.Plugin"'s @KindOutput@).
+    HasWritesOut (Bool -> a)
+
+-- | 'WritesState' is the state of the writes a plugin's surface asked of
+-- the host ("Wiki.App.Plugin"'s @KindInput@'s @write@): some are out or
+-- wait their turn ('WritesUnderWay'); every write has answered and each
+-- was made ('WritesMade'), which is also the state of a surface with no
+-- write; every write has answered and at least one was refused
+-- ('WritesRefused'), which the surface shows with why. The page view tells
+-- the shell each change ('KindWrites').
+data WritesState = WritesUnderWay | WritesMade | WritesRefused
+  deriving stock (Eq, Show)
 
 -- | The wiki's built-in math macros as the administration keeps them, as
 -- the first block of a formula's macros, marked so that the islands read

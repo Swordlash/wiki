@@ -565,6 +565,12 @@ data Unsaved
     EditorChanges
   | -- | The ticks of a page's tasks, made in the page view and not saved.
     PageTicks
+  | -- | Writes that the surface of a plugin's kind of page asked for, under
+    -- way (the budget's expenses being added). Nothing is lost by
+    -- waiting for them: the question says they are being saved, and the
+    -- route is followed once the page view says they are made
+    -- ('KindWrites').
+    KindWritesOut
 
 -- | What the administration's section on the wiki's data shows.
 data Panel
@@ -1660,7 +1666,16 @@ component =
             ]
 
     -- Asked when a route is followed away from unsaved changes ('leaving').
+    -- For writes under way, not a question: what is being saved, with a
+    -- busy mark, and a way to leave without waiting.
     leaveConfirm :: Unsaved -> H.ComponentHTML Action Slots m
+    leaveConfirm KindWritesOut =
+      [hh|
+        <div class="confirm leave-confirm leave-waiting" role="status" aria-busy="true">
+          <p><span class="busy-dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span> A change to this page is being saved. The page you asked for opens once it is saved.</p>
+          <button type="button" class="leave-anyway" onClick={{ const Leave }}>Leave without waiting</button>
+        </div>
+      |]
     leaveConfirm unsaved =
       [hh|
         <div class="confirm leave-confirm" role="alertdialog">
@@ -1916,6 +1931,22 @@ component =
         modify (\st -> st {chosenWidth = width})
         H.liftEffect (Storage.setItem LocalStorage pageWidthKey (case width of Compact -> "compact" :: Text; FullWidth -> "full"))
       FromView (Showing page) -> modify (\st -> st {shown = Just page})
+      -- The writes of a plugin's surface changed while a route away waits
+      -- for them ('KindWritesOut'): made, the route is followed, unless
+      -- something else not saved asks first; one refused, the reader stays
+      -- where the refusal is shown, as after Stay. Under any other
+      -- question, or none, nothing.
+      FromView (KindWrites w) ->
+        gets (\st -> st.leaving) >>= \case
+          Just (r, KindWritesOut) -> case w of
+            WritesUnderWay -> pass
+            WritesRefused -> handleAction Stay
+            WritesMade ->
+              unsavedShown >>= \case
+                Just KindWritesOut -> pass
+                Just other -> modify (\st -> st {leaving = Just (r, other)})
+                Nothing -> handleAction Leave
+          _ -> pass
       -- The plugins' state, which the shell keeps ('pluginState').
       FromPlugins e -> Machine.happen pluginsSpec e
       -- A plugin's options, from its settings or its agent in the editor:
@@ -2163,7 +2194,7 @@ component =
       let encrypted path = maybe False (any (\x -> isJust x.encryption)) (findSpace st.spaces path)
       case st.here of
         InSpace path _ _ | encrypted path -> do
-          dirty <- isJust <$> unsavedShown
+          dirty <- loses
           -- No read of the space out now is taken after this: its answer
           -- would put the space back on the screen.
           modify (Latest.superseded hereAsksOf setHereAsks (\s -> s {here = LoadingSpace path, shown = Nothing, stale = Nothing, leaving = Nothing, droppedUnsaved = s.droppedUnsaved || dirty}))
@@ -2236,7 +2267,7 @@ component =
         Left e -> do
           -- A reload that fails while what is shown has unsaved changes
           -- keeps it ('stale').
-          dirty <- isJust <$> unsavedShown
+          dirty <- loses
           void . Latest.answered worldAsksOf setWorldAsks ticket $ \st ->
             if dirty && st.world == WorldReady then st {stale = Just e} else st {world = WorldFailed e}
 
@@ -2331,17 +2362,34 @@ component =
       PluginsMachine.Remove asked owner p -> Machine.Ask (Machine.run (removeExternal owner p)) (PluginsMachine.Removed asked owner p . answerOf)
 
     -- Whose changes not saved the content shown holds, if any: an
-    -- editor's, or a page view's ticks. Asked before a route away
-    -- ('leaving'), and when a reload fails ('stale').
+    -- editor's, or a page view's ticks; or, after them, writes a plugin's
+    -- surface in a page view asked for, under way. Asked before a route
+    -- away ('leaving'), and when a reload fails ('stale') or a space is
+    -- taken off the screen ('sealScreen'), which count only what would be
+    -- lost ('loses').
     unsavedShown :: H.HalogenM (State m) Action Slots output m (Maybe Unsaved)
     unsavedShown = do
       editing <- or <$> H.queryAll "editor" (Editor.IsDirty identity)
       ticked <- or <$> H.queryAll "view" (HasUnsaved identity)
+      writing <- or <$> H.queryAll "view" (HasWritesOut identity)
       pure $
         if
           | editing -> Just EditorChanges
           | ticked -> Just PageTicks
+          | writing -> Just KindWritesOut
           | otherwise -> Nothing
+
+    -- Whether the content shown holds changes that taking it off the
+    -- screen would lose: an editor's text, or ticks. Writes under way are
+    -- not lost so: they are out, and may be made. A space sealed or a
+    -- reload that failed takes the content away as it would without them.
+    loses :: H.HalogenM (State m) Action Slots output m Bool
+    loses =
+      unsavedShown <&> \case
+        Just EditorChanges -> True
+        Just PageTicks -> True
+        Just KindWritesOut -> False
+        Nothing -> False
 
     -- Load the space the route is in, unless it is the one loaded already
     -- (or even then, if forced).
@@ -2365,7 +2413,7 @@ component =
               -- reload of the space shown that fails while it has unsaved
               -- changes keeps it ('stale').
               keep <- case result of
-                SpaceFailed _ _ e | hereIs path st.here -> unsavedShown >>= \u -> pure (e <$ u)
+                SpaceFailed _ _ e | hereIs path st.here -> loses <&> \l -> e <$ guard l
                 _ -> pure Nothing
               void . Latest.answered hereAsksOf setHereAsks ticket $ \s ->
                 if spaceOfRoute s.route == Just path

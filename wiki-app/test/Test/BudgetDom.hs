@@ -674,6 +674,56 @@ spec = describe "a budget's sheet" $ do
         isJust <$> find view ".budget-pending" `shouldReturn` False
         monthText w "2026-12" >>= (`shouldSatisfy` (not . T.isInfixOf "| 3.00 |"))
 
+    it "says an expense whose write's answer was lost may have been added, with its month's page, reads the month again, and adds it again or discards it" $ withWiki sheetText household $ \w -> do
+      gate <- newGate
+      writes <- newGate
+      input <- writingInput w gate writes (Just (stopped noon)) editorReading
+      withView (run w.wiki) surface input $ \view -> do
+        let quiet = settleHolding view (holds gate <> holds writes)
+            lose = held writes >>= traverse_ (\h -> answer writes h (Left (Unconfirmed "The connection dropped. Look at the page before adding it again.")))
+        quiet
+        answerHeld w gate
+        quiet
+        typeInto view ".budget-add input[name=amount]" "3"
+        click view ".budget-add button[type=submit]"
+        quiet
+        lose
+        quiet
+        textOf view ".budget-unconfirmed .budget-pending-state" `shouldReturn` "It may have been added: The connection dropped. Look at the page before adding it again."
+        textOf view ".budget-unconfirmed .budget-pending-page a" `shouldReturn` "December 2026"
+        findAll view ".budget-unconfirmed button" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["Add again", "Discard"])
+        lastMay <$> writesTold view `shouldReturn` Just WritesRefused
+        -- December's page is read again, and its answer does not take the
+        -- expense out: an equal row may be another expense.
+        heldOf w gate `shouldReturn` ["2026-12"]
+        answerHeld w gate
+        quiet
+        isJust <$> find view ".budget-unconfirmed" `shouldReturn` True
+        map (\h -> h.asked) <$> held writes `shouldReturn` []
+        -- "Add again" sends it again.
+        click view ".budget-unconfirmed button.retry"
+        quiet
+        held writes >>= (`shouldBe` ["2026-12"]) . map (\h -> h.asked)
+        textOf view ".budget-pending-state" `shouldReturn` "Adding…"
+        writeHeld writes
+        quiet
+        answerHeld w gate
+        quiet
+        isJust <$> find view ".budget-pending" `shouldReturn` False
+        -- Another, lost too, and discarded.
+        typeInto view ".budget-add input[name=amount]" "4"
+        click view ".budget-add button[type=submit]"
+        quiet
+        lose
+        quiet
+        click view ".budget-unconfirmed button:not(.retry)"
+        quiet
+        isJust <$> find view ".budget-pending" `shouldReturn` False
+        lastMay <$> writesTold view `shouldReturn` Just WritesMade
+      december' <- monthText w "2026-12"
+      december' `shouldSatisfy` T.isInfixOf "| 2026-12-02 | home | 3.00 | @editor |  |"
+      december' `shouldSatisfy` (not . T.isInfixOf "| 4.00 |")
+
     it "writes the reader as who paid, and gives the sheet's administrators and its author a field for it" $ withWiki sheetText household $ \w -> do
       gate <- newGate
       writes <- newGate

@@ -100,6 +100,15 @@
 -- * A refused expense stays, with why, until the reader tries it again
 --   (the same expense, under a new ticket, at the end of the queue) or
 --   discards it.
+-- * An expense whose write's answer did not arrive ('Unconfirmed') may be
+--   on its page. It stays, with what happened, until the reader adds it
+--   again or discards it, as a refused one does; the machine never sends
+--   it again by itself. The pages listed for its month are read again, as
+--   after a write made: the read kept of each is dropped, and a read of it
+--   out is moved among the dropped reads. A read of the page never takes
+--   the expense out: a row equal to it may be another expense, since two
+--   equal expenses are allowed. For the state told, it counts with the
+--   refused ones ('SomeRefused').
 -- * A change of the reader or of the sheet forgets every expense, the
 --   waiting ones unsent, in the step that takes it. The answer of a write
 --   out for the reader before changes nothing but the turn: the write
@@ -121,6 +130,7 @@ module Wiki.App.Plugin.Budget.Machine
   , WriteTicket (..)
   , Adding (..)
   , AddState (..)
+  , Failure (..)
   , Made (..)
   , WritesNow (..)
   , initial
@@ -242,9 +252,17 @@ data Adding = Adding
 
 -- | 'AddState' is where an expense's write is: waiting for its turn
 -- ('Waiting'), out ('Sending'), made on the page with this id and waiting
--- for a read of it ('Added'), or refused, with why in the reader's words
--- ('NotAdded').
-data AddState = Waiting | Sending | Added PageId | NotAdded Text
+-- for a read of it ('Added'), or answered with no page ('NotAdded'): why,
+-- in the reader's words.
+data AddState = Waiting | Sending | Added PageId | NotAdded Failure
+  deriving stock (Eq, Show)
+
+-- | 'Failure' is why a write answered no page, in the reader's words:
+-- nothing was written, for certain ('Refused'); or the write was sent and
+-- its answer did not arrive, so the page may hold the expense
+-- ('Unconfirmed'). The host's @WriteFailure@ ("Wiki.App.Plugin") as the
+-- machine keeps it.
+data Failure = Refused Text | Unconfirmed Text
   deriving stock (Eq, Show)
 
 -- | 'Made' is a month's page as a write's answer gives it: listed at the
@@ -337,12 +355,12 @@ data Event c
   | -- | The reader asked to add this expense.
     Submitted Expense
   | -- | The answer of the write with this ticket: the page written, its
-    -- address, its new version, and what the surface reads it through; or why nothing
-    -- was written, in the reader's words.
-    Wrote WriteTicket (Either Text (PageId, Address, Version, c))
-  | -- | The reader asked to add a refused expense again.
+    -- address, its new version, and what the surface reads it through; or why it
+    -- answered no page ('Failure').
+    Wrote WriteTicket (Either Failure (PageId, Address, Version, c))
+  | -- | The reader asked to add a refused or unconfirmed expense again.
     AddAgain WriteTicket
-  | -- | The reader discarded a refused expense.
+  | -- | The reader discarded a refused or unconfirmed expense.
     Discarded WriteTicket
   deriving stock (Eq, Show)
 
@@ -442,7 +460,19 @@ stepOnly event model = case event of
     | otherwise -> case find (\a -> a.ticket == ticket && a.state == Sending) model.adding of
         Nothing -> (model, [])
         Just a -> case answer of
-          Left why -> fill (setState ticket (NotAdded why) model)
+          Left why@(Refused _) -> fill (setState ticket (NotAdded why) model)
+          -- The page may hold the expense: the pages listed for its month
+          -- are read again, the reads before dropped, still in flight.
+          Left why@(Unconfirmed _) ->
+            let month = dayPeriod a.expense.day
+                pages = Set.fromList [l.page | l <- months model, l.month == month]
+                outOfPages = Map.filter (\x -> Set.member x.page pages) model.out
+             in fill
+                  (setState ticket (NotAdded why) model)
+                    { reads = Map.withoutKeys model.reads pages
+                    , out = Map.difference model.out outOfPages
+                    , dropped = model.dropped <> map (\x -> x.page) outOfPages
+                    }
           Right (page, address, version, c) ->
             let listed = Listed {page, address, month = dayPeriod a.expense.day, version}
                 -- The reads of the page out now may be older than the

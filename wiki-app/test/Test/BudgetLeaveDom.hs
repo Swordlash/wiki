@@ -13,6 +13,7 @@
 -- the sheet shows a refused expense, a link followed asks whether to leave
 -- and lose it ('Wiki.App.Shell.KindWritesRefused'): Stay keeps the page
 -- and the expense, Leave follows the link; discarded, nothing is asked.
+-- An expense whose save's answer was lost asks the same.
 -- The page view's own rule, that
 -- only the surface mounted now counts, and the machine's, that the state
 -- is told at each change, are tested with them ("Test.BudgetDom",
@@ -195,7 +196,7 @@ spec = describe "a route followed away from a budget's sheet while an expense is
     click view ".wiki-brand"
     quiet
     isJust <$> find view ".leave-waiting" `shouldReturn` True
-    held gate >>= traverse_ (\h -> answer gate h (Left (Unreachable "the network")))
+    held gate >>= traverse_ (\h -> answer gate h (Left Forbidden))
     quiet
     isJust <$> find view ".leave-confirm" `shouldReturn` False
     sheetShown view `shouldReturn` True
@@ -233,7 +234,7 @@ spec = describe "a route followed away from a budget's sheet while an expense is
   it "asks before leaving a refused expense: Stay keeps it, Leave follows the link" $ withSheet $ \view _ _ gate quiet -> do
     addExpense view "4"
     quiet
-    held gate >>= traverse_ (\h -> answer gate h (Left (Unreachable "the network")))
+    held gate >>= traverse_ (\h -> answer gate h (Left Forbidden))
     quiet
     textOf view ".budget-refused .budget-pending-state" >>= (`shouldSatisfy` T.isPrefixOf "Not added: ")
     let asked = do
@@ -253,10 +254,21 @@ spec = describe "a route followed away from a budget's sheet while an expense is
     isJust <$> find view ".leave-confirm" `shouldReturn` False
     sheetShown view `shouldReturn` False
 
-  it "follows a link at once once the refused expense is discarded" $ withSheet $ \view _ _ gate quiet -> do
+  it "asks the same before leaving an expense whose save's answer was lost, which may have been added" $ withSheet $ \view _ _ gate quiet -> do
     addExpense view "4"
     quiet
     held gate >>= traverse_ (\h -> answer gate h (Left (Unreachable "the network")))
+    quiet
+    textOf view ".budget-unconfirmed .budget-pending-state" >>= (`shouldSatisfy` T.isPrefixOf "It may have been added: ")
+    click view ".wiki-brand"
+    quiet
+    textOf view ".leave-confirm p" `shouldReturn` "This page has an expense that was not added. Leave the page and lose it?"
+    sheetShown view `shouldReturn` True
+
+  it "follows a link at once once the refused expense is discarded" $ withSheet $ \view _ _ gate quiet -> do
+    addExpense view "4"
+    quiet
+    held gate >>= traverse_ (\h -> answer gate h (Left Forbidden))
     quiet
     click view ".budget-refused button:not(.retry)"
     quiet

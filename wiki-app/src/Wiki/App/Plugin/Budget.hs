@@ -38,7 +38,11 @@
 -- appends the row to the first page under the sheet titled with the
 -- expense's month, or makes that page, reading the sheet's settings from
 -- the sheet's text as it is when the write runs. A refused expense is
--- shown with why, "Try again" and "Discard". The writes are the
+-- shown with why, "Try again" and "Discard". An expense whose write's
+-- answer did not arrive may be on its page: it is shown as "It may have
+-- been added", with what happened, a link to its month's page, "Add
+-- again" and "Discard", and the month's pages are read again; it is never
+-- sent again by itself. The writes are the
 -- machine's too: one out at a time, in the order asked. The surface tells
 -- the page view their state ('Writes'), so that a link followed while one
 -- is under way waits for it, and one followed while a refused expense is
@@ -335,8 +339,11 @@ surface =
             </label>
           |]
 
-        -- The expenses being added, in the order asked: being added, or
-        -- refused with why, "Try again" and "Discard".
+        -- The expenses being added, in the order asked: being added;
+        -- refused with why, "Try again" and "Discard"; or, when the write's
+        -- answer did not arrive, said to be maybe added, with what
+        -- happened, a link to the month's page to look at, "Add again" and
+        -- "Discard".
         pendingList = case model.adding of
           [] -> []
           as ->
@@ -352,7 +359,15 @@ surface =
                           <button type="button" onClick={{ const (Discard a.ticket) }}>Discard</button>
                         </span>
                       {% end %}
-                      {% if isNothing (refusalOf a.state) %}
+                      {% for what in maybeToList (unconfirmedOf a.state) %}
+                        <span class="budget-pending-state" role="alert">It may have been added: {{ what }}</span>
+                        {% for l in maybeToList (monthPageOf a.expense) %}<span class="budget-pending-page">{{ pageLink l (monthName l.month) }}</span>{% end %}
+                        <span class="budget-pending-actions">
+                          <button type="button" class="retry" onClick={{ const (AddAgain a.ticket) }}>Add again</button>
+                          <button type="button" onClick={{ const (Discard a.ticket) }}>Discard</button>
+                        </span>
+                      {% end %}
+                      {% if isNothing (refusalOf a.state) && isNothing (unconfirmedOf a.state) %}
                         <span class="budget-pending-state" role="status">Adding…</span>
                       {% end %}
                     </li>
@@ -360,6 +375,9 @@ surface =
                 </ul>
               |]
             ]
+        -- The page an expense of this month is written to: the first the
+        -- sheet lists for its month, if it lists one.
+        monthPageOf e = find (\l -> l.month == dayPeriod e.day) (M.months model)
         pendingText e = T.intercalate " · " (filter (not . T.null) [dayText e.day, e.category, amountText settings e.amount, if settings.settlement then payerText e.payer else "", e.note])
 
         -- The view's switch, and the order of the list.
@@ -637,9 +655,11 @@ surface =
           (\write -> Machine.run (write (expenseWrite expense)))
           ( \case
               Right (Right c) -> M.Wrote ticket (Right (c.page.id, M.Address (linkAddress c.link), M.Version c.page.updatedAt, c))
-              Right (Left (Refused why)) -> M.Wrote ticket (Left why)
-              Right (Left (Unconfirmed what)) -> M.Wrote ticket (Left what)
-              Left _ -> M.Wrote ticket (Left "The expense could not be written.")
+              Right (Left (Refused why)) -> M.Wrote ticket (Left (M.Refused why))
+              Right (Left (Unconfirmed what)) -> M.Wrote ticket (Left (M.Unconfirmed what))
+              -- The write stopped with an exception: it may have been
+              -- sent, so the page may hold the expense.
+              Left _ -> M.Wrote ticket (Left (M.Unconfirmed "The expense's write stopped before its answer. Look at the month's page before adding it again."))
           )
       M.TellWrites now -> Machine.Now (Sync.raise (Writes (writesState now)))
       M.ListAgain -> Machine.Now (Sync.raise PageMade)
@@ -765,14 +785,25 @@ fieldName = \case
 isoText :: Day -> Text
 isoText = toS . iso8601Show
 
--- | The class of an expense being added: refused or not.
+-- | The class of an expense being added: refused, unconfirmed (which is
+-- styled as refused), or neither.
 pendingClass :: M.AddState -> Text
-pendingClass st = if isJust (refusalOf st) then "budget-pending-expense budget-refused" else "budget-pending-expense"
+pendingClass = \case
+  M.NotAdded (M.Refused _) -> "budget-pending-expense budget-refused"
+  M.NotAdded (M.Unconfirmed _) -> "budget-pending-expense budget-refused budget-unconfirmed"
+  _ -> "budget-pending-expense"
 
 -- | Why an expense was not added, if it was refused.
 refusalOf :: M.AddState -> Maybe Text
 refusalOf = \case
-  M.NotAdded why -> Just why
+  M.NotAdded (M.Refused why) -> Just why
+  _ -> Nothing
+
+-- | What happened to an expense whose write's answer did not arrive, if
+-- that is its state.
+unconfirmedOf :: M.AddState -> Maybe Text
+unconfirmedOf = \case
+  M.NotAdded (M.Unconfirmed what) -> Just what
   _ -> Nothing
 
 -- | A month's page, read for a month and parsed under the sheet's

@@ -42,12 +42,17 @@
 -- the writes sent in the order asked; an expense made leaves only once a
 -- read of its page asked after its write is kept (or the period does not
 -- cover its month), and then the rows shown hold it; a refused expense
--- stays until it is tried again or discarded; a change of the reader or
+-- stays until it is tried again or discarded; an expense whose answer was
+-- lost (after its write was made, or before) stays as unconfirmed until
+-- it is added again or discarded, is never sent again by the machine
+-- itself, counts with the refused ones for the state told, and has the
+-- reads kept of its month's pages dropped, so that they are read again;
+-- a change of the reader or
 -- the sheet leaves no expense and sends no write; each change of the
 -- writes' state is told, and only a change; the host is asked to list the
 -- pages again exactly when a write made a page the input does not list.
 -- Once the events stop and every write and read has answered, nothing is
--- being added but what was refused.
+-- being added but what was refused or unconfirmed.
 module Test.BudgetMachine (spec) where
 
 import Data.List (elemIndex)
@@ -93,6 +98,9 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
             . cover 20 (sim.writesMade > 0) "an expense written"
             . cover 10 (sim.pagesMade > 0) "a month's page made by a write"
             . cover 10 (sim.writesRefused > 0) "an expense refused"
+            . cover 5 (sim.lostAfter > 0) "an expense written, its answer lost"
+            . cover 5 (sim.lostBefore > 0) "an expense's answer lost before anything was written"
+            . cover 3 (sim.unconfirmedAgain > 0) "an unconfirmed expense added again"
             . cover 5 (sim.addedAgain > 0) "a refused expense tried again"
             . cover 15 (sim.leftAfterRead > 0) "an expense made, shown from its page's read"
             . cover 5 (sim.writeAcross > 0) "a write out across a change of reader or sheet"
@@ -242,9 +250,9 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
         (m3, e3) = step (Submitted (expenseOf 1 1 2)) m2
     e2 `shouldBe` [WriteExpense (WriteTicket 0) (expenseOf 0 0 1), TellWrites UnderWay]
     e3 `shouldBe` []
-    let (m4, e4) = step (Wrote (WriteTicket 0) (Left "refused")) m3
+    let (m4, e4) = step (Wrote (WriteTicket 0) (Left (Refused "refused"))) m3
     e4 `shouldBe` [WriteExpense (WriteTicket 1) (expenseOf 1 1 2)]
-    map (\a -> a.state) m4.adding `shouldBe` [NotAdded "refused", Sending]
+    map (\a -> a.state) m4.adding `shouldBe` [NotAdded (Refused "refused"), Sending]
     -- Tried again: at the end of the queue, under a new ticket, after the
     -- one out.
     let (m5, e5) = step (AddAgain (WriteTicket 0)) m4
@@ -473,7 +481,8 @@ emptyMonth = Month {table = Nothing, rows = [], outside = []}
 -- signs in, or another sheet is shown; the reader's day moves on, or is
 -- one of a week over the end of a month; the reader tries the failed
 -- reads again. And for the writes: the reader adds an expense; the write
--- out answers, made or refused by the network; someone else saves an
+-- out answers, made, refused, or with its answer lost after the page was
+-- written or before anything was; someone else saves an
 -- expense on a page; the reader tries a refused expense again (the one at
 -- this place among them), or discards it.
 data Move
@@ -504,11 +513,17 @@ data Move
   | Jump Day
   | Again
   | Submit Int Int Int
-  | WriteAnswer Bool
+  | WriteAnswer HostAnswer
   | OtherAdd Int Int
   | TryAdding Int
   | Throw Int
   deriving stock (Show)
+
+-- | 'HostAnswer' is how the write out answers: made, refused with nothing
+-- written, or its answer lost (unconfirmed) after the host wrote the page
+-- or before it wrote anything.
+data HostAnswer = Written | Turned | LostAfter | LostBefore
+  deriving stock (Eq, Show)
 
 -- | The months a page may be made or renamed for, by their place.
 monthAt :: Int -> YearMonth
@@ -534,7 +549,7 @@ genMove =
     , (1, Jump <$> elements [fromGregorian 2026 10 29, fromGregorian 2026 11 30, fromGregorian 2026 12 31, fromGregorian 2027 1 1])
     , (1, pure Again)
     , (3, Submit <$> choose (0, 5) <*> choose (0, 3) <*> choose (1, 40))
-    , (4, WriteAnswer <$> frequency [(5, pure True), (1, pure False)])
+    , (4, WriteAnswer <$> frequency [(5, pure Written), (1, pure Turned), (1, pure LostAfter), (1, pure LostBefore)])
     , (1, OtherAdd <$> choose (0, 30) <*> choose (0, 5))
     , (1, TryAdding <$> choose (0, 2))
     , (1, Throw <$> choose (0, 2))
@@ -633,6 +648,12 @@ data Sim = Sim
   , writesMade :: Int
   , pagesMade :: Int
   , writesRefused :: Int
+  , lostAfter :: Int
+  -- ^ The writes made whose answer was lost.
+  , lostBefore :: Int
+  -- ^ The writes whose answer was lost before anything was written.
+  , unconfirmedAgain :: Int
+  -- ^ The unconfirmed expenses added again.
   , addedAgain :: Int
   , leftAfterRead :: Int
   , writeAcross :: Int
@@ -699,6 +720,9 @@ start =
       , writesMade = 0
       , pagesMade = 0
       , writesRefused = 0
+      , lostAfter = 0
+      , lostBefore = 0
+      , unconfirmedAgain = 0
       , addedAgain = 0
       , leftAfterRead = 0
       , writeAcross = 0
@@ -790,25 +814,37 @@ playMove (sim, checks) = \case
           (changed sim pid (\q -> q {body = text}), checks)
     _ -> (sim, checks)
   Submit d c a -> stepped sim checks (Submitted (expenseOf d c a))
-  WriteAnswer ok -> case sim.writesOut of
+  WriteAnswer how -> case sim.writesOut of
     (ticket, sent) : rest ->
-      let (server', answer) = if ok then hostWrite sim.server sent.sentBy sent.sentSheet sent.expense else (sim.server, Left "The server could not be reached.")
+      let (server0, written) = hostWrite sim.server sent.sentBy sent.sentSheet sent.expense
+          lost = Left (Unconfirmed "The connection dropped before the answer.")
+          (server', answer) = case how of
+            Written -> (server0, first Refused written)
+            Turned -> (sim.server, Left (Refused "The server could not be reached."))
+            -- The host wrote the page (or refused the write), and its
+            -- answer was lost.
+            LostAfter -> (server0, lost)
+            LostBefore -> (sim.server, lost)
           madeNew = either (const False) (\(p, _, _, _) -> Map.notMember p sim.server.onServer) answer
           ofNow = sent.sentEra == sim.era
           counted =
             sim
               { server = server'
               , writesOut = rest
-              , writtenPages = either (const identity) (\(p, _, _, _) -> Set.insert p) answer sim.writtenPages
+              , writtenPages = (if how `elem` [Written, LostAfter] then either (const identity) (\(p, _, _, _) -> Set.insert p) written else identity) sim.writtenPages
               , writesMade = sim.writesMade + (if ofNow && isRight answer then 1 else 0)
               , pagesMade = sim.pagesMade + (if ofNow && madeNew then 1 else 0)
-              , writesRefused = sim.writesRefused + (if ofNow && isLeft answer then 1 else 0)
+              , writesRefused = sim.writesRefused + (if ofNow && answer == Left (Refused "The server could not be reached.") then 1 else 0)
+              , lostAfter = sim.lostAfter + (if ofNow && how == LostAfter && isRight written then 1 else 0)
+              , lostBefore = sim.lostBefore + (if ofNow && how == LostBefore then 1 else 0)
               , readOutAtWrite = sim.readOutAtWrite + (case answer of Right (p, _, _, _) | ofNow, any (\x -> x.page == p) (Map.elems sim.model.out) -> 1; _ -> 0)
               }
        in stepped counted checks (Wrote ticket answer)
     [] -> (sim, checks)
   TryAdding n -> case drop (n `mod` max 1 (length (refusedIn sim.model))) (refusedIn sim.model) of
-    t : _ -> stepped sim {addedAgain = sim.addedAgain + 1} checks (AddAgain t)
+    t : _ ->
+      let unconfirmed = any (\a -> a.ticket == t && isUnconfirmed a.state) sim.model.adding
+       in stepped sim {addedAgain = sim.addedAgain + 1, unconfirmedAgain = sim.unconfirmedAgain + (if unconfirmed then 1 else 0)} checks (AddAgain t)
     [] -> (sim, checks)
   Throw n -> case drop (n `mod` max 1 (length (refusedIn sim.model))) (refusedIn sim.model) of
     t : _ -> stepped sim checks (Discarded t)
@@ -853,13 +889,20 @@ playMove (sim, checks) = \case
               else s
        in timed s' cs (Inputs (given s'))
 
--- | Why an expense was refused, if it was.
-refusalOf :: AddState -> Maybe Text
+-- | Why an expense was refused, or what happened to its unconfirmed
+-- write, if either.
+refusalOf :: AddState -> Maybe Failure
 refusalOf = \case
   NotAdded why -> Just why
   _ -> Nothing
 
--- | The tickets of the refused expenses, in order.
+-- | Whether an expense's write answered that it may have been made.
+isUnconfirmed :: AddState -> Bool
+isUnconfirmed = \case
+  NotAdded (Unconfirmed _) -> True
+  _ -> False
+
+-- | The tickets of the refused and unconfirmed expenses, in order.
 refusedIn :: Model c -> [WriteTicket]
 refusedIn model = [a.ticket | a <- model.adding, NotAdded _ <- [a.state]]
 
@@ -894,7 +937,7 @@ stepped sim checks event =
             let pages = map (\(_, sent) -> sent.page) sim'.pending
              in (length sim'.pending <= outAtOnce && length pages == Set.size (Set.fromList pages))
                   .&&. (Set.fromList (map fst sim'.pending) === (Map.keysSet model.out <> Map.keysSet model.dropped))
-        , counterexample ("each read of a page listed in a month the period covers, not held at its version under the settings of now, out under its ticket, " <> when') $
+        , counterexample ("each read of a page listed in a month the period covers, not held at its version under the settings of now (or of a month an unconfirmed write may have written), out under its ticket, " <> when') $
             conjoin
               [ case [l | l <- months model, l.page == p] of
                   [l] ->
@@ -902,13 +945,13 @@ stepped sim checks event =
                       (asked == l.month)
                         && (s == model.input.settings)
                         && maybe False (\per -> l.month `elem` monthsOf per) (period model)
-                        && (epochChanged || not (heldIn prior {input = model.input} l) || (event == Retry && failedIn prior l))
+                        && (epochChanged || not (heldIn prior {input = model.input} l) || (event == Retry && failedIn prior l) || l.page `elem` writtenOn)
                         && Map.lookup t model.out == Just Asked {page = p, address = l.address, month = l.month, version = l.version, settings = s}
                   other -> counterexample (show other) False
               | ReadMonth t p asked s <- reads'
               ]
         , counterexample ("a page read once at an address, a version and settings under one reader and sheet, and once more for each try again or answer dropped, " <> when') $
-            conjoin [counterexample (show k) (n <= 1 + Map.findWithDefault 0 k sim'.allowed) | (k, n) <- Map.toList sim'.readCounts]
+            conjoin [counterexample (show k) (n <= 1 + Map.findWithDefault 0 k allowed') | (k, n) <- Map.toList sim'.readCounts]
         , counterexample ("a read kept only from its own answer, under the reader and sheet of now, at what it was asked for, " <> when') $
             conjoin
               [ case event of
@@ -960,7 +1003,21 @@ stepped sim checks event =
               | (a, Just p) <- gone
               ]
               .&&. conjoin [counterexample ("left neither made nor refused: " <> show a) False | (a, Nothing) <- gone, isNothing (refusalOf a.state)]
-        , counterexample ("a refused expense stays until it is tried again or discarded, " <> when') $
+        , counterexample ("an unconfirmed expense: the reads kept of its month's pages dropped, to be read again, " <> when') $
+            conjoin
+              [ counterexample (show p) (Map.notMember p model.reads)
+              | Wrote _ (Left (Unconfirmed _)) <- [event]
+              , not epochChanged
+              , p <- writtenOn
+              ]
+        , counterexample ("an unconfirmed expense never sent again by the machine itself, " <> when') $
+            conjoin
+              [ counterexample (show t) (t `notElem` [a.ticket | a <- prior.adding, isUnconfirmed a.state])
+              | WriteExpense t _ <- effects
+              ]
+        , counterexample ("an unconfirmed expense counted with the refused ones for the state told, " <> when') $
+            not (any (isUnconfirmed . (\a -> a.state)) model.adding) || writesNow model /= AllMade
+        , counterexample ("a refused or unconfirmed expense stays until it is tried again or discarded, " <> when') $
             conjoin
               [ counterexample (show a) (event == AddAgain a.ticket || event == Discarded a.ticket)
               | not epochChanged
@@ -997,11 +1054,22 @@ stepped sim checks event =
         , Just sent <- [Map.lookup t sim.sentLog]
         , [(l.address, l.month, l.version) | l <- months prior, l.page == sent.page] /= [(sent.address, sent.month, sent.version)] || sent.settings /= prior.input.settings
         ]
+      -- The reads allowed once more, with those this step allows: an
+      -- unconfirmed write's pages are read again in the step that takes
+      -- its answer.
+      allowed' = foldl' (\m k -> Map.insertWith (+) k 1 m) sim'.allowed (dropped <> droppedNow <> replaced <> writtenOver <> forgotten)
       -- A write made drops the read kept of its page and the reads of it
-      -- out: the page may be read once more at those.
+      -- out, and an unconfirmed one those of the pages listed for its
+      -- month: the page may be read once more at those.
+      writtenOn = case event of
+        Wrote _ (Right (p, _, _, _)) -> [p]
+        Wrote t (Left (Unconfirmed _))
+          | Just a <- find (\a -> a.ticket == t && a.state == Sending) prior.adding ->
+              [l.page | l <- months prior, l.month == dayPeriod a.expense.day]
+        _ -> []
       writtenOver =
         [ k
-        | Wrote _ (Right (p, _, _, _)) <- [event]
+        | p <- writtenOn
         , k <-
             [keyOf sim.era p old.address old.version old.settings | Just old <- [Map.lookup p prior.reads], Map.notMember p model.reads]
               <> [keyOf sent.sentEra sent.page sent.address sent.version sent.settings | (t, a) <- Map.toList prior.out, a.page == p, Map.notMember t model.out, Just sent <- [Map.lookup t sim.sentLog]]
@@ -1079,7 +1147,7 @@ stepped sim checks event =
           , readAgain = sim'.readAgain + length askedAgain
           , obsolete = obsolete'
           , movedBack = sim'.movedBack + length cameBack
-          , allowed = foldl' (\m k -> Map.insertWith (+) k 1 m) sim'.allowed (dropped <> droppedNow <> replaced <> writtenOver <> forgotten)
+          , allowed = allowed'
           , told = fromMaybe sim'.told (lastMay [n | TellWrites n <- effects])
           , leftAfterRead = sim'.leftAfterRead + length [() | (_, Just p) <- gone, Map.member p model.reads]
           , madeReadKept = sim'.madeReadKept + length (filter (`Map.member` model.reads) madeUnlisted)
@@ -1168,18 +1236,18 @@ drain played0 =
             conjoin [counterexample (show p) (readsAfter p === 1) | p <- toList failedNow]
         , counterexample "every page of the period shows what the server holds now" $
             maybe [] (\s -> s.pages) (shown sim.model) === expected
-        , counterexample "nothing is being added but what was refused, and that is told" $
+        , counterexample "nothing is being added but what was refused or unconfirmed, and that is told" $
             ([a | a <- sim.model.adding, isNothing (refusal a.state)], sim.told) === ([], writesNow sim.model)
         ]
    in (sim, final <> checks)
   where
     answerAll (s, cs)
       | null s.pending && null s.writesOut = (s, cs)
-      | null s.pending = answerAll (play (s, cs) (WriteAnswer True))
+      | null s.pending = answerAll (play (s, cs) (WriteAnswer Written))
       | otherwise = answerAll (play (s, cs) (Answer 0 True))
     writeAll (s, cs)
       | null s.writesOut = (s, cs)
-      | otherwise = writeAll (play (s, cs) (WriteAnswer True))
+      | otherwise = writeAll (play (s, cs) (WriteAnswer Written))
     refusal = \case
       NotAdded why -> Just why
       _ -> Nothing

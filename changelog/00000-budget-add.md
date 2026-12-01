@@ -39,6 +39,11 @@ title: Add an expense from a budget's sheet
   first: "This page has an expense that was not added. Leave the page and
   lose it?", with Leave and Stay; closing the tab asks too.
 
+- When the answer to adding an expense is lost on the way (the connection
+  dropped), the expense stays under the form as "It may have been added",
+  with a link to the month's page to look at, and "Add again" and
+  "Discard"; it is never added a second time by itself.
+
 - A link followed while an expense is being added waits for it: the page
   says a change is being saved, then opens the page you asked for once it
   is saved, or stays on the sheet and shows why when it could not be. A

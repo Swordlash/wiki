@@ -44,9 +44,11 @@ title: Budgets, sheets of expenses by week, month and year
   week or month, with the total. For the sheet above, the month shows
   "home 2100.00 PLN, food 42.50 PLN, Total 2142.50 PLN". A row it cannot
   read, such as a day of another month, is listed under "Not counted"
-  with why and a link to its page. If two pages have the same month, both
-  are counted and the sheet says so. Notes are shown with their links and
-  emphasis.
+  with why and a link to its page, and so is a page that has no table of
+  expenses. If two pages have the same month, both are read and the sheet
+  says so. A note is shown with its emphasis and its links to other
+  sites; anything else in it, such as a link to a wiki page or an image,
+  is shown as text, and the month's page has it whole.
 
 - Budgets are a built-in plugin. You can turn it off in Settings, under
   "Plugins", and the administrator can turn it off for the whole wiki.

@@ -75,15 +75,14 @@ import Halogen.Machine qualified as Machine
 import Halogen.Sync qualified as Sync
 import Halogen.TH (hh)
 import Protolude hiding (State)
-import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindOutput (..), KindView (..), Link, LinkClick, Manifest (..), PageText (..), PageWrite (..), Plugin (..), PluginId, ReaderClock (..), Target (..), WritesState (..), attr, builtin, followLink, kindData, linkProps)
+import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindOutput (..), KindView (..), Link, LinkClick, Manifest (..), PageText (..), PageWrite (..), Plugin (..), PluginId, ReaderClock (..), Target (..), WritesState (..), attr, builtin, followLink, kindData, linkAddress, linkProps)
 import Wiki.App.Plugin.Budget.Machine qualified as M
 import Wiki.Core.Budget (Category (..), Expense (..), Month (..), Payer (..), Row (..), Settings (..), YearMonth, appendExpense, categoryOf, monthName, readSettings, rowProblemText, writeErrorText)
 import Wiki.Core.Budget.Amount (currencyCode, minorDigits, readAmount, writeAmount)
 import Wiki.Core.Budget.Sums (CategorySum (..), Period (..), SortBy (..), Stretch (..), Sums (..), View (..), monthOfTitle, monthTitle)
 import Wiki.Core.Id (PageId (..))
 import Wiki.Core.Markdown.Ast (Block (..), Inline (..), classes, mentionsWhole, plainText)
-import Wiki.Core.Markdown.Link (LinkTarget (..))
-import Wiki.Core.Markdown.Render (Options (..), defaultOptions, renderBlocks)
+import Wiki.Core.Markdown.Render (defaultOptions, renderBlocks)
 import Wiki.Core.Page (Page (..), PageSummary (..))
 import Wiki.Core.PageKind (budgetKind)
 import Wiki.Core.User qualified as User
@@ -111,14 +110,16 @@ manifest = builtin "budget" "Budgets" "A kind of page that sums expenses by cate
 -- | What the machine is told of the surface's input, made from the
 -- input's data, without the reads and the clock: the reader's session,
 -- the sheet's page, every page under it whose title is a month (a
--- template is none) with the time of its latest version as the list gives
--- it, in the space's order, and the settings read from the sheet's text.
+-- template is none) with its address and the time of its latest version
+-- as the list gives them, in the space's order, and the settings read from
+-- the sheet's text. The address is the one 'Child''s link leads to: the
+-- host makes the child's read at the same address.
 machineInput :: KindData -> M.Input
 machineInput given =
   M.Input
     { reader = given.reader
     , sheet = given.page.id
-    , months = [M.Listed {page = c.page.id, month = m, version = M.Version c.page.updatedAt} | c <- given.under, not c.page.template, Just m <- [monthOfTitle c.page.title]]
+    , months = [M.Listed {page = c.page.id, address = M.Address (linkAddress c.link), month = m, version = M.Version c.page.updatedAt} | c <- given.under, not c.page.template, Just m <- [monthOfTitle c.page.title]]
     , settings = readSettings given.page.body
     }
 
@@ -551,17 +552,19 @@ surface =
           (gets (\st -> st.input.write))
           (\write -> Machine.run (write (expenseWrite expense)))
           ( \case
-              Right (Right c) -> M.Wrote ticket (Right (c.page.id, M.Version c.page.updatedAt, c))
+              Right (Right c) -> M.Wrote ticket (Right (c.page.id, M.Address (linkAddress c.link), M.Version c.page.updatedAt, c))
               Right (Left why) -> M.Wrote ticket (Left why)
               Left _ -> M.Wrote ticket (Left "The expense could not be written.")
           )
       M.TellWrites now -> Machine.Now (Sync.raise (Writes (writesState now)))
       M.ListAgain -> Machine.Now (Sync.raise PageMade)
 
--- | The page under the sheet with this id, as the input lists it, or else
--- as a write made it ('M.made'): what it is read through, and its link.
+-- | The page under the sheet with this id, as a write made it while the
+-- machine lists it so ('M.made'), else as the input lists it: what it is
+-- read through, at the address the machine asked the read for, and its
+-- link.
 childOf :: State m -> PageId -> Maybe (Child m)
-childOf st page = find (\c -> c.page.id == page) st.input.under <|> ((\w -> w.child) <$> Map.lookup page (Machine.current st.machine).made)
+childOf st page = ((\w -> w.child) <$> Map.lookup page (Machine.current st.machine).made) <|> find (\c -> c.page.id == page) st.input.under
 
 -- | The write of an expense: to the first page under the sheet titled with
 -- its month, or a page made so. The settings are read from the sheet's
@@ -700,38 +703,59 @@ payerText = \case
   Login l -> "@" <> l
   Named t -> t
 
--- | An expense's note, drawn as the wiki draws a paragraph's inlines:
--- emphasis, code, and links to an absolute address ('noteShown'). A link
--- in raw HTML to any other address is drawn without its address, as a
--- link that leads nowhere. Mentions are drawn as text.
+-- | An expense's note, drawn as the wiki draws a paragraph's inlines,
+-- from what 'noteShown' keeps of it. The renderer's own resolver is
+-- enough: the only links left are to an absolute address, and no raw HTML
+-- or image is left.
 noteOf :: Expense -> [HH.HTML w i]
-noteOf e = renderBlocks defaultOptions {resolveLink = \dest -> if absoluteAddress dest then External dest else Unresolved} [Plain (noteShown e.noteInlines)]
+noteOf e = renderBlocks defaultOptions [Plain (noteShown e.noteInlines)]
 
--- | A note's inlines as the sheet draws them: a link only when its
--- destination is an absolute address ('absoluteAddress'), and every other
--- link, a wiki link (@[[…]]@) and an image as its text. A note is written
--- on its month's page, and a link relative to that page, or one that
--- starts with @/@, would lead elsewhere from the sheet: the browser
--- resolves it against the wiki's base address, and a wiki served under a
--- prefix is bypassed. A plugin's surface has no resolver for a page's
--- links. The note as written, with its links, is on the month's page,
--- which the sheet links to.
+-- | A note's inlines as the sheet draws them. 'noteShown' is a
+-- whitelist: it keeps text, spaces and line breaks, emphasis, strong,
+-- strikeout, an inline spoiler, an emoji, inline code, math, a mention,
+-- and a link whose destination is an absolute address
+-- ('absoluteAddress'), each with this rule applied to the inlines inside.
+-- Any other link, a wiki link (@[[…]]@) included, is drawn as its text,
+-- with the rule applied inside. Every other inline becomes its plain text
+-- ('plainText'). That is the case of raw HTML, a footnote reference, an
+-- image, a pause, and any kind of inline the wiki's tree gains later: the
+-- last case of the function is a wildcard to plain text, so a new kind is
+-- shown as text until it is added to the whitelist.
+--
+-- Why: a note is written on its month's page, and the sheet shows it
+-- elsewhere. A link relative to that page, or one that starts with @/@,
+-- would lead elsewhere from the sheet: the browser resolves it against
+-- the wiki's base address, and a wiki served under a prefix is bypassed.
+-- A plugin's surface has no resolver for a page's links. A footnote
+-- reference links to a footnote that is not on the sheet. Raw HTML may
+-- load an image or a video when the sheet is opened. The note as written
+-- is on the month's page, which the sheet links to.
+--
+-- Raw HTML becomes nothing, which is its plain text: each tag is an
+-- inline of its own, so the text between the tags stays, as the month's
+-- page shows it, and the tags, which that page never shows, go.
 noteShown :: [Inline] -> [Inline]
 noteShown = joinText . concatMap shownInline
   where
     shownInline = \case
+      Str t -> [Str t]
+      SoftBreak -> [SoftBreak]
+      LineBreak -> [LineBreak]
+      Emph xs -> [Emph (noteShown xs)]
+      Strong xs -> [Strong (noteShown xs)]
+      Strikeout xs -> [Strikeout (noteShown xs)]
+      Hidden xs -> [Hidden (noteShown xs)]
+      Emoji keyword emoji -> [Emoji keyword emoji]
+      Code attrs code -> [Code attrs code]
+      Math kind tex -> [Math kind tex]
+      Mention login -> [Mention login]
       Link attrs dest title xs
         | "wikilink" `notElem` classes attrs
         , absoluteAddress dest ->
             [Link attrs dest title (noteShown xs)]
         | otherwise -> noteShown xs
-      Image _ _ _ xs -> [Str t | let t = plainText xs, not (T.null t)]
-      Emph xs -> [Emph (noteShown xs)]
-      Strong xs -> [Strong (noteShown xs)]
-      Strikeout xs -> [Strikeout (noteShown xs)]
-      Hidden xs -> [Hidden (noteShown xs)]
-      Marked attrs xs -> [Marked attrs (noteShown xs)]
-      x -> [x]
+      -- Everything else, and any kind of inline added later.
+      x -> [Str t | let t = plainText [x], not (T.null t)]
     -- Adjacent text made one 'Str', as the parser makes it.
     joinText = \case
       Str a : Str b : rest -> joinText (Str (a <> b) : rest)

@@ -8,7 +8,8 @@
 -- nothing without a clock, as in the page the server renders. With a
 -- clock it reads the pages of the period's months, both pages of a month
 -- that has two; lists the period's expenses, by date or by category, a
--- note's link only to an absolute address; says which rows and lines it
+-- note with its links to an absolute address only, and with nothing of
+-- raw HTML that loads anything; says which rows and lines it
 -- could not count, which page holds no table of expenses, and which page
 -- could not be read, with "Try again"; and sums the period per category or per stretch
 -- once no page is being read. A change of view reads only the months not
@@ -55,7 +56,7 @@ import Wiki.App.View.NewPage qualified as NewPage
 import Wiki.App.View.Page qualified as Page
 import Wiki.Core.Budget qualified as Budget
 import Wiki.Core.Id (PageId, UserId (..))
-import Wiki.Core.Markdown.Ast (Inline (..))
+import Wiki.Core.Markdown.Ast (Inline (..), MathKind (..))
 import Wiki.Core.Page (PageSummary (..))
 import Wiki.Core.Page qualified as P
 import Wiki.Core.PageKind (budgetKind)
@@ -121,13 +122,17 @@ october =
 
 -- | A December page whose note has a link of each kind: to an absolute
 -- address, relative to the page, from the wiki's root, a wiki link, an
--- image, an e-mail address, and a link in raw HTML.
+-- image, an e-mail address, and a link in raw HTML; raw HTML that would
+-- load something (an image, a video, an audio player, a frame, an
+-- object); and a footnote reference, with its footnote under the table.
 noted :: Text
 noted =
   T.unlines
     [ "| Day | Category | Amount | Paid by | Note |"
     , "|---|---|--:|---|---|"
-    , "| 2026-12-01 | home | 2100.00 | @ania | [Rent](https://example.org/rent), [receipt](receipt.pdf), [team](/team), [[Groceries]], ![photo](photo.png), [mail](mailto:ann@example.org), <a href=\"/x\">raw</a> |"
+    , "| 2026-12-01 | home | 2100.00 | @ania | [Rent](https://example.org/rent), [receipt](receipt.pdf), [team](/team), [[Groceries]], ![photo](photo.png), [mail](mailto:ann@example.org), <a href=\"/x\">raw</a>, <img src=\"https://example.org/x.png\">, <video src=\"https://example.org/v.mp4\"></video>, <audio src=\"https://example.org/a.mp3\"></audio>, <video><source src=\"https://example.org/s.mp4\"></video>, <iframe src=\"https://example.org/f\"></iframe>, <object data=\"https://example.org/o\"></object>, taxi[^1] |"
+    , ""
+    , "[^1]: Paid in cash."
     ]
 
 -- | A December page whose table's header has a typo: no table of
@@ -226,7 +231,8 @@ adminReading = Reading {id = "user-admin", login = "admin", name = "Ada Admin", 
 
 -- | The surface's input for a reader, with the host's real write of a page
 -- under the sheet, held in a gate by the month's title until the test
--- lets it run ('Right') or refuses it with why ('Left').
+-- lets it run ('Right') or refuses it with why ('Left'). The read of the
+-- page the write answers is held in the gate of the reads.
 writingInput :: Wiki -> Gate PageId (Either Text PageText) -> Gate Text (Either Text ()) -> Maybe ReaderClock -> Reading -> IO (KindInput (MemWiki MemDOM))
 writingInput w gate writes time who = do
   base <- inputOf w gate time
@@ -234,12 +240,16 @@ writingInput w gate writes time who = do
       ref = PageRef {space = w.team.id, path = [w.sheet.slug], page = w.sheet.id, route = pageRoute (spacePathOf w.spaces w.team.id) [w.sheet.slug]}
   pure
     base
-      { write = \pw -> liftIO (hold writes pw.title) >>= either (pure . Left) (const (ownWrite ctx budgetKind ref pw))
+      { write = \pw -> liftIO (hold writes pw.title) >>= either (pure . Left) (const (fmap heldRead <$> ownWrite ctx budgetKind ref pw))
       , user = Just (UserId who.id)
       , login = Just (User.Login who.login)
       , displayName = Just who.name
       , mayAdminister = who.administers
       }
+  where
+    -- The page written is read through the gate too, as the pages the
+    -- input lists are.
+    heldRead c = c {readText = liftIO (hold gate c.page.id)}
 
 -- | Let every write the gate holds run.
 writeHeld :: Gate Text (Either Text ()) -> IO ()
@@ -383,18 +393,20 @@ spec = describe "a budget's sheet" $ do
       ps <- orPanic <$> runMemDOM (run w.wiki (listPages w.team.id))
       readIORef w.went `shouldReturn` [pageRouteOf w.spaces w.team ps c.id | c <- ps, c.title == "2026-10"]
 
-    it "draws a note's links only to an absolute address, and every other link, wiki link and image as its text" $ withWiki sheetText [("2026-12", noted)] $ \w -> do
+    it "draws a note's links only to an absolute address, and every other link, wiki link, image, raw HTML and footnote reference as its text" $ withWiki sheetText [("2026-12", noted)] $ \w -> do
       gate <- newGate
       input <- inputOf w gate (Just (stopped noon))
       withView (run w.wiki) surface input $ \view -> do
         settleHolding view (holds gate)
         answerHeld w gate
         settleHolding view (holds gate)
-        column view "budget-note" `shouldReturn` ["Rent, receipt, team, Groceries, photo, mail, raw"]
+        -- Nothing that loads anything.
+        filterM (\tag -> isJust <$> find view (".budget-note " <> tag)) ["img", "video", "audio", "iframe", "source", "object"] `shouldReturn` []
+        -- Every anchor has an address, and an absolute one.
         anchors <- findAll view ".budget-note a"
         hrefs <- traverse (N.attribute "href") anchors
-        catMaybes hrefs `shouldBe` ["https://example.org/rent", "mailto:ann@example.org"]
-        isJust <$> find view ".budget-note img" `shouldReturn` False
+        hrefs `shouldBe` [Just "https://example.org/rent", Just "mailto:ann@example.org"]
+        column view "budget-note" `shouldReturn` ["Rent, receipt, team, Groceries, photo, mail, raw, , , , , , , taxi"]
 
     it "says, under Not counted, which page has no table of expenses, one entry a page" $ withWiki sheetText [("2026-12", typo), ("2026-12", "Just notes, no table.\n")] $ \w -> do
       gate <- newGate
@@ -447,6 +459,21 @@ spec = describe "a budget's sheet" $ do
         settleHolding view (holds gate)
         isJust <$> find view ".budget-failed" `shouldReturn` False
         lastMay <$> summaryRows view `shouldReturn` Just ("Total", "2152.50 PLN")
+
+    it "reads a page again at its new address when its read made at the old one fails" $ withWiki sheetText [("2026-12", december)] $ \w -> do
+      gate <- newGate
+      input <- inputOf w gate (Just (stopped noon))
+      withView (run w.wiki) surface input $ \view -> do
+        settleHolding view (holds gate)
+        heldOf w gate `shouldReturn` ["2026-12"]
+        -- The page moves, at the same version, while its read is out.
+        setInput view input {under = [Child {page = c.page, link = linkTo w.router Unknown, readText = c.readText} | c <- input.under]}
+        settleHolding view (holds gate)
+        heldOf w gate `shouldReturn` ["2026-12"]
+        held gate >>= traverse_ (\h -> answer gate h (Left "Another page is at this page's address now."))
+        settleHolding view (holds gate)
+        isJust <$> find view ".budget-failed" `shouldReturn` False
+        heldOf w gate `shouldReturn` ["2026-12"]
 
     it "shows who paid only with settlement on" $ withWiki (T.replace "Settlement: on" "Settlement: off" sheetText) household $ \w -> do
       gate <- newGate
@@ -563,6 +590,9 @@ spec = describe "a budget's sheet" $ do
         quiet
         -- The page made is read through the write's answer, not the input.
         monthText w "2026-12" `shouldReturn` "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n| 2026-12-02 | home | 5.00 | @editor |  |\n"
+        heldOf w gate `shouldReturn` ["2026-12"]
+        answerHeld w gate
+        quiet
         isJust <$> find view ".budget-pending" `shouldReturn` False
         column view "budget-amount" `shouldReturn` ["5.00 PLN"]
         findAll view ".budget-month" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["December 2026"])
@@ -632,7 +662,7 @@ spec = describe "a budget's sheet" $ do
         `shouldBe` [Budget.Login "ania", Budget.Login "ania", Budget.Named "Mama", Budget.Unknown, Budget.Unknown, Budget.Named "@", Budget.Named "@x y", Budget.Named "ania"]
 
   describe "a note's inlines (noteShown)" $ do
-    it "keeps a link to an absolute address, and makes every other link, a wiki link and an image their text" $ do
+    it "keeps text, its styles, code, math, mentions and links to an absolute address, and makes everything else its text" $ do
       let wiki = [("class", "wikilink")]
       map
         noteShown
@@ -654,6 +684,15 @@ spec = describe "a budget's sheet" $ do
         , [Str "a ", Strong [Link [] "x" "" [Str "b"]], Str " c ", Link [] "y" "" [Str "d"], Str " e"]
         , [Link [] "https://example.org" "" [Str "see ", Image [] "i.png" "" [Str "it"]]]
         , [Mention "ania", Code [] "x", Emoji "tada" "🎉"]
+        , [Str "a", SoftBreak, Str "b", LineBreak, Str "c"]
+        , [Strikeout [Str "gone"], Hidden [Str "secret"], Math InlineMath "x^2", Math DisplayMath "y"]
+        , [Str "img ", RawHtml "<img src=\"https://example.org/x.png\">"]
+        , [RawHtml "<a href=\"https://example.org\">", Str "raw", RawHtml "</a>"]
+        , [RawHtml "<video src=\"https://example.org/v.mp4\">", RawHtml "</video>", RawHtml "<!-- note -->"]
+        , [Str "taxi", FootnoteRef 1 "1"]
+        , [Marked [("class", "step")] [Strong [Str "marked"]]]
+        , [Str "a", InlinePause 1 3, Str "b", MisplacedPause 1 5 "No pause here."]
+        , [Link [] "https://example.org" "" [Str "x ", RawHtml "<img src=\"https://example.org/i.png\">", FootnoteRef 2 "2"]]
         ]
         `shouldBe` [ [Link [] "https://example.org/rent" "Rent" [Str "rent"]]
                    , [Link [] "HTTP://example.org" "" [Str "loud"]]
@@ -673,6 +712,15 @@ spec = describe "a budget's sheet" $ do
                    , [Str "a ", Strong [Str "b"], Str " c d e"]
                    , [Link [] "https://example.org" "" [Str "see it"]]
                    , [Mention "ania", Code [] "x", Emoji "tada" "🎉"]
+                   , [Str "a", SoftBreak, Str "b", LineBreak, Str "c"]
+                   , [Strikeout [Str "gone"], Hidden [Str "secret"], Math InlineMath "x^2", Math DisplayMath "y"]
+                   , [Str "img "]
+                   , [Str "raw"]
+                   , []
+                   , [Str "taxi"]
+                   , [Str "marked"]
+                   , [Str "ab"]
+                   , [Link [] "https://example.org" "" [Str "x "]]
                    ]
 
   describe "the page view" $ do

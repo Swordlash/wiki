@@ -27,20 +27,23 @@
 -- * A month's page is read only while its month is one the period covers
 --   ('Wiki.Core.Budget.Sums.monthsOf'), so a change of view asks only the
 --   months it covers that are not read yet.
--- * What was read is kept by page, with the version of the page, the
---   month and the sheet's settings it was read under: the settings decide
---   how a row is read (an amount followed by the sheet's currency code).
---   It is held, and shown, only while all three are those the input lists
---   now ('held'); a page listed at another version, under another title,
---   or under changed settings is read again, and until its answer it is
---   being read.
+-- * What was read is kept by page, with the address the page was read
+--   at, the version of the page, the month and the sheet's settings it was
+--   read under: the settings decide how a row is read (an amount followed
+--   by the sheet's currency code). A read is made at the page's address
+--   ('Address'), and a page moved keeps its version: a read made at the
+--   address the page left fails, and says nothing of the page. A read is
+--   held, and shown, only while all four are those the input lists now
+--   ('held'); a page listed at another address, at another version, under
+--   another title, or under changed settings is read again, and until its
+--   answer it is being read.
 -- * At most 'outAtOnce' reads are out, and never two of one page: a page
---   whose version changes while its read is out is read again once that
---   read answers.
+--   whose address or version changes while its read is out is read again
+--   once that read answers.
 -- * An answer is matched to its read by its 'Ticket', and kept only if
---   the input still lists the page at the month and version it was asked
---   for, under the same settings. Any other answer is dropped, and the
---   page is read again if the period still covers it.
+--   the input still lists the page at the address, month and version it
+--   was asked for, under the same settings. Any other answer is dropped,
+--   and the page is read again if the period still covers it.
 -- * A read that failed is kept as failed, and the page is not read again
 --   at the same version, until the reader asks to try again ('Retry').
 -- * A change of the reader or of the sheet empties what was read and what
@@ -67,7 +70,9 @@
 --   says something new of the page, its first listing of a page just made
 --   included. The read kept of the page is dropped, and a read of it out
 --   is moved among the dropped reads, so that the page is read again,
---   once, after the write ('Added').
+--   once, after the write ('Added'). A page made that is deleted before
+--   any input lists it stays so: an input without it says nothing new of
+--   it. Its read is shown until a later read of it fails.
 -- * An expense made stays among those being added until a read of its
 --   page asked after the write is kept, or until the period shown does
 --   not cover its page's month (no read of it would come). The rows shown
@@ -87,6 +92,7 @@ module Wiki.App.Plugin.Budget.Machine
     Model (..)
   , Input (..)
   , Listed (..)
+  , Address (..)
   , Version (..)
   , Read (..)
   , Asked (..)
@@ -136,15 +142,24 @@ import Wiki.Core.Id (PageId)
 newtype Version = Version UTCTime
   deriving stock (Eq, Show)
 
+-- | 'Address' is where a month's page is read: the address of its page,
+-- as the sheet's input gives it. The surface reads a page at its address,
+-- not by its id, so a read made before the page moved fails, or finds
+-- another page there. A move does not change the page's 'Version'. The
+-- machine only compares two addresses for equality.
+newtype Address = Address Text
+  deriving stock (Eq, Show)
+
 -- | 'Ticket' is the number of one read: its answer comes back with it. No
 -- two reads of one surface get the same ticket.
 newtype Ticket = Ticket Int
   deriving stock (Eq, Ord, Show)
 
--- | 'Listed' is a month's page as the sheet's input lists it: its id, the
--- month its title names, and the version the list gives it.
+-- | 'Listed' is a month's page as the sheet's input lists it: its id, its
+-- address, the month its title names, and the version the list gives it.
 data Listed = Listed
   { page :: PageId
+  , address :: Address
   , month :: YearMonth
   , version :: Version
   }
@@ -162,21 +177,23 @@ data Input = Input
   }
   deriving stock (Eq, Show)
 
--- | 'Read' is what a read of a month's page gave: the month, the version
--- and the settings it was read for, and the page's table, or why it
--- could not be read.
+-- | 'Read' is what a read of a month's page gave: the address it was
+-- read at, the month, the version and the settings it was read for, and
+-- the page's table, or why it could not be read.
 data Read = Read
-  { month :: YearMonth
+  { address :: Address
+  , month :: YearMonth
   , version :: Version
   , settings :: Settings
   , answer :: Either Text Month
   }
   deriving stock (Eq, Show)
 
--- | 'Asked' is a read out: the page, and the month, version and settings
--- it was asked for.
+-- | 'Asked' is a read out: the page, and the address, month, version and
+-- settings it was asked for.
 data Asked = Asked
   { page :: PageId
+  , address :: Address
   , month :: YearMonth
   , version :: Version
   , settings :: Settings
@@ -298,10 +315,10 @@ data Event c
     Retry
   | -- | The reader asked to add this expense.
     Submitted Expense
-  | -- | The answer of the write with this ticket: the page written, at its
-    -- new version, and what the surface reads it through; or why nothing
+  | -- | The answer of the write with this ticket: the page written, its
+    -- address, its new version, and what the surface reads it through; or why nothing
     -- was written, in the reader's words.
-    Wrote WriteTicket (Either Text (PageId, Version, c))
+    Wrote WriteTicket (Either Text (PageId, Address, Version, c))
   | -- | The reader asked to add a refused expense again.
     AddAgain WriteTicket
   | -- | The reader discarded a refused expense.
@@ -375,10 +392,10 @@ stepOnly event model = case event of
       | otherwise -> (model, [])
     Just asked ->
       let freed = model {out = Map.delete ticket model.out}
-          stillListed = any (\l -> l.page == asked.page && l.month == asked.month && l.version == asked.version) (months freed)
+          stillListed = any (\l -> l.page == asked.page && l.address == asked.address && l.month == asked.month && l.version == asked.version) (months freed)
        in fill $
             if stillListed && asked.settings == freed.input.settings
-              then freed {reads = Map.insert asked.page Read {month = asked.month, version = asked.version, settings = asked.settings, answer} freed.reads}
+              then freed {reads = Map.insert asked.page Read {address = asked.address, month = asked.month, version = asked.version, settings = asked.settings, answer} freed.reads}
               else freed
   Retry ->
     let failed = Set.fromList [l.page | (l, Failed _) <- map (\l -> (l, stateOf model l)) (listedIn model)]
@@ -393,8 +410,8 @@ stepOnly event model = case event of
         Nothing -> (model, [])
         Just a -> case answer of
           Left why -> fill (setState ticket (NotAdded why) model)
-          Right (page, version, c) ->
-            let listed = Listed {page, month = dayPeriod a.expense.day, version}
+          Right (page, address, version, c) ->
+            let listed = Listed {page, address, month = dayPeriod a.expense.day, version}
                 -- The reads of the page out now may be older than the
                 -- write: dropped, still in flight, so that the page is
                 -- read once more after them.
@@ -420,10 +437,10 @@ stepOnly event model = case event of
       NotAdded _ -> True
       _ -> False
 
--- | The listing of a page in an input, if it lists it: its month and
--- version.
-listingOf :: PageId -> Input -> Maybe (YearMonth, Version)
-listingOf p input = head [(l.month, l.version) | l <- input.months, l.page == p]
+-- | The listing of a page in an input, if it lists it: its address, month
+-- and version.
+listingOf :: PageId -> Input -> Maybe (Address, YearMonth, Version)
+listingOf p input = head [(l.address, l.month, l.version) | l <- input.months, l.page == p]
 
 -- | The expenses made whose page was read since their write, or whose
 -- page's month the period does not cover, taken out: the rows shown come
@@ -472,7 +489,7 @@ fillReads model =
   where
     send (m, effects) l =
       let Ticket n = m.next
-          asked = Asked {page = l.page, month = l.month, version = l.version, settings = m.input.settings}
+          asked = Asked {page = l.page, address = l.address, month = l.month, version = l.version, settings = m.input.settings}
        in (m {next = Ticket (n + 1), out = Map.insert m.next asked m.out}, effects <> [ReadMonth m.next l.page l.month m.input.settings])
 
 -- | The period shown: the view's around today, once today is known.
@@ -495,11 +512,11 @@ listedIn model = case period model of
   Nothing -> []
   Just p -> let ls = months model in [l | m <- monthsOf p, l <- ls, l.month == m]
 
--- | The read kept of a listed page, when it is of the version and the
--- month listed, under the sheet's settings of now.
+-- | The read kept of a listed page, when it is of the address, the
+-- version and the month listed, under the sheet's settings of now.
 held :: Model c -> Listed -> Maybe Read
 held model l = case Map.lookup l.page model.reads of
-  Just r | r.version == l.version, r.month == l.month, r.settings == model.input.settings -> Just r
+  Just r | r.address == l.address, r.version == l.version, r.month == l.month, r.settings == model.input.settings -> Just r
   _ -> Nothing
 
 -- | 'MonthState' is what the sheet shows of a month's page: its table, why

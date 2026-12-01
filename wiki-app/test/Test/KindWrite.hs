@@ -5,7 +5,8 @@
 --
 -- The backend is wrapped ('Racing') so that a test can put a save of
 -- someone else's, or an answer of its own, between the host's read of a
--- page and its save, and can see which calls the host made.
+-- page and its save, or a change of someone else's just after the host's
+-- list of the space, and can see which calls the host made.
 --
 -- The in-memory backend has no encrypted space ("Wiki.App.Backend.Mem"'s
 -- 'Wiki.App.Backend.Encrypted.MonadEncryption' instance), so the sealed
@@ -59,9 +60,12 @@ orPanic = either (panic . show) identity
 data Before = Meanwhile (IO ()) | Answer WikiError
 
 -- | 'Race' is what the wrapped backend is given: what happens at each of
--- the host's saves, in order, and the names of the calls the host made.
+-- the host's saves, in order; what someone else does just after each of
+-- the host's lists, before the host's next call, in order; and the names
+-- of the calls the host made.
 data Race = Race
   { before :: IORef [Before]
+  , afterList :: IORef [IO ()]
   , calls :: IORef [Text]
   }
 
@@ -78,7 +82,12 @@ noted name = Racing ask >>= \r -> liftIO (modifyIORef' r.calls (<> [name]))
 
 instance (MonadWiki m, MonadIO m) => MonadWiki (Racing m) where
   getPage s path = noted "read" >> lift (getPage s path)
-  listPages s = noted "list" >> lift (listPages s)
+  listPages s = do
+    noted "list"
+    listed <- lift (listPages s)
+    r <- Racing ask
+    liftIO (atomicModifyIORef' r.afterList (\as -> (drop 1 as, head as)) >>= sequence_)
+    pure listed
   createPageOf k s parent title body = noted "create" >> lift (createPageOf k s parent title body)
   savePageKeepingDraft p v title body = do
     noted "save"
@@ -99,10 +108,16 @@ type Raced = Racing (MemWiki IO)
 -- | Run a program over the wiki with what happens at its saves, and give
 -- the calls it made.
 raced :: Wiki -> [Before] -> Raced a -> IO (a, [Text])
-raced w befores (Racing program) = do
+raced w befores = racedWith w befores []
+
+-- | 'raced', with what someone else does just after each of the program's
+-- lists.
+racedWith :: Wiki -> [Before] -> [IO ()] -> Raced a -> IO (a, [Text])
+racedWith w befores afterLists (Racing program) = do
   atSaves <- newIORef befores
+  afterList <- newIORef afterLists
   calls <- newIORef []
-  a <- runMemWiki w.wiki (runReaderT program Race {before = atSaves, calls})
+  a <- runMemWiki w.wiki (runReaderT program Race {before = atSaves, afterList, calls})
   (a,) <$> readIORef calls
 
 --------------------------------------------------------------------------------
@@ -159,9 +174,14 @@ refOf w s p = do
 -- | The write, by the host, under the sheet of the wiki, with what happens
 -- at its saves.
 writeUnderSheet :: Wiki -> [Before] -> PageWrite -> IO (Either Text (Child Raced), [Text])
-writeUnderSheet w befores pw = do
+writeUnderSheet w befores = writeUnderSheetWith w befores []
+
+-- | 'writeUnderSheet', with what someone else does just after each of the
+-- host's lists.
+writeUnderSheetWith :: Wiki -> [Before] -> [IO ()] -> PageWrite -> IO (Either Text (Child Raced), [Text])
+writeUnderSheetWith w befores afterLists pw = do
   ref <- refOf w w.team w.sheet
-  raced w befores (ownWrite (contextOf w) budgetKind ref pw)
+  racedWith w befores afterLists (ownWrite (contextOf w) budgetKind ref pw)
 
 -- | A change that appends a row naming the first line of the sheet's text
 -- as read when the write runs.
@@ -185,6 +205,23 @@ savedByOther :: Wiki -> PageId -> Text -> IO ()
 savedByOther w pid line = runMemWiki w.wiki $ do
   p <- maybe (panic "no page") pure . Map.lookup pid =<< liftIO ((\st -> st.pages) <$> readIORef w.wiki)
   void (orPanic <$> savePage pid p.updatedAt p.title (p.body <> line))
+
+-- | Someone else's rename of a page: its text kept, its title changed.
+renamedByOther :: Wiki -> PageId -> Text -> IO ()
+renamedByOther w pid title = runMemWiki w.wiki $ do
+  p <- maybe (panic "no page") pure . Map.lookup pid =<< liftIO ((\st -> st.pages) <$> readIORef w.wiki)
+  void (orPanic <$> savePage pid p.updatedAt title p.body)
+
+-- | The pages directly under the sheet with this title, in the space's
+-- order.
+titledUnderSheet :: Wiki -> Text -> IO [PageId]
+titledUnderSheet w title = do
+  ps <- orPanic <$> runMemWiki w.wiki (listPages w.team.id)
+  pure [p.id | p <- ps, p.parent == Just w.sheet.id, p.title == title]
+
+-- | An edit of exactly this page that appends a line to it.
+editOf :: PageId -> PageWrite
+editOf pid = PageWrite {title = "2026-11", target = Exactly pid, change = \_ m -> Right (fromMaybe "" m <> "| edited |\n")}
 
 count :: Text -> [Text] -> Int
 count name = length . filter (== name)
@@ -353,6 +390,77 @@ spec = describe "the host's write of a page under a page of a plugin's kind" $ d
       (const () <$> stale) `shouldBe` Left "This space is encrypted now."
       count "save" calls' `shouldBe` 1
       bodyOf w w.november.id `shouldReturn` Just novemberText
+
+  describe "the pages a write may target" $ do
+    let template = Left "The page is a template, so nothing was written."
+    it "passes over a template of the title and makes the page, and refuses a template named exactly" $ withWiki $ \w -> do
+      _ <- runMemWiki w.wiki (orPanic <$> setPageTemplate w.november.id True)
+      (added, calls) <- writeUnderSheet w [] (addTo "2026-11" "milk")
+      made <-
+        childrenOf w w.sheet.id <&> filter (\p -> p.id /= w.november.id) >>= \case
+          [p] -> pure p
+          other -> panic ("not one page: " <> show (length other))
+      (made.title, made.template, made.body) `shouldBe` ("2026-11", False, "| milk | Our household. |\n")
+      ((\c -> c.page.id) <$> added) `shouldBe` Right made.id
+      (count "save" calls, count "create" calls) `shouldBe` (0, 1)
+      (edited, calls') <- writeUnderSheet w [] (editOf w.november.id)
+      (const () <$> edited) `shouldBe` template
+      (count "save" calls', count "create" calls') `shouldBe` (0, 0)
+      bodyOf w w.november.id `shouldReturn` Just novemberText
+
+    it "starts again from the list when the page found became a template before its read, and refuses it when named exactly" $ withWiki $ \w -> do
+      let madeTemplate = void (runMemWiki w.wiki (orPanic <$> setPageTemplate w.november.id True))
+      (added, calls) <- writeUnderSheetWith w [] [madeTemplate] (addTo "2026-11" "milk")
+      made <- titledUnderSheet w "2026-11" <&> filter (/= w.november.id)
+      ((\c -> [c.page.id]) <$> added) `shouldBe` Right made
+      (count "list" calls, count "save" calls, count "create" calls) `shouldBe` (2, 0, 1)
+      bodyOf w w.november.id `shouldReturn` Just novemberText
+      _ <- runMemWiki w.wiki (orPanic <$> setPageTemplate w.november.id False)
+      (edited, calls') <- writeUnderSheetWith w [] [madeTemplate] (editOf w.november.id)
+      (const () <$> edited) `shouldBe` template
+      (count "save" calls', count "create" calls') `shouldBe` (0, 0)
+      bodyOf w w.november.id `shouldReturn` Just novemberText
+
+    it "starts again from the list when the page found was renamed before its read, and writes a page named exactly whatever its title" $ withWiki $ \w -> do
+      (added, calls) <- writeUnderSheetWith w [] [renamedByOther w w.november.id "November"] (addTo "2026-11" "milk")
+      made <- titledUnderSheet w "2026-11"
+      ((\c -> [c.page.id]) <$> added) `shouldBe` Right made
+      (count "list" calls, count "save" calls, count "create" calls) `shouldBe` (2, 0, 1)
+      bodyOf w w.november.id `shouldReturn` Just novemberText
+      (edited, _) <- writeUnderSheetWith w [] [renamedByOther w w.november.id "Old November"] (editOf w.november.id)
+      ((\c -> c.page.id) <$> edited) `shouldBe` Right w.november.id
+      bodyOf w w.november.id `shouldReturn` Just (novemberText <> "| edited |\n")
+
+    it "is refused at the bound when each page found was renamed before its read, and writes and makes nothing" $ withWiki $ \w -> do
+      others <- for [2 .. writeTries] $ \n -> runMemWiki w.wiki (orPanic <$> createPage w.team.id (Just w.sheet.id) "2026-11" ("Page " <> show n <> ".\n"))
+      let renameFirst n = titledUnderSheet w "2026-11" >>= traverse_ (\pid -> renamedByOther w pid ("Renamed " <> show n)) . head
+      (answer, calls) <- writeUnderSheetWith w [] [renameFirst n | n <- [1 .. writeTries]] (addTo "2026-11" "milk")
+      (const () <$> answer) `shouldBe` Left "The page “2026-11” kept changing while this was written, so nothing was written."
+      (count "list" calls, count "save" calls, count "create" calls) `shouldBe` (writeTries, 0, 0)
+      titledUnderSheet w "2026-11" `shouldReturn` []
+      bodyOf w w.november.id `shouldReturn` Just novemberText
+      for_ (zip [2 :: Int ..] others) $ \(n, p) -> bodyOf w p.id `shouldReturn` Just ("Page " <> show n <> ".\n")
+
+    it "looks for and makes the title trimmed, so a title with blanks around it finds the page made with it" $ withWiki $ \w -> do
+      (appended, calls) <- writeUnderSheet w [] (addTo " 2026-11 " "milk")
+      ((\c -> c.page.id) <$> appended) `shouldBe` Right w.november.id
+      (count "save" calls, count "create" calls) `shouldBe` (1, 0)
+      bodyOf w w.november.id `shouldReturn` Just (novemberText <> "| milk | Our household. |\n")
+      (made, _) <- writeUnderSheet w [] (addTo "\t2026-12  " "rent")
+      (again, calls') <- writeUnderSheet w [] (addTo " 2026-12" "water")
+      december <- titledUnderSheet w "2026-12"
+      ((\c -> [c.page.id]) <$> made) `shouldBe` Right december
+      ((\c -> [c.page.id]) <$> again) `shouldBe` Right december
+      (count "save" calls', count "create" calls') `shouldBe` (1, 0)
+      traverse (bodyOf w) december `shouldReturn` [Just "| rent | Our household. |\n| water | Our household. |\n"]
+
+    it "refuses a title that is blank once trimmed before it reads anything" $ withWiki $ \w -> do
+      (added, calls) <- writeUnderSheet w [] (addTo " \t " "milk")
+      (edited, calls') <- writeUnderSheet w [] PageWrite {title = "  ", target = Exactly w.november.id, change = \_ m -> Right (fromMaybe "" m <> "| edited |\n")}
+      for_ [added, edited] $ \a -> (const () <$> a) `shouldBe` Left "A page's title cannot be blank."
+      (calls, calls') `shouldBe` ([], [])
+      bodyOf w w.november.id `shouldReturn` Just novemberText
+      length <$> childrenOf w w.sheet.id `shouldReturn` 1
 
   describe "the page view's input for a kind's surface" $ do
     let inputFor w who s ps path = Page.Input {context = viewContextAs w.router who w.spaces 0, space = s, pages = ps, path, version = Nothing, feed = Nothing, clock = Nothing}

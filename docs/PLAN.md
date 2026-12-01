@@ -2832,6 +2832,38 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   from the element has not started), then a bump of the pin as a package
   of its own; every other controlled field of the wiki has the fault
   until then.
+  **(2) merged, #411 (2026-12-01; five rounds, the last not clean,
+  merged on the owner's word).** The kind "budget", the templates
+  "Budget" and "Budget with settlement", and the read-only sheet: sums
+  by category or by stretch of time, the list sorted, the week, the
+  month and the year. As built: the sheet's machine keys a read by the
+  page, its version, the month, the settings and the address; a read out
+  of a page the input lists otherwise is dropped, and a kept read is
+  forgotten when the page's listing changes; a note is shown through a
+  list of what a note may hold (`noteShown`), and "Not counted" shows
+  the line's number, the reason and a link, never the page's text. Left:
+  offline the service worker's kept copy of a month's page can stand for
+  the version the list names (WP5.139); a value the month's page hides
+  (a raw `<template>`, a spoiler in "Paid by") is read in an otherwise
+  good row; a note of tens of kilobytes with many fragments is joined in
+  quadratic time. **(3) merged, #412 (2026-12-01; three rounds, the last
+  not clean, merged on the owner's word).** `KindInput.write`, with the
+  reader's `login`, `displayName` and `mayAdminister`; the host's
+  `ownWrite` and `writeUnder` (the kind's page and the target read fresh
+  with the preload ended, templates never a target, titles compared
+  trimmed, at most three tries, a retry only after a conflict followed
+  by a read of another version). Left: a write sent after another tab
+  changed the account goes out as the new account (accepted above); the
+  HTTP backend answers a refusal for the space's state as a conflict,
+  and with a newer version by then the host starts again on fresh state;
+  a network failure of a request the backend makes before the save or
+  the create is answered `Unconfirmed` though nothing was sent; after
+  the sheet moved within its space during the write, the answered page's
+  address is the old one; in an encrypted space the list's order comes
+  from the cached record when another tab reordered the pages; `write`
+  is not compared when the page view decides whether a surface's input
+  changed; on the sealed route a conflict with its retry and `Exactly`
+  are not tested.
   **Where the write runs (the owner, 2026-12-01: "Poczekać, może
   dać jakiś spinner czy coś"):** the surface runs it, one request an
   expense, made whole or not at all, and a route followed while a

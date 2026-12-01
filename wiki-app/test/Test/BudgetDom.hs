@@ -29,6 +29,7 @@
 -- properties ("Test.BudgetMachine").
 module Test.BudgetDom (spec) where
 
+import Data.Aeson (object)
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
@@ -702,6 +703,32 @@ spec = describe "a budget's sheet" $ do
         writeHeld writes
         quiet
       monthText w "2026-12" >>= (`shouldSatisfy` T.isInfixOf "| 2026-12-02 | home | 7.00 | Mama |  |")
+
+    it "adds an expense in the category chosen, and the next in the first category again, from a new list" $ withWiki sheetText household $ \w -> do
+      gate <- newGate
+      writes <- newGate
+      input <- writingInput w gate writes (Just (stopped noon)) editorReading
+      withView (run w.wiki) surface input $ \view -> do
+        let quiet = settleHolding view (holds gate <> holds writes)
+        quiet
+        -- The reader chooses "food": the list's value, then its change.
+        categories <- element view ".budget-add select"
+        atomicModifyIORef' categories.props (\ps -> (Map.insert "value" (N.ScalarText "food") ps, ()))
+        N.dispatch "change" (object []) categories
+        typeInto view ".budget-add input[name=amount]" "8"
+        click view ".budget-add button[type=submit]"
+        quiet
+        N.isConnected categories `shouldReturn` False
+        writeHeld writes
+        quiet
+        typeInto view ".budget-add input[name=amount]" "9"
+        click view ".budget-add button[type=submit]"
+        quiet
+        writeHeld writes
+        quiet
+      december' <- monthText w "2026-12"
+      december' `shouldSatisfy` T.isInfixOf "| 2026-12-02 | food | 8.00 | @editor |  |"
+      december' `shouldSatisfy` T.isInfixOf "| 2026-12-02 | home | 9.00 | @editor |  |"
 
     it "reads who paid from the field: @ and a login is that user, other text a name, nothing unknown" $
       map payerOfField ["@ania", " @ania ", "Mama", "", "  ", "@", "@x y", "ania"]

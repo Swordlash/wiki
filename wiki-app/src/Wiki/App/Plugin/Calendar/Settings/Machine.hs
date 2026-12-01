@@ -17,8 +17,8 @@
 --   it makes nothing and says so ('tooMany'), at the press and when the
 --   personal space's list answers.
 -- * "Try again" lists the subscribed calendars again ('Retried').
--- * A press lists the pages of the plugin's kind at the top of the
---   personal space ('FindPersonal'). One not subscribed to is subscribed
+-- * A press lists the pages of the plugin's kind anywhere in the
+--   personal space, but templates ('FindPersonal'). One not subscribed to is subscribed
 --   to; with none, one is made ('Make'), and subscribed to. So a make
 --   follows only a list of this press that showed none unsubscribed, and a
 --   press can make one calendar at most. A press after a make whose answer
@@ -122,7 +122,7 @@ data Event row
     -- ticket.
     Listed Ticket (Map PageId row)
   | -- | The answer of the list of the personal space with this ticket: its
-    -- calendars at the top, each with its space, or why it failed.
+    -- calendars, each with its space, or why it failed.
     Found Ticket (Either Text [(PageId, SpaceId)])
   | -- | The answer of the make with this ticket: the calendar made, with
     -- its space, or why it failed.
@@ -132,7 +132,7 @@ data Event row
 data Effect
   = -- | List these subscribed calendars, under this ticket.
     List Ticket [(PageId, SpaceId)]
-  | -- | List the calendars at the top of the personal space, under this
+  | -- | List the calendars of the personal space, under this
     -- ticket.
     FindPersonal Ticket
   | -- | Make a calendar at the top of the personal space, under this

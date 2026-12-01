@@ -29,7 +29,8 @@ data Move
     Lose Int
   | -- | The oldest edit told is written, or refused.
     Write Bool
-  | -- | Another device makes a calendar at the top of the personal space.
+  | -- | Another device makes a calendar in the personal space, anywhere in
+    -- it (the host's list gives every one but templates).
     Elsewhere
   | -- | Another reader signs in.
     NewReader

@@ -468,6 +468,21 @@ startOnSignOut = describe "the start page's sections, when a sign-out starts" $ 
       quiet
       textOf view ".start-brief-title" `shouldReturn` "Today"
 
+  it "take the calendar's options out of Settings at a refused sign-out too, and bring them back with a load asked after" $ do
+    changes <- HS.create
+    signedInAgain <- adminsSession
+    withShellAtWith (telling changes) (subscribed (demoState demoNow)) free (UserSettings PluginsSection) $ \view _ _ quiet -> do
+      let calendarRows = length <$> findAll view ".settings-plugin-options[data-plugin=calendar] .calendar-subscribed"
+      calendarRows `shouldReturn` 1
+      click view ".account-toggle"
+      quiet
+      click view ".account-menu .sign-out"
+      quiet
+      length <$> findAll view ".settings-plugin-options[data-plugin=calendar]" `shouldReturn` 0
+      HS.notify changes.listener signedInAgain
+      quiet
+      calendarRows `shouldReturn` 1
+
   it "stay out when a load of the world asked before the sign-out answers, and come back with one asked after" $ do
     gate <- newGate
     changes <- HS.create

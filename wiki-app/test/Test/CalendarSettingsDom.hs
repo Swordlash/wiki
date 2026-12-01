@@ -144,6 +144,21 @@ spec = describe "the calendar's options" $ do
         map (fmap subscriptions) <$> told view Nothing `shouldReturn` [Right [Subscription {page = existing.id, space = own.id}]]
       map (\p -> p.id) <$> calendarsIn r `shouldReturn` [existing.id]
 
+    it "subscribes to a calendar anywhere in the personal space, under another page too, and not to a template" $ withRig True $ \r -> do
+      own <- ownSpaceOf r
+      (nested, template) <- runMemDOM . run r.wiki $ do
+        notes <- orPanic <$> createPage own.id Nothing "Notes" ""
+        nested <- orPanic <$> createPageOf calendarKind own.id (Just notes.id) "Deep" ""
+        template <- orPanic <$> createPageOf calendarKind own.id Nothing "A template" ""
+        _ <- orPanic <$> setPageTemplate template.id True
+        pure (nested, template)
+      withView (run r.wiki) Settings.component (inputOf r Nothing) $ \view -> do
+        settle view
+        click view ".calendar-add"
+        settle view
+        map (fmap subscriptions) <$> told view Nothing `shouldReturn` [Right [Subscription {page = nested.id, space = own.id}]]
+      Set.fromList . map (\p -> p.id) <$> calendarsIn r `shouldReturn` Set.fromList [nested.id, template.id]
+
     it "makes a calendar in the personal space when it has none, subscribes to it, and lists it once the options say so" $ withRig True $ \r -> do
       own <- ownSpaceOf r
       withView (run r.wiki) Settings.component (inputOf r Nothing) $ \view -> do

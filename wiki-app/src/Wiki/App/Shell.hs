@@ -530,16 +530,18 @@ data State m = State
   -- ("Wiki.App.View.Migration.Machine"). The shell runs it, so that a run
   -- goes on whatever view is shown, and gives the options it finds to
   -- the plugins' state.
-  , startShut :: Maybe Asks
-  -- ^ Whether the start page's sections are taken out, with the loads of
-  -- the world asked by then: from the step that starts a sign-out, hears
-  -- another tab's, or finds the session ended ('shutStart'), until the
-  -- answer of a load of the world asked after it. A section shows what it
-  -- read in encrypted spaces, decrypted; taken out, it goes with what it
-  -- showed, and the answers it waits for go nowhere. A load asked before
-  -- answers with the session as it was, and opens nothing. A gate closed
-  -- by a route followed shuts nothing: the start page leaves every gate,
-  -- so no section holds anything of a space behind one.
+  , surfacesShut :: Maybe Asks
+  -- ^ Whether the plugins' surfaces that read the reader's pages are
+  -- taken out (the start page's sections, and the options in "Plugins"
+  -- but the assistant's), with the loads of the world asked by then: from
+  -- the step that starts a sign-out, hears another tab's, or finds the
+  -- session ended ('shutSurfaces'), until the answer of a load of the
+  -- world asked after it. Such a surface shows what it read in encrypted
+  -- spaces, decrypted; taken out, it goes with what it showed, and the
+  -- answers it waits for go nowhere. A load asked before answers with the
+  -- session as it was, and opens nothing. A gate closed by a route
+  -- followed shuts nothing: the start page and the settings leave every
+  -- gate, so no surface holds anything of a space behind one.
   , edits :: Map Int (UserId, Maybe Value -> Either Text (Maybe Value))
   -- ^ The edits of plugins' options asked for and not carried out yet, by
   -- the number the plugins' state knows them by
@@ -699,7 +701,7 @@ component =
                   , droppedUnsaved = False
                   , pluginState = Machine.new (PluginsMachine.initialRead readPlugins readInstalled 0)
                   , assistantMove = MigrationMachine.initial
-                  , startShut = Nothing
+                  , surfacesShut = Nothing
                   , edits = mempty
                   , nextEdit = 0
                   , optionsLearnt = Nothing
@@ -1113,7 +1115,7 @@ component =
         [hh|
           <div class="settings-sections">
             {{ HH.slot "plugins" who PluginsView.component PluginsView.Input {model = Machine.current st.pluginState, router = st.router, demo = isJust st.demo} FromPlugins }}
-            {% for (p, Options options) in [(p, o) | p <- plugins, Just o <- [p.options], p.manifest.id /= assistantId, Set.member p.manifest.id (pluginsOn (context st))] %}
+            {% for (p, Options options) in [(p, o) | isNothing st.surfacesShut, p <- plugins, Just o <- [p.options], p.manifest.id /= assistantId, Set.member p.manifest.id (pluginsOn (context st))] %}
               <div class="settings-plugin-options" {{ [HP.attr (HH.AttrName "data-plugin") p.manifest.id.text] }}>
                 {{ HH.slot "pluginOptions" (p.manifest.id, who) options (optionsInputOf st p) (FromPluginOptions p.manifest.id) }}
               </div>
@@ -1653,7 +1655,7 @@ component =
                 , own = ownPages ctx kind
                 }
               (FromStart manifest.id)
-            | isNothing st.startShut
+            | isNothing st.surfacesShut
             , (manifest, sec, kind) <- (contributed (pluginsOn ctx) plugins).startSections
             ]
 
@@ -1774,8 +1776,9 @@ component =
       -- encrypted spaces goes at once, whether the request then succeeds
       -- or not (offline, it does not).
       SigningOut -> do
-        -- The start page's sections first, before anything waits.
-        shutStart
+        -- The plugins' surfaces that read pages first, before anything
+        -- waits.
+        shutSurfaces
         H.async forgetEncrypted
         sealScreen
       Online False -> modify (\st -> st {offline = True})
@@ -1803,7 +1806,7 @@ component =
       SecretsChanged -> migrationStep MigrationMachine.Nudged
       OptionsLearnt -> migrationStep MigrationMachine.OptionsLearnt
       KeysDropped -> do
-        shutStart
+        shutSurfaces
         readerChanging
         H.async forgetEncrypted
         sealScreen
@@ -2021,7 +2024,7 @@ component =
     -- in again is shown, saying why.
     sessionEnded :: Session -> H.HalogenM (State m) Action Slots output m ()
     sessionEnded s = do
-      shutStart
+      shutSurfaces
       sealScreen
       takeSession s
       restartFeed
@@ -2137,10 +2140,11 @@ component =
         let nearest p = listToMaybe [x.id | n <- reverse [1 .. length p], Just chain <- [findSpace spaces (take n p)], Just x <- [lastMay chain]]
         H.async (readerAt spaces (path >>= nearest))
 
-    -- The start page's sections taken out, with what they showed, in this
-    -- step: until a load of the world asked from now on answers.
-    shutStart :: H.HalogenM (State m) Action Slots output m ()
-    shutStart = modify (\s -> s {startShut = Just (worldAsksOf s)})
+    -- The plugins' surfaces that read the reader's pages taken out, with
+    -- what they showed, in this step: until a load of the world asked from
+    -- now on answers.
+    shutSurfaces :: H.HalogenM (State m) Action Slots output m ()
+    shutSurfaces = modify (\s -> s {surfacesShut = Just (worldAsksOf s)})
 
     -- Take what is shown of an encrypted space off the screen, at once,
     -- before anything waits: the keys were let go (a sign-out, here or in
@@ -2205,7 +2209,7 @@ component =
       demo <- gets (\st -> st.demo)
       ticket <- Latest.asking worldAsksOf setWorldAsks
       H.async (attempt (fetchWorld False demo)) >>= \case
-        Right w -> whenM (Latest.answered worldAsksOf setWorldAsks ticket (\st -> st {session = w.asking, sessionNumber = if sameUser st.session w.asking then st.sessionNumber else st.sessionNumber + 1, users = w.users, spaces = w.spaces, home = w.home, icons = w.icons, avatars = w.avatars, kept = w.kept, world = WorldReady, stale = Nothing, startShut = mfilter (not . Latest.madeAfter ticket) st.startShut})) $ do
+        Right w -> whenM (Latest.answered worldAsksOf setWorldAsks ticket (\st -> st {session = w.asking, sessionNumber = if sameUser st.session w.asking then st.sessionNumber else st.sessionNumber + 1, users = w.users, spaces = w.spaces, home = w.home, icons = w.icons, avatars = w.avatars, kept = w.kept, world = WorldReady, stale = Nothing, surfacesShut = mfilter (not . Latest.madeAfter ticket) st.surfacesShut})) $ do
           -- The server may have answered with another user. What is on is
           -- read with the session, as one more ask of the plugins' state,
           -- in its turn; a closed wiki refuses it to nobody.

@@ -629,8 +629,8 @@ data OptionsOutput = SaveOptions (Maybe Value) | EditOptions OptionsChange
 -- enables it).
 --
 -- 'pages' lists the pages of the plugin's own kind ('KindView''s @kind@)
--- at the top of the reader's personal space, as 'OwnPages''s @list@ gives
--- a page. 'make' makes one page of the plugin's own kind at the top of
+-- anywhere in the reader's personal space, but templates, as 'OwnPages''s
+-- @list@ gives a page. 'make' makes one page of the plugin's own kind at the top of
 -- that space, with this title and this first text, and answers the ids
 -- the create gave, the page's and its space's. The host chooses the kind, the space and the parent; the
 -- plugin gives the title and the text only. So what a plugin can make

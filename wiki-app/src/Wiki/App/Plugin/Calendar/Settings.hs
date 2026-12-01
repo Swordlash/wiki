@@ -10,9 +10,9 @@
 -- row "Today" draws for it ("Wiki.App.Plugin.Calendar.Rows").
 --
 -- "Add calendar" subscribes the reader to a calendar in their personal
--- space ('Personal'): to one already at the top of that space that they
--- are not subscribed to, if there is one; otherwise to one it makes there,
--- titled "Calendar". The subscription is an edit of the options as the
+-- space ('Personal'): to one already in that space, anywhere in it, that
+-- they are not subscribed to, if there is one; otherwise to one it makes
+-- at the top of the space, titled "Calendar". The subscription is an edit of the options as the
 -- server keeps them, as the calendar's "Subscribe" makes it
 -- ('EditOptions'). What is asked, and when, is the machine's
 -- ("Wiki.App.Plugin.Calendar.Settings.Machine"), which the surface runs:

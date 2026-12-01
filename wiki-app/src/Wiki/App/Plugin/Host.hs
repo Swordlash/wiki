@@ -37,7 +37,7 @@ import Wiki.Core.Notification (PageLocation (..))
 import Wiki.Core.Page (Page (..), PageSummary (..))
 import Wiki.Core.PageKind (PageKind)
 import Wiki.Core.Slug (Slug)
-import Wiki.Core.Space (Space (..), pagePath, parentOrRoot)
+import Wiki.Core.Space (Space (..), pagePath)
 import Wiki.Core.User (User (..))
 
 -- | The capabilities of one plugin, by its manifest, in a view with this
@@ -233,9 +233,9 @@ ownPersonal context kind = maybeToRight (linkTo context.router (UserSettings Pro
   space <- ownSpace context
   let spacePath = spacePathOf context.spaces space.id
       listed = join <$> attempt (listPages space.id)
-      -- The top of the space: where a page made with no parent goes, under
-      -- the space's home page ('parentOrRoot').
-      tops ps = [o | x <- ps, x.parent == parentOrRoot space Nothing, x.kind == k, Right o <- [ownPageIn context k space spacePath ps x.id]]
+      -- Every page of the kind in the space, wherever it is, but a
+      -- template.
+      tops ps = [o | x <- ps, x.kind == k, not x.template, Right o <- [ownPageIn context k space spacePath ps x.id]]
   pure
     Personal
       { pages = endPreload >> (bimap errorMessage tops <$> listed)

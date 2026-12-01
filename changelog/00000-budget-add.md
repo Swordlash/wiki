@@ -1,0 +1,43 @@
+---
+pr: 0
+title: Add an expense from a budget's sheet
+---
+
+## New features
+
+- A budget's sheet has a form to add an expense, for everyone who may edit
+  the page: the day (today to start with), the category, the amount and a
+  note. Enter in any field adds it. For example, on 2 December, with the
+  category "food", the amount and the note typed as
+
+  ```text
+  Amount: 12,30
+  Note:   Bread
+  ```
+
+  the expense shows at once under the form as "Adding…", the form is empty
+  again for the next one, and a moment later the row is in the sheet's
+  list and its sums. On December's page under the sheet the table has one
+  more row:
+
+  ```markdown
+  | 2026-12-02 | food | 12.30 |  | Bread |
+  ```
+
+  The first expense of a month makes that month's page. An amount takes a
+  comma or a point; one that cannot be read is said beside the field, and
+  nothing is added.
+
+- With "Settlement" on, the expense is paid by you. The space's
+  administrators and the sheet's author also get a field "Paid by", which
+  starts with their own `@login`: type another `@login`, or the name of
+  someone without an account (`Mama`), or leave it empty for nobody.
+
+- An expense that could not be added stays under the form with why, and
+  "Try again" and "Discard".
+
+- A link followed while an expense is being added waits for it: the page
+  says a change is being saved, then opens the page you asked for once it
+  is saved, or stays on the sheet and shows why when it could not be. A
+  button "Leave without waiting" leaves at once. Closing the tab in the
+  meantime asks first.

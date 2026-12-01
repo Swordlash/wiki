@@ -703,6 +703,12 @@ playMove (sim, checks) = \case
               else s
        in timed s' cs (Inputs (given s'))
 
+-- | Why an expense was refused, if it was.
+refusalOf :: AddState -> Maybe Text
+refusalOf = \case
+  NotAdded why -> Just why
+  _ -> Nothing
+
 -- | The tickets of the refused expenses, in order.
 refusedIn :: Model c -> [WriteTicket]
 refusedIn model = [a.ticket | a <- model.adding, NotAdded _ <- [a.state]]
@@ -788,7 +794,7 @@ stepped sim checks event =
                   | (t, e) <- sent
                   ]
                   .&&. counterexample (show (sim'.asked, sim'.sentNow)) (and (zipWith (<) places (drop 1 places)) && length places == length sim'.sentNow)
-        , counterexample ("an expense made leaves only once a read of its page asked after its write is kept, or the period does not cover its month, and then the rows shown hold it, " <> when') $
+        , counterexample ("an expense leaves only once made and a read of its page asked after its write is kept, or the period does not cover its month, and then the rows shown hold it, " <> when') $
             conjoin
               [ counterexample (show (a, Map.lookup p origin', Map.lookup a.ticket sim'.answeredAt)) $
                   if p `notElem` map (\l -> l.page) (listedIn model)
@@ -796,10 +802,9 @@ stepped sim checks event =
                     else
                       (Map.member p model.reads && maybe False (\earliest -> maybe False (>= earliest) (Map.lookup p origin')) (Map.lookup a.ticket sim'.answeredAt))
                         .&&. rowsHold model p a.expense
-              | not epochChanged
-              , a@Adding {state = Added p} <- prior.adding
-              , a.ticket `notElem` map (\b -> b.ticket) model.adding
+              | (a, Just p) <- gone
               ]
+              .&&. conjoin [counterexample ("left neither made nor refused: " <> show a) False | (a, Nothing) <- gone, isNothing (refusalOf a.state)]
         , counterexample ("a refused expense stays until it is tried again or discarded, " <> when') $
             conjoin
               [ counterexample (show a) (event == AddAgain a.ticket || event == Discarded a.ticket)
@@ -847,11 +852,24 @@ stepped sim checks event =
               <> [keyOf sent.sentEra sent.page sent.version sent.settings | (t, a) <- Map.toList prior.out, a.page == p, Map.notMember t model.out, Just sent <- [Map.lookup t sim.sentLog]]
         ]
       shownNow = shown model
+      -- The expenses taken out in this step, by a step that changes
+      -- neither the reader nor the sheet, each with the page its write
+      -- made, if it was made: before the step, or by this step's answer.
+      gone =
+        [ (a, madeOn a)
+        | not epochChanged
+        , a <- prior.adding
+        , a.ticket `notElem` map (\b -> b.ticket) model.adding
+        ]
+      madeOn a = case (a.state, event) of
+        (Added p, _) -> Just p
+        (Sending, Wrote t (Right (p, _, _))) | t == a.ticket -> Just p
+        _ -> Nothing
    in ( sim'
           { origin = origin'
           , allowed = foldl' (\m k -> Map.insertWith (+) k 1 m) sim'.allowed (dropped <> replaced <> writtenOver)
           , told = fromMaybe sim'.told (lastMay [n | TellWrites n <- effects])
-          , leftAfterRead = sim'.leftAfterRead + length [() | not epochChanged, Adding {ticket, state = Added p} <- prior.adding, ticket `notElem` map (\b -> b.ticket) model.adding, Map.member p model.reads]
+          , leftAfterRead = sim'.leftAfterRead + length [() | (_, Just p) <- gone, Map.member p model.reads]
           , atBound = sim'.atBound + (if Map.size model.out == outAtOnce then 1 else 0)
           , failedKept = sim'.failedKept + length [() | (_, Read {answer = Left _}) <- changedReads]
           , settingsReread = sim'.settingsReread + (if model.input.settings /= prior.input.settings && not epochChanged && not (null reads') then 1 else 0)

@@ -147,7 +147,7 @@ spacesAndPages backing = describe "spaces and pages" $ do
 -- and read as a document from a request that does not say.
 kinds :: Backing -> Spec
 kinds backing = describe "page kinds" $ do
-  it "makes a page a presentation, says so in its summary, and makes a calendar, and a request without a kind makes a document" $ withRunning backing $ \r -> do
+  it "makes a page a presentation, says so in its summary, and makes a calendar and a budget, and a request without a kind makes a document" $ withRunning backing $ \r -> do
     (space, page) <- withSpace r True
     (page :: Page).kind `shouldBe` Kind.Document
     sendJson r methodPut (onPublic r (links.pages.kind page.id)) PageKindChange {kind = Kind.Presentation} >>= jsonAs 403 >>= (`shouldBe` Forbidden)
@@ -160,6 +160,8 @@ kinds backing = describe "page kinds" $ do
     -- A built-in plugin's kind is taken as a presentation is.
     days <- sendJson r methodPost (onAdmin r (links.spaces.createPage space.id)) NewPage {parent = Nothing, title = "Days", body = "", kind = Kind.calendarKind} >>= jsonAs 201
     (days :: Page).kind `shouldBe` Kind.calendarKind
+    sheet <- sendJson r methodPost (onAdmin r (links.spaces.createPage space.id)) NewPage {parent = Nothing, title = "Household", body = "", kind = Kind.budgetKind} >>= jsonAs 201
+    (sheet :: Page).kind `shouldBe` Kind.budgetKind
     plain <- send r methodPost (onAdmin r (links.spaces.createPage space.id)) [(hContentType, "application/json")] "{\"parent\":null,\"title\":\"Old client\",\"body\":\"\"}" >>= jsonAs 201
     (plain :: Page).kind `shouldBe` Kind.Document
 

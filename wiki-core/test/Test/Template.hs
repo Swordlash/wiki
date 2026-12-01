@@ -9,7 +9,9 @@ import Test.Hspec
 import Test.Hspec.QuickCheck (prop)
 import Test.QuickCheck (elements, forAll, listOf, (===), (==>))
 import Wiki.Core.Markdown.Ast (Block (..), parseMarkdown)
-import Wiki.Core.PageKind (PageKind (..))
+import Wiki.Core.Budget (Settings (..), defaultSettings, readSettings)
+import Wiki.Core.Budget.Amount (currencyCode)
+import Wiki.Core.PageKind (PageKind (..), budgetKind)
 import Wiki.Core.Template
 
 values :: Placeholders
@@ -35,11 +37,17 @@ spec = describe "Template" $ do
         not ("{{" `T.isInfixOf` t) ==> fillTemplate values t === t
 
   describe "builtinTemplates" $ do
-    it "are meeting notes, a decision record, a how-to guide and a day, then a starter deck" $
-      map (\t -> t.key) builtinTemplates `shouldBe` ["meeting-notes", "decision-record", "how-to", "day", "starter-deck"]
-    it "are documents but the starter deck, a presentation" $
+    it "are meeting notes, a decision record, a how-to guide and a day, then a starter deck, then two budgets" $
+      map (\t -> t.key) builtinTemplates `shouldBe` ["meeting-notes", "decision-record", "how-to", "day", "starter-deck", "budget", "budget-settlement"]
+    it "are documents but the starter deck, a presentation, and the budgets, of the budget's kind" $
       map (\t -> (t.key, t.kind)) builtinTemplates
-        `shouldBe` [("meeting-notes", Document), ("decision-record", Document), ("how-to", Document), ("day", Document), ("starter-deck", Presentation)]
+        `shouldBe` [("meeting-notes", Document), ("decision-record", Document), ("how-to", Document), ("day", Document), ("starter-deck", Presentation), ("budget", budgetKind), ("budget-settlement", budgetKind)]
+    it "make a budget's sheet that names no currency until the reader writes one, with settlement as chosen and the default categories" $
+      for_ [("budget", False), ("budget-settlement", True)] $ \(key, settlement) -> do
+        body <- maybe (panic ("no template " <> key)) (\t -> pure (fillTemplate values t.body)) (find (\t -> t.key == key) builtinTemplates)
+        readSettings body `shouldBe` defaultSettings {settlement}
+        -- The check can fail: the code written after "Currency:" is read.
+        (\s -> currencyCode <$> s.currency) (readSettings (T.replace "- Currency:\n" "- Currency: PLN\n" body)) `shouldBe` Just "PLN"
     it "each start with its title as a heading and use every placeholder, but the day" $
       -- A day's page is titled with the day it is about, which its author
       -- writes: the day the page is made and who made it are no part of it.

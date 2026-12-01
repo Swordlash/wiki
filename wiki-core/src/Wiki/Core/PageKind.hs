@@ -1,6 +1,7 @@
 -- | 'PageKind' is what a page is: a document, a presentation (WP5.97 of
 -- docs/PLAN.md, issue #191), or a kind a built-in plugin brings, such as
--- the calendar ('calendarKind'; WP5.93). The kind is chosen when the page is made and
+-- the calendar ('calendarKind'; WP5.93) and the budget ('budgetKind';
+-- WP5.142). The kind is chosen when the page is made and
 -- stored with the page, as a space's blog flag is stored with the space.
 -- It decides how the page is shown, never what its Markdown says: a
 -- document is read as a page, and a presentation is presented as slides
@@ -20,6 +21,7 @@ module Wiki.Core.PageKind
   , pageKindOf
   , knownKinds
   , calendarKind
+  , budgetKind
   , isPresentation
   )
 where
@@ -63,12 +65,18 @@ pageKindOf name = case T.strip name of
 -- has on, and a page of a plugin's kind with the plugin off is shown as a
 -- document. A test keeps every built-in plugin's kind in this list.
 knownKinds :: [PageKind]
-knownKinds = [Document, Presentation, calendarKind]
+knownKinds = [Document, Presentation, calendarKind, budgetKind]
 
 -- | The kind of a calendar's page, which the built-in plugin "calendar"
 -- shows with its days, the pages under it titled with a date.
 calendarKind :: PageKind
 calendarKind = OtherKind "calendar"
+
+-- | The kind of a budget's sheet, which the built-in plugin "budget"
+-- shows with the expenses of the months under it: the pages titled with a
+-- month, each holding a table of expenses ("Wiki.Core.Budget").
+budgetKind :: PageKind
+budgetKind = OtherKind "budget"
 
 -- | Whether a page of this kind is presented as slides.
 isPresentation :: PageKind -> Bool

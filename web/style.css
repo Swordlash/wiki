@@ -2325,6 +2325,170 @@ pre.numbered > code {
   opacity: 0.6;
 }
 
+/* A budget's sheet, after its text (the plugin "budget",
+   Wiki.App.Plugin.Budget): the switches of the period, the order and the
+   summary, the period's expenses, what could not be counted, the summary,
+   the months and the settings. Colours are the wiki's tokens, so the dark
+   theme needs nothing of its own. The tables scroll sideways in their own
+   box when a phone is too narrow for them, and the amounts line up at the
+   right in figures of one width. */
+.budget-sheet {
+  margin-top: 2.5rem;
+}
+
+.budget-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.budget-switch {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.budget-switch [aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.budget-period {
+  margin: 0.5rem 0;
+}
+
+.budget-reading,
+.budget-none,
+.budget-empty,
+.budget-doubled,
+.budget-settings-how {
+  color: var(--muted);
+}
+
+.budget-failed p {
+  margin: 0 0 0.4rem;
+}
+
+.budget-why {
+  color: var(--muted);
+}
+
+.budget-table-wrap {
+  overflow-x: auto;
+}
+
+.budget-expenses,
+.budget-sums {
+  border-collapse: collapse;
+}
+
+.budget-expenses {
+  width: 100%;
+}
+
+.budget-expenses th,
+.budget-expenses td,
+.budget-sums th,
+.budget-sums td {
+  padding: 0.3rem 0.6rem 0.3rem 0;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.budget-sums th {
+  font-weight: normal;
+}
+
+.budget-day,
+.budget-amount {
+  white-space: nowrap;
+}
+
+/* On a phone the table scrolls sideways rather than squeezing the note
+   into a column of one word a line. */
+.budget-note {
+  min-width: 10rem;
+}
+
+.budget-sheet .budget-amount {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.budget-total th,
+.budget-total td {
+  font-weight: 600;
+  border-bottom: none;
+}
+
+.budget-foreign {
+  display: block;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.budget-sums .budget-foreign {
+  display: inline;
+}
+
+.budget-not-counted ul {
+  padding-left: 1.2rem;
+}
+
+.budget-not-counted code {
+  overflow-wrap: anywhere;
+}
+
+.budget-summary-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-top: 1.5rem;
+}
+
+.budget-summary-head h4,
+.budget-not-counted h4,
+.budget-settings h4 {
+  margin: 0.5rem 0;
+}
+
+.budget-months {
+  margin-top: 1.5rem;
+}
+
+.budget-months summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.budget-month-list {
+  padding-left: 1.2rem;
+}
+
+.budget-settings {
+  margin-top: 1.5rem;
+}
+
+.budget-settings dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.2rem 1rem;
+  margin: 0;
+}
+
+.budget-settings dt {
+  font-weight: 600;
+}
+
+.budget-settings dd {
+  margin: 0;
+}
+
 /* The start page's "Today" (Wiki.App.Plugin.Calendar.Brief), above the
    start page's document. Its body keeps at least the height of a few
    lines from the page the server renders on, so that the document under

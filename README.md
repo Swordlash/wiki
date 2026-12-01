@@ -3442,7 +3442,7 @@ Sections of the wiki's Markdown reference (609 lines); ask for one by its headin
   so a `put` from standard input writes the whole page only after a `get` of
   the page, and a part only after a `get` of that part (a `contents` in
   between changes nothing).
-- **`wiki.sh create PAGE [--title TITLE] [--kind document|presentation|calendar]
+- **`wiki.sh create PAGE [--title TITLE] [--kind document|presentation|calendar|budget]
   [--file FILE]`** makes a new page with the Markdown of `FILE` or standard
   input, with `If-None-Match: *`: where a page is already, nothing is written
   and it exits with 5. The page above it, if any, must exist. Its version is

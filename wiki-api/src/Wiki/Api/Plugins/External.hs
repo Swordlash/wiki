@@ -147,7 +147,7 @@ maxDescriptionLength = 300
 -- holds the built-in plugins themselves, so a plugin built in later adds
 -- its id here too.
 reservedPluginIds :: Set PluginId
-reservedPluginIds = Set.fromList (map PluginId ["assistant", "errors", "calendar"])
+reservedPluginIds = Set.fromList (map PluginId ["assistant", "errors", "calendar", "budget"])
 
 -- | The manifest these bytes are, as an upload gives them to install or
 -- replace a plugin, or why they are none. They are at most

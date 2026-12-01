@@ -27,7 +27,7 @@ import Data.Text qualified as T
 import Data.Time (Day)
 import Data.Time.Format.ISO8601 (iso8601Show)
 import Protolude
-import Wiki.Core.PageKind (PageKind (..))
+import Wiki.Core.PageKind (PageKind (..), budgetKind)
 import Wiki.Core.Template.Embed (embedText)
 
 -- | 'BuiltinTemplate': a template built into the wiki, independent of its spaces.
@@ -45,11 +45,18 @@ data BuiltinTemplate = BuiltinTemplate
   deriving stock (Eq, Show)
 
 -- | Meeting notes, a decision record, a how-to guide and a day, which are
--- documents, and a starter deck, a presentation, in the order they are
--- offered. The day is a list of the day's entries, @{.day}@
--- ("Wiki.Core.Markdown.Day"), with an example of each way to write one.
--- Its author titles the page with its date: @{{date}}@ is the day the page
--- is made, in UTC, which need not be the day it is about.
+-- documents, a starter deck, a presentation, and two budgets' sheets, of
+-- the kind "budget", in the order they are offered. The day is a list of
+-- the day's entries, @{.day}@ ("Wiki.Core.Markdown.Day"), with an example
+-- of each way to write one. Its author titles the page with its date:
+-- @{{date}}@ is the day the page is made, in UTC, which need not be the
+-- day it is about.
+--
+-- A budget's sheet holds its settings in a list marked @{.budget}@
+-- ("Wiki.Core.Budget"), with an empty @Currency:@ line for the reader to
+-- fill: an empty value names no currency, as a sheet without the line.
+-- The two sheets differ only in "Settlement", off in "Budget" and on in
+-- "Budget with settlement": the reader chooses it as the sheet is made.
 builtinTemplates :: [BuiltinTemplate]
 builtinTemplates =
   [ BuiltinTemplate {key = "meeting-notes", title = "Meeting notes", body = $(embedText "templates/meeting-notes.md"), kind = Document}
@@ -57,6 +64,8 @@ builtinTemplates =
   , BuiltinTemplate {key = "how-to", title = "How-to guide", body = $(embedText "templates/how-to.md"), kind = Document}
   , BuiltinTemplate {key = "day", title = "Day", body = $(embedText "templates/day.md"), kind = Document}
   , BuiltinTemplate {key = "starter-deck", title = "Starter deck", body = $(embedText "templates/starter-deck.md"), kind = Presentation}
+  , BuiltinTemplate {key = "budget", title = "Budget", body = $(embedText "templates/budget.md"), kind = budgetKind}
+  , BuiltinTemplate {key = "budget-settlement", title = "Budget with settlement", body = $(embedText "templates/budget-settlement.md"), kind = budgetKind}
   ]
 
 -- | 'Placeholders': the values a template's placeholders are filled with

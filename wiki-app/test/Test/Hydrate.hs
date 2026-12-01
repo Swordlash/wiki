@@ -73,7 +73,7 @@ import Wiki.Core.HomePage (HomeDocument (page))
 import Wiki.Core.Id (PageId (..), SpaceId (..), UserId (..))
 import Wiki.Core.Notification (WatchTarget (..))
 import Wiki.Core.Page qualified as P
-import Wiki.Core.PageKind (calendarKind)
+import Wiki.Core.PageKind (budgetKind, calendarKind)
 import Wiki.Core.Path (parsePath, pathOf)
 import Wiki.Core.Permission (Grants (..))
 import Wiki.Core.Slug (slugText)
@@ -226,6 +226,10 @@ servedPages = describe "Wiki.App.Static, the pages a server renders, adopted" $
           -- "Today", heading and place, in the page the server renders.
           when (at == Home && "subscribed" `T.isInfixOf` toS whom) $
             html `shouldSatisfy` T.isInfixOf "<h2 class=\"start-brief-title\">Today</h2>"
+          -- A budget's sheet has its surface, drawn from its input alone,
+          -- with a place for the expenses, in the page the server renders.
+          when (at == sheetRoute && "budget" `T.isInfixOf` toS whom) $
+            html `shouldSatisfy` (\h -> T.isInfixOf "budget-sheet" h && T.isInfixOf "budget-reading" h && T.isInfixOf "November 2026" h)
           carried <- either (panic . ("the preload: " <>)) pure . decodePreload . encodePreload =<< cacheOf rendering
           asked <- newIORef (0 :: Int)
           adopting <- newHttpEnvWith (Transport (\_ -> atomicModifyIORef' asked (\n -> (n + 1, ())) $> Left "no network")) carried
@@ -253,6 +257,7 @@ servedPages = describe "Wiki.App.Static, the pages a server renders, adopted" $
       , ("the administrator, with providers", savedOnce {current = Just (UserId "user-admin")}, withProviders)
       , ("the editor, with personal spaces and one of them starred", withUserSpaces savedOnce, [])
       , ("the administrator, subscribed to a calendar with a page for the day", withSubscription savedOnce, [])
+      , ("the administrator, with a budget's sheet and a month's page", withBudget savedOnce, [])
       ]
     withProviders = [SignInProvider {name = "google", label = "Google"}, SignInProvider {name = "hub", label = "GitHub"}]
     closed st = st {M.grants = Grants {global = st.grants.global, spaces = st.grants.spaces, access = Closed}}
@@ -288,6 +293,7 @@ servedPages = describe "Wiki.App.Static, the pages a server renders, adopted" $
              -- not found, or not to be shown to the reader.
              PermanentLink (PageId "no-such-page") Nothing
            , Admin (Users (UserListing "ed" 1 Everyone))
+           , sheetRoute
            ]
         <> map Admin adminSections
         <> map UserSettings settingsSections
@@ -357,6 +363,22 @@ withSubscription st0 = either (panic . show) identity $ do
   (st2, _) <- M.createPageIn team.id (Just days.id) (show (utctDay demoNow)) "{.day}\n- ! 09:00 Standup\n" demoNow st1
   (st3, _) <- M.setPluginOptionsIn (PluginId "calendar") (Just (object ["subscriptions" .= [object ["page" .= days.id, "space" .= team.id]]])) st2
   pure st3
+
+-- | The administrator, with a budget's sheet in the team's space and a
+-- month's page under it: the sheet's page then shows the sheet's surface,
+-- which the program adopts as the server rendered it, and reads nothing as
+-- it does (no clock in either).
+withBudget :: MemState -> MemState
+withBudget st0 = either (panic . show) identity $ do
+  let st = st0 {current = Just (UserId "user-admin")}
+  team <- maybe (Left (Invalid "the demo has no team space")) Right (find (\s -> slugText s.slug == "team") (Map.elems st.spaces))
+  (st1, sheet) <- M.createPageOfIn budgetKind team.id Nothing "Household" "{.budget}\n- Currency: PLN\n- Settlement: on\n" demoNow st
+  (st2, _) <- M.createPageIn team.id (Just sheet.id) "2026-11" "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n| 3 | food | 42.50 | @admin | Bread |\n" demoNow st1
+  pure st2
+
+-- | The address of the budget's sheet 'withBudget' makes.
+sheetRoute :: Route
+sheetRoute = Page (either (panic . show) identity (parsePath "team")) (either (panic . show) identity (parsePath "household"))
 
 -- | When the demo's first post was made: the time of its first version.
 helloMade :: UTCTime

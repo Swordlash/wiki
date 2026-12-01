@@ -130,13 +130,13 @@ spec = describe "the calendar, a plugin's kind of page" $ do
       ps <- pagesOf w w.team
       withView (run w.wiki) NewPage.component (newPage w noPlugins) {NewPage.pages = ps} $ \view -> do
         settle view
-        kindsOffered view `shouldReturn` ["Document", "Presentation", "Calendar"]
+        kindsOffered view `shouldReturn` ["Document", "Presentation", "Calendar", "Budget"]
         setInput view (newPage w offForMe) {NewPage.pages = ps}
         settle view
-        kindsOffered view `shouldReturn` ["Document", "Presentation"]
+        kindsOffered view `shouldReturn` ["Document", "Presentation", "Budget"]
         setInput view (newPage w offForWiki') {NewPage.pages = ps}
         settle view
-        kindsOffered view `shouldReturn` ["Document", "Presentation"]
+        kindsOffered view `shouldReturn` ["Document", "Presentation", "Budget"]
         -- Before this session's read of what is on answers, or when it
         -- failed, the context holds the defaults: no plugin's kind yet.
         let unread = newPage w noPlugins
@@ -147,7 +147,7 @@ spec = describe "the calendar, a plugin's kind of page" $ do
         -- failed): the calendar is offered.
         setInput view unread {NewPage.context = unread.context {pluginsRead = False, settingsRead = True}, NewPage.pages = ps}
         settle view
-        kindsOffered view `shouldReturn` ["Document", "Presentation", "Calendar"]
+        kindsOffered view `shouldReturn` ["Document", "Presentation", "Calendar", "Budget"]
 
     it "keeps a calendar chosen when a refresh of the external plugins' list fails, and makes it" $ withWiki $ \w -> do
       ps <- pagesOf w w.team
@@ -160,7 +160,7 @@ spec = describe "the calendar, a plugin's kind of page" $ do
         settle view
         setInput view form {NewPage.context = form.context {pluginsRead = False}, NewPage.pages = ps}
         settle view
-        (traverse checked =<< findAll view ".new-page-kind-choice input") `shouldReturn` [False, False, True]
+        (traverse checked =<< findAll view ".new-page-kind-choice input") `shouldReturn` [False, False, True, False]
         click view ".new-page-form button[type=submit]"
         settle view
       ((\p -> p.kind) <$>) <$> runMemDOM (run w.wiki (getPage w.team.id (slugs ["kept"]))) `shouldReturn` Right calendarKind

@@ -8,6 +8,7 @@ import Test.AssistantSplit qualified as AssistantSplit
 import Test.Attachment qualified as Attachment
 import Test.Blog qualified as Blog
 import Test.Budget qualified as Budget
+import Test.BudgetSums qualified as BudgetSums
 import Test.Cases (wasmCases)
 import Test.Comment qualified as Comment
 import Test.Diff qualified as Diff
@@ -87,6 +88,7 @@ main = hspec . parallel . wasmCases $ do
   Day.spec
   DayList.spec
   Budget.spec
+  BudgetSums.spec
   Problems.spec
   Folds.spec
   Path.spec

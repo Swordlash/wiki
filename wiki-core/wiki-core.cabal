@@ -74,6 +74,7 @@ library
       Wiki.Core.Blog
       Wiki.Core.Budget
       Wiki.Core.Budget.Amount
+      Wiki.Core.Budget.Sums
       Wiki.Core.Comment
       Wiki.Core.Diff
       Wiki.Core.Draft
@@ -177,6 +178,7 @@ test-suite wiki-core-test
       Test.Attachment
       Test.Blog
       Test.Budget
+      Test.BudgetSums
       Test.Cases
       Test.Comment
       Test.Diff

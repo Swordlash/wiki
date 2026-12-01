@@ -184,13 +184,12 @@ spec = describe "the start page's Today" $ do
         (\x -> x.body) <$> saved `shouldBe` Right "{.day}\n- 15:00 Review\n- ! Plan the week\n- [ ] ! 09:00 Call the bank\n- [ ] 08:00 Coffee\n- [x] 18:00 Shop\n"
         bodyOf w w.today.id `shouldReturn` ((\x -> x.body) <$> rightToMaybe saved)
         ((\x -> x.updatedAt) <$> saved) `shouldSatisfy` either (const False) (> w.today.updatedAt)
-      it "writes nothing while the reader keeps a draft of the page, which a save would delete, and keeps the draft" $ withWiki $ \w -> do
+      it "leaves the reader's draft of the page as it is" $ withWiki $ \w -> do
         (_, todayRef) <- todayOf w
         _ <- runMemDOM (run w.wiki (orPanic <$> saveDraft w.today.id w.today.updatedAt w.today.title "Unpublished words."))
-        refused <- setIn w todayRef w.today.updatedAt [(2, True)]
-        refused `shouldSatisfy` \case Left (NotSaved why) -> "draft" `T.isInfixOf` why; _ -> False
+        saved <- setIn w todayRef w.today.updatedAt [(2, True)]
+        (\x -> x.body) <$> saved `shouldSatisfy` either (const False) ("- [x] 18:00 Shop" `T.isInfixOf`)
         ((\d -> d.body) <$>) <$> runMemDOM (run w.wiki (orPanic <$> getDraft w.today.id)) `shouldReturn` Just "Unpublished words."
-        bodyOf w w.today.id `shouldReturn` Just w.today.body
       it "writes nothing on a version saved since, and answers the page as it is now" $ withWiki $ \w -> do
         (_, todayRef) <- todayOf w
         let older = addUTCTime (-60) w.today.updatedAt

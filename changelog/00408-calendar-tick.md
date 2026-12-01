@@ -33,3 +33,8 @@ title: Tick a task from "Today" on the start page
   You can tick a box only on a calendar whose pages you may edit.
   Elsewhere the box shows whether the task is done, and is not a control.
   In an encrypted space the page is saved encrypted, as on its own page.
+
+  A tick from "Today" leaves your unpublished draft of the day's page as
+  it was. When you open the page in the editor, it offers the draft, as
+  after anyone else's save, since the page has changed since the draft
+  began.

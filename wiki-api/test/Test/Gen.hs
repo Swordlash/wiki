@@ -210,7 +210,7 @@ genNewPage :: Gen NewPage
 genNewPage = NewPage <$> genMaybe genPageId <*> genText <*> genText <*> elements [Document, Presentation]
 
 genPageEdit :: Gen PageEdit
-genPageEdit = PageEdit <$> genText <*> genText
+genPageEdit = PageEdit <$> genText <*> genText <*> genMaybe arbitrary
 
 genPageMove :: Gen PageMove
 genPageMove = PageMove <$> genSpaceId <*> genMaybe genPageId

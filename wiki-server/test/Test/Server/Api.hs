@@ -206,7 +206,7 @@ templates backing = describe "templates" $ do
 
 versions :: Backing -> Spec
 versions backing = describe "versions" $ do
-  let save r page tag = send r methodPut (onAdmin r (links.pages.save page.id)) ([(hContentType, "application/json")] <> [("If-Match", t) | Just t <- [tag]]) (encode PageEdit {title = "Welcome", body = "Saved."})
+  let save r page tag = send r methodPut (onAdmin r (links.pages.save page.id)) ([(hContentType, "application/json")] <> [("If-Match", t) | Just t <- [tag]]) (encode PageEdit {title = "Welcome", body = "Saved.", keepDraft = Nothing})
       etag = encodeUtf8 . toUrlPiece . pageVersion
 
   it "saves a page against its ETag, answering with the new one" $ withRunning backing $ \r -> do
@@ -660,7 +660,7 @@ permissions backing = describe "permissions given over HTTP" $ do
     rita <- cookie <$> signInAs r "reader" "reader's password"
     let at' hs path = getUrlWith r (onPublic r (links.spaces.atPath (either (panic . show) identity (parsePath path)))) hs
         pageIn hs sid path = getUrlWith r (onPublic r (links.spaces.pageAt sid (either (panic . show) identity (parsePath path)))) hs
-        save hs page = send r methodPut (onPublic r (links.pages.save page.id)) ([(hContentType, "application/json"), ("If-Match", encodeUtf8 (toUrlPiece (pageVersion page)))] <> hs) (encode PageEdit {title = page.title, body = "Mine."})
+        save hs page = send r methodPut (onPublic r (links.pages.save page.id)) ([(hContentType, "application/json"), ("If-Match", encodeUtf8 (toUrlPiece (pageVersion page)))] <> hs) (encode PageEdit {title = page.title, body = "Mine.", keepDraft = Nothing})
         hits hs sid = ok200 (getUrlWith r (onPublic r (searchUrl (searchQuery "handbook") {space = Just sid, includeSubspaces = False})) hs)
     team :: Space <- at' [session] "team" >>= jsonAs 200
     projects :: Space <- at' [session] "team/projects" >>= jsonAs 200

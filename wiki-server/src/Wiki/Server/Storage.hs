@@ -1620,6 +1620,7 @@ instance (MonadIO m) => MonadWiki (StoredWiki m) where
   createPage sid parent title = run Writes . (withWriters <=< createPageTx Document sid parent Nothing title)
   createPageOf kind sid parent title = run Writes . (withWriters <=< createPageTx kind sid parent Nothing title)
   savePage pid base title = saving . (withWriters <=< savePageTx pid base title)
+  savePageKeepingDraft pid base title = saving . (withWriters <=< savePageKeepingDraftTx pid base title)
   movePage pid sid = run Writes . (withWriters <=< movePageTx pid sid)
   setPageTemplate pid = run Writes . (withWriters <=< setPageTemplateTx pid)
   setPageKind pid = run Writes . (withWriters <=< setPageKindTx pid)
@@ -3348,7 +3349,17 @@ createPageTx kind sid asked askedSlug title body = do
 -- version given: the page's row and its prepared search text change, a
 -- version is kept, and the saver's draft goes, all in this transaction.
 savePageTx :: PageId -> UTCTime -> Text -> Text -> Tx Page
-savePageTx pid base title body = do
+savePageTx = savingPageTx True
+
+-- | 'savePageTx', with the saver's draft of the page left as it is (a tick
+-- from the start page, 'PageEdit''s @keepDraft@): decided here, in the
+-- save's transaction, so a draft saved meanwhile in another tab stays too.
+savePageKeepingDraftTx :: PageId -> UTCTime -> Text -> Text -> Tx Page
+savePageKeepingDraftTx = savingPageTx False
+
+-- | A save of a page, which deletes the saver's draft of it or not.
+savingPageTx :: Bool -> PageId -> UTCTime -> Text -> Text -> Tx Page
+savingPageTx dropDraft pid base title body = do
   p <- findPage pid
   c <- asks (`chainOf` p.space)
   requireSavePage c pid
@@ -3364,7 +3375,7 @@ savePageTx pid base title body = do
   db $ do
     updatePageText pid t body p'.updatedAt
     insertVersion p' author
-    for_ author (deleteDraft pid)
+    when dropDraft (for_ author (deleteDraft pid))
   server <- asks (\x -> x.server)
   when (Home.isHomePage server.homePage pid) $
     db (storeServerSettings server {SS.homePage = server.homePage {Home.title = t, Home.body = body}})

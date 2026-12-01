@@ -259,7 +259,7 @@ writeHome r requested = do
       "PUT"
       (onAdmin r (links.pages.save page.id))
       [("Content-Type", "application/json"), ("If-Match", encodeUtf8 (toUrlPiece (pageVersion page)))]
-      (encode PageEdit {title = requested.title, body = requested.body})
+      (encode PageEdit {title = requested.title, body = requested.body, keepDraft = Nothing})
       >>= jsonAs 200
   sendJson r "PUT" (onAdmin r links.admin.setHomePage) requested >>= jsonAs 200
 

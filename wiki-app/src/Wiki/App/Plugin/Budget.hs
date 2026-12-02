@@ -67,9 +67,42 @@
 -- rule is the form's only: the cell is text of the page, which whoever may
 -- edit the page may change in the editor.
 --
--- Correcting or deleting an expense, and changing the settings, are done
--- in the editor. With the plugin off, "New page" offers no budget, and a
--- sheet's page is shown as a document.
+-- A reader who may edit corrects or deletes an expense from the list:
+-- each readable row has "Edit" and "Delete". "Edit" puts a form in the
+-- row's place, the add form's fields with the row's values as their
+-- defaults, read from the elements at "Save" as the add form's are. A
+-- reader who does not administer the sheet has no "Paid by" there, and the
+-- payer stays as it was. A field left as the form showed it gives the
+-- row's own value, and the cell stays as written ('correctedExpense').
+-- "Delete" asks in the row: "Delete this expense?". One row is open at a
+-- time. The write is made on the month's text the row was read from,
+-- under the settings that read was made under, or not at all
+-- ('M.rowChange'): the row's key (its line and its counts of equal rows)
+-- finds the line inside that text, and the host writes exactly that page,
+-- while its title still names the row's month. When the page changed
+-- since, the write is refused with "This expense's page changed since you
+-- saw it.", and an open row whose page's read is no longer the one it was
+-- opened on closes and says why (the machine's rule 1), in the empty
+-- sheet too. Edit and Delete
+-- are not offered on a page while any write of it, an add included, is
+-- under way or refused (the machine's rule 2), and a row that cannot be
+-- read is corrected on its page. The corrections and the deletes go
+-- through the same queue as the expenses added, and the list of writes
+-- shows them: "Changing…", "Deleting…", refused with why and "Discard",
+-- and "Try again" while the read of the page kept is still the one the
+-- write was bound to (the machine's rule 3); or, when the answer did not
+-- arrive, "It may have been changed" or "It may have been deleted", with
+-- the page's link and "Discard" only. Such a write is never sent again:
+-- the page shows whether it was made. The list shows a row's note as the row shows
+-- it ('noteShown').
+--
+-- Accepted from the start: text typed into an open edit form is not
+-- guarded when the page is left (only writes are); moving an expense to
+-- another month is a delete and an add; a delete is not undone from the
+-- sheet (the page's history holds the version before it).
+--
+-- Changing the settings is done in the editor. With the plugin off, "New
+-- page" offers no budget, and a sheet's page is shown as a document.
 module Wiki.App.Plugin.Budget
   ( budget
   , budgetId
@@ -80,6 +113,12 @@ module Wiki.App.Plugin.Budget
   , payerKept
   , payerOfField
   , surface
+
+    -- * The form to correct a row
+  , Typed (..)
+  , Field (..)
+  , openedWith
+  , correctedExpense
   )
 where
 
@@ -108,9 +147,9 @@ import Web.HTML.HTMLElement qualified as HTMLElement
 import Web.HTML.HTMLInputElement qualified as HTMLInputElement
 import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindOutput (..), KindView (..), Link, LinkClick, Manifest (..), PageText (..), PageWrite (..), Plugin (..), PluginId, ReaderClock (..), Target (..), WriteFailure (..), WritesState (..), attr, builtin, followLink, kindData, linkAddress, linkProps)
 import Wiki.App.Plugin.Budget.Machine qualified as M
-import Wiki.Core.Budget (Category (..), Expense (..), Month (..), Payer (..), Row (..), Settings (..), YearMonth, appendExpense, categoryOf, monthName, readSettings, rowProblemText, writeErrorText)
+import Wiki.Core.Budget (Category (..), Expense (..), Payer (..), Row (..), RowKey (..), Settings (..), YearMonth, appendExpense, categoryOf, monthName, readSettings, rowKey, rowProblemText, writeErrorText)
 import Wiki.Core.Budget.Amount (currencyCode, minorDigits, readAmount, writeAmount)
-import Wiki.Core.Budget.Sums (CategorySum (..), Period (..), SortBy (..), Stretch (..), Sums (..), View (..), monthOfTitle, monthTitle)
+import Wiki.Core.Budget.Sums (CategorySum (..), Period (..), SortBy (..), Stretch (..), Sums (..), View (..), monthOfTitle, monthTitle, sortedBy)
 import Wiki.Core.Id (PageId (..))
 import Wiki.Core.Markdown.Ast (Block (..), Inline (..), classes, mentionsWhole, plainText)
 import Wiki.Core.Markdown.Html qualified as Html
@@ -177,6 +216,12 @@ data State m = State
   , formRef :: H.RefLabel
   -- ^ The form's element, which stays while its fields are made anew:
   -- the submit reads the fields in it, and focuses the new amount.
+  , editRef :: H.RefLabel
+  -- ^ The form of the row open to correct, while there is one: "Save"
+  -- reads the fields in it.
+  , editProblem :: Maybe (Int, (Field, Text))
+  -- ^ What is wrong with a field of the form of the open row with this
+  -- number, after a "Save" that sent nothing.
   }
 
 -- | 'Form' is what the surface keeps of the form to add an expense. The
@@ -219,7 +264,7 @@ data Typed = Typed
 
 -- | 'Field' is a field of the form that can be wrong.
 data Field = DayField | AmountField
-  deriving stock (Eq)
+  deriving stock (Eq, Show)
 
 data Action m
   = Initialize
@@ -235,6 +280,19 @@ data Action m
   | Submit
   | AddAgain M.WriteTicket
   | Discard M.WriteTicket
+  | -- | "Edit" on the row of this page with this key.
+    OpenEdit PageId RowKey
+  | -- | "Delete" on the row of this page with this key.
+    AskDelete PageId RowKey
+  | -- | "Cancel" on the open row with this number.
+    CloseRow Int
+  | -- | "Save" on the open row with this number.
+    SaveRow Int
+  | -- | "Delete" in the question of the open row with this number.
+    ConfirmDelete Int
+  | -- | A field of the open row's form with this number was typed in: what
+    -- is wrong is said no more.
+    EditedRow Int
 
 -- | The sheet. The reads of its months' pages are a machine's
 -- ("Wiki.App.Plugin.Budget.Machine"): the surface steps it with its input,
@@ -246,7 +304,8 @@ surface =
     H.ComponentSpec
       { initialState = \input -> do
           formRef <- H.newRefLabel "budget-add"
-          pure State {input, machine = Machine.new (M.initial (machineInput (kindData input))), form = newForm 0 Nothing, formRef}
+          editRef <- H.newRefLabel "budget-edit"
+          pure State {input, machine = Machine.new (M.initial (machineInput (kindData input))), form = newForm 0 Nothing, formRef, editRef, editProblem = Nothing}
       , render
       , eval =
           H.mkEval
@@ -263,6 +322,7 @@ surface =
         <section class="budget-sheet" aria-label="Expenses">
           {% if null (M.months model) %}
             {{ emptySheet }}
+            {{ noticeShown }}
             {{ addForm }}
             {{ pendingList }}
           {% else %}
@@ -358,53 +418,77 @@ surface =
             </label>
           |]
 
-        -- The expenses being added, in the order asked: being added;
-        -- refused with why, "Try again" and "Discard"; or, when the write's
-        -- answer did not arrive, said to be maybe added, with what
-        -- happened, a link to each page of the month to look at (or, while the
-        -- sheet lists no page for the month, that it lists none: the write
-        -- may have made one, and the pages are listed again), "Add again"
-        -- and "Discard".
-        pendingList = case model.adding of
-          [] -> []
-          as ->
-            [ [hh|
-                <ul class="budget-pending" aria-label="Expenses being added">
-                  {% for a in as %}
+        -- The writes asked, in the order asked: being added, changed or
+        -- deleted; refused with why, "Discard", and "Try again" when it may
+        -- be sent again ('M.mayAddAgain'); or, when
+        -- the write's answer did not arrive, said to be maybe added,
+        -- changed or deleted, with what happened and a link to each page
+        -- it may have written. An add has "Add again" and "Discard" then,
+        -- and while the sheet lists no page for its month, says so (the
+        -- write may have made one, and the pages are listed again). A
+        -- correction or a delete has "Discard" only: the page, read again,
+        -- shows whether it was made (the machine's rule 5). Its place
+        -- is there with no write too, so that the list coming or going
+        -- moves none of the sheet's elements after it: a form open in the
+        -- list of expenses keeps what was typed in it.
+        pendingList =
+          [ [hh|
+              <div class="budget-pending-place">
+                {% if not (null model.adding) %}
+                <ul class="budget-pending" aria-label="Expenses being saved">
+                  {% for a in model.adding %}
                     <li class={{ pendingClass a.state }}>
-                      <span class="budget-pending-what">{{ pendingText a.expense }}</span>
+                      {{ pendingWhat a }}
                       {% for why in maybeToList (refusalOf a.state) %}
-                        <span class="budget-pending-state" role="alert">Not added: {{ why }}</span>
+                        <span class="budget-pending-state" role="alert">{{ refusedWords a.change }} {{ why }}</span>
                         <span class="budget-pending-actions">
-                          <button type="button" class="retry" onClick={{ const (AddAgain a.ticket) }}>Try again</button>
+                          {% if M.mayAddAgain model a %}<button type="button" class="retry" onClick={{ const (AddAgain a.ticket) }}>Try again</button>{% end %}
                           <button type="button" onClick={{ const (Discard a.ticket) }}>Discard</button>
                         </span>
                       {% end %}
                       {% for what in maybeToList (unconfirmedOf a.state) %}
-                        <span class="budget-pending-state" role="alert">It may have been added: {{ what }}</span>
-                        {% for (l, name) in monthPagesOf a.expense %}<span class="budget-pending-page">{{ pageLink l name }}</span>{% end %}
-                        {% if null (monthPagesOf a.expense) %}<span class="budget-pending-page">The sheet lists no page for this month.</span>{% end %}
+                        <span class="budget-pending-state" role="alert">{{ unconfirmedWords a.change }} {{ what }}</span>
+                        {% for (l, name) in writtenPagesOf a %}<span class="budget-pending-page">{{ pageLink l name }}</span>{% end %}
+                        {% if null (writtenPagesOf a) %}<span class="budget-pending-page">{{ noPageWords a.change }}</span>{% end %}
                         <span class="budget-pending-actions">
-                          <button type="button" class="retry" onClick={{ const (AddAgain a.ticket) }}>Add again</button>
+                          {% if a.change == M.Append %}<button type="button" class="retry" onClick={{ const (AddAgain a.ticket) }}>Add again</button>{% end %}
                           <button type="button" onClick={{ const (Discard a.ticket) }}>Discard</button>
                         </span>
                       {% end %}
                       {% if isNothing (refusalOf a.state) && isNothing (unconfirmedOf a.state) %}
-                        <span class="budget-pending-state" role="status">Adding…</span>
+                        <span class="budget-pending-state" role="status">{{ underWayWords a.change }}</span>
                       {% end %}
                     </li>
                   {% end %}
                 </ul>
-              |]
-            ]
-        -- The pages an expense of this month may have been written to:
-        -- every page the sheet lists for its month, each with its link's
-        -- text. Two pages of one month are expected (two readers made the
-        -- month's first page at once), and the write may be on either.
-        monthPagesOf e = case filter (\l -> l.month == dayPeriod e.day) (M.months model) of
+                {% end %}
+              </div>
+            |]
+          ]
+        -- The pages a write may have written, each with its link's text:
+        -- for an add, every page the sheet lists for its month (two pages
+        -- of one month are expected, when two readers made the month's
+        -- first page at once, and the write may be on either); for a
+        -- correction or a delete, its row's page.
+        writtenPagesOf a = case filter (\l -> l.month == M.monthOfWrite a && onPage a.change l) (M.months model) of
           [l] -> [(l, monthName l.month)]
           ls -> [(l, monthName l.month <> ", page " <> show i) | (i, l) <- zip [1 :: Int ..] ls]
-        pendingText e = T.intercalate " · " (filter (not . T.null) [dayText e.day, e.category, amountText settings e.amount, if settings.settlement then payerText e.payer else "", e.note])
+        onPage change l = case change of
+          M.Append -> True
+          M.Replace r -> r.page == l.page
+          M.Remove r -> r.page == l.page
+        -- What a write is of: the expense's fields, and its note. An
+        -- added expense's note is shown as the reader typed it. The note of
+        -- a correction or a delete is a row's (or typed in its place) and
+        -- is shown as the row shows it ('noteShown'), so a spoiler stays
+        -- hidden.
+        pendingWhat a =
+          let e = a.expense
+              written = T.intercalate " · " (filter (not . T.null) [dayText e.day, e.category, amountText settings e.amount, if settings.settlement then payerText e.payer else ""])
+              noteShownHere = case a.change of
+                M.Append -> [HH.text e.note | not (T.null e.note)]
+                _ -> if null (noteShown e.noteInlines) then [] else noteOf e
+           in HH.span [HP.class_ "budget-pending-what"] (HH.text written : (if null noteShownHere then [] else HH.text " · " : noteShownHere))
 
         -- The view's switch, and the order of the list.
         controls =
@@ -427,19 +511,25 @@ surface =
         -- program's first render), a place for the expenses.
         body = case M.shown model of
           Nothing -> [hh|<p class="budget-reading" role="status">Reading…</p>|]
+          -- The period's parts are keyed: a part that comes or goes (a
+          -- failure, the notice, a month with two pages) moves no other
+          -- part's elements, so a form open in the list keeps what was
+          -- typed in it.
           Just s ->
-            [hh|
-              <div class="budget-period-shown">
-                <h3 class="budget-period">{{ periodName s.period }}</h3>
-                {{ failures s }}
-                {% for (m, ls) in s.doubled %}
-                  <p class="budget-doubled">{{ monthName m }} has {{ countText (length ls) }} pages: {{ intersperse (HH.text ", ") [pageLink l ("page " <> show i) | (i, l) <- zip [1 :: Int ..] ls] }}.</p>
-                {% end %}
-                {{ expenses s }}
-                {{ notCounted s }}
-                {{ summaryOf s }}
-              </div>
-            |]
+            HH.keyed
+              @I.HTMLdiv
+              (HH.ElemName "div")
+              [HP.class_ "budget-period-shown"]
+              ( [("period", [hh|<h3 class="budget-period">{{ periodName s.period }}</h3>|])]
+                  <> [("failures", x) | x <- failures s]
+                  <> [("notice", x) | x <- noticeShown]
+                  <> [ ("doubled-" <> monthTitle m, [hh|<p class="budget-doubled">{{ monthName m }} has {{ countText (length ls) }} pages: {{ intersperse (HH.text ", ") [pageLink l ("page " <> show i) | (i, l) <- zip [1 :: Int ..] ls] }}.</p>|])
+                     | (m, ls) <- s.doubled
+                     ]
+                  <> [("expenses", expenses s)]
+                  <> [("not-counted", x) | x <- notCounted s]
+                  <> [("summary", summaryOf s)]
+              )
 
         failures s = case s.failed of
           [] -> []
@@ -454,9 +544,23 @@ surface =
               |]
             ]
 
+        -- The readable rows of the period, in the order chosen. The row
+        -- open to correct or delete is among them while its page's read
+        -- is held. While its page is read again (after a write of that
+        -- page, or a new version listed), the row is drawn from what the
+        -- machine kept of it ('M.Open''s @was@), so that its form, and
+        -- what the reader typed in it, stays.
         expenses s =
-          let readable = [(l, r, e) | (l, r) <- s.rows, Right e <- [r.reading]]
+          let shownRows = [(l, r) | (l, r) <- s.rows, isRight r.reading]
+              kept = case model.open of
+                Just o
+                  | not (any (\(l, r) -> l.page == o.row.page && rowKey r == o.row.key) shownRows)
+                  , Just l <- find (\x -> x.page == o.row.page) (M.months model) ->
+                      [(l, Row {line = 0, source = o.row.key.source, occurrence = o.row.key.occurrence, copies = o.row.key.copies, reading = Right o.was})]
+                _ -> []
+              readable = [(l, r, e) | (l, r) <- sortedBy settings model.sortBy (\(_, r) -> r.reading) (shownRows <> kept), Right e <- [r.reading]]
               stillReading = any (\(_, st') -> st' == M.Reading) s.pages
+              mayChange = st.input.mayEdit
            in case readable of
                 []
                   | stillReading -> [hh|<p class="budget-reading" role="status">Reading…</p>|]
@@ -472,22 +576,151 @@ surface =
                             <th scope="col" class="budget-amount">Amount</th>
                             {% if settings.settlement %}<th scope="col">Paid by</th>{% end %}
                             <th scope="col">Note</th>
+                            {% if mayChange %}<th scope="col" class="budget-row-actions"><span class="visually-hidden">Actions</span></th>{% end %}
                           </tr>
                         </thead>
-                        <tbody>
-                          {% for (_, _, e) in readable %}
-                            <tr class="budget-expense">
-                              <td class="budget-day"><time {{ [attr "datetime" (toS (iso8601Show e.day))] }}>{{ dayText e.day }}</time></td>
-                              <td class="budget-category">{{ categoryCell e.category }}</td>
-                              <td class="budget-amount">{{ amountText settings e.amount }}</td>
-                              {% if settings.settlement %}<td class="budget-payer">{{ payerText e.payer }}</td>{% end %}
-                              <td class="budget-note">{{ noteOf e }}</td>
-                            </tr>
-                          {% end %}
-                        </tbody>
+                        {{ HH.keyed @I.HTMLtbody (HH.ElemName "tbody") [] [(rowKeyText l r, expenseRow mayChange l r e) | (l, r, e) <- readable] }}
                       </table>
                     </div>
                   |]
+
+        -- A row of the list: its cells, and for a reader who may edit,
+        -- "Edit" and "Delete", offered while the machine offers them on its
+        -- page (rule 2). The row open to correct is the form in its
+        -- place; the row open to delete keeps its cells, with the question
+        -- in place of its buttons.
+        expenseRow mayChange l r e = case model.open of
+          Just o
+            | mayChange
+            , o.row.page == l.page && o.row.key == rowKey r ->
+                case o.asking of
+                  M.Editing -> editRow o
+                  M.Deleting -> cellsOf e [deleteQuestion o]
+          _ -> cellsOf e [rowButtons l r | mayChange]
+        cellsOf e actions =
+          [hh|
+            <tr class="budget-expense">
+              <td class="budget-day"><time {{ [attr "datetime" (toS (iso8601Show e.day))] }}>{{ dayText e.day }}</time></td>
+              <td class="budget-category">{{ categoryCell e.category }}</td>
+              <td class="budget-amount">{{ amountText settings e.amount }}</td>
+              {% if settings.settlement %}<td class="budget-payer">{{ payerText e.payer }}</td>{% end %}
+              <td class="budget-note">{{ noteOf e }}</td>
+              {% for a in actions %}<td class="budget-row-actions">{{ a }}</td>{% end %}
+            </tr>
+          |]
+        rowButtons l r
+          | M.editable model l.page =
+              [hh|
+                <span class="budget-row-buttons">
+                  <button type="button" class="budget-edit-button" onClick={{ const (OpenEdit l.page (rowKey r)) }}>Edit</button>
+                  <button type="button" class="budget-delete-button" onClick={{ const (AskDelete l.page (rowKey r)) }}>Delete</button>
+                </span>
+              |]
+          | otherwise = [hh|<span class="budget-row-buttons"></span>|]
+        deleteQuestion o =
+          [hh|
+            <span class="budget-delete-ask" role="group" aria-label="Delete this expense?">
+              <span>Delete this expense?</span>
+              <button type="button" class="danger" onClick={{ const (ConfirmDelete o.number) }}>Delete</button>
+              <button type="button" onClick={{ const (CloseRow o.number) }}>Cancel</button>
+            </span>
+          |]
+        -- The form to correct the open row, across the row's columns: the
+        -- add form's fields, with the row's values as their defaults. The
+        -- fields are keyed by the row's key and the form's number, so a
+        -- form opened again is new elements with the defaults. "Paid by"
+        -- is shown to an administrator of the sheet with settlement on;
+        -- otherwise the payer stays as it was.
+        editRow o =
+          [hh|
+            <tr class="budget-edit">
+              <td {{ [attr "colspan" (show (columnCount + 1))] }}>
+                <form class="budget-edit-form" aria-label="Correct this expense" ref={{ st.editRef }} {{ HE.preventingDefault (HE.onSubmit (const (SaveRow o.number))) }}>
+                  {{ editFields o }}
+                  <span class="budget-edit-actions">
+                    <button type="submit" class="primary">Save</button>
+                    <button type="button" onClick={{ const (CloseRow o.number) }}>Cancel</button>
+                  </span>
+                </form>
+              </td>
+            </tr>
+          |]
+        columnCount = if settings.settlement then 5 else 4 :: Int
+        editFields o =
+          let editKey name = name <> "-" <> show o.number <> "-" <> show o.row.key.occurrence <> "-" <> o.row.key.source
+              editProblemOf f = case st.editProblem of
+                Just (n, (g, why)) | n == o.number && g == f -> Just why
+                _ -> Nothing
+              editIds = "budget-edit-" <> show o.number
+              editInvalid f = [attr "aria-invalid" "true" | isJust (editProblemOf f)] <> [attr "aria-describedby" (editIds <> fieldName f) | isJust (editProblemOf f)]
+              -- What the fields show as the form opens.
+              opened = openedWith settings o.was
+              -- The row's category as written, chosen; the sheet's
+              -- categories besides. A category the sheet does not name (a
+              -- former name, another name) is an option of its own, so
+              -- that a correction of another field leaves it as written.
+              written = opened.chosenCategory
+              options = [written | written `notElem` map (\c -> c.name) settings.categories] <> map (\c -> c.name) settings.categories
+              between = (periodFirstDay o.row.month, periodLastDay o.row.month)
+           in HH.keyed
+                @I.HTMLdiv
+                (HH.ElemName "div")
+                [HP.class_ "budget-add-fields"]
+                ( [
+                    ( editKey "day"
+                    , [hh|
+                        <label class="field budget-add-day">
+                          <span>Day</span>
+                          <input type="date" name="day" {{ [attr "value" opened.typedDay, attr "min" (isoText (fst between)), attr "max" (isoText (snd between))] }} {{ editInvalid DayField }} onValueInput={{ const (EditedRow o.number) }}>
+                          {% for why in maybeToList (editProblemOf DayField) %}<span class="budget-add-problem" id={{ editIds <> fieldName DayField }}>{{ why }}</span>{% end %}
+                        </label>
+                      |]
+                    )
+                  ,
+                    ( editKey "category"
+                    , [hh|
+                        <label class="field budget-add-category">
+                          <span>Category</span>
+                          {{ HH.keyed @I.HTMLselect (HH.ElemName "select") [attr "name" "category", HE.onValueChange (const (EditedRow o.number))] [(c, categoryOption (c == written) (Category c [])) | c <- options] }}
+                        </label>
+                      |]
+                    )
+                  ,
+                    ( editKey "amount"
+                    , [hh|
+                        <label class="field budget-add-amount">
+                          <span>Amount{{ maybe "" ((" in " <>) . currencyCode) settings.currency :: Text }}</span>
+                          <input type="text" name="amount" inputmode="decimal" autocomplete="off" {{ [attr "value" opened.typedAmount] }} {{ editInvalid AmountField }} onValueInput={{ const (EditedRow o.number) }}>
+                          {% for why in maybeToList (editProblemOf AmountField) %}<span class="budget-add-problem" id={{ editIds <> fieldName AmountField }}>{{ why }}</span>{% end %}
+                        </label>
+                      |]
+                    )
+                  ]
+                    <> [ ( editKey "paid-by"
+                         , [hh|
+                             <label class="field budget-add-payer">
+                               <span>Paid by</span>
+                               <input type="text" name="paid-by" autocomplete="off" {{ [attr "value" (fromMaybe "" opened.typedPayer)] }} onValueInput={{ const (EditedRow o.number) }}>
+                             </label>
+                           |]
+                         )
+                       | settings.settlement && administers st.input
+                       ]
+                    <> [
+                         ( editKey "note"
+                         , [hh|
+                             <label class="field budget-add-note">
+                               <span>Note</span>
+                               <input type="text" name="note" autocomplete="off" {{ [attr "value" opened.typedNote] }} onValueInput={{ const (EditedRow o.number) }}>
+                             </label>
+                           |]
+                         )
+                       ]
+                )
+        -- Why the open row was closed by the machine.
+        noticeShown = case model.notice of
+          Just why -> [[hh|<p class="budget-notice" role="status">{{ why }}</p>|]]
+          Nothing -> []
 
         categoryCell written = case categoryOf settings written of
           Just c -> [HH.text c.name]
@@ -625,7 +858,14 @@ surface =
       ChoseSummary k -> happen (M.Summed k)
       TryAgain -> happen M.Retry
       Followed l click -> followLink l click
-      Edited k -> modify (\st -> if k == st.form.number then st {form = st.form {problem = Nothing}} else st)
+      -- A keystroke in the form clears the problem it shows. With no
+      -- problem shown, the state is given back as it was: the library
+      -- renders only a state that is not the same value in memory, so
+      -- typing does not draw the sheet again for each character. 'state',
+      -- not 'modify': the pair it answers is taken apart by the library,
+      -- so the state it holds is the one given, where 'modify' would give
+      -- a new, unevaluated value, which never counts as the same.
+      Edited k -> state (\st -> if k == st.form.number && isJust st.form.problem then ((), st {form = st.form {problem = Nothing}}) else ((), st))
       -- The form read, its fields from their elements, in place: what is
       -- wrong is said beside its field, and nothing is sent; or the
       -- expense is asked of the machine, and a new form made in the same
@@ -634,7 +874,7 @@ surface =
         st <- get
         let settings = (Machine.current st.machine).input.settings
         typed <- H.getRef st.formRef >>= traverse (H.sync . liftIO . fieldsIn)
-        for_ typed $ \t -> case formExpense st.input settings t of
+        for_ typed $ \t -> case formExpense settings (readerPayer st.input settings) t of
           Left problem -> modify (\s -> s {form = s.form {problem = Just problem}})
           Right expense -> do
             day <- today
@@ -643,6 +883,30 @@ surface =
             happen (M.Submitted expense)
       AddAgain t -> happen (M.AddAgain t)
       Discard t -> happen (M.Discarded t)
+      -- The row is taken from the read the machine holds in the step that
+      -- takes the click; a click on a row no longer there, or on a page
+      -- whose rows are not offered, changes nothing.
+      OpenEdit page key -> modify (\st -> st {editProblem = Nothing}) *> happen (M.EditOpened page key)
+      AskDelete page key -> happen (M.DeleteAsked page key)
+      CloseRow n -> happen (M.Closed n)
+      ConfirmDelete n -> happen (M.Confirmed n)
+      -- Typing in the open row's form, as in the add form ('Edited'):
+      -- the state changes, and the sheet is drawn again, only when a
+      -- problem shown is cleared.
+      EditedRow n -> state (\st -> if fmap fst st.editProblem == Just n then ((), st {editProblem = Nothing}) else ((), st))
+      -- The open row's form read, its fields from their elements, in
+      -- place: what is wrong is said beside its field, and nothing is sent;
+      -- or the correction is asked of the machine, which closes the row.
+      SaveRow n -> do
+        st <- get
+        let model = Machine.current st.machine
+        for_ model.open $ \o -> when (o.number == n && o.asking == M.Editing) $ do
+          typed <- H.getRef st.editRef >>= traverse (H.sync . liftIO . fieldsIn)
+          for_ typed $ \t -> case correctedExpense model.input.settings o t of
+            Left problem -> modify (\s -> s {editProblem = Just (n, problem)})
+            Right expense -> do
+              modify (\s -> s {editProblem = Nothing})
+              happen (M.Saved n expense)
 
     happen :: M.Event (Child m) -> H.HalogenM (State m) (Action m) Empty KindOutput m ()
     happen = Machine.happen machineSpec
@@ -672,23 +936,29 @@ surface =
           (Machine.run . readMonthOf settings month)
           ( \case
               Right answer -> M.Answered ticket answer
-              Left _ -> M.Answered ticket (Left (monthName month <> "'s page could not be read."))
+              Left _ -> M.Answered ticket (M.NotRead (monthName month <> "'s page could not be read."))
           )
-      M.WriteExpense ticket expense ->
-        Machine.AskWith
-          (gets (\st -> st.input.write))
-          (\write -> Machine.run (write (expenseWrite expense)))
-          ( \case
-              Right (Right c) -> M.Wrote ticket (Right (c.page.id, M.Address (linkAddress c.link), M.Version c.page.updatedAt, c))
-              Right (Left (Refused why)) -> M.Wrote ticket (Left (M.Refused why))
-              Right (Left (Unconfirmed what)) -> M.Wrote ticket (Left (M.Unconfirmed what))
-              -- The write stopped with an exception: it may have been
-              -- sent, so the page may hold the expense.
-              Left _ -> M.Wrote ticket (Left (M.Unconfirmed "The expense's write stopped before its answer. Look at the month's page before adding it again."))
-          )
+      M.WriteExpense ticket expense -> pageWrite ticket "The expense's write stopped before its answer. Look at the month's page before adding it again." (expenseWrite expense)
+      M.WriteChange ticket row expense -> pageWrite ticket "The expense's write stopped before its answer. Look at the month's page: it may have been changed." (changeWrite row (Just expense))
+      M.WriteDelete ticket row -> pageWrite ticket "The expense's write stopped before its answer. Look at the month's page: it may have been deleted." (changeWrite row Nothing)
       M.TellWrites now -> Machine.Now (Sync.raise (Writes (writesState now)))
       M.TellDropped -> Machine.Now (Sync.raise WritesDropped)
       M.ListAgain -> Machine.Now (Sync.raise ListAgain)
+      where
+        -- A write of the host's, asked with the input's write of this
+        -- step, and its answer as the machine takes it. A write that
+        -- stopped with an exception may have been sent, so the page may
+        -- hold it: unconfirmed, with these words.
+        pageWrite ticket stopped pw =
+          Machine.AskWith
+            (gets (\st -> st.input.write))
+            (\write -> Machine.run (write pw))
+            ( \case
+                Right (Right c) -> M.Wrote ticket (Right (c.page.id, M.Address (linkAddress c.link), M.Version c.page.updatedAt, c))
+                Right (Left (Refused why)) -> M.Wrote ticket (Left (M.Refused why))
+                Right (Left (Unconfirmed what)) -> M.Wrote ticket (Left (M.Unconfirmed what))
+                Left _ -> M.Wrote ticket (Left (M.Unconfirmed stopped))
+            )
 
 -- | The page under the sheet with this id, as the input lists it, else as
 -- a write made it while the input does not list it ('M.made'): what it is
@@ -716,6 +986,109 @@ expenseWrite expense =
     }
   where
     month = dayPeriod expense.day
+
+-- | The write of a correction ('Just' the row's new values) or of a delete
+-- ('Nothing'): to exactly the row's page, and no other. The settings are
+-- read from the sheet's text the host gives when the write runs, as for
+-- an add. The write is bound to the read the row was taken from: unless
+-- the page's version the host reads is that read's version
+-- ('ExactlyAt'), its text that read's text, and the settings those it was
+-- read under ('M.rowChange'), it is refused with "This expense's page
+-- changed since you saw it." ('M.pageChanged'). A page the host
+-- finds no more, or finds under another title (renamed to another month,
+-- whose days a row's day number would then name), is refused by the host.
+changeWrite :: M.RowRef -> Maybe Expense -> PageWrite
+changeWrite row new =
+  PageWrite
+    { title = monthTitle row.month
+    , target = let M.Version seen = row.version in ExactlyAt row.page seen M.pageChanged
+    , change = \sheetText monthText -> M.rowChange row new (readSettings sheetText) monthText
+    }
+
+-- | The key of a row of the list, among the rows of every page: its page,
+-- its count of equal rows before it and its line.
+rowKeyText :: M.Listed -> Row -> Text
+rowKeyText l r = l.page.text <> "/" <> show r.occurrence <> "/" <> r.source
+
+-- | What the list of writes says of a write refused, before why.
+refusedWords :: M.Change -> Text
+refusedWords = \case
+  M.Append -> "Not added:"
+  M.Replace _ -> "Not changed:"
+  M.Remove _ -> "Not deleted:"
+
+-- | What the list of writes says of a write whose answer did not arrive,
+-- before what happened.
+unconfirmedWords :: M.Change -> Text
+unconfirmedWords = \case
+  M.Append -> "It may have been added:"
+  M.Replace _ -> "It may have been changed:"
+  M.Remove _ -> "It may have been deleted:"
+
+-- | What the list of writes says of a write under way.
+underWayWords :: M.Change -> Text
+underWayWords = \case
+  M.Append -> "Adding…"
+  M.Replace _ -> "Changing…"
+  M.Remove _ -> "Deleting…"
+
+-- | What the list of writes says of a write whose answer did not arrive,
+-- when the sheet lists no page it may have written.
+noPageWords :: M.Change -> Text
+noPageWords = \case
+  M.Append -> "The sheet lists no page for this month."
+  _ -> "The sheet no longer lists this expense's page."
+
+-- | What the fields of the form to correct a row show as it opens, under
+-- the sheet's settings: the row's day, its category as read, its amount
+-- written as the wiki writes amounts, its payer as the list shows it, and
+-- its note's source.
+openedWith :: Settings -> Expense -> Typed
+openedWith settings was =
+  Typed
+    { typedDay = isoText was.day
+    , chosenCategory = T.strip was.category
+    , typedAmount = writeAmount (minorDigits settings.currency) was.amount
+    , typedNote = was.note
+    , typedPayer = Just (payerText was.payer)
+    }
+
+-- | The expense the open row's form says, under the sheet's settings, or
+-- the field that is wrong and why. As the add form's ('formExpense'),
+-- but who paid stays the row's when the form shows no "Paid by", and the
+-- day must be in the row's month: moving an expense to another month is a
+-- delete and an add.
+--
+-- A field whose text is what the form opened with ('openedWith') gives
+-- the row's own value, not its text read again. Not every field's text
+-- reads back as the value it shows. A payer named by text that looks like
+-- a mention (inline code @\@ada@ in the cell, read as the name @\@ada@)
+-- is shown as @\@ada@, which the field reads as the user ada. A note with
+-- a no-break space at an end is shown so, and the field's text is trimmed
+-- of it. With the row's own values, the correction ("Wiki.Core.Budget"'s
+-- 'replaceRow') keeps the cells of the fields the reader did not change
+-- as written. A note left as it was keeps the row's note's inlines too, and
+-- a note typed is its text, so that the list of writes shows a note as
+-- the row shows it.
+correctedExpense :: Settings -> M.Open -> Typed -> Either (Field, Text) Expense
+correctedExpense settings o typed = do
+  e <- formExpense settings o.was.payer typed
+  let opened = openedWith settings o.was
+      untouched :: (Eq a) => (Typed -> a) -> Bool
+      untouched f = f typed == f opened
+      noteKept = untouched (\t -> t.typedNote)
+      kept =
+        e
+          { day = if untouched (\t -> t.typedDay) then o.was.day else e.day
+          , category = if untouched (\t -> t.chosenCategory) then o.was.category else e.category
+          , amount = if untouched (\t -> t.typedAmount) then o.was.amount else e.amount
+          , payer = if untouched (\t -> t.typedPayer) then o.was.payer else e.payer
+          , note = if noteKept then o.was.note else e.note
+          , noteInlines = if noteKept then o.was.noteInlines else [Str e.note | not (T.null e.note)]
+          }
+  when (dayPeriod kept.day /= o.row.month) $
+    Left (DayField, "Choose a day of " <> monthName o.row.month <> ". To move the expense to another month, delete it and add it again.")
+  pure kept
 
 -- | Whether a write of this expense keeps who paid, under the sheet's
 -- settings read when the write runs: a refusal in the reader's words
@@ -800,14 +1173,20 @@ fieldsIn form = do
 focusAmount :: Element -> IO ()
 focusAmount form = form.querySelector "input[name=amount]" >>= traverse_ HTMLElement.focus . (>>= HTMLElement.fromElement)
 
--- | The expense the form says, under the sheet's settings, or the field
+-- | Who paid an expense the add form adds when it shows no "Paid by": the
+-- reader, with settlement on; nobody while it is off.
+readerPayer :: KindInput m -> Settings -> Payer
+readerPayer input settings
+  | settings.settlement = maybe Unknown (\l -> Login l.text) input.login
+  | otherwise = Unknown
+
+-- | The expense a form says, under the sheet's settings, or the field
 -- that is wrong and why. The amount is read under the sheet's currency
 -- ('readAmount'). Who paid is what "Paid by" holds, where the form shows
 -- it (to an administrator of the sheet, with settlement on;
--- 'payerOfField'); otherwise the reader, or nobody while settlement is
--- off.
-formExpense :: KindInput m -> Settings -> Typed -> Either (Field, Text) Expense
-formExpense input settings form = do
+-- 'payerOfField'); otherwise the payer given.
+formExpense :: Settings -> Payer -> Typed -> Either (Field, Text) Expense
+formExpense settings otherwise' form = do
   day <- maybeToRight (DayField, "Choose the day of the expense.") (iso8601ParseM (toS (T.strip form.typedDay)))
   amount <- case T.strip form.typedAmount of
     "" -> Left (AmountField, "Write the amount.")
@@ -822,13 +1201,8 @@ formExpense input settings form = do
       , noteInlines = []
       }
   where
-    -- "Paid by" shown: what it holds. Otherwise the reader, with
-    -- settlement on.
-    payer = case form.typedPayer of
-      Just typed -> payerOfField typed
-      Nothing
-        | settings.settlement -> maybe Unknown (\l -> Login l.text) input.login
-        | otherwise -> Unknown
+    -- "Paid by" shown: what it holds. Otherwise the payer given.
+    payer = maybe otherwise' payerOfField form.typedPayer
 
 -- | Who paid, from the text of the field "Paid by": @\@@ and a login is
 -- that user; empty is unknown; any other text is a person named so.
@@ -872,14 +1246,14 @@ unconfirmedOf = \case
   _ -> Nothing
 
 -- | A month's page, read for a month and parsed under the sheet's
--- settings ('M.monthOfPage': nothing when the page's title names that
--- month no more), and evaluated before it is given back, so that the
+-- settings ('M.monthOfPage': 'M.Renamed' when the page's title names
+-- that month no more; a read that failed is 'M.NotRead'), and evaluated before it is given back, so that the
 -- parse is done in the read's fork, not in the step that takes the answer
 -- or in a render.
-readMonthOf :: (MonadIO m) => Settings -> YearMonth -> Maybe (Child m) -> m (Either Text Month)
+readMonthOf :: (MonadIO m) => Settings -> YearMonth -> Maybe (Child m) -> m M.Answer
 readMonthOf settings month = \case
-  Nothing -> pure (Left (monthName month <> "'s page is no longer under the sheet."))
-  Just c -> c.readText >>= \answer -> liftIO (evaluate (forced (answer >>= \p -> M.monthOfPage settings month p.title p.body)))
+  Nothing -> pure (M.NotRead (monthName month <> "'s page is no longer under the sheet."))
+  Just c -> c.readText >>= \answer -> liftIO (evaluate (forced (either M.NotRead (\p -> M.monthOfPage settings month p.title p.body (M.Version p.updatedAt)) answer)))
   where
     -- The rows' inlines are not strict: the answer's text, shown, is
     -- evaluated whole.

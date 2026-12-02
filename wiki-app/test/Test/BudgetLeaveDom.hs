@@ -320,7 +320,7 @@ spec = describe "a route followed away from a budget's sheet while an expense is
     let asked = do
           click view ".wiki-brand"
           quiet
-          textOf view ".leave-confirm p" `shouldReturn` "This page has an expense that was not added. Leave the page and lose it?"
+          textOf view ".leave-confirm p" `shouldReturn` "This page has a change to its expenses that was not saved. Leave the page and lose it?"
           findAll view ".leave-confirm button" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["Leave", "Stay"])
           sheetShown view `shouldReturn` True
     asked
@@ -342,7 +342,7 @@ spec = describe "a route followed away from a budget's sheet while an expense is
     textOf view ".budget-unconfirmed .budget-pending-state" >>= (`shouldSatisfy` T.isPrefixOf "It may have been added: ")
     click view ".wiki-brand"
     quiet
-    textOf view ".leave-confirm p" `shouldReturn` "This page has an expense that was not added. Leave the page and lose it?"
+    textOf view ".leave-confirm p" `shouldReturn` "This page has a change to its expenses that was not saved. Leave the page and lose it?"
     sheetShown view `shouldReturn` True
 
   it "keeps the sheet's buttons working under the question, and closes it, staying, when the refused expense is tried again" $ withSheet $ \view _ wiki gate quiet -> do
@@ -352,7 +352,7 @@ spec = describe "a route followed away from a budget's sheet while an expense is
     quiet
     click view ".wiki-brand"
     quiet
-    textOf view ".leave-confirm p" `shouldReturn` "This page has an expense that was not added. Leave the page and lose it?"
+    textOf view ".leave-confirm p" `shouldReturn` "This page has a change to its expenses that was not saved. Leave the page and lose it?"
     -- The sheet's buttons are there under the question.
     click view ".budget-refused button.retry"
     quiet
@@ -453,7 +453,7 @@ spec = describe "a route followed away from a budget's sheet while an expense is
     quiet
     click view ".wiki-brand"
     quiet
-    textOf view ".leave-confirm p" `shouldReturn` "This page has ticked tasks that are not saved and an expense that was not added. Leave the page and lose them?"
+    textOf view ".leave-confirm p" `shouldReturn` "This page has ticked tasks that are not saved and a change to its expenses that was not saved. Leave the page and lose them?"
     click view ".leave-confirm button.danger"
     quiet
     sheetShown view `shouldReturn` False
@@ -465,7 +465,7 @@ spec = describe "a route followed away from a budget's sheet while an expense is
     quiet
     click view ".wiki-brand"
     quiet
-    textOf view ".leave-confirm p" `shouldReturn` "This page has ticked tasks that are not saved and an expense still being added, which leaving now does not wait for. Leave the page and lose them?"
+    textOf view ".leave-confirm p" `shouldReturn` "This page has ticked tasks that are not saved and a change to its expenses still being saved, which leaving now does not wait for. Leave the page and lose them?"
     click view ".leave-confirm button:not(.danger)"
     quiet
     isJust <$> find view ".leave-confirm" `shouldReturn` False
@@ -561,7 +561,7 @@ spec = describe "a route followed away from a budget's sheet while an expense is
     click view ".wiki-brand"
     quiet
     isJust <$> find view ".leave-waiting" `shouldReturn` False
-    textOf view ".leave-confirm p" `shouldReturn` "This page has an expense that was not added and an expense still being added, which leaving now does not wait for. Leave the page and lose them?"
+    textOf view ".leave-confirm p" `shouldReturn` "This page has a change to its expenses that was not saved and a change to its expenses still being saved, which leaving now does not wait for. Leave the page and lose them?"
 
   it "closes the question when one of two refused expenses is discarded" $ withSheet $ \view _ _ gate quiet -> do
     for_ ["3", "4"] $ \amount -> do
@@ -703,6 +703,40 @@ spec = describe "a route followed away from a budget's sheet while an expense is
     held h.gate >>= traverse_ (\x -> answer h.gate x (Right ()))
     quiet
     held h.gate >>= (`shouldBe` []) . map (\x -> x.asked)
+    monthsListed view `shouldReturn` ["December 2026", "November 2026"]
+
+  it "does not show a list of the pages asked for the reader before, after the reader changed" $ withSheetHolding $ \view _ wiki h quiet -> do
+    -- The editor administers the wiki, and so sees the sheet too.
+    _ <- runMemDOM . runMemWiki wiki $ setAdministrator (UserId "user-editor") True
+    addExpense view "4"
+    quiet
+    writeIORef h.holdLists True
+    -- The save's answer is lost: the pages are listed again, held.
+    held h.gate >>= traverse_ (\x -> answer h.gate x (Left (Unreachable "the network")))
+    quiet
+    firstList <- held h.gate
+    map (\x -> x.asked) firstList `shouldBe` ["list"]
+    -- Another of the demo's users: the space is loaded again for them,
+    -- its list of the pages held.
+    click view ".user-switcher-toggle"
+    quiet
+    click view ".user-option[data-login=editor]"
+    quiet
+    sheetShown view `shouldReturn` True
+    loads <- filter (\x -> x.number `notElem` map (\y -> y.number) firstList) <$> held h.gate
+    map (\x -> x.asked) loads `shouldBe` ["list"]
+    -- November is made, and the list asked before the change answers
+    -- with it, first: it is not shown to the new reader.
+    _ <- runMemDOM . runMemWiki wiki $ do
+      team <- orPanic <$> getSpace (slugs ["team"])
+      sheet <- orPanic <$> getPage team.id (slugs ["household"])
+      orPanic <$> createPage team.id (Just sheet.id) "2026-11" "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n"
+    traverse_ (\x -> answer h.gate x (Right ())) firstList
+    quiet
+    monthsListed view `shouldReturn` ["December 2026"]
+    -- The new reader's load, and the list after it, answer.
+    let drain = held h.gate >>= \hs -> unless (null hs) (traverse_ (\x -> answer h.gate x (Right ())) hs >> quiet >> drain)
+    drain
     monthsListed view `shouldReturn` ["December 2026", "November 2026"]
 
   it "follows a link at once once the refused expense is discarded" $ withSheet $ \view _ _ gate quiet -> do

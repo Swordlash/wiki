@@ -1760,16 +1760,16 @@ component =
         question = case named of
           [EditorChanges] -> "This page has changes that are not saved. Leave the editor and lose them?"
           [PageTicks] -> "This page has ticked tasks that are not saved. Leave the page and lose them?"
-          [KindWritesRefused] -> "This page has an expense that was not added. Leave the page and lose it?"
+          [KindWritesRefused] -> "This page has a change to its expenses that was not saved. Leave the page and lose it?"
           _ -> "This page has " <> listed (map phrase named) <> ". Leave the page and lose them?"
         -- In the order the question names them.
         named = [u | u <- [EditorChanges, PageTicks, KindWritesRefused, KindWritesOut, KindWritesWaiting], Set.member u unsaved]
         phrase = \case
           EditorChanges -> "changes in the editor that are not saved"
           PageTicks -> "ticked tasks that are not saved"
-          KindWritesRefused -> "an expense that was not added"
-          KindWritesOut -> "an expense still being added, which leaving now does not wait for"
-          KindWritesWaiting -> "expenses waiting their turn to be added, which leaving now drops"
+          KindWritesRefused -> "a change to its expenses that was not saved"
+          KindWritesOut -> "a change to its expenses still being saved, which leaving now does not wait for"
+          KindWritesWaiting -> "changes to its expenses waiting their turn to be saved, which leaving now drops"
         listed = \case
           [] -> ""
           [a] -> a
@@ -2565,8 +2565,9 @@ component =
     -- the route: it marks one more list wanted instead, asked once both
     -- have answered. The answer takes a ticket among the reads of the space
     -- ('hereAsks'), so that a load asked after it wins over it. It
-    -- replaces the pages only while the route is still in that space and
-    -- the space is shown; the record of the space shown then stays. A
+    -- replaces the pages only while the route is still in that space, the
+    -- space is shown, and the session is the one it was asked in; the
+    -- record of the space shown then stays. A
     -- list that fails changes nothing and takes no ticket. The home
     -- page's space, shown as its one page, is not listed.
     listPagesAgain :: H.HalogenM (State m) Action Slots output m ()
@@ -2576,15 +2577,17 @@ component =
           then (True, st {listWanted = True})
           else (False, st {listWanted = False})
       unless busy $
-        gets (\st -> st.here) >>= \case
-          InSpace path@(_ : _) space _ -> do
+        gets (\st -> (st.here, st.sessionNumber)) >>= \case
+          (InSpace path@(_ : _) space _, askedIn) -> do
             ticket <- Latest.asking hereAsksOf setHereAsks
             modify (\st -> st {listOut = True})
             listed <- H.async (endPreload >> listPages space.id)
             modify (\st -> st {listOut = False})
             for_ listed $ \pages -> do
+              -- A list is the pages one reader may see: after a change of
+              -- the session ('sessionNumber'), it is not shown to the next.
               let relisted s = case s.here of
-                    InSpace p x _ | p == path, x.id == space.id, spaceOfRoute s.route == Just path -> Just s {here = InSpace p x pages}
+                    InSpace p x _ | p == path, x.id == space.id, spaceOfRoute s.route == Just path, s.sessionNumber == askedIn -> Just s {here = InSpace p x pages}
                     _ -> Nothing
               still <- gets (isJust . relisted)
               when still . void $ Latest.answered hereAsksOf setHereAsks ticket (\s -> fromMaybe s (relisted s))
@@ -2592,7 +2595,9 @@ component =
           _ -> pass
 
     -- The list of the space's pages wanted while another read of the
-    -- space was out, asked once none is.
+    -- space was out, asked once none is. A list wanted under one reader
+    -- may be asked after the session changed: it is then asked, and
+    -- shown, as the reader of that moment.
     listWhenFree :: H.HalogenM (State m) Action Slots output m ()
     listWhenFree =
       whenM (gets (\st -> st.listWanted && st.spaceLoads == 0 && not st.listOut)) listPagesAgain

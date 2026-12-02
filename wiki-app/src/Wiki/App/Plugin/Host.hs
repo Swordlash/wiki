@@ -376,8 +376,14 @@ ownWrite context kind at w = writeUnder kind at w <&> fmap childOf
 -- read at its path and must still be that page, directly under the kind's
 -- page. A 'FirstTitled' target whose read shows another title, or a
 -- template, changed since the list: the try ends and the next one starts
--- from the list. An 'Exactly' target is named by id and may have any
--- title; its read showing a template refuses the write. The change is
+-- from the list. An 'Exactly' target is named by id, and its read must
+-- still show the write's title, compared trimmed as for 'FirstTitled':
+-- the title can say what the text means (a budget's month's page names
+-- the month a row's day number is of), and a page renamed since the
+-- plugin read it is another thing now. Its read showing another title, or
+-- a template, refuses the write. An 'ExactlyAt' target is an 'Exactly'
+-- one whose read must also show the version the plugin read: another
+-- version refuses the write with the plugin's words. The change is
 -- applied to the two texts. A text equal to the page's saves nothing, and
 -- the answer is the page as read. Otherwise it is saved on the version
 -- read with 'savePageKeepingDraft': the reader's draft of the page stays,
@@ -390,7 +396,9 @@ ownWrite context kind at w = writeUnder kind at w <&> fmap childOf
 --
 -- A save answered 'Conflict' is tried again, from the start, when a read
 -- of the page shows another version than the one saved on: someone saved
--- the page in between. A 'Conflict' can mean other things (a sealed page
+-- the page in between. A write to an 'ExactlyAt' target is refused then,
+-- with its own words: the page is no longer at the version it is bound
+-- to. A 'Conflict' can mean other things (a sealed page
 -- without its key, a space no longer encrypted), and then the page's
 -- version is the same, and the write is refused with the conflict's
 -- words. At most 'writeTries' tries are made, counting the tries started
@@ -429,8 +437,8 @@ writeUnder kind at w
                 Left e -> pure (refused (errorMessage e))
                 Right ps -> case find (isTarget own) ps of
                   Nothing -> case w.target of
-                    Exactly _ -> pure (refused targetGone)
                     FirstTitled -> create own
+                    _ -> pure (refused targetGone)
                   Just found -> changeFound n own (at.path <> [found.slug]) found.id
     -- The target among the pages directly under the kind's page. A
     -- template of the title is passed over; a template named exactly is
@@ -439,6 +447,7 @@ writeUnder kind at w
       c.parent == Just own.id && case w.target of
         FirstTitled -> T.strip c.title == title && not c.template
         Exactly p -> c.id == p
+        ExactlyAt p _ _ -> c.id == p
     -- The target read at its path, still the page found and still directly
     -- under the kind's page; its text changed and saved. A 'FirstTitled'
     -- target renamed or made a template since the list is looked for again.
@@ -450,6 +459,8 @@ writeUnder kind at w
           | p.id /= pid || p.parent /= Just own.id -> pure (refused targetGone)
           | FirstTitled <- w.target, T.strip p.title /= title || p.template -> again n title
           | p.template -> pure (refused isTemplate)
+          | T.strip p.title /= title -> pure (refused renamed)
+          | ExactlyAt _ seen why <- w.target, p.updatedAt /= seen -> pure (refused why)
           | otherwise -> case w.change own.body (Just p.body) of
               Left why -> pure (refused why)
               Right body
@@ -458,10 +469,15 @@ writeUnder kind at w
                     join <$> attempt (savePageKeepingDraft p.id p.updatedAt p.title body) >>= \case
                       Right saved -> pure (Right (saved, path))
                       -- Saved by someone else in between only when a
-                      -- read shows another version of the same page.
+                      -- read shows another version of the same page. A
+                      -- write bound to the version read ('ExactlyAt') is
+                      -- refused then, with its own words.
                       Left (Conflict why) ->
                         readAt path >>= \case
-                          Right q | q.id == p.id && q.updatedAt /= p.updatedAt -> again n p.title
+                          Right q
+                            | q.id == p.id && q.updatedAt /= p.updatedAt -> case w.target of
+                                ExactlyAt _ _ changed -> pure (refused changed)
+                                _ -> again n p.title
                           _ -> pure (refused why)
                       Left e -> pure (Left (sentFailure e))
     -- The next try, or the refusal at the bound, which names the page by
@@ -481,6 +497,7 @@ writeUnder kind at w
     ownMoved = "This page was moved or deleted since it was shown, so nothing was written under it."
     targetGone = "The page moved or was deleted, so nothing was written."
     isTemplate = "The page is a template, so nothing was written."
+    renamed = "This page was renamed, so nothing was written."
 
 -- | The 'WriteFailure' of a create or a save of 'writeUnder' that failed.
 -- 'Unreachable' is 'Unconfirmed': the request may have reached the server

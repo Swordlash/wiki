@@ -538,8 +538,8 @@ data PageWrite = PageWrite
   -- ^ The title of the target page, trimmed by the host as a create
   -- trims it. A page made has it; for 'FirstTitled' it is the title looked
   -- for, compared with each page's title trimmed too: a page imported with
-  -- blanks around its title is found. A title blank once trimmed is
-  -- refused.
+  -- blanks around its title is found. An 'Exactly' target must still have
+  -- it, compared so. A title blank once trimmed is refused.
   , target :: Target
   , change :: Text -> Maybe Text -> Either Text Text
   }
@@ -549,9 +549,20 @@ data PageWrite = PageWrite
 -- write's, the two compared trimmed, in the space's order, templates left
 -- out; when there is none,
 -- the host makes it (an add). 'Exactly' is that page and no other; when it
--- is no longer directly under the surface's page, or is a template, the
--- write is refused and nothing is made (an edit).
-data Target = FirstTitled | Exactly PageId
+-- is no longer directly under the surface's page, is a template, or has
+-- another title than the write's, the write is refused and nothing is
+-- made (an edit).
+--
+-- 'ExactlyAt' is 'Exactly' bound to the version of the page the plugin
+-- read (its @updatedAt@, which a read gives with the text, and which the
+-- server compares at a save). When the host's read of the page in a try
+-- shows another version, the write is refused with the words given,
+-- nothing is saved, and no try starts again, a save answered 'Conflict'
+-- included. A plugin binds a write so when equal text is not enough: a
+-- budget's row deleted and an identical one added back gives the same
+-- text, and a correction of "the first of two equal rows" would then
+-- change the other expense.
+data Target = FirstTitled | Exactly PageId | ExactlyAt PageId UTCTime Text
   deriving stock (Eq, Show)
 
 -- | 'WriteFailure' is why the host's write of a page ('KindInput''s

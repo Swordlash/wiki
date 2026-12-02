@@ -724,8 +724,9 @@ expenseWrite expense =
 -- settlement was on (at the click, or before an expense refused is tried
 -- again) would then be saved without one, and the form would say it was
 -- added. So such an expense is refused, and the reader discards it and
--- adds it again under the settings as they are. Every write of an expense
--- row asks this first: adding one, and replacing one.
+-- adds it again under the settings as they are. Only the add of an
+-- expense asks this; a correction of a row writes who paid whatever the
+-- settlement, so it never drops a payer and has nothing to refuse.
 payerKept :: Settings -> Expense -> Either Text ()
 payerKept settings expense
   | not settings.settlement && expense.payer /= Unknown = Left "Settlement was turned off on this sheet, so who paid cannot be saved. Discard this expense and add it again."

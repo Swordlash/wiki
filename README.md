@@ -4057,27 +4057,14 @@ Dockerfile's builder runs it.
 A bootstrap or a deploy that stops always says why. A step that fails is named,
 with the end of `bootstrap.log` (under the toolchain's directory: `~/.wiki-toolchain`,
 or `<prefix>/toolchain/.wiki-toolchain` for a deploy under `--prefix`); a failure no
-step expected ends with one line, `stopped while <step> (status N) without saying
-why`, with the log's path; and `toolchain/deploy-local.sh` adds a last line
-with the bootstrap's command, its status and its log. The shell's stage names the
-address and the proxy variables when one of its downloads fails: ghcup, GHC and
-cabal through ghcup, cabal's package index, the probe of a `--hackage-mirror`, the
-maker's own build, and Node in the `node` mode. The downloads after it, the maker's
-(Node in the other modes, the wasm sysroot, Chromium, fourmolu, libsodium), name the
-step and show the end of the log, where curl's or git's own error says what was
-refused. Behind a proxy or a firewall, export `https_proxy` and `http_proxy` (or
-`ALL_PROXY`) with the proxy's address before running the script again. curl,
-through which ghcup and cabal download, and git read `https_proxy` or
-`HTTPS_PROXY` for `https://` addresses and `http_proxy` for `http://` ones, in
-small letters only; none of them reads `HTTP_PROXY`. Where Hackage itself is
-refused but a mirror of it is reachable, `--hackage-mirror URL` (above) takes
-cabal's index and packages from the mirror. For cabal's own downloads the
-message says they come from the repository cabal's configuration names
-(hackage.haskell.org unless it or `--hackage-mirror` says otherwise), and leaves
-the failing address to cabal's and curl's lines above it: no URL is read from
-cabal's configuration to be printed. A mirror given with `--hackage-mirror` is
-named by its scheme and host alone (`https://mirror.example.org`), and a proxy
-that answers its probe with 407 is said to want a user and a password.
+step expected ends with one line that names the step, the status and the log, as
+`bootstrap: stopped while writing the environment file …/env (status 1) without saying
+why; the end of its log, …/bootstrap.log, may say more`. When the bootstrap fails,
+`toolchain/deploy-local.sh` ends with `deploy-local: installing GHC and cabal failed:
+toolchain/bootstrap.sh maker ended with status 1; the lines above say why, and its log
+is …/bootstrap.log`. A download that fails adds one sentence about proxies: curl, with
+which ghcup and cabal download here, and git read `https_proxy` or `HTTPS_PROXY`,
+`http_proxy` (in small letters only) and `ALL_PROXY`.
 
 The discovery and reuse regression tests run with fake tools and isolated temporary
 homes, without downloads or changes to your installations:

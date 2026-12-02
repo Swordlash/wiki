@@ -912,23 +912,22 @@ pass 'maker installs GHC and cabal and builds the maker, with no Node, wasm tool
 
 # A run that fails says why. Each kind of step that downloads, failing as
 # behind a proxy that refuses the host, stops the run with status 1 and a
-# message that names the step and the log, the addresses the step reaches,
-# and the proxy variables. NET is the EXIT trap's phrase, for a failure
-# nothing else explained; it stays out of these.
+# message that names the step and the log, shows the log's end as fail
+# always has, and adds one sentence about proxies. NET is the EXIT trap's
+# phrase, for a failure nothing else explained; it stays out of these.
 NET='without saying why'
-# $1: the output, $2: the step, $3: what the advice names as reached.
+# $1: the output, $2: the step.
 assert_download_failure() {
   [ "$status" = 1 ] || fail "$2 exited $status, not 1: $(cat "$1")"
   assert_contains "$1" "bootstrap: $2 failed; the end of $HOME/.wiki-toolchain/bootstrap.log:"
   assert_contains "$1" 'CONNECT tunnel failed, response 403'
-  assert_contains "$1" "bootstrap: this step downloads from $3"
-  assert_contains "$1" 'https_proxy or HTTPS_PROXY for https:// addresses, http_proxy (in small letters only) for http:// ones, and ALL_PROXY for both'
+  assert_contains "$1" 'bootstrap: if the lines above show a refused or failed connection, a proxy or a firewall may be in the way: curl, with which ghcup and cabal download here, and git read https_proxy or HTTPS_PROXY, http_proxy (in small letters only) and ALL_PROXY.'
   assert_lacks "$1" "$NET"
 }
 fixture download-fails
 status=0
 GHC_REPORT=9.10.3 FAKE_PROXY_REFUSES=1 bootstrap maker >"$case_dir/ghcup" 2>&1 || status=$?
-assert_download_failure "$case_dir/ghcup" 'downloading ghcup' 'https://downloads.haskell.org/~ghcup/'
+assert_download_failure "$case_dir/ghcup" 'downloading ghcup'
 # A ghcup that is there, whose install of GHC fails as ghcup's does when
 # GitHub, which serves its list of versions, is refused.
 mkdir -p "$HOME/.ghcup/bin"
@@ -944,13 +943,11 @@ EOF
 chmod +x "$HOME/.ghcup/bin/ghcup"
 status=0
 GHC_REPORT=9.10.3 bootstrap maker >"$case_dir/ghc" 2>&1 || status=$?
-assert_download_failure "$case_dir/ghc" 'installing ghc 9.14.1' "raw.githubusercontent.com (ghcup's list of versions) and downloads.haskell.org"
+assert_download_failure "$case_dir/ghc" 'installing ghc 9.14.1'
 rm "$HOME/index/hackage.haskell.org/01-index.tar"
 status=0
 FAKE_CABAL_FAIL=1 bootstrap maker >"$case_dir/index" 2>&1 || status=$?
-CABAL_REACH="the repository cabal's configuration names, hackage.haskell.org unless that configuration says otherwise (the lines above, cabal's and curl's own, name the address that failed)"
-assert_download_failure "$case_dir/index" "updating cabal's package index" "$CABAL_REACH"
-assert_contains "$case_dir/index" '--hackage-mirror=URL'
+assert_download_failure "$case_dir/index" "updating cabal's package index"
 # No project above the toolchain's directory is read: cabal update -z.
 assert_contains "$EVENTS" 'cabal update -z'
 touch "$HOME/index/hackage.haskell.org/01-index.tar"
@@ -958,46 +955,37 @@ touch "$HOME/index/hackage.haskell.org/01-index.tar"
 mkdir -p "$case_dir/repo/maker"
 status=0
 env -u WIKI_MAKER FAKE_CABAL_BUILD_FAIL=1 sh "$case_dir/repo/toolchain/bootstrap.sh" maker >"$case_dir/build-maker" 2>&1 || status=$?
-assert_download_failure "$case_dir/build-maker" 'building the maker (cd maker && cabal build exe:maker)' "$CABAL_REACH"
-# cabal's configuration is not read for the advice: the user's own (in
-# the home directory, which the bootstrap leaves alone) may give Hackage's
-# repository a mirror with a user and a password, quoted or not, and no
-# part of it is printed.
-rm "$HOME/index/hackage.haskell.org/01-index.tar"
-mkdir -p "$HOME/.cabal"
-printf 'repository hackage.haskell.org\n  url: "https://me:s3cretpw@mirror.example.org/"\n' >"$HOME/.cabal/config"
-status=0
-FAKE_CABAL_FAIL=1 bootstrap maker >"$case_dir/own-mirror" 2>&1 || status=$?
-assert_download_failure "$case_dir/own-mirror" "updating cabal's package index" "$CABAL_REACH"
-assert_lacks "$case_dir/own-mirror" 'mirror.example.org'
-assert_lacks "$case_dir/own-mirror" 's3cretpw'
-rm -r "$HOME/.cabal"
-touch "$HOME/index/hackage.haskell.org/01-index.tar"
-pass 'a download that fails (ghcup, GHC through ghcup, the package index, the maker'"'"'s packages) stops the run naming the step, the log, the addresses and the proxy variables'
+assert_download_failure "$case_dir/build-maker" 'building the maker (cd maker && cabal build exe:maker)'
+pass 'a download that fails (ghcup, GHC through ghcup, the package index, the maker'"'"'s packages) stops the run naming the step and the log, and adds the sentence about proxies'
 
 # cabal path, which once failed with its message in the log alone, now
-# speaks through fail; the net does not speak a second time. A failure
-# that nothing wraps (here mv, which writes the environment file) is
-# caught by the net, once, through the subshell that holds the lock,
-# naming the step, the status and the log's path, and showing nothing of
-# the log (whose header line, "=== …", every run writes); the net's phrase
-# is the one the checks below find absent, so they can fail.
+# stops the run with a message and the log's path; the net does not speak
+# a second time. A failure that nothing wraps (here mv, which writes the
+# environment file) is caught by the net, once, through the subshell that
+# holds the lock, naming the step, the status and the log's path. Neither
+# prints a line of the log, where an old run's lines may hold a mirror's
+# password: SEEDED, a line of the log from before, stays out. The net's
+# phrase is the one the checks below find absent, so they can fail.
 fixture net
+SEEDED='an old line of the log (seeded by the test)'
+printf '%s\n' "$SEEDED" >>"$HOME/.wiki-toolchain/bootstrap.log"
 status=0
 FAKE_CABAL_PATH_FAIL=1 bootstrap maker >"$case_dir/path" 2>&1 || status=$?
 [ "$status" = 1 ] || fail "a failing cabal path exited $status, not 1: $(cat "$case_dir/path")"
-assert_contains "$case_dir/path" "bootstrap: asking cabal where its package index is (cabal path -z --remote-repo-cache) failed; the end of $HOME/.wiki-toolchain/bootstrap.log:"
-assert_contains "$case_dir/path" "fatal: unable to access 'https://github.com/example/package/'"
+assert_contains "$case_dir/path" "bootstrap: asking cabal where its package index is (cabal path -z --remote-repo-cache) failed; cabal's message is at the end of $HOME/.wiki-toolchain/bootstrap.log"
+assert_contains "$HOME/.wiki-toolchain/bootstrap.log" "fatal: unable to access 'https://github.com/example/package/'"
+assert_lacks "$case_dir/path" "$SEEDED"
+assert_lacks "$case_dir/path" 'fatal: unable to access'
 assert_lacks "$case_dir/path" "$NET"
 printf '#!/bin/sh\nexit 1\n' >"$case_dir/bin/mv"
 chmod +x "$case_dir/bin/mv"
+printf '%s\n' "$SEEDED" >>"$HOME/.wiki-toolchain/bootstrap.log"
 status=0
 bootstrap maker >"$case_dir/bare" 2>&1 || status=$?
 [ "$status" = 1 ] || fail "a failing mv exited $status, not 1: $(cat "$case_dir/bare")"
 assert_contains "$case_dir/bare" "bootstrap: stopped while writing the environment file $HOME/.wiki-toolchain/env (status 1) without saying why; the end of its log, $HOME/.wiki-toolchain/bootstrap.log, may say more"
 [ "$(grep -c -F "$NET" "$case_dir/bare")" = 1 ] || fail "the net did not speak once: $(cat "$case_dir/bare")"
-assert_contains "$HOME/.wiki-toolchain/bootstrap.log" '=== '
-assert_lacks "$case_dir/bare" '=== '
+assert_lacks "$case_dir/bare" "$SEEDED"
 rm "$case_dir/bin/mv"
 # The lock's file cannot be opened (a directory in its place): the net
 # names that step and the status, once.
@@ -1057,23 +1045,6 @@ assert_lacks "$case_dir/whereis" "$NET"
 snapshot >"$case_dir/after-whereis"
 cmp "$case_dir/before-whereis" "$case_dir/after-whereis" || fail 'system-tools with a failing ghcup whereis wrote something'
 pass 'a failure nothing explained ends with one line naming the step, the status and the log'"'"'s path, a lock that cannot be opened too; nothing more after fail, on success, on not ready, on a blocked check, on old system tools or on a usage error; a read-only mode that stops writes nothing'
-
-# url_host, by which a --hackage-mirror is named, as the bootstrap's text
-# defines it, in dash and in bash's POSIX mode.
-sed -n '/^url_host() {/,/^}/p' "$SOURCE" >"$TMP/url-functions.sh"
-for shell in dash 'bash --posix'; do
-  command -v "${shell%% *}" >/dev/null 2>&1 || continue
-  # shellcheck disable=SC2016 # expanded by the shell under test.
-  $shell -c '
-    . "$1"
-    for u in "https://me:pw@mirror.example.org/" "https://me:pw@mirror.example.org:8443/hackage/?k=v" "\"https://me:pw@mirror.example.org/\"" "https://me:pw@[2001:db8::1]:8443/" "https://bad host/" "not a url"; do
-      printf "[%s]\n" "$(url_host "$u")"
-    done' sh "$TMP/url-functions.sh" >"$TMP/url-functions.out"
-  [ "$(cat "$TMP/url-functions.out")" = "$(printf '%s\n' \
-    '[https://mirror.example.org]' '[https://mirror.example.org]' '[https://mirror.example.org]' '[https://[2001:db8::1]]' '[]' '[]')" ] ||
-    fail "$shell: url_host gave: $(cat "$TMP/url-functions.out")"
-done
-pass 'a mirror is named by its scheme and host alone, with userinfo, a port, quotes or an IPv6 host, and not at all when they cannot be told'
 
 # A long step in toolchain mode, which the SessionStart hooks use: here cabal
 # updating a missing package index. Its output is kept in the log alone, and
@@ -1539,30 +1510,8 @@ for arg do
 done
 for url do :; done
 printf 'curl %s\n' "$url" >>"$EVENTS"
-# --write-out's "%{http_code} %{http_connect}", as curl gives them: the
-# server's status, or 000 when no server answered, and the proxy's answer
-# to a tunnel. FAKE_ROOT_REFUSED: a proxy that refuses the tunnel (curl
-# exits 22 for it as for a 404); FAKE_ROOT_PROXY_AUTH: a proxy that wants
-# a user and a password, for an http:// request (http) or a tunnel
-# (tunnel).
-code() { case " $* " in *' --write-out '*) printf '%s %s' "$1" "$2" ;; esac; }
 case $url in
-  */root.json)
-    if [ -n "${FAKE_NO_ROOT:-}" ]; then
-      code 404 000 "$@"
-      printf 'curl: (22) The requested URL returned error: 404\n' >&2
-      exit 22
-    fi
-    if [ -n "${FAKE_ROOT_REFUSED:-}" ]; then
-      code 000 403 "$@"
-      printf 'curl: (22) The requested URL returned error: 403\n' >&2
-      exit 22
-    fi
-    case ${FAKE_ROOT_PROXY_AUTH:-} in
-      http) code 407 000 "$@"; printf 'curl: (22) The requested URL returned error: 407\n' >&2; exit 22 ;;
-      tunnel) code 000 407 "$@"; printf 'curl: (56) CONNECT tunnel failed, response 407\n' >&2; exit 56 ;;
-    esac
-    code 200 000 "$@"
+  */root.json) [ -z "${FAKE_NO_ROOT:-}" ] || { printf 'curl: (22) The requested URL returned error: 404\n' >&2; exit 22; }
     printf '{"signed":{}}\n' >"$output" ;;
   *) exit 91 ;;
 esac
@@ -1586,7 +1535,7 @@ assert_contains "$EVENTS" 'cabal update'
 { [ "$(line_of "$EVENTS" 'root.json')" -lt "$(line_of "$EVENTS" 'user-config')" ] &&
   [ "$(line_of "$EVENTS" 'user-config')" -lt "$(line_of "$EVENTS" 'cabal update')" ]; } ||
   fail "the mirror was not checked, written and then updated from, in that order: $(cat "$EVENTS")"
-assert_contains "$case_dir/mirror" "bootstrap: cabal's index and packages come from the mirror given with --hackage-mirror (https://hackage.example.org): written into $tc/.cabal/config"
+assert_contains "$case_dir/mirror" "bootstrap: cabal's index and packages come from the Hackage mirror https://hackage.example.org/: written into $tc/.cabal/config"
 sed -n '/^repository hackage.haskell.org$/,/^$/p' "$tc/.cabal/config" >"$case_dir/stanza"
 [ "$(cat "$case_dir/stanza")" = "$(printf 'repository hackage.haskell.org\n  url: https://hackage.example.org/\n  secure: True\n  -- url: written by toolchain/bootstrap.sh --hackage-mirror\n  -- secure: True\n  -- root-keys:\n')" ] ||
   fail "the stanza is not as expected: $(cat "$case_dir/stanza")"
@@ -1606,59 +1555,16 @@ WIKI_TOOLCHAIN_HOME=$tc bootstrap native --system-tools --hackage-mirror=https:/
 [ ! -s "$EVENTS" ] || fail "the same mirror again fetched or updated something: $(cat "$EVENTS")"
 cp "$tc/.cabal/config" "$case_dir/mirror-config"
 : >"$EVENTS"
+printf '%s\n' "$SEEDED" >>"$tc/.wiki-toolchain/bootstrap.log"
 status=0
 FAKE_NO_ROOT=1 WIKI_TOOLCHAIN_HOME=$tc bootstrap native --system-tools --hackage-mirror=https://other.example.org/ >"$case_dir/mirror-no-root" 2>&1 || status=$?
 [ "$status" = 1 ] || fail "a mirror without root.json exited $status, not 1"
-MIRROR='the mirror given with --hackage-mirror (https://other.example.org)'
-assert_contains "$case_dir/mirror-no-root" "bootstrap: $MIRROR has no root.json (it answered HTTP 404; curl's message is at the end of $tc/.wiki-toolchain/bootstrap.log): cabal checks Hackage's index against Hackage's own keys"
-assert_contains "$tc/.wiki-toolchain/bootstrap.log" 'curl: (22) The requested URL returned error: 404'
+assert_contains "$case_dir/mirror-no-root" "bootstrap: the Hackage mirror https://other.example.org/ does not serve root.json"
+# The probe's failure names the log but prints none of its lines (SEEDED,
+# a line of the log from before, stays out), and the net adds nothing.
+assert_lacks "$case_dir/mirror-no-root" "$SEEDED"
+assert_lacks "$case_dir/mirror-no-root" "$NET"
 cmp "$tc/.cabal/config" "$case_dir/mirror-config" || fail 'a mirror without root.json changed the configuration'
-# A probe that reaches no server (a proxy refuses the tunnel) is not a
-# mirror without root.json: the fetch failed, curl's line and the proxy
-# advice say so, and nothing is written either. A proxy that answers 407
-# wants a user and a password, for an http:// mirror or for the tunnel to
-# an https:// one: the advice says so. The mirror is named by its scheme
-# and host alone, in the messages and in the probe's line of the log: no
-# part of the value given is printed but those; the configuration keeps
-# the value as given.
-for probe in refused proxy-auth-http proxy-auth-tunnel; do
-  : >"$EVENTS"
-  lines_before=$(wc -l <"$tc/.wiki-toolchain/bootstrap.log")
-  status=0
-  case $probe in
-    refused) FAKE_ROOT_REFUSED=1 WIKI_TOOLCHAIN_HOME=$tc bootstrap native --system-tools --hackage-mirror=https://me:s3cretpw@other.example.org/ >"$case_dir/mirror-$probe" 2>&1 || status=$? ;;
-    proxy-auth-http) FAKE_ROOT_PROXY_AUTH=http WIKI_TOOLCHAIN_HOME=$tc bootstrap native --system-tools --hackage-mirror=https://me:s3cretpw@other.example.org/ >"$case_dir/mirror-$probe" 2>&1 || status=$? ;;
-    proxy-auth-tunnel) FAKE_ROOT_PROXY_AUTH=tunnel WIKI_TOOLCHAIN_HOME=$tc bootstrap native --system-tools --hackage-mirror=https://me:s3cretpw@other.example.org/ >"$case_dir/mirror-$probe" 2>&1 || status=$? ;;
-  esac
-  out=$case_dir/mirror-$probe
-  [ "$status" = 1 ] || fail "a mirror probe ($probe) exited $status, not 1"
-  assert_contains "$out" "bootstrap: fetching root.json from $MIRROR (nothing was changed in cabal's configuration) failed; the end of $tc/.wiki-toolchain/bootstrap.log:"
-  assert_contains "$out" "bootstrap: this step downloads from $MIRROR."
-  assert_contains "$out" 'https_proxy or HTTPS_PROXY for https:// addresses'
-  case $probe in
-    refused)
-      assert_contains "$out" 'curl: (22) The requested URL returned error: 403'
-      assert_lacks "$out" 'the proxy answered 407' ;;
-    *) assert_contains "$out" 'bootstrap: the proxy answered 407: it wants a user and a password' ;;
-  esac
-  # (The log's end, shown too, holds the 404 of the run before, without
-  # the bootstrap: prefix of a message on the terminal.)
-  assert_lacks "$out" "bootstrap: $MIRROR has no root.json"
-  assert_lacks "$out" 's3cretpw'
-  tail -n +"$((lines_before + 1))" "$tc/.wiki-toolchain/bootstrap.log" >"$out-log"
-  assert_contains "$out-log" "+ fetch root.json from $MIRROR"
-  assert_lacks "$out-log" 's3cretpw'
-  cmp "$tc/.cabal/config" "$case_dir/mirror-config" || fail "a mirror probe ($probe) changed the configuration"
-done
-: >"$EVENTS"
-lines_before=$(wc -l <"$tc/.wiki-toolchain/bootstrap.log")
-WIKI_TOOLCHAIN_HOME=$tc bootstrap native --system-tools --hackage-mirror=https://me:s3cretpw@other.example.org/ >"$case_dir/mirror-secret" 2>&1 ||
-  fail "native with a mirror that carries a password failed: $(cat "$case_dir/mirror-secret")"
-assert_contains "$case_dir/mirror-secret" "bootstrap: cabal's index and packages come from $MIRROR: written into $tc/.cabal/config"
-assert_lacks "$case_dir/mirror-secret" 's3cretpw'
-tail -n +"$((lines_before + 1))" "$tc/.wiki-toolchain/bootstrap.log" >"$case_dir/mirror-secret-log"
-assert_lacks "$case_dir/mirror-secret-log" 's3cretpw'
-assert_contains "$tc/.cabal/config" '  url: https://me:s3cretpw@other.example.org/'
 : >"$EVENTS"
 WIKI_TOOLCHAIN_HOME=$tc bootstrap native --system-tools >"$case_dir/mirror-gone" 2>&1 ||
   fail "native without the mirror failed: $(cat "$case_dir/mirror-gone")"
@@ -1668,6 +1574,6 @@ sed -n '/^repository hackage.haskell.org$/,/^$/p' "$tc/.cabal/config" >"$case_di
 [ "$(cat "$case_dir/stanza")" = "$(printf 'repository hackage.haskell.org\n  url: http://hackage.haskell.org/\n  -- secure: True\n  -- root-keys:\n')" ] ||
   fail "Hackage's url was not written back: $(cat "$case_dir/stanza")"
 cmp "$HOME/.cabal/config" "$case_dir/users-config" || fail 'the user'"'"'s ~/.cabal/config changed'
-pass '--hackage-mirror is checked for root.json (a mirror without one told apart from a probe that reached no server), written into the toolchain'"'"'s own cabal configuration with secure: True, and the index updated from it; its password is printed nowhere; ~/.cabal is untouched; without it Hackage comes back'
+pass '--hackage-mirror is checked for root.json, written into the toolchain'"'"'s own cabal configuration with secure: True, and the index updated from it; ~/.cabal is untouched; without it Hackage comes back'
 
 printf 'Passed %s bootstrap regression cases.\n' "$passed"

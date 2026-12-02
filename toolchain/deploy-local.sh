@@ -1389,11 +1389,10 @@ if [ -z "${WIKI_MAKER:-}" ]; then
     sh "$ROOT/toolchain/bootstrap.sh" maker ${system_tools:+--system-tools} ${hackage_mirror:+"--hackage-mirror=$hackage_mirror"} ||
       bootstrap_status=$?
     if [ "$bootstrap_status" != 0 ]; then
-      # A mirror's URL may carry a password: the line names the option,
-      # not its value.
-      printf '%s: installing GHC and cabal failed: %ssh toolchain/bootstrap.sh maker%s%s ended with status %s; the lines above say why, and its log is %s\n' \
-        "$PROG" "${toolchain_home:+WIKI_TOOLCHAIN_HOME=$toolchain_home }" "${system_tools:+ --system-tools}" \
-        "${hackage_mirror:+ --hackage-mirror=<the mirror>}" "$bootstrap_status" "$toolchain_base/.wiki-toolchain/bootstrap.log" >&2
+      # The line names no option's value: a mirror's URL may carry a
+      # password.
+      printf '%s: installing GHC and cabal failed: toolchain/bootstrap.sh maker ended with status %s; the lines above say why, and its log is %s\n' \
+        "$PROG" "$bootstrap_status" "$toolchain_base/.wiki-toolchain/bootstrap.log" >&2
       spoke=1
       exit "$bootstrap_status"
     fi

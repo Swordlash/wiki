@@ -312,21 +312,17 @@ fi
 #
 # A run that ends with a non-zero status must say why on the terminal. The
 # failures this script expects say so themselves: fail, stop, the checks
-# and the read-only modes print a message and set spoke. Anything else
-# (a bare mv that fails, an assignment from a command that fails, a tool
-# whose error went only to the log) would end the run under set -e with
-# nothing printed: a deploy behind a proxy that refused GitHub stopped so
-# (update_cabal_index). net is the EXIT trap that catches it: when the
-# status is not 0 and nothing has spoken, it names the step the run was in
-# (current_step, which the main steps, run and run_long set), the status
-# and the log's path. It shows nothing of the log: the log's lines may
-# hold what a tool was given, a proxy's or a mirror's URL among them. The
-# usage errors above come before it and print their usage.
+# and the read-only modes print a message and set spoke. Anything else (a
+# bare mv that fails, an assignment from a command that fails) would end
+# the run under set -e with nothing printed. net is the EXIT trap that
+# catches it: when the status is not 0 and nothing has spoken, it prints
+# one line with the step the run was in (current_step, which the main
+# steps, run and run_long set), the status and the log's path. It prints
+# none of the log's lines: they may hold what a tool was given, a
+# mirror's URL with its password among them. The usage errors above come
+# before it and print their usage.
 spoke=
 current_step=
-# The addresses the current step downloads from (see online), for fail's
-# advice about proxies.
-reaches=
 net() {
   status=$?
   if [ "$status" != 0 ] && [ -z "$spoke" ]; then
@@ -336,26 +332,6 @@ net() {
   exit "$status"
 }
 trap net EXIT
-
-# The scheme and host of the URL $1 (https://mirror.example.org), with no
-# user, password, port, path or query; nothing when they cannot be told
-# apart safely. Quotes around the value are dropped; an IPv6 host keeps its
-# brackets. The messages name a --hackage-mirror by this alone.
-url_host() {
-  printf '%s\n' "$1" | sed -n '
-    s/^["'"'"']//
-    s/["'"'"']$//
-    t quoted
-    :quoted
-    s|^\([A-Za-z][A-Za-z0-9+.-]*\)://\([^/?#]*\).*$|\1 \2|
-    t split
-    d
-    :split
-    s/ .*@/ /
-    s|^\([^ ]*\) \(\[[0-9A-Fa-f:.]*\]\)\(:[0-9]*\)\{0,1\}$|\1://\2|p
-    s|^\([^ ]*\) \([A-Za-z0-9.-]\{1,\}\)\(:[0-9]*\)\{0,1\}$|\1://\2|p
-  '
-}
 
 # Stop the run with a message on stderr. It writes nothing to the log or
 # anywhere else: the read-only modes stop through it too.
@@ -820,47 +796,29 @@ say() {
   printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$LOG"
 }
 
-# Stop the run after a step that failed: name the step, show the log's
-# end, and for a step that downloads, say what to check about the network.
+# Stop the run after a step that failed: name the step and show the log's
+# end. A step that downloads (see downloading) adds one sentence about
+# proxies: a proxy or a firewall that refuses a host shows in the log only
+# as curl's "CONNECT tunnel failed" or "Failed to connect". ghcup and cabal
+# download with curl here, and none of curl and git reads HTTP_PROXY in
+# capitals.
 fail() {
   spoke=1
   printf 'bootstrap: %s failed; the end of %s:\n' "$1" "$LOG" >&2
   tail -n 40 "$LOG" >&2
-  [ -z "$reaches" ] || network_advice
+  if [ -n "$downloads" ]; then
+    printf 'bootstrap: if the lines above show a refused or failed connection, a proxy or a firewall may be in the way: curl, with which ghcup and cabal download here, and git read https_proxy or HTTPS_PROXY, http_proxy (in small letters only) and ALL_PROXY.\n' >&2
+  fi
   exit 1
 }
 
-# Set when a proxy answered 407: it wants a user and a password.
-proxy_auth=
-
-# What fail adds when a step that downloads fails. A proxy or a firewall
-# that refuses a host shows in the log as curl's "CONNECT tunnel failed,
-# response 403" or "Failed to connect", which says nothing about what to
-# do. The variables named are the ones measured with curl, ghcup, cabal
-# and git: ghcup and cabal download with curl here, git with libcurl, and
-# none of them reads HTTP_PROXY in capitals.
-network_advice() {
-  printf 'bootstrap: this step downloads from %s. If the lines above show a connection refused or failed (a proxy'"'"'s 403 or 407, "CONNECT tunnel failed", "Could not resolve host", "Failed to connect", a timeout), a proxy or a firewall is in the way of this machine.\n' "$reaches" >&2
-  printf 'bootstrap: behind a proxy, export its address and run this again, as https_proxy=http://proxy.example:3128 and http_proxy=http://proxy.example:3128: curl (which ghcup and cabal download with) and git read https_proxy or HTTPS_PROXY for https:// addresses, http_proxy (in small letters only) for http:// ones, and ALL_PROXY for both; git also reads its http.proxy setting.\n' >&2
-  if [ -n "$proxy_auth" ]; then
-    printf 'bootstrap: the proxy answered 407: it wants a user and a password, which go in the proxy variable'"'"'s URL, as https_proxy=http://user:password@proxy.example:3128.\n' >&2
-  fi
-  # The mirror option is worth naming for a step that reaches Hackage
-  # through cabal's configuration, unless a mirror was given.
-  case $hackage_mirror:$reaches in
-    :*hackage.haskell.org*)
-      printf 'bootstrap: where Hackage cannot be reached but a mirror of it can, --hackage-mirror=URL takes cabal'"'"'s index and packages from the mirror (toolchain/deploy-local.sh takes the same option).\n' >&2
-      ;;
-  esac
-}
-
-# Run a step that downloads, given as the addresses it reaches and then a
-# run or run_long command, so that fail can name them if it fails.
-online() {
-  reaches=$1
-  shift
+# Run a step that downloads, a run or run_long command, so that fail adds
+# its sentence about proxies.
+downloads=
+downloading() {
+  downloads=1
   "$@"
-  reaches=
+  downloads=
 }
 
 # Run a command with its output in the log; on failure, show the log's end.
@@ -900,12 +858,8 @@ run_long() {
   current_step=$outer_step
 }
 
-# Download the URL $1 into the file $2; the arguments after them are
-# curl's own (--write-out, for the probe of a mirror).
 fetch() {
-  fetch_url=$1 fetch_file=$2
-  shift 2
-  curl --fail --location --retry 5 --silent --show-error "$@" --output "$fetch_file" "$fetch_url"
+  curl --fail --location --retry 5 --silent --show-error --output "$2" "$1"
 }
 
 check_sha256() {
@@ -984,8 +938,8 @@ install_ghcup() {
   say "installing ghcup $GHCUP_VERSION into $GHCUP_BIN"
   mkdir -p "$GHCUP_BIN"
   tmp=$GHCUP.download
-  url=https://downloads.haskell.org/~ghcup/$GHCUP_VERSION/x86_64-linux-ghcup-$GHCUP_VERSION
-  online "$url" run "downloading ghcup" fetch "$url" "$tmp"
+  downloading run "downloading ghcup" fetch \
+    "https://downloads.haskell.org/~ghcup/$GHCUP_VERSION/x86_64-linux-ghcup-$GHCUP_VERSION" "$tmp"
   check_sha256 "$tmp" "$GHCUP_SHA256" || fail "checking ghcup's checksum"
   chmod 755 "$tmp"
   mv "$tmp" "$GHCUP"
@@ -1004,10 +958,7 @@ ghcup_tool() {
     if "$GHCUP" whereis "$tool" "$version" >/dev/null 2>&1; then
       run "removing a broken $tool $version" "$GHCUP" rm "$tool" "$version"
     fi
-    # ghcup reads its list of versions from GitHub, then downloads the
-    # tool from downloads.haskell.org.
-    online "raw.githubusercontent.com (ghcup's list of versions) and downloads.haskell.org" \
-      run_long "installing $tool $version" "$@"
+    downloading run_long "installing $tool $version" "$@"
   fi
 }
 
@@ -1047,8 +998,8 @@ install_node() {
     say "installing Node $NODE_VERSION into $NODE_DIR"
     rm -rf "$NODE_DIR" "$NODE_DIR.tmp"
     mkdir -p "$NODE_DIR.tmp"
-    url=https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-x64.tar.xz
-    online "$url" run "downloading Node" fetch "$url" "$NODE_DIR.tar.xz"
+    downloading run "downloading Node" fetch \
+      "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-x64.tar.xz" "$NODE_DIR.tar.xz"
     check_sha256 "$NODE_DIR.tar.xz" "$NODE_SHA256" || fail "checking Node's checksum"
     run "unpacking Node" tar xJf "$NODE_DIR.tar.xz" --strip-components=1 --directory "$NODE_DIR.tmp"
     rm -f "$NODE_DIR.tar.xz"
@@ -1103,39 +1054,14 @@ hackage_config() {
     return 0
   fi
   if [ -n "$hackage_mirror" ]; then
-    printf '+ fetch root.json from %s\n' "$(mirror_named)" >>"$LOG"
-    # curl's HTTP status tells a mirror that answered without the file
-    # (404) from a fetch that reached no server: 000 for a connection
-    # refused, a host not resolved, or a proxy that refused the tunnel
-    # (curl exits 22 for that as for a 404, so its status does not tell).
-    # A proxy that wants a user and a password answers 407: as the
-    # status of an http:// request it forwards, or of the tunnel to an
-    # https:// one (http_connect).
-    probe_status=0
-    probe_codes=$(fetch "${url}root.json" "$STATE/hackage-root.json" --write-out '%{http_code} %{http_connect}' 2>>"$LOG") ||
-      probe_status=$?
-    rm -f "$STATE/hackage-root.json"
-    if [ "$probe_status" != 0 ]; then
-      probe_code=${probe_codes%% *}
-      case $probe_code:${probe_codes#* } in
-        404:* | 410:*)
-          stop "$(mirror_named) has no root.json (it answered HTTP $probe_code; curl's message is at the end of $LOG): cabal checks Hackage's index against Hackage's own keys, so the mirror must serve Hackage's signed metadata (root.json, timestamp.json, snapshot.json, mirrors.json) as a full mirror does; nothing was changed in cabal's configuration"
-          ;;
-        407:* | *:407)
-          proxy_auth=1
-          reaches=$(mirror_named)
-          fail "fetching root.json from $(mirror_named) (nothing was changed in cabal's configuration)"
-          ;;
-        000:* | :*)
-          # No server answered: the network, as for any download.
-          reaches=$(mirror_named)
-          fail "fetching root.json from $(mirror_named) (nothing was changed in cabal's configuration)"
-          ;;
-        *)
-          stop "fetching root.json from $(mirror_named) failed: it answered HTTP $probe_code (curl's message is at the end of $LOG); nothing was changed in cabal's configuration"
-          ;;
-      esac
+    printf '+ fetch %sroot.json\n' "$url" >>"$LOG"
+    if ! fetch "${url}root.json" "$STATE/hackage-root.json" >>"$LOG" 2>&1; then
+      rm -f "$STATE/hackage-root.json"
+      say "the Hackage mirror $url does not serve root.json (the end of $LOG says why): cabal checks Hackage's index against Hackage's own keys, so the mirror must serve Hackage's signed metadata (root.json, timestamp.json, snapshot.json, mirrors.json) as a full mirror does; nothing was changed"
+      spoke=1
+      exit 1
     fi
+    rm -f "$STATE/hackage-root.json"
   fi
   if [ ! -f "$config" ]; then
     run "writing cabal's configuration" sh -c "cd '$STATE' && cabal user-config init"
@@ -1153,10 +1079,9 @@ hackage_config() {
     }
     { inside = 0; print }
     END { if (!found) { print ""; print "repository hackage.haskell.org"; lines() } }
-  ' "$config" >"$config.tmp" || fail "writing the Hackage url into $config"
-  mv "$config.tmp" "$config"
+  ' "$config" >"$config.tmp" && mv "$config.tmp" "$config"
   if [ -n "$hackage_mirror" ]; then
-    say "cabal's index and packages come from $(mirror_named): written into $config"
+    say "cabal's index and packages come from the Hackage mirror $url: written into $config"
   else
     say "cabal's index and packages come from Hackage again: its url written back into $config"
   fi
@@ -1167,35 +1092,17 @@ hackage_config() {
 # can lie below a cabal.project (a deploy's --prefix inside the checkout),
 # and in a project cabal path and cabal update first clone the project's
 # git packages from GitHub. Behind a proxy that refuses GitHub that clone
-# fails, and cabal path's message used to go to the log alone.
+# failed, and the run stopped with cabal path's message in the log alone.
+# A cabal path that fails stops the run with the log's path, not its end.
 update_cabal_index() {
   hackage_config
   index=$(cd "$STATE" && cabal path -z -v0 --remote-repo-cache 2>>"$LOG") ||
-    fail "asking cabal where its package index is (cabal path -z --remote-repo-cache)"
+    stop "asking cabal where its package index is (cabal path -z --remote-repo-cache) failed; cabal's message is at the end of $LOG"
   index=$index/hackage.haskell.org/01-index.tar
   if [ ! -f "$index" ] || [ -n "$hackage_changed" ]; then
     say "updating cabal's package index"
-    online "$(hackage_reach)" run_long "updating cabal's package index" sh -c "cd '$STATE' && cabal update -z"
+    downloading run_long "updating cabal's package index" sh -c "cd '$STATE' && cabal update -z"
   fi
-}
-
-# Where cabal downloads the index and the packages from, for fail's
-# advice. No URL read from a file is printed: cabal's configuration may
-# name a mirror with a password in it. The mirror given on this command
-# line is named by its host alone (mirror_named).
-hackage_reach() {
-  if [ -n "$hackage_mirror" ]; then
-    printf "%s (the lines above, cabal's and curl's own, name the address that failed)" "$(mirror_named)"
-  else
-    printf "the repository cabal's configuration names, hackage.haskell.org unless that configuration says otherwise (the lines above, cabal's and curl's own, name the address that failed)"
-  fi
-}
-
-# The mirror given with --hackage-mirror, as the messages name it: by its
-# scheme and host (url_host), or not at all when they cannot be told.
-mirror_named() {
-  mirror_host=$(url_host "$hackage_mirror")
-  printf 'the mirror given with --hackage-mirror%s' "${mirror_host:+ ($mirror_host)}"
 }
 
 write_env() {
@@ -1271,8 +1178,7 @@ build_maker() {
     # A long step: in the deploy's modes its progress (the maker's
     # libraries, then its modules) is shown as it comes, and it is logged.
     # Its first build downloads the maker's dependencies.
-    online "$(hackage_reach)" \
-      run_long "building the maker (cd maker && cabal build exe:maker)" sh -c 'cd "$1/maker" && cabal build exe:maker' sh "$ROOT"
+    downloading run_long "building the maker (cd maker && cabal build exe:maker)" sh -c 'cd "$1/maker" && cabal build exe:maker' sh "$ROOT"
   fi
 }
 hand_over() {

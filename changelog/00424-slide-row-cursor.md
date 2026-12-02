@@ -1,6 +1,6 @@
 ---
-pr: 0
-title: The cursor, the selection and the preview in a presentation's editor
+pr: 424
+title: The cursor and the selection in a presentation's slides, and a preview that kept resizing
 ---
 
 ## Bug fixes

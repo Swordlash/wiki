@@ -3498,7 +3498,22 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   touches the row, or a selection written back to the view that made
   it); the reproduction counts, during one drag, the transactions our
   code dispatches to the view, the attaches of its CodeMirror and the
-  renders, and checks the main editor too. The cause is not known yet: the package starts with a
+  renders, and checks the main editor too. A video at 240 frames a
+  second (the owner, the same day) shows the page never at rest: the
+  slide in the side-by-side preview alternates between two layouts for
+  as long as it is watched, its notes paragraph wrapped in two ways,
+  with a scrollbar in the pane; one letter added to the paragraph stops
+  it. So a measure of the slide changes what it measures (the pane's
+  scrollbar and the slide's width or scale are the first suspects),
+  and each turn may render the editor, which would explain the cursor
+  and the selection. The package starts there: a test that the page
+  comes to rest at the threshold, the loop's two halves found, the
+  measure made independent of what it changes. Also the owner's: the
+  side-by-side preview does not follow the cursor in slide mode; with
+  the cursor on the last slide's heading the pane shows the slide's
+  lower part and has to be scrolled up. The rule: when the slide shown
+  changes, the pane is at the slide's top; within a slide it follows
+  the cursor's block. The cause is not known yet: the package starts with a
   reproduction in a real browser (a click on a closed row's header, a
   click in an open row's text, a click in another open row) and fixes
   what lets the cursor go undrawn, with that reproduction as its test.

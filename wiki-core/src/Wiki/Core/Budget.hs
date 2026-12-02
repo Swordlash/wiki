@@ -960,6 +960,10 @@ checkExpense m wanted = do
 -- them, and before the line's first pipe, may change; a cell's reading
 -- does not.
 --
+-- When every field is kept, the page's text is given back as it is: a
+-- Save that changes nothing writes nothing, and a row written compactly
+-- (@| 2|food|12.30|@) is not joined again.
+--
 -- The new line takes the row's place, with the row's line ending, and no
 -- other byte of the page changes. A table without a "Paid by" column
 -- refuses a payer, and one without a "Note" column a note. The result is
@@ -1011,19 +1015,24 @@ replaceRow settings m key expense text = do
         let newCells = splitCells new.source
          in and [fromMaybe "" (atMay newCells i) == oldCell i | (i, c) <- zip [0 ..] place.columns, kept c]
               && drop width newCells == drop width oldCells
-  when (T.length written > longestMonth) (Left PageTooLong)
-  (after, cells) <- first (const NotOnlyTheRow) (readMonthCells settings m written)
-  case splitAt index after.rows of
-    (others, new : rest)
-      | after.table == Just place
-      , sameRows others (take index before.rows)
-      , sameRows rest (drop (index + 1) before.rows)
-      , after.outside == before.outside
-      , new.line == target.line
-      , new.source == newSource
-      , cellsKept new ->
-          written <$ rowChecked expected (not . kept) place.columns (fromMaybe [] (atMay cells index)) new
-    _ -> Left NotOnlyTheRow
+  -- Every field kept: nothing to correct, and the page stays as it is,
+  -- however its row is written.
+  if all kept [DayColumn, CategoryColumn, AmountColumn, PaidByColumn, NoteColumn]
+    then Right text
+    else do
+      when (T.length written > longestMonth) (Left PageTooLong)
+      (after, cells) <- first (const NotOnlyTheRow) (readMonthCells settings m written)
+      case splitAt index after.rows of
+        (others, new : rest)
+          | after.table == Just place
+          , sameRows others (take index before.rows)
+          , sameRows rest (drop (index + 1) before.rows)
+          , after.outside == before.outside
+          , new.line == target.line
+          , new.source == newSource
+          , cellsKept new ->
+              written <$ rowChecked expected (not . kept) place.columns (fromMaybe [] (atMay cells index)) new
+        _ -> Left NotOnlyTheRow
 
 -- | A month's page with the row the key names taken out, its line and its
 -- line ending with it: the text to save. The arguments are the sheet's

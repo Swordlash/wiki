@@ -319,7 +319,7 @@ spec m = readsOnce Quiet $ do
 
   -- The host's write of exactly one page ('Exactly'), as a budget's
   -- correction of a row writes it: the second of two equal rows written
-  -- again, bound to the text read through the sealed route
+  -- again, bound to the version and the text read through the sealed route
   -- ("Wiki.App.Plugin.Budget.Machine"'s 'M.rowChange'), the save sealed
   -- in the browser.
   it "corrects a row of a month's page under a budget's sheet in an encrypted space through the host, on exactly that page, sealed, and reads it back" $ runPage $ do
@@ -333,8 +333,8 @@ spec m = readsOnce Quiet $ do
         milk = Budget.Expense (fromGregorian 2026 11 4) "food" 450 Budget.Unknown "Milk from the farm" []
     month <- ok =<< run env (createPage secret.id (Just sheet.id) "2026-11" (header <> bread <> "\n" <> bread <> "\n"))
     seen <- ok =<< run env (getPage secret.id [sheet.slug, month.slug])
-    let row = M.RowRef {page = month.id, month = november, key = Budget.RowKey bread 1 2, text = seen.body, settings = Budget.defaultSettings}
-        correct = PageWrite {title = "2026-11", target = Exactly month.id, change = \sheetText text -> M.rowChange row (Just milk) (Budget.readSettings sheetText) text}
+    let row = M.RowRef {page = month.id, month = november, key = Budget.RowKey bread 1 2, text = seen.body, version = M.Version seen.updatedAt, settings = Budget.defaultSettings}
+        correct = PageWrite {title = "2026-11", target = ExactlyAt month.id seen.updatedAt M.pageChanged, change = \sheetText text -> M.rowChange row (Just milk) (Budget.readSettings sheetText) text}
     (saved, path) <- ok =<< run env (writeUnder Kind.budgetKind ref correct)
     saved.id `shouldBe` month.id
     readBack <- ok =<< run env (getPage secret.id path)

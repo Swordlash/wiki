@@ -36,7 +36,7 @@ import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as T
-import Data.Time (LocalTime (..), TimeOfDay (..), diffLocalTime, fromGregorian)
+import Data.Time (LocalTime (..), TimeOfDay (..), UTCTime (..), diffLocalTime, fromGregorian)
 import Data.Time.Calendar.Month qualified as Time
 import Halogen.Router (Router)
 import Halogen.Router qualified as Router
@@ -1025,7 +1025,7 @@ spec = describe "a budget's sheet" $ do
         was = case (row coded).rows of
           r : _ -> either (panic . show) identity r.reading
           [] -> panic "no row"
-        opened = M.Open {number = 0, row = M.RowRef {page = PageId "p", month = Time.YearMonth 2026 12, key = Budget.RowKey "" 0 1, text = "", settings = Budget.defaultSettings}, was, asking = M.Editing}
+        opened = M.Open {number = 0, row = M.RowRef {page = PageId "p", month = Time.YearMonth 2026 12, key = Budget.RowKey "" 0 1, text = "", version = M.Version (UTCTime (fromGregorian 2026 12 1) 0), settings = Budget.defaultSettings}, was, asking = M.Editing}
         shown = openedWith settings was
     it "gives the row's own value for a field left as it opened, though its text reads as something else" $ do
       -- Inline code in "Paid by" reads as the name "@ada", and the field

@@ -1117,6 +1117,12 @@ spec = describe "Wiki.Core.Budget" $ do
     it "adds a row equal to rows the table has, though their count of equal rows changes" $
       appendExpense settings november (Expense (nov 3) "food" 4250 (Login "bartek") "Groceries at the market" []) (Just designMonth)
         `shouldBe` Right (designMonth <> "| 2026-11-03 | food | 42.50 | @bartek | Groceries at the market |\n")
+    it "gives the page back as it is when no field changed, a row written compactly included, and joins the row again when one did" $ do
+      let compact = "| Day | Category | Amount |\n|---|---|---|\n| 2|food|12.30|\n"
+          key = RowKey "| 2|food|12.30|" 0 1
+          kept = Expense (nov 2) "food" 1230 Unknown "" []
+      replaceRow defaultSettings november key kept compact `shouldBe` Right compact
+      replaceRow defaultSettings november key kept {amount = 1240} compact `shouldBe` Right "| Day | Category | Amount |\n|---|---|---|\n| 2 | food | 12.40 |\n"
     it "changes only the amount's cell when only the amount changed: code, formatting, a link and a cell after the header's columns stay" $ do
       let page =
             T.unlines

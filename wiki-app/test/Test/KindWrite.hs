@@ -20,7 +20,7 @@ import Control.Monad.Trans.Class (MonadTrans (..))
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as T
-import Data.Time (fromGregorian)
+import Data.Time (UTCTime, addUTCTime, fromGregorian)
 import Data.Time.Calendar.Month qualified as Time
 import Halogen.Router (Router)
 import Halogen.Router qualified as Router
@@ -167,6 +167,16 @@ data Wiki = Wiki
 
 sheetText :: Text
 sheetText = "Our household.\n"
+
+-- | A budget's correction of November's row, as the sheet writes it: to
+-- exactly November's page at this version, bound to the text and the
+-- settings read ("Wiki.App.Plugin.Budget.Machine"'s 'M.rowChange').
+correctAt :: Wiki -> UTCTime -> PageWrite
+correctAt w version =
+  let bread = "| 2026-11-03 | food | 12.30 |  | Bread |"
+      row = M.RowRef {page = w.november.id, month = Time.YearMonth 2026 11, key = Budget.RowKey bread 0 1, text = novemberText, version = M.Version version, settings = Budget.defaultSettings}
+      milk = Budget.Expense {day = fromGregorian 2026 11 3, category = "food", amount = 450, payer = Budget.Unknown, note = "Milk", noteInlines = []}
+   in PageWrite {title = "2026-11", target = ExactlyAt w.november.id version M.pageChanged, change = \sheet m -> M.rowChange row (Just milk) (Budget.readSettings sheet) m}
 
 novemberText :: Text
 novemberText = "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n| 2026-11-03 | food | 12.30 |  | Bread |\n"
@@ -422,16 +432,24 @@ spec = describe "the host's write of a page under a page of a plugin's kind" $ d
       count "save" calls `shouldBe` writeTries
       bodyOf w w.november.id `shouldReturn` Just (novemberText <> mconcat ["| other " <> show n <> " |\n" | n <- [1 .. writeTries :: Int]])
 
-    it "refuses a budget's correction bound to the text read, when the try after the conflict reads another text, and writes nothing of it" $ withWiki $ \w -> do
-      let bread = "| 2026-11-03 | food | 12.30 |  | Bread |"
-          row = M.RowRef {page = w.november.id, month = Time.YearMonth 2026 11, key = Budget.RowKey bread 0 1, text = novemberText, settings = Budget.defaultSettings}
-          milk = Budget.Expense {day = fromGregorian 2026 11 3, category = "food", amount = 450, payer = Budget.Unknown, note = "Milk", noteInlines = []}
-          correct = PageWrite {title = "2026-11", target = Exactly w.november.id, change = \sheet m -> M.rowChange row (Just milk) (Budget.readSettings sheet) m}
-          other = "| 2026-11-04 | food | 1.00 |  | Other tab |\n"
-      (answer, calls) <- writeUnderSheet w [Meanwhile (savedByOther w w.november.id other)] correct
+    it "refuses a write bound to the version read ('ExactlyAt') when the try after the conflict reads another version, with its own words, and tries nothing again" $ withWiki $ \w -> do
+      let other = "| 2026-11-04 | food | 1.00 |  | Other tab |\n"
+      (answer, calls) <- writeUnderSheet w [Meanwhile (savedByOther w w.november.id other)] (correctAt w w.november.updatedAt)
       (const () <$> answer) `shouldBe` Left (Refused M.pageChanged)
-      count "save" calls `shouldBe` 1
+      (count "save" calls, count "list" calls) `shouldBe` (1, 1)
       bodyOf w w.november.id `shouldReturn` Just (novemberText <> other)
+
+  describe "a write bound to the version of the page read (ExactlyAt)" $ do
+    it "is refused with its own words, nothing saved, when the page is at another version, though its text is the one read" $ withWiki $ \w -> do
+      (answer, calls) <- writeUnderSheet w [] (correctAt w (addUTCTime (-60) w.november.updatedAt))
+      (const () <$> answer) `shouldBe` Left (Refused M.pageChanged)
+      (count "save" calls, count "list" calls) `shouldBe` (0, 1)
+      bodyOf w w.november.id `shouldReturn` Just novemberText
+    it "is saved when the page is at the version read" $ withWiki $ \w -> do
+      (answer, calls) <- writeUnderSheet w [] (correctAt w w.november.updatedAt)
+      ((\c -> c.page.id) <$> answer) `shouldBe` Right w.november.id
+      count "save" calls `shouldBe` 1
+      bodyOf w w.november.id `shouldReturn` Just (T.replace "| 12.30 |  | Bread |" "| 4.50 |  | Milk |" novemberText)
 
     it "is refused at once, with the conflict's words, when the page's version did not change, and a stale answer is never sent again" $ withWiki $ \w -> do
       (conflict, calls) <- writeUnderSheet w [Answer (Conflict "This page has no key.")] (addTo "2026-11" "milk")

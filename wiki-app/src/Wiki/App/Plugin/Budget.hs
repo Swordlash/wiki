@@ -991,15 +991,17 @@ expenseWrite expense =
 -- ('Nothing'): to exactly the row's page, and no other. The settings are
 -- read from the sheet's text the host gives when the write runs, as for
 -- an add. The write is bound to the read the row was taken from: unless
--- the page's text the host gives is that read's text, and the settings
--- those it was read under, it is refused ('M.rowChange'). A page the host
+-- the page's version the host reads is that read's version
+-- ('ExactlyAt'), its text that read's text, and the settings those it was
+-- read under ('M.rowChange'), it is refused with "This expense's page
+-- changed since you saw it." ('M.pageChanged'). A page the host
 -- finds no more, or finds under another title (renamed to another month,
 -- whose days a row's day number would then name), is refused by the host.
 changeWrite :: M.RowRef -> Maybe Expense -> PageWrite
 changeWrite row new =
   PageWrite
     { title = monthTitle row.month
-    , target = Exactly row.page
+    , target = let M.Version seen = row.version in ExactlyAt row.page seen M.pageChanged
     , change = \sheetText monthText -> M.rowChange row new (readSettings sheetText) monthText
     }
 
@@ -1251,7 +1253,7 @@ unconfirmedOf = \case
 readMonthOf :: (MonadIO m) => Settings -> YearMonth -> Maybe (Child m) -> m M.Answer
 readMonthOf settings month = \case
   Nothing -> pure (M.NotRead (monthName month <> "'s page is no longer under the sheet."))
-  Just c -> c.readText >>= \answer -> liftIO (evaluate (forced (either M.NotRead (\p -> M.monthOfPage settings month p.title p.body) answer)))
+  Just c -> c.readText >>= \answer -> liftIO (evaluate (forced (either M.NotRead (\p -> M.monthOfPage settings month p.title p.body (M.Version p.updatedAt)) answer)))
   where
     -- The rows' inlines are not strict: the answer's text, shown, is
     -- evaluated whole.

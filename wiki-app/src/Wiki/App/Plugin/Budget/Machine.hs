@@ -146,16 +146,18 @@
 --    that takes the click: the row must be shown then, readable, from a
 --    read held now. Never by its place in the sorted list. The open row
 --    ('RowRef') keeps the read it came from: the page's id, the month,
---    the page's text, the sheet's settings the text was read under, and
---    the row's key ("Wiki.Core.Budget"'s @RowKey@: its exact line, the
---    number of equal rows before it, the number of equal rows in the
---    table). A correction or a delete is made on that text, under those
---    settings, or not at all ('rowChange'): equal values are not
---    identity, and inside that text the key finds the line exactly. One
+--    the page's text and the version the read gave with it, the sheet's
+--    settings the text was read under, and the row's key
+--    ("Wiki.Core.Budget"'s @RowKey@: its exact line, the number of equal
+--    rows before it, the number of equal rows in the table). A correction
+--    or a delete is made on that version of the page, whose text is that
+--    text, under those settings, or not at all (the host's @ExactlyAt@,
+--    'rowChange'): equal values are not identity, nor is equal text, and
+--    inside that text the key finds the line exactly. One
 --    row is open at a time ('open'): a click on another closes the first.
 --    The open row closes, and the surface says why ('notice',
 --    'closeOpen'), when the read kept of its page is not the one it was
---    opened on: another text, the sheet's settings changed, the page
+--    opened on: another text or version, the sheet's settings changed, the page
 --    read under another title (renamed), or the page no longer among the
 --    sheet's months for that month (deleted, moved away, renamed). It
 --    closes without a word when
@@ -184,8 +186,8 @@
 --    read kept of its page, and the page is read again: the refusal may
 --    say the page changed since the read. "Try again" sends the same
 --    write, bound to the same read, so it is offered only while the read
---    kept of the page is that read: the same text, under the same
---    settings ('mayAddAgain'). Until the page is read again, and when the
+--    kept of the page is that read: the same text at the same version,
+--    under the same settings ('mayAddAgain'). Until the page is read again, and when the
 --    new read is of another text, only "Discard" is: the reader discards
 --    the write and opens the row again. A step that asks to try again
 --    what is not offered changes nothing.
@@ -195,7 +197,9 @@
 --    expense added does, once the write is made and a read of its page
 --    asked after the write's answer is kept. Until then the rows shown
 --    come from the reads kept; the writes are never drawn into the rows
---    or the sums ('shown' does not read them).
+--    or the sums ('shown' does not read them). A correction answered at
+--    the version it was bound to wrote nothing (every field kept): it
+--    leaves at once, and the page is not read again.
 -- 5. /Lost answers./ A correction or a delete whose answer did not arrive
 --    ('Unconfirmed') stays, with what happened, until the reader discards
 --    it. It is never sent again, by the machine or by the reader
@@ -284,10 +288,12 @@ import Wiki.Core.Budget (Expense (..), Month (..), Row (..), RowKey (..), Settin
 import Wiki.Core.Budget.Sums (Period, SortBy (..), Sums, View (..), inPeriod, monthOfTitle, monthsOf, periodOf, sortedBy, sums)
 import Wiki.Core.Id (PageId)
 
--- | 'Version' is the version of a page a read was asked for: the time of
--- the page's latest version, as the list of the space's pages gives it.
--- It is compared for equality only: a different version is a reason to
--- read the page again, whichever of the two is later.
+-- | 'Version' is the version of a page: the time of the page's latest
+-- version, as the list of the space's pages gives it (a read is asked for
+-- it), or as a read of the page gives it with the page's text (a
+-- correction or a delete is bound to it, 'RowRef'). It is compared for
+-- equality only: a different version is a reason to read the page again,
+-- whichever of the two is later.
 newtype Version = Version UTCTime
   deriving stock (Eq, Show)
 
@@ -339,9 +345,10 @@ data Read = Read
   deriving stock (Eq, Show)
 
 -- | 'Answer' is what a read of a month's page answers. 'Table' is the
--- page's text and the table read from it. The text is kept because a
--- correction or a delete is bound to it: the write is made on that text
--- or not at all ('RowRef', 'rowChange'). 'Renamed' is a page that was
+-- page's text, the version the read gave with it, and the table read from
+-- the text. The text and the version are kept because a correction or a
+-- delete is bound to them: the write is made on that version of the page,
+-- whose text is that text, or not at all ('RowRef', 'rowChange'). 'Renamed' is a page that was
 -- read under a title that no longer names this month, with why.
 -- 'Unreadable' is a page whose text cannot be read as a month, with why.
 -- 'NotRead' is a read that failed, with why. It says nothing of the page.
@@ -351,13 +358,13 @@ data Read = Read
 -- page that was read and is not this month's readable page cannot hold
 -- the text the form was opened on, since that text was read as one. A
 -- read that merely failed proves nothing.
-data Answer = Table Text Month | Renamed Text | Unreadable Text | NotRead Text
+data Answer = Table Text Version Month | Renamed Text | Unreadable Text | NotRead Text
   deriving stock (Eq, Show)
 
 -- | What the sheet shows of an answer: its table, or why there is none.
 answerState :: Answer -> MonthState
 answerState = \case
-  Table _ m -> Got m
+  Table _ _ m -> Got m
   Renamed why -> Failed why
   Unreadable why -> Failed why
   NotRead why -> Failed why
@@ -406,15 +413,22 @@ data Change = Append | Replace RowRef | Remove RowRef
 -- | 'RowRef' names the row a correction or a delete writes, and the read
 -- it was taken from. The read is kept when the reader clicks, in the same
 -- step. It gives the month's page by id, the month that page was listed
--- for, the page's text, the sheet's settings the text was read under, and
--- the row's key ("Wiki.Core.Budget"'s 'RowKey').
+-- for, the page's text, the version the read gave with that text, the
+-- sheet's settings the text was read under, and the row's key
+-- ("Wiki.Core.Budget"'s 'RowKey').
 --
--- The write is bound to that read: it is made on that text, under those
--- settings, or refused ('rowChange'). Equal values are not identity. A
--- key made of values matches again after someone deletes the row and adds
--- an identical one, and a row whose text did not change reads otherwise
--- after someone swaps two headers. A text that did not change has neither
--- problem, and inside it the key finds the row's line exactly.
+-- The write is bound to that read: it is made on that version of the
+-- page, under those settings, or refused. The host refuses another
+-- version ("Wiki.App.Plugin"'s @ExactlyAt@), and 'rowChange' refuses
+-- another text or other settings. Equal values are not identity. A key
+-- made of values matches again after someone deletes the row and adds an
+-- identical one, and a row whose text did not change reads otherwise
+-- after someone swaps two headers. Equal text is not identity either: a
+-- month ending with two equal rows, the first deleted and an equal one
+-- added at the end, has the same text again, and "the first of the two"
+-- is now the other expense. A version that did not change has none of
+-- these problems, and inside its text the key finds the row's line
+-- exactly.
 data RowRef = RowRef
   { page :: PageId
   , month :: YearMonth
@@ -423,6 +437,9 @@ data RowRef = RowRef
   -- ^ The month's page's text, as the read gave it. A month's page is at
   -- most "Wiki.Core.Budget"'s @longestMonth@ long, and the text is shared
   -- with the read kept.
+  , version :: Version
+  -- ^ The page's version, as the read gave it with the text: the version
+  -- the server compares at a save, not the listing's.
   , settings :: Settings
   -- ^ The sheet's settings the read was made under.
   }
@@ -754,6 +771,15 @@ stepOnly event model = case event of
                   Remove r -> Set.singleton r.page
                 (filled, effects) = fill (readAgain pages (setState ticket (NotAdded why) model))
              in (filled, effects <> [ListAgain | a.change == Append])
+          -- A correction answered at the version it was bound to wrote
+          -- nothing: every field was kept ("Wiki.Core.Budget"'s
+          -- @replaceRow@ gives the text back), and the host saved
+          -- nothing. The read kept is still the page: the write leaves at
+          -- once, and nothing is read again.
+          Right (_, _, version, _)
+            | Just r <- rowOf a.change
+            , version == r.version ->
+                fill model {adding = filter (\x -> x.ticket /= ticket) model.adding}
           Right (page, address, version, c) ->
             let listed = Listed {page, address, month = monthOfWrite a, version}
                 -- An add's page is the answer's, listed or not. A
@@ -813,11 +839,11 @@ stepOnly event model = case event of
     refused a = case a.state of
       NotAdded _ -> True
       _ -> False
-    opened asking page key = case [(l, e, t, rd.settings) | (l, r, e) <- rowsShown model, l.page == page, rowKey r == key, Just rd <- [held model l], Table t _ <- [rd.answer]] of
-      (l, e, text, settings) : _
+    opened asking page key = case [(l, e, t, v, rd.settings) | (l, r, e) <- rowsShown model, l.page == page, rowKey r == key, Just rd <- [held model l], Table t v _ <- [rd.answer]] of
+      (l, e, text, version, settings) : _
         | editable model page ->
             ( model
-                { open = Just Open {number = model.nextOpen, row = RowRef {page, month = l.month, key, text, settings}, was = e, asking}
+                { open = Just Open {number = model.nextOpen, row = RowRef {page, month = l.month, key, text, version, settings}, was = e, asking}
                 , nextOpen = model.nextOpen + 1
                 , notice = Nothing
                 }
@@ -849,18 +875,18 @@ mayAddAgain model a = case a.state of
   _ -> False
 
 -- | Whether the read held of a row's page, as the page is listed for the
--- row's month, is the read the row was taken from: the same text, under
--- the same settings. 'held' asks for the settings of now, so those must
+-- row's month, is the read the row was taken from: the same text at the
+-- same version, under the same settings. 'held' asks for the settings of now, so those must
 -- be the row's too.
 boundHeld :: Model c -> RowRef -> Bool
 boundHeld model r =
   r.settings == model.input.settings
     && or
-      [ t == r.text
+      [ t == r.text && v == r.version
       | l <- months model
       , l.page == r.page
       , l.month == r.month
-      , Just Read {answer = Table t _} <- [held model l]
+      , Just Read {answer = Table t v _} <- [held model l]
       ]
 
 -- | Whether a read of the page is held, as the page is listed now.
@@ -945,12 +971,14 @@ settle model = closeOpen model {adding = filter (not . done) model.adding}
 -- * 'notThisMonth' when its page is no longer listed for its month
 --   (deleted, moved away, renamed), or was read under another title
 --   ('Renamed').
--- * 'rowGone' when the read held of its page is another text, and has no
---   readable row of the open row's key.
--- * 'pageChangedSince' when the read held is another text that still has
---   such a row, or a text that cannot be read as a month ('Unreadable'),
---   or when the sheet's settings are no longer those of its read. The
---   reader's own add to the page is one such change.
+-- * 'rowGone' when the read held of its page is another read (another
+--   text or another version), and has no readable row of the open row's
+--   line at all.
+-- * 'pageChangedSince' when the read held is another read that still has
+--   a readable row of that line (with other counts of equal rows, maybe:
+--   an equal row added or taken out), or a text that cannot be read as a
+--   month ('Unreadable'), or when the sheet's settings are no longer those
+--   of its read. The reader's own add to the page is one such change.
 --
 -- It closes without a word when the period shown does not hold its day.
 -- It stays while its page is being read, and while the read held is one
@@ -964,9 +992,9 @@ closeOpen model = case model.open of
     | not (maybe False (\p -> inPeriod p o.was.day) (period model)) -> model {open = Nothing}
     | o.row.settings /= model.input.settings -> closed pageChangedSince
     | otherwise -> case [rd.answer | l <- listedIn model, l.page == o.row.page, Just rd <- [held model l]] of
-        Table t m : _
-          | t == o.row.text -> model
-          | any (\r -> rowKey r == o.row.key && isRight r.reading) m.rows -> closed pageChangedSince
+        Table t v m : _
+          | t == o.row.text && v == o.row.version -> model
+          | any (\r -> r.source == o.row.key.source && isRight r.reading) m.rows -> closed pageChangedSince
           | otherwise -> closed rowGone
         Renamed _ : _ -> closed notThisMonth
         Unreadable _ : _ -> closed pageChangedSince
@@ -1142,10 +1170,10 @@ shown model = do
 -- renamed since the sheet's list of pages was read); 'Unreadable' when
 -- its text cannot be read as a month; else the text and its table, read under
 -- the sheet's settings ("Wiki.Core.Budget"'s 'readMonth').
-monthOfPage :: Settings -> YearMonth -> Text -> Text -> Answer
-monthOfPage settings m title body
+monthOfPage :: Settings -> YearMonth -> Text -> Text -> Version -> Answer
+monthOfPage settings m title body version
   | monthOfTitle title /= Just m = Renamed (monthName m <> "'s page has another title now.")
-  | otherwise = either Unreadable (Table body) (readMonth settings m body)
+  | otherwise = either Unreadable (Table body version) (readMonth settings m body)
 
 -- | What a correction ('Just' the row's new values) or a delete
 -- ('Nothing') writes, given the sheet's settings and the month's page's
@@ -1153,7 +1181,8 @@ monthOfPage settings m title body
 -- is written. It is the pure part of the host's write ("Wiki.App.Plugin"'s
 -- @PageWrite@'s @change@).
 --
--- The write is bound to the read the row was taken from ('RowRef'). When
+-- The write is bound to the read the row was taken from ('RowRef'). The
+-- host checks the version ("Wiki.App.Plugin"'s @ExactlyAt@). Here, when
 -- the page's text is not that read's text, or the settings are not those
 -- the read was made under, the write is refused with 'pageChanged', and
 -- nothing is written. Otherwise the key finds the row inside that very

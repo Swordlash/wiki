@@ -2827,11 +2827,17 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   for what was typed. The budget's form does not depend on a fix: its
   fields are uncontrolled (`value` as an attribute, each field keyed by
   its name and the form's number, the submit reads the DOM in `H.sync`).
-  The fix is the library's, as two pull requests there (the event's
-  value read at dispatch; no write of `value` while an action raised
-  from the element has not started), then a bump of the pin as a package
-  of its own; every other controlled field of the wiki has the fault
-  until then.
+  The fix is the library's, as two pull requests there. The first (the
+  event's value read at dispatch, the library's 150) is merged and
+  pinned (#414, 2026-12-02, the pin at 03c7c77): on wasm no typed
+  character is lost any more, because a key that finds the loop busy
+  lets the older render finish inside the key's own dispatch and runs
+  its action there. Left until the second: the two writes of `value`
+  still move the cursor to the end of a controlled field when the reader
+  types in the middle of its text while the page is busy. The second (no
+  write of `value` while an action raised from the element has not
+  started, the library's 151) is open and waits for the owner; a bump of
+  the pin, as a package of its own, follows its merge.
   **(2) merged, #411 (2026-12-01; five rounds, the last not clean,
   merged on the owner's word).** The kind "budget", the templates
   "Budget" and "Budget with settlement", and the read-only sheet: sums

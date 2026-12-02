@@ -6,7 +6,9 @@ import Data.Text qualified as T
 import Halogen.HTML qualified as HH
 import Protolude
 import Test.Hspec
+import Test.Hspec.QuickCheck (prop)
 import Test.Markdown.Html
+import Test.QuickCheck (Gen, elements, forAll, ioProperty, listOf1, (===))
 import Wiki.Core.Markdown
 import Wiki.Core.Math (Macros (..))
 import Wiki.Core.Slides
@@ -103,9 +105,28 @@ spec = describe "Slides.renderDeck" $ do
                  ]
 
   it "titles a reference with its note when a pause puts the notes in a later step" $ do
-    let slides = rendered defaultOptions "A[^a].\n\n[[!pause]]\n\nB.\n\n[^a]: Note a.\n"
+    let slides = rendered defaultOptions "A.\n\n[[!pause]]\n\nB[^a].\n\n[^a]: Note a.\n"
     bodies <- traverse (\s -> renderHtml s.body) slides
+    bodies `shouldSatisfy` any (T.isInfixOf "<div class=\"slide-step\"><section class=\"footnotes\">")
     bodies `shouldSatisfy` any (T.isInfixOf "title=\"Note a.\"")
+
+  it "hides a footnote, number and all, until the step of the text that refers to it, and the separator until the first footnote's" $ do
+    let deck = either (panic . show) deckOf (parseMarkdown "A.\n\n[[!pause]]\n\nB[^a].\n\n[[!pause]]\n\nC[^b].\n\n[^a]: Note a.\n\n[^b]: Note b.\n")
+        shown k = deck {slides = map (showingStep k) deck.slides}
+        notesAt k = traverse (\s -> snd . T.breakOn "<div class=\"slide-step" . snd . T.breakOn "C<sup" <$> renderHtml s.body) (renderDeck defaultOptions (shown k))
+        noteItem n hidden = "<li id=\"fn-" <> show n <> "\"><div class=\"slide-step-item" <> hidden <> "\"></div><p>Note " <> (if n == (1 :: Int) then "a" else "b") <> ". <a class=\"footnote-back\" href=\"#fnref-" <> show n <> "\">↩</a></p></li>"
+    -- The separator is the section's top border: hidden with the box
+    -- around the section. The first footnote has no mark of its own: it is
+    -- shown from the step of that box.
+    notesAt 1 `shouldReturn` ["<div class=\"slide-step slide-step-later\"><section class=\"footnotes\"><ol><li id=\"fn-1\"><p>Note a. <a class=\"footnote-back\" href=\"#fnref-1\">↩</a></p></li>" <> noteItem 2 " slide-step-later" <> "</ol></section></div>"]
+    notesAt 2 `shouldReturn` ["<div class=\"slide-step\"><section class=\"footnotes\"><ol><li id=\"fn-1\"><p>Note a. <a class=\"footnote-back\" href=\"#fnref-1\">↩</a></p></li>" <> noteItem 2 " slide-step-later" <> "</ol></section></div>"]
+    notesAt 3 `shouldReturn` ["<div class=\"slide-step\"><section class=\"footnotes\"><ol><li id=\"fn-1\"><p>Note a. <a class=\"footnote-back\" href=\"#fnref-1\">↩</a></p></li>" <> noteItem 2 "" <> "</ol></section></div>"]
+
+  prop "counts as drawn exactly the references to footnotes the rendered HTML has" $
+    forAll (listOf1 aPieceWithRefs) $ \pieces -> ioProperty $ do
+      let source = T.intercalate "\n\n" pieces <> "\n\n[^a]: Note a.\n\n[^b]: Note b.\n"
+      html <- markdown source
+      pure (sort (either (const []) drawnFootnoteRefs (parseMarkdown source)) === sort (referencesIn html))
 
   it "renders a slide's steps in place, the later ones in the class that hides them" $ do
     let deck = either (panic . show) deckOf (parseMarkdown "One\n\n[[!pause]]\n\n[[!incremental]]\n- a\n- b\n[[/incremental]]\n")
@@ -127,3 +148,33 @@ spec = describe "Slides.renderDeck" $ do
                          <> "<li class=\"task-list-item task-done\"><input aria-label=\"a\" checked disabled type=\"checkbox\"> <span class=\"task-text\">a</span></li>"
                          <> "<li class=\"task-list-item\"><input aria-label=\"b\" disabled type=\"checkbox\"> <span class=\"task-text\">b</span><div class=\"slide-step-item slide-step-later\"></div></li></ul></div>"
                      ]
+
+-- | The footnote each reference in some rendered HTML is to: a reference
+-- is a footnote's number with the id @fnref-N@, or @fnref-N-2@ and on for
+-- the second and later. The link back from a footnote has the address
+-- @#fnref-N@, not the id.
+referencesIn :: Text -> [Int]
+referencesIn html = [n | chunk <- drop 1 (T.splitOn " id=\"fnref-" html), Just n <- [readMaybe (T.unpack (T.takeWhile isDigit chunk))]]
+
+-- | A piece of a page that refers to the footnotes @a@ and @b@ from every
+-- place the renderer reads one: a paragraph, emphasis, a link, a heading,
+-- a table, a box's title, a spoiler's description, raw HTML among the
+-- words (an element the allowlist keeps, one it drops with what it
+-- holds, a link), an embed's text, and a spoiler left open, which shows
+-- its marker line instead of its description.
+aPieceWithRefs :: Gen Text
+aPieceWithRefs =
+  elements
+    [ "Text[^a]."
+    , "*Em[^b]* and [a link[^a]](https://example.com)."
+    , "### Heading[^b]"
+    , "| Head[^a] |\n| --- |\n| Cell[^b] |"
+    , "> [!TIP] Tip[^a]\n> Body[^b]."
+    , "[[!spoiler]]{s}(Description[^a])\nInside[^b].\n[[/spoiler]]"
+    , "A <b>bold[^a]</b> word."
+    , "A <svg>dropped[^a]</svg> word[^b]."
+    , "A <script>dropped[^b]</script> word."
+    , "A <a href=\"https://example.com\">link[^a]</a>."
+    , "![Photo[^a]](p.png) and text[^b]."
+    , "[[!spoiler]]{t}(Left open[^a])\nInside[^b]."
+    ]

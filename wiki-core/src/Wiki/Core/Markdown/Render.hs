@@ -210,6 +210,7 @@ module Wiki.Core.Markdown.Render
   , renderSections
   , renderSectionsWithIds
   , renderRawHtml
+  , inlineNodes
   , linkDestinations
   , boxOf
   , scrollingCode
@@ -711,17 +712,9 @@ renderSectionsWithIds opts prefixed = evalState (traverse section prefixed) (Cou
     -- the Markdown around it, so that a tag contains what is written up to
     -- its end tag ("Wiki.Core.Markdown.Html").
     inlinePieces :: Bool -> [Inline] -> R [Piece w i]
-    inlinePieces inLink xs
-      | any isRawHtml xs = gets (\c -> c.idPrefix) >>= \p -> htmlPieces inLink (map (localNode p) (Html.parseFragments context (map fragment xs)))
-      | otherwise = concat <$> traverse (renderInline inLink) xs
-      where
-        context = if inLink then Html.PhrasingInLink else Html.Phrasing
-        fragment = \case
-          RawHtml raw -> Html.Markup raw
-          x -> Html.Markdown x
-        isRawHtml = \case
-          RawHtml _ -> True
-          _ -> False
+    inlinePieces inLink xs = case inlineNodes inLink xs of
+      Just nodes -> gets (\c -> c.idPrefix) >>= \p -> htmlPieces inLink (map (localNode p) nodes)
+      Nothing -> concat <$> traverse (renderInline inLink) xs
 
     htmlPieces :: Bool -> [Html.Node Inline] -> R [Piece w i]
     htmlPieces inLink =
@@ -1324,6 +1317,27 @@ frameContent opts = Html.renderHtml . map resolve . Html.parseFrameHtml
 -- ('deckEmbed'): @![Talk](/s/docs/p/talk/){.presentation}@.
 presentationClass :: Text
 presentationClass = "presentation"
+
+-- | 'inlineNodes' is a run of inlines as the renderer reads it when raw
+-- HTML is among them: the HTML parsed together with the Markdown between
+-- its tags, through the page's allowlist ('Html.parseFragments'). What
+-- the allowlist drops, an element and what it contains, is not in the
+-- result, and the renderer draws nothing of it. 'Nothing' for a run
+-- without raw HTML, which the renderer draws inline by inline. The flag
+-- says whether the run is a link's text. "Wiki.Core.Slides" reads the
+-- same nodes to find the footnote references a slide draws.
+inlineNodes :: Bool -> [Inline] -> Maybe [Html.Node Inline]
+inlineNodes inLink xs
+  | any isRawHtml xs = Just (Html.parseFragments context (map fragment xs))
+  | otherwise = Nothing
+  where
+    context = if inLink then Html.PhrasingInLink else Html.Phrasing
+    fragment = \case
+      RawHtml raw -> Html.Markup raw
+      x -> Html.Markdown x
+    isRawHtml = \case
+      RawHtml _ -> True
+      _ -> False
 
 -- | Raw HTML's element with a section's prefix on its ids and its links to
 -- a place in the document ('localAttribute').

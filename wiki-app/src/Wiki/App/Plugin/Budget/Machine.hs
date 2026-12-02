@@ -190,9 +190,12 @@
 -- Accepted from the start (WP5.142): text typed into an open edit form is
 -- not guarded when the page is left, only writes are; moving an expense
 -- to another month is a delete and an add; a row that cannot be read is
--- corrected on its page; a delete is not undone from the sheet. And an
--- unconfirmed write whose request reaches the server after the page was
--- read again is not seen until the page is read once more.
+-- corrected on its page; a delete is not undone from the sheet. And a
+-- known gap: an unconfirmed correction or delete whose request reaches
+-- the server only after its page was read again is not in that read. A
+-- row opened from that read may then name another row by the time its
+-- own write runs: with two equal rows, a correction can change the other
+-- one.
 module Wiki.App.Plugin.Budget.Machine
   ( -- * The model
     Model (..)

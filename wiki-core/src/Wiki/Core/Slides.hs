@@ -56,8 +56,9 @@
 -- A footnote at the slide's end is shown from the earliest step any of
 -- its references on the slide is shown from, so that its text at the
 -- foot appears with the text that refers to it ('noteSteps'). Only the
--- references the renderer draws count: not those in an embed's text,
--- which is plain. A reference in the title is shown from the first step,
+-- references the renderer draws count ('drawnFootnoteRefs'): not those in
+-- an embed's text, which is plain, nor those in raw HTML the page's
+-- allowlist drops. A reference in the title is shown from the first step,
 -- and one in another footnote's text from that footnote's step. A
 -- footnote the slide's text does not lead to (one referred to only in the
 -- speaker's notes, or one of those put on the last slide) is shown from
@@ -99,6 +100,7 @@ module Wiki.Core.Slides
 
     -- * Steps
   , atStep
+  , drawnFootnoteRefs
   , showingStep
   , stepMark
   , itemMark
@@ -145,7 +147,8 @@ import Halogen.HTML qualified as HH
 import Protolude
 import Wiki.Core.Markdown.Ast
 import Wiki.Core.Markdown.Frame (FrameScheme (..))
-import Wiki.Core.Markdown.Render (Options (..), renderSectionsWithIds)
+import Wiki.Core.Markdown.Html qualified as Html
+import Wiki.Core.Markdown.Render (Options (..), inlineNodes, renderSectionsWithIds)
 
 -- | 'Deck': a page as slides, with its display options. There is always at
 -- least one slide.
@@ -348,11 +351,13 @@ footnoteRefs = map fst . refsIn Written 1
 
 -- | 'Refs' says which references to footnotes 'refsIn' counts: every
 -- reference written ('Written'), or only those the renderer draws as a
--- footnote's number ('Drawn'). An embed's text is its @alt@, plain text
--- without the numbers, and a spoiler written wrongly shows its marker
--- line instead of its description: the references in either are written
--- and not drawn. A slide's footnotes are placed by the references written
--- on it ('withFootnotes'), and shown by those drawn ('shownRefs').
+-- footnote's number ('Drawn'). Raw HTML among a paragraph's words is read
+-- as the renderer reads it ('inlineNodes'): a reference inside an element
+-- the allowlist drops is not drawn. An embed's text is its @alt@, plain
+-- text without the numbers, and a spoiler written wrongly shows its
+-- marker line instead of its description: the references in either are
+-- written and not drawn. A slide's footnotes are placed by the references
+-- written on it ('withFootnotes'), and shown by those drawn ('shownRefs').
 data Refs = Written | Drawn
   deriving stock (Eq)
 
@@ -361,6 +366,13 @@ data Refs = Written | Drawn
 -- is shown from ('refsIn').
 shownRefs :: Int -> [Block] -> [(Int, Int)]
 shownRefs = refsIn Drawn
+
+-- | 'drawnFootnoteRefs' is the number of each reference to a footnote that
+-- the renderer draws in some blocks, in order: those a slide's footnotes
+-- are shown by. The footnotes' own block is left out. The HTML tests
+-- hold it to the references found in the rendered HTML.
+drawnFootnoteRefs :: [Block] -> [Int]
+drawnFootnoteRefs = map fst . shownRefs 1
 
 -- | The references to footnotes in some blocks, in order: each one's
 -- footnote number, with the step the reference is shown from. The blocks
@@ -385,16 +397,29 @@ refsIn which = go
       Alert _ box bs -> foldMap (inlines at) box.title <> go at bs
       Spoiler h bs -> (if which == Written || isNothing h.problem then inlines at h.description else []) <> go at bs
       _ -> []
-    inlines step = concatMap $ \case
+    inlines = run False
+    -- A run of inlines, as the renderer reads it: with raw HTML among
+    -- them, the HTML parsed with the Markdown between its tags, by the
+    -- renderer's own 'inlineNodes', so that what its allowlist drops draws
+    -- no reference. The flag says whether the run is a link's text.
+    run inLink step xs = case inlineNodes inLink xs of
+      Just nodes | which == Drawn -> concatMap (node inLink step) nodes
+      _ -> concatMap (inline inLink step) xs
+    node inLink step = \case
+      Html.Element name _ children -> concatMap (node (inLink || name == "a") step) children
+      Html.TextNode _ -> []
+      Html.Content x -> inline inLink step x
+    inline inLink step = \case
       FootnoteRef n _ -> [(n, step)]
-      Marked attrs xs | Just (_, k) <- markOf attrs -> inlines (max step k) xs
-      Marked _ xs -> inlines step xs
-      Emph xs -> inlines step xs
-      Strong xs -> inlines step xs
-      Strikeout xs -> inlines step xs
-      Hidden xs -> inlines step xs
-      Link _ _ _ xs -> inlines step xs
-      Image _ _ _ xs | which == Written -> inlines step xs
+      Marked attrs xs | Just (_, k) <- markOf attrs -> run inLink (max step k) xs
+      Marked _ xs -> run inLink step xs
+      Emph xs -> run inLink step xs
+      Strong xs -> run inLink step xs
+      Strikeout xs -> run inLink step xs
+      Hidden xs -> run inLink step xs
+      Link _ _ _ xs -> run True step xs
+      -- The renderer writes an embed's text as its plain alt.
+      Image _ _ _ xs | which == Written -> run inLink step xs
       _ -> []
 
 ----------------------------------------------------------------------
@@ -441,24 +466,41 @@ cutSteps s =
 -- smallest step among its references. A reference in the slide's title
 -- or body has the step it is shown from ('shownRefs'). A reference in the
 -- text of another of the slide's footnotes has the step that footnote is
--- shown from, so the steps are found again until none changes (a
--- footnote that refers to one that refers to another), and a cycle of
--- footnotes ends at the smallest step in it. A footnote that nothing
+-- shown from, so a footnote that refers to one that refers to another
+-- passes its step on, and a cycle of footnotes ends at the smallest step
+-- in it. A footnote that nothing
 -- shown on the slide leads to (none of the slide's text refers to it,
 -- nor to a footnote that refers to it) is shown from the first step, and
 -- the footnotes it refers to with it.
 noteSteps :: [(Int, Int)] -> [Footnote] -> IntMap.IntMap Int
-noteSteps refs notes = settle (IntMap.union reached (IntMap.fromList [(n, 1) | Footnote n _ _ <- notes, not (IntMap.member n reached)]))
+noteSteps refs notes = foldl' (\done (at, ns) -> spread at ns done) IntMap.empty (IntMap.toAscList starts)
   where
     placed = IntSet.fromList [n | Footnote n _ _ <- notes]
-    cites = [(n, [m | (m, _) <- shownRefs 1 bs, IntSet.member m placed]) | Footnote n _ bs <- notes]
-    reached = settle (IntMap.fromListWith min [(n, at) | (n, at) <- refs, IntSet.member n placed])
-    -- Each footnote a shown footnote refers to is shown from that
-    -- footnote's step at the latest. Steps only fall, and there are
-    -- finitely many, so this ends.
-    settle m =
-      let m' = IntMap.unionWith min m (IntMap.fromListWith min [(b, at) | (a, bs) <- cites, Just at <- [IntMap.lookup a m], b <- bs])
-       in if m' == m then m else settle m'
+    -- The footnotes of the slide each footnote's text refers to, read once.
+    cites = IntMap.fromList [(n, [m | (m, _) <- shownRefs 1 bs, IntSet.member m placed]) | Footnote n _ bs <- notes]
+    citedBy n = IntMap.findWithDefault [] n cites
+    direct = IntMap.fromListWith min [(n, at) | (n, at) <- refs, IntSet.member n placed]
+    -- The footnotes the slide's text leads to, through the footnotes too.
+    reached = reach' (IntMap.keys direct) IntSet.empty
+    reach' stack seen = case stack of
+      [] -> seen
+      n : more
+        | IntSet.member n seen -> reach' more seen
+        | otherwise -> reach' (citedBy n <> more) (IntSet.insert n seen)
+    -- Where the steps start: the text's references, and the first step for
+    -- a footnote the text does not lead to. By step, smallest first.
+    starts = IntMap.fromListWith (<>) [(at, [n]) | (n, at) <- IntMap.toList direct <> [(n, 1) | n <- IntSet.toList placed, not (IntSet.member n reached)]]
+    -- The footnotes are settled step by step, smallest first: a footnote
+    -- gets the first step that reaches it, which is its smallest, and the
+    -- footnotes its text refers to are followed once, then. So each
+    -- footnote and each reference is looked at once. The cut runs again
+    -- after each pause in the typing, and a long chain of footnotes must
+    -- not make it slow, as finding the steps again until none changed did.
+    spread at stack done = case stack of
+      [] -> done
+      n : more
+        | IntMap.member n done -> spread at more done
+        | otherwise -> spread at (citedBy n <> more) (IntMap.insert n at done)
 
 -- | A block of a slide's footnotes, each marked with the step it is shown
 -- from ('noteSteps'). The block stays one 'Footnotes' block, so that its

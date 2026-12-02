@@ -309,9 +309,12 @@ spec = describe "Slides" $ do
       let v = slide "Text[^a].\n\n[[!pause]]\n\nMore[^b].\n\n[^a]: Note a, see [^b].\n\n[^b]: Note b.\n"
       map (`notesShownAt` v) [1, 2] `shouldBe` [[1, 2], [1, 2]]
 
-    it "counts no reference in an embed's text, which the renderer draws without the footnote's number" $ do
+    it "counts no reference the renderer does not draw: in an embed's text, or in raw HTML it drops" $ do
       let s = slide ("![Photo[^a]](p.png)\n\n[[!pause]]\n\nText[^a]." <> noteOnly)
       map (`notesShownAt` s) [1, 2] `shouldBe` [[], [1]]
+      -- Nor one in raw HTML the page's allowlist drops, with what it holds.
+      let u = slide ("A <svg>dropped[^a]</svg>.\n\n[[!pause]]\n\nText[^a]." <> noteOnly)
+      map (`notesShownAt` u) [1, 2] `shouldBe` [[], [1]]
       -- Referred to only there, it is still put on the slide, and shown
       -- from the first step as a footnote no text refers to.
       let t = slide ("Text.\n\n[[!pause]]\n\n![Photo[^a]](p.png)" <> noteOnly)

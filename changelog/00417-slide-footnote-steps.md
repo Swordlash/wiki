@@ -1,5 +1,5 @@
 ---
-pr: 0
+pr: 417
 title: A slide's footnote appears with the text that refers to it
 ---
 

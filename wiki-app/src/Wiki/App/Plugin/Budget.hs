@@ -525,7 +525,7 @@ surface =
                 Just o
                   | not (any (\(l, r) -> l.page == o.row.page && rowKey r == o.row.key) shownRows)
                   , Just l <- find (\x -> x.page == o.row.page) (M.months model) ->
-                      [(l, Row {line = 0, source = o.row.key.source, occurrence = o.row.key.occurrence, reading = Right o.was})]
+                      [(l, Row {line = 0, source = o.row.key.source, occurrence = o.row.key.occurrence, copies = o.row.key.copies, reading = Right o.was})]
                 _ -> []
               readable = [(l, r, e) | (l, r) <- sortedBy settings model.sortBy (\(_, r) -> r.reading) (shownRows <> kept), Right e <- [r.reading]]
               stillReading = any (\(_, st') -> st' == M.Reading) s.pages

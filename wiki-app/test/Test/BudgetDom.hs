@@ -1120,7 +1120,9 @@ spec = describe "a budget's sheet" $ do
         quiet
         writeHeld writes
         quiet
-        monthText w "2026-12" >>= (`shouldSatisfy` T.isInfixOf "| 2026-12-02 | groceries | 42.50 | @admin | Market, **fresh** |")
+        -- Only the payer's cell changes: the amount, untouched, stays as
+        -- written, with its decimal comma and its code.
+        monthText w "2026-12" >>= (`shouldSatisfy` T.isInfixOf "| 2026-12-02 | groceries | 42,50 PLN | @admin | Market, **fresh** |")
         answerHeld w gate
         quiet
         length <$> findAll view ".budget-row-actions" `shouldReturn` 4

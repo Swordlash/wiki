@@ -368,7 +368,7 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
         input = (inputOf (serverOf startPages startSettings) 0 SheetA) {months = [Listed p (Address "p") (ym 2026 12) (versionOf 1)]}
         bread = "| 3 | food | 4.00 |  | Bread |"
         twins = either (panic . show) identity (monthOfPage defaultSettings (ym 2026 12) "2026-12" ("| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n" <> bread <> "\n" <> bread <> "\n"))
-        twin = RowKey bread 1
+        twin = RowKey bread 1 2
         new = (expenseOf 2 0 1) {day = fromGregorian 2026 12 5}
         (m1, _) = step (Clock (fromGregorian 2026 12 3)) (initial input :: Model PageId)
     -- Before the page is read, a click changes nothing.
@@ -380,7 +380,7 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
     let (m4, e4) = step (Saved 0 new) m3
     e4 `shouldBe` [WriteChange (WriteTicket 0) (RowRef p (ym 2026 12) twin) new, TellWrites WritesNow {sending = 1, waiting = 0, notAdded = 0}]
     (m4.open, editable m4 p) `shouldBe` (Nothing, False)
-    fst (step (DeleteAsked p (RowKey bread 0)) m4) `shouldBe` m4
+    fst (step (DeleteAsked p (RowKey bread 0 2)) m4) `shouldBe` m4
     -- Its answer lost: kept, its page read again, not listed again, and
     -- never sent again, though the reader asks.
     let (m5, e5) = step (Wrote (WriteTicket 0) (Left (Unconfirmed "The connection dropped."))) m4

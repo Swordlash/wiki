@@ -330,7 +330,7 @@ spec m = readsOnce Quiet $ do
         november = Time.YearMonth 2026 11
         milk = Budget.Expense (fromGregorian 2026 11 4) "food" 450 Budget.Unknown "Milk from the farm" []
     month <- ok =<< run env (createPage secret.id (Just sheet.id) "2026-11" (header <> bread <> "\n" <> bread <> "\n"))
-    let correct = PageWrite {title = "2026-11", target = Exactly month.id, change = \_ text -> first (Budget.writeErrorText november) (maybe (Left Budget.RowGone) (Budget.replaceRow Budget.defaultSettings november (Budget.RowKey bread 1) milk) text)}
+    let correct = PageWrite {title = "2026-11", target = Exactly month.id, change = \_ text -> first (Budget.writeErrorText november) (maybe (Left Budget.RowGone) (Budget.replaceRow Budget.defaultSettings november (Budget.RowKey bread 1 2) milk) text)}
     (saved, path) <- ok =<< run env (writeUnder Kind.budgetKind ref correct)
     saved.id `shouldBe` month.id
     readBack <- ok =<< run env (getPage secret.id path)

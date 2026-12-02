@@ -323,29 +323,41 @@ data Row = Row
   , source :: Text
   -- ^ The line as written, without its line ending.
   , occurrence :: Int
-  -- ^ How many lines before it in the table are the same text. A line
-  -- and this number name a row for an edit.
+  -- ^ How many lines before it in the table are the same text.
+  , copies :: Int
+  -- ^ How many lines of the table are the same text, this one included.
+  -- The line and the two counts name a row for an edit ('RowKey').
   , reading :: Either RowProblem Expense
   -- ^ The expense, or why the row cannot be read.
   }
   deriving stock (Eq, Show)
 
 -- | 'RowKey' names a row of the expenses table for an edit ('replaceRow',
--- 'deleteRow'): its line as written, without its line ending, and how many
--- rows before it in the table are the same text. Two equal rows are two
--- expenses, so the line alone does not name one. A row's place in the
--- page is not part of the key: a row added or taken out above it moves it,
--- and the key still names it. The key is taken from a page as read, and
--- the edit looks for it in the page as it is when the write runs.
+-- 'deleteRow'): its line as written, without its line ending; how many
+-- rows before it in the table are the same text; and how many rows of the
+-- table are the same text in all. Two equal rows are two expenses, so the
+-- line alone does not name one. A row's place in the page is not part of
+-- the key: a row of another text added or taken out above it moves it, and
+-- the key still names it.
+--
+-- The key is taken from a page as read, and the edit looks for it in the
+-- page as it is when the write runs. The count of equal rows in all is
+-- there for two readers who each delete the first of two equal rows: the
+-- second delete would find the row left at the same place among equal
+-- rows, and delete it too. With the count, a page that now holds another
+-- number of rows of that text refuses the edit. That also refuses an edit
+-- after an equal row was added, which could have been made safely; such an
+-- edit is made again from a new read.
 data RowKey = RowKey
   { source :: Text
   , occurrence :: Int
+  , copies :: Int
   }
   deriving stock (Eq, Ord, Show)
 
 -- | The key that names a row ('RowKey').
 rowKey :: Row -> RowKey
-rowKey r = RowKey {source = r.source, occurrence = r.occurrence}
+rowKey r = RowKey {source = r.source, occurrence = r.occurrence, copies = r.copies}
 
 -- | 'RowProblem' is why a row of the expenses table cannot be read. Such
 -- a row is shown as written, and no write changes it.
@@ -487,10 +499,11 @@ readMonthCells settings m source
           unless (length bodyLines == length body) $
             Left (monthName m <> "'s table could not be read: its lines and its rows do not agree.")
           let sources = map lineAt bodyLines
-              -- How many times each line came before, counted in one pass.
-              occurrences = snd (mapAccumL (\seen s -> (Map.insertWith (+) s 1 seen, Map.findWithDefault 0 s seen)) (Map.empty :: Map Text Int) sources)
+              -- How many times each line came before, counted in one pass,
+              -- and how many times it is in the table.
+              (totals, occurrences) = mapAccumL (\seen s -> (Map.insertWith (+) s 1 seen, Map.findWithDefault 0 s seen)) (Map.empty :: Map Text Int) sources
               rows =
-                [ Row {line = n, source = s, occurrence, reading = readRow settings m columns cells s}
+                [ Row {line = n, source = s, occurrence, copies = Map.findWithDefault 0 s totals, reading = readRow settings m columns cells s}
                 | (n, s, occurrence, cells) <- zip4 bodyLines sources occurrences body
                 ]
           Right (Month {table = Just TablePlace {firstLine = start, lastLine = end, columns}, rows, outside}, body)
@@ -773,35 +786,39 @@ literalCell = T.concatMap escape . oneLine
 -- | A row's line for these columns: each cell between @ | @, an empty
 -- cell for a column the writer does not fill.
 rowLine :: Settings -> [Column] -> Expense -> Text
-rowLine settings columns = rowLineKeeping settings columns (const "")
+rowLine settings columns e = lineOf (map (writtenCell settings e) columns)
 
--- | A row's line for these columns, as 'rowLine' writes it, but for a
--- column the writer does not fill ('OtherColumn'): the cell given for its
--- place among the columns, from 0. A replaced row keeps such cells as
--- they were written ('replaceRow').
-rowLineKeeping :: Settings -> [Column] -> (Int -> Text) -> Expense -> Text
-rowLineKeeping settings columns kept e = "| " <> T.intercalate " | " (zipWith cell [0 ..] columns) <> " |"
-  where
-    cell i = \case
-      DayColumn -> isoDay e.day
-      CategoryColumn -> literalCell e.category
-      AmountColumn -> writeAmount (minorDigits settings.currency) e.amount
-      PaidByColumn -> case e.payer of
-        Unknown -> ""
-        Login l -> "@" <> l
-        Named t -> literalCell t
-      NoteColumn -> cellText e.note
-      OtherColumn -> kept i
+-- | A row's line made of these cells, as the writer writes a line: each
+-- cell between @ | @, with @| @ before the first and @ |@ after the last.
+lineOf :: [Text] -> Text
+lineOf cells = "| " <> T.intercalate " | " cells <> " |"
+
+-- | The cell the writer writes for a column of an expense: empty for a
+-- column it does not fill ('OtherColumn').
+writtenCell :: Settings -> Expense -> Column -> Text
+writtenCell settings e = \case
+  DayColumn -> isoDay e.day
+  CategoryColumn -> literalCell e.category
+  AmountColumn -> writeAmount (minorDigits settings.currency) e.amount
+  PaidByColumn -> case e.payer of
+    Unknown -> ""
+    Login l -> "@" <> l
+    Named t -> literalCell t
+  NoteColumn -> cellText e.note
+  OtherColumn -> ""
 
 -- | Whether a row a writer wrote reads back as the expense wanted
 -- ('writtenExpense'), and holds no mention where none may be: in the
 -- category's cell, and in the payer's cell when the payer is a name. A
 -- mention's plain text is its @\@login@, so the reading alone would not
--- show one, and saving the page would tell that user. The columns are the
--- table's, and the cells are the row's, as the parser read them. Why the
--- row does not check, else nothing.
-rowChecked :: Expense -> [Column] -> [[Inline]] -> Row -> Either WriteError ()
-rowChecked wanted columns cells new = case new.reading of
+-- show one, and saving the page would tell that user. Only a cell the
+-- writer wrote anew is looked at for a mention (the function given says
+-- which columns): a cell a correction keeps as it was holds no new
+-- mention, and saving it again tells nobody. The columns are the table's,
+-- and the cells are the row's, as the parser read them. Why the row does
+-- not check, else nothing.
+rowChecked :: Expense -> (Column -> Bool) -> [Column] -> [[Inline]] -> Row -> Either WriteError ()
+rowChecked wanted writtenAnew columns cells new = case new.reading of
   Right got
     | mentionIn CategoryColumn -> Left (NotWritable "category")
     | named wanted.payer && mentionIn PaidByColumn -> Left (NotWritable "payer")
@@ -816,9 +833,9 @@ rowChecked wanted columns cells new = case new.reading of
     NoCategory -> "category"
     NotAnAmount _ -> "amount"
   where
-    -- Whether the row's cell of this column holds a mention, at any depth
-    -- of its inlines.
-    mentionIn c = any isMention (allInlines [Plain (fromMaybe [] (elemIndex c columns >>= atMay cells))])
+    -- Whether the row's cell of this column, written anew, holds a
+    -- mention, at any depth of its inlines.
+    mentionIn c = writtenAnew c && any isMention (allInlines [Plain (fromMaybe [] (elemIndex c columns >>= atMay cells))])
     isMention = \case
       Mention _ -> True
       _ -> False
@@ -888,13 +905,14 @@ appendExpense settings m expense page = do
       newSource = rowLine settings newColumns wanted
   case added of
     [new]
-      | kept == before.rows
+      | sameRows kept before.rows
+      , map (\r -> r.occurrence) kept == map (\r -> r.occurrence) before.rows
       , map snd after.outside == map snd before.outside
       , maybe True (\p -> Just p.firstLine == fmap (\q -> q.firstLine) after.table) before.table
       , new.line == newLine
       , new.source == newSource
       , new.occurrence == length (filter (\r -> r.source == new.source) kept) ->
-          written <$ rowChecked wanted newColumns (fromMaybe [] (lastMay cells)) new
+          written <$ rowChecked wanted (const True) newColumns (fromMaybe [] (lastMay cells)) new
     _ -> Left NotOnlyTheRow
 
 -- | The checks of an expense, as written, that need no page: its day in
@@ -911,47 +929,94 @@ checkExpense m wanted = do
 -- when the write runs.
 --
 -- The row is the key's: the row of the expenses table whose line is the
--- key's and that has as many equal rows before it as the key says. A page
--- with no such row refuses the write ('RowGone'), and so does a row that
--- cannot be read under these settings ('RowUnreadable'): such a row is
--- corrected on its page. The expense's day must be in the month: moving
--- an expense to another month is a delete and an add, not an edit.
+-- key's, that has as many equal rows before it as the key says, in a
+-- table that has as many equal rows in all as the key says. A page with no
+-- such row refuses the write ('RowGone'), and so does a row that cannot be
+-- read under these settings ('RowUnreadable'): such a row is corrected on
+-- its page. The expense's day must be in the month: moving an expense to
+-- another month is a delete and an add, not an edit.
+--
+-- A correction changes only what the reader changed. The new line is
+-- made cell by cell from the row's line. The expense is taken as
+-- 'writtenExpense' takes it, with one difference: the payer is kept
+-- whatever the settlement. The sheet gives the row's own payer when it
+-- asks for none, and a correction must not drop who paid. The row's
+-- reading is taken so too. Then each field is compared between the two:
+-- the day, the category, the amount, the payer and the note, each with
+-- '=='. A column whose field is the same keeps the row's cell, its text as
+-- written, trimmed of the spaces and tabs around it, so inline code,
+-- formatting or a link in it stays. A column whose field changed gets the
+-- cell 'appendExpense' would write. A column the writer does not fill
+-- ('OtherColumn') keeps its cell, and so does every cell after the
+-- header's columns. A cell the row's line lacks (a row with too few
+-- cells) and that stays the same is written empty. The cells are joined
+-- as the writer joins any row (@| @, @ | @, @ |@), so the spaces between
+-- them, and before the line's first pipe, may change; a cell's reading
+-- does not.
 --
 -- The new line takes the row's place, with the row's line ending, and no
--- other byte of the page changes. It is written as 'appendExpense' writes
--- a row, by 'writtenExpense', with one difference: the payer is written
--- whatever the settlement. The sheet gives the row's own payer when it
--- asks for none, and a correction must not drop who paid. A cell of a
--- column the writer does not fill ('OtherColumn') keeps its text. A table
--- without a "Paid by" column refuses a payer, and one without a "Note"
--- column a note. The result is read again and checked: the table where it
--- was, every other row on its line with its text and its reading (its
--- count of equal rows before it may change), the new row on the old one's
--- line, read as the expense, with no mention where none may be
--- ('rowChecked'); the same lines outside the table. Anything that does
--- not fit is an error, and nothing is written.
+-- other byte of the page changes. A table without a "Paid by" column
+-- refuses a payer, and one without a "Note" column a note. The result is
+-- read again and checked: the table where it was, every other row on its
+-- line with its text and its reading (its counts of equal rows may
+-- change), the new row on the old one's line; read as the expense, the
+-- fields kept with the row's values; each cell kept, and each cell after
+-- the header's columns, as it was; no mention where none may be in a cell
+-- written anew ('rowChecked'); the same lines outside the table. Anything
+-- that does not fit is an error, and nothing is written.
 replaceRow :: Settings -> YearMonth -> RowKey -> Expense -> Text -> Either WriteError Text
 replaceRow settings m key expense text = do
-  let wanted = writtenExpense settings {settlement = True} expense
+  let anyPayer = settings {settlement = True}
+      wanted = writtenExpense anyPayer expense
   checkExpense m wanted
   when (T.length text > longestMonth) (Left PageTooLong)
   (before, place, target, index) <- keyedRow settings m key text
+  was <- first (const RowUnreadable) target.reading
   when (wanted.payer /= Unknown && PaidByColumn `notElem` place.columns) (Left NoPaidByColumn)
   when (not (T.null wanted.note) && NoteColumn `notElem` place.columns) (Left NoNoteColumn)
-  let oldCells = splitCells target.source
-      newSource = rowLineKeeping settings place.columns (\i -> fromMaybe "" (atMay oldCells i)) wanted
+  let same = writtenExpense anyPayer was
+      kept = \case
+        DayColumn -> wanted.day == same.day
+        CategoryColumn -> wanted.category == same.category
+        AmountColumn -> wanted.amount == same.amount
+        PaidByColumn -> wanted.payer == same.payer
+        NoteColumn -> wanted.note == same.note
+        OtherColumn -> True
+      -- The expense the new row reads as: the row's own value for each
+      -- field kept, the new one for each field changed.
+      expected =
+        wanted
+          { day = if kept DayColumn then was.day else wanted.day
+          , category = if kept CategoryColumn then was.category else wanted.category
+          , amount = if kept AmountColumn then was.amount else wanted.amount
+          , payer = if kept PaidByColumn then was.payer else wanted.payer
+          , note = if kept NoteColumn then was.note else wanted.note
+          }
+      width = length place.columns
+      oldCells = splitCells target.source
+      oldCell i = fromMaybe "" (atMay oldCells i)
+      cell i c = if kept c then oldCell i else writtenCell settings wanted c
+      newSource = lineOf (zipWith cell [0 ..] place.columns <> drop width oldCells)
       written = spliced (lineSplits text) target.line (Just newSource)
+      -- Each cell kept, and each cell after the header's columns, as it
+      -- was. The reader ignores the cells after the header's columns, so
+      -- only this sees one lost.
+      cellsKept new =
+        let newCells = splitCells new.source
+         in and [fromMaybe "" (atMay newCells i) == oldCell i | (i, c) <- zip [0 ..] place.columns, kept c]
+              && drop width newCells == drop width oldCells
   when (T.length written > longestMonth) (Left PageTooLong)
   (after, cells) <- first (const NotOnlyTheRow) (readMonthCells settings m written)
   case splitAt index after.rows of
-    (kept, new : rest)
+    (others, new : rest)
       | after.table == Just place
-      , sameRows kept (take index before.rows)
+      , sameRows others (take index before.rows)
       , sameRows rest (drop (index + 1) before.rows)
       , after.outside == before.outside
       , new.line == target.line
-      , new.source == newSource ->
-          written <$ rowChecked wanted place.columns (fromMaybe [] (atMay cells index)) new
+      , new.source == newSource
+      , cellsKept new ->
+          written <$ rowChecked expected (not . kept) place.columns (fromMaybe [] (atMay cells index)) new
     _ -> Left NotOnlyTheRow
 
 -- | A month's page with the row the key names taken out, its line and its
@@ -980,19 +1045,21 @@ deleteRow settings m key text = do
 
 -- | The page read, its expenses table, and the row the key names with its
 -- place among the table's rows, from 0; or why there is no row to change.
+-- The row is the key's when its line, its count of equal rows before it
+-- and its count of equal rows in all are the key's ('RowKey').
 keyedRow :: Settings -> YearMonth -> RowKey -> Text -> Either WriteError (Month, TablePlace, Row, Int)
 keyedRow settings m key text = do
   before <- first PageUnreadable (readMonth settings m text)
   place <- maybe (Left RowGone) Right before.table
-  case find (\(_, r) -> r.source == key.source && r.occurrence == key.occurrence) (zip [0 ..] before.rows) of
+  case find (\(_, r) -> rowKey r == key) (zip [0 ..] before.rows) of
     Nothing -> Left RowGone
     Just (index, r)
       | isLeft r.reading -> Left RowUnreadable
       | otherwise -> Right (before, place, r, index)
 
 -- | Whether two lists of rows are the same rows, each on the same line
--- with the same text and reading. The count of equal rows before a row is
--- left out: a row replaced or taken out above it changes that count.
+-- with the same text and reading. The counts of equal rows are left out:
+-- a row replaced or taken out changes them.
 sameRows :: [Row] -> [Row] -> Bool
 sameRows a b = length a == length b && and (zipWith (\r q -> (r.line, r.source, r.reading) == (q.line, q.source, q.reading)) a b)
 

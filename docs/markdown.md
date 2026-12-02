@@ -488,10 +488,10 @@ A presentation is a kind of page: "New page" offers a document, a presentation o
 - A heading spoiler, `## [[!spoiler]] Question`, is its slide as written: its heading is the slide's title, and the slide shows its section.
 - `[[!notes]]` … `[[/notes]]` holds the speaker's notes for its slide. They are not on the slide: "Notes" (or the key **n**) shows them under it. On the page they show as a box marked "Speaker notes".
 - A footnote is shown at the foot of the first slide that refers to it.
-- `[[!style]]` with attributes, a line of its own at the top level of the page, says how the deck looks; it shows nothing. The theme is `beamer` (the default: a title bar, and a footer with the page's title and the slide's number), `light` or `dark`; the aspect `16:9` (the default) or `4:3`. The look is a line with attributes, as every one-line block of the wiki's own is, not a block with its settings inside. Only the first one at the top level counts; the editor marks any other in yellow.
+- `[[!style]]` with attributes, a line of its own at the top level of the page, says how the deck looks; it shows nothing. The theme is `beamer` (the default: a title bar, and a footer with the page's title and the slide's number), `light` or `dark`; the aspect `16:9` (the default) or `4:3`; the size of the text `normal` (the default), `small` or `large`, the same on every slide: everything on a slide is smaller or larger together, and the slide keeps its shape. In the Beamer PDF the sizes are the class's 9pt, 11pt and 12pt. The look is a line with attributes, as every one-line block of the wiki's own is, not a block with its settings inside. Only the first one at the top level counts; the editor marks any other in yellow, and a size it does not know.
 
 ```markdown
-[[!style]]{theme=dark aspect=4:3}
+[[!style]]{theme=dark aspect=4:3 size=small}
 ```
 
 A slide can show its content in steps:

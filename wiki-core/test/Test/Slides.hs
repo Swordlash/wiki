@@ -110,7 +110,7 @@ spec = describe "Slides" $ do
             openerLines = sort [l | (l, m) <- warned, "A heading of level one or two" `T.isPrefixOf` m]
             styleLines = sort [l | (l, m) <- warned, "[[!style]]" `T.isInfixOf` m]
             topStyles = [(l, t) | (l, Look t) <- atStart]
-            expectedOptions = maybe defaultDeckOptions (\(_, t) -> DeckOptions {theme = t, aspect = Standard}) (head topStyles)
+            expectedOptions = maybe defaultDeckOptions (\(_, t) -> DeckOptions {theme = t, aspect = Standard, size = NormalText}) (head topStyles)
          in conjoin
               [ [plainText t.text | s <- d.slides, Just t <- [s.title]] === [w | (_, Opener _ w) <- atStart]
               , openerLines === sort [l | (l, Nested) <- atStart]
@@ -579,20 +579,20 @@ spec = describe "Slides" $ do
 
   describe "options" $ do
     it "are Beamer's look on a wide slide unless the page says otherwise" $
-      (deck "## A\n\n## B").options `shouldBe` DeckOptions {theme = Beamer, aspect = Wide}
+      (deck "## A\n\n## B").options `shouldBe` DeckOptions {theme = Beamer, aspect = Wide, size = NormalText}
 
     it "are read from the line [[!style]], which shows nothing" $ do
       let d = deck "[[!style]]{theme=dark aspect=4:3}\n\n## A\n\n## B"
-      d.options `shouldBe` DeckOptions {theme = Dark, aspect = Standard}
+      d.options `shouldBe` DeckOptions {theme = Dark, aspect = Standard, size = NormalText}
       map (\(t, b, _) -> (t, b)) (outline d) `shouldBe` [(Just "A", []), (Just "B", [])]
 
     it "are read from the first look only, and not from a box of another name" $ do
-      (deck "[[!style]]{theme=light}\n\n[[!style]]{theme=dark}").options `shouldBe` DeckOptions {theme = Light, aspect = Wide}
+      (deck "[[!style]]{theme=light}\n\n[[!style]]{theme=dark}").options `shouldBe` DeckOptions {theme = Light, aspect = Wide, size = NormalText}
       (deck "[[!div]]{.slides theme=dark}\n[[/div]]\n\n[[!div]]{.style theme=dark}\n[[/div]]").options `shouldBe` defaultDeckOptions
 
     it "read a theme and an aspect written in other ways" $ do
-      (deck "[[!style]]{theme=\"Light\" aspect=\"4/3\"}").options `shouldBe` DeckOptions {theme = Light, aspect = Standard}
-      (deck "[[!style]]{aspect=16:9}").options `shouldBe` DeckOptions {theme = Beamer, aspect = Wide}
+      (deck "[[!style]]{theme=\"Light\" aspect=\"4/3\"}").options `shouldBe` DeckOptions {theme = Light, aspect = Standard, size = NormalText}
+      (deck "[[!style]]{aspect=16:9}").options `shouldBe` DeckOptions {theme = Beamer, aspect = Wide, size = NormalText}
 
     it "fall back to the default for a name they do not know" $
       (deck "[[!style]]{theme=madrid aspect=21:9}").options `shouldBe` defaultDeckOptions
@@ -600,6 +600,28 @@ spec = describe "Slides" $ do
     it "are named as the attributes write them" $ do
       map themeName [minBound .. maxBound] `shouldBe` ["beamer", "light", "dark"]
       map aspectName [minBound .. maxBound] `shouldBe` ["16:9", "4:3"]
+      map sizeName [minBound .. maxBound] `shouldBe` ["small", "normal", "large"]
+
+    it "read the size of the text, normal when the look leaves it out or names none, in any case" $ do
+      let sizeOf source = (deck source).options.size
+      sizeOf "[[!style]]{size=small}" `shouldBe` SmallText
+      sizeOf "[[!style]]{size=normal}" `shouldBe` NormalText
+      sizeOf "[[!style]]{theme=dark size=large aspect=4:3}" `shouldBe` LargeText
+      sizeOf "[[!style]]{size=\" Large \"}" `shouldBe` LargeText
+      sizeOf "[[!style]]{size=SMALL}" `shouldBe` SmallText
+      sizeOf "[[!style]]{theme=dark}" `shouldBe` NormalText
+      sizeOf "## A" `shouldBe` NormalText
+      sizeOf "[[!style]]{size=huge}" `shouldBe` NormalText
+      -- The other options are read as they were.
+      (deck "[[!style]]{theme=dark aspect=4:3 size=small}").options `shouldBe` DeckOptions {theme = Dark, aspect = Standard, size = SmallText}
+
+    it "name an unknown size for the editor's warning, read as the size is read" $ do
+      let unknown attrs = [(k, v) | (k, v, _, _) <- unknownOptions attrs]
+      unknown [("size", "huge")] `shouldBe` [("size", "huge")]
+      unknown [("size", " Small ")] `shouldBe` []
+      unknown [("theme", "madrid"), ("aspect", "21:9")] `shouldBe` []
+      unknown [] `shouldBe` []
+      [(names, fallback) | (_, _, names, fallback) <- unknownOptions [("size", "x")]] `shouldBe` [(["small", "normal", "large"], "normal")]
 
 -- | 'APiece' is a piece of a presentation as the agreement of the slides
 -- and the editor's warnings is tested with: what it is written as, and

@@ -266,8 +266,9 @@ problemsParsed (located, markers) = sort (markerLines <> spoilerHeads <> boxes <
 --   page's top level, which is a heading on its slide and opens none (its
 --   line is that of the block of the top level it is in, since the parser
 --   gives no line to the blocks inside another); a @[[!style]]@ not at
---   the top level, which is not read; and each @[[!style]]@ after the
---   first, which is not read either.
+--   the top level, which is not read; each @[[!style]]@ after the
+--   first, which is not read either; and, on the first, a size it does
+--   not know ('Slides.unknownOptions'), which leaves the normal size.
 kindProblems :: PageKind -> Text -> [Problem]
 kindProblems pageKind source = kindProblemsParsed pageKind (either (const ([], [])) (\(_, ms, deck, _) -> (deck, ms)) (A.parseWithLinesMarkersAndDeck source))
 
@@ -278,7 +279,7 @@ kindProblems pageKind source = kindProblemsParsed pageKind (either (const ([], [
 -- warnings about a presentation and its slides never disagree.
 kindProblemsParsed :: PageKind -> ([(Maybe Int, A.Block)], [A.MarkerLine]) -> [Problem]
 kindProblemsParsed pageKind (deck, markers) = case pageKind of
-  Presentation -> sort (nestedOpeners <> laterStyles)
+  Presentation -> sort (nestedOpeners <> laterStyles <> unknownLook)
   _ -> sort documentMarkers
   where
     warn line message = Problem {from = line, to = line, kind = Marker, severity = Warning, message}
@@ -306,6 +307,16 @@ kindProblemsParsed pageKind (deck, markers) = case pageKind of
     laterStyles =
       [warn line "Only the first [[!style]] at the top level sets the presentation's look: this one is not read" | line <- drop 1 topStyles]
         <> [warn line "[[!style]] is read only at the top level of the page, not inside another block" | line <- styleLines, line `notElem` topStyles]
+    -- The values of the look that is read which name nothing: the slides
+    -- show the default for each.
+    unknownLook =
+      [ warn line ("“" <> value <> "” is not a " <> key <> " of [[!style]], which is " <> oneOf names <> ": the slides keep the default, " <> fallback)
+      | (Just line, A.Div attrs []) <- take 1 (filter (Slides.isLook . snd) located)
+      , (key, value, names, fallback) <- Slides.unknownOptions attrs
+      ]
+    oneOf names = case unsnoc names of
+      Just (start@(_ : _), final) -> T.intercalate ", " start <> " or " <> final
+      _ -> T.concat names
     nestedOpeners =
       [ warn line "A heading of level one or two opens a slide only at the top level of the page: one inside this block is a heading on its slide"
       | (Just line, b) <- located

@@ -3586,7 +3586,25 @@ body:has(.slides-view) {
 }
 
 /* A slide's text is sized in hundredths of the slide's width (cqi), so a
-   slide looks the same in a window, on a projector and on paper. */
+   slide looks the same in a window, on a projector and on paper. Every font
+   size set here is multiplied by --slide-text-factor, the size of the
+   deck's text ([[!style]]{size=…}, Wiki.App.View.Slides' deckClasses), so
+   that the title, the body and the footer scale together and what is in
+   them in em (code, tables, footnotes, paddings) follows. The slide's own
+   box does not change. The factor is one value, inherited from the deck's
+   element; a slide that sets its own would override it there. 1 is the
+   normal size; small and large are 9/11 and 12/11, the ratios of the
+   Beamer PDF's 9pt and 12pt to its 11pt (Wiki.Server.Export's
+   beamerPoints), so that a slide that fits here at a size fits there at
+   the same size about as well as it does at the normal size. */
+.slides-size-small {
+  --slide-text-factor: calc(9 / 11);
+}
+
+.slides-size-large {
+  --slide-text-factor: calc(12 / 11);
+}
+
 .slide {
   display: flex;
   flex-direction: column;
@@ -3603,7 +3621,7 @@ body:has(.slides-view) {
 
 .slide-title {
   padding: 0.45em 1.1em;
-  font-size: 3.6cqi;
+  font-size: calc(3.6cqi * var(--slide-text-factor, 1));
   line-height: 1.2;
   color: var(--slide-bar-text);
   background: var(--slide-bar);
@@ -3629,7 +3647,7 @@ body:has(.slides-view) {
   min-height: 0;
   padding: 0.8em 1.7em;
   overflow: hidden;
-  font-size: 2.4cqi;
+  font-size: calc(2.4cqi * var(--slide-text-factor, 1));
   line-height: 1.4;
 }
 
@@ -3678,7 +3696,7 @@ body:has(.slides-view) {
   justify-content: space-between;
   gap: 1em;
   padding: 0.35em 1.4em;
-  font-size: 1.4cqi;
+  font-size: calc(1.4cqi * var(--slide-text-factor, 1));
   color: var(--slide-bar-text);
   background: var(--slide-bar);
 }
@@ -3695,7 +3713,7 @@ body:has(.slides-view) {
   padding: 0 1em;
   border: 0;
   text-align: center;
-  font-size: 6cqi;
+  font-size: calc(6cqi * var(--slide-text-factor, 1));
   color: var(--slide-accent);
   background: none;
 }

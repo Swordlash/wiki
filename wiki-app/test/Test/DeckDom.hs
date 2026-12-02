@@ -19,6 +19,7 @@ import Control.Monad.UUID (MonadUUID (..))
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.List qualified as List
 import Data.Map.Strict qualified as Map
+import Data.Text qualified as T
 import Halogen.Router qualified as Router
 import Halogen.VDom.DOM.Monad (MemDOM, runMemDOM)
 import Halogen.VDom.DOM.Monad.Class (MonadAttributes, MonadBrowserDOM, MonadDOM)
@@ -38,6 +39,7 @@ import Wiki.App.View.Common (Context (..))
 import Wiki.App.View.DeckViewer qualified as DeckViewer
 import Wiki.Core.Access (Access (Open))
 import Wiki.Core.Id (UserId (..))
+import Wiki.Core.Page (Page (..))
 import Wiki.Core.Slug (Slug, mkSlug)
 import Wiki.Core.Space (Space (..))
 
@@ -133,7 +135,12 @@ data Rig = Rig
 -- | The viewer of the guide's presentation, embedded in a page of the
 -- docs, for the demo's administrator, mounted; the body runs with it.
 withDeck :: (Rig -> IO a) -> IO a
-withDeck body = do
+withDeck = withDeckOf identity
+
+-- | 'withDeck' with the guide's presentation saved first with its text
+-- changed so.
+withDeckOf :: (Text -> Text) -> (Rig -> IO a) -> IO a
+withDeckOf edit body = do
   wiki <- newMemWiki ((demoState demoNow) {current = Just (UserId "user-admin")})
   control <- Control <$> newIORef [] <*> newIORef []
   watches <- newWatches
@@ -145,6 +152,9 @@ withDeck body = do
     me <- session
     spaces <- listSpaces
     docs <- orPanic <$> getSpace (slugs ["docs"])
+    deck <- orPanic <$> getPage docs.id (slugs ["markdown-guide", "presentations"])
+    when (edit deck.body /= deck.body) $
+      void (orPanic <$> savePage deck.id deck.updatedAt deck.title (edit deck.body))
     ps <- orPanic <$> listPages docs.id
     pure (me, spaces, docs, ps)
   let contextOf r = (viewContextAs router r.session spaces r.revision) {sessionNumber = r.number}
@@ -236,6 +246,20 @@ spec = describe "Wiki.App.View.DeckViewer, mounted on the in-memory DOM" $ do
       drain waits
       position rig.view `shouldReturn` Just "1 / 9"
       dispose rig.view
+
+  it "puts the deck's size of text on the element around its slides" $ do
+    let sizes edit = withHeldWaits $ \waits -> withDeckOf edit $ \rig -> do
+          drain waits
+          nearNow rig.watches
+          drain waits
+          position rig.view `shouldReturn` Just "1 / 9"
+          classes <- find rig.view ".deck-embed" >>= fmap join . traverse (N.attribute "class")
+          dispose rig.view
+          pure (filter ("slides-size-" `T.isPrefixOf`) (maybe [] T.words classes))
+        look = "[[!style]]{theme=beamer aspect=16:9}"
+    sizes identity `shouldReturn` ["slides-size-normal"]
+    sizes (T.replace look "[[!style]]{theme=beamer aspect=16:9 size=large}") `shouldReturn` ["slides-size-large"]
+    sizes (T.replace look "[[!style]]{size=small}") `shouldReturn` ["slides-size-small"]
 
   it "reads again for the same user signed out and in, given in one input" $
     withHeldWaits $ \waits -> withDeck $ \rig -> do

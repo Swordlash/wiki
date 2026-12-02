@@ -48,11 +48,11 @@ import Wiki.Core.Markdown.Box (BoxColour (..), BoxIcon (..), BoxKind (..), BoxNu
 import Wiki.Core.Math (Macros (..))
 import Wiki.Core.Page (Page (..), PageSummary (..), pageTreeOrder)
 import Wiki.Core.PageKind (PageKind (..))
-import Wiki.Core.Slides (Deck (..), Slide (..), deckOf)
+import Wiki.Core.Slides (Aspect (..), Deck (..), DeckOptions (..), Slide (..), TextSize (..), Theme (..), deckOf)
 import Wiki.Core.Slug (Slug, mkSlug)
 import Wiki.Core.Space (Space (..), rootPage)
 import Wiki.Core.Url (Url (..))
-import Wiki.Server.Export (engineReport, newExports, oneAtATime, probeOutputLimit, probeTexEngine, probeTexEngineWithin, probeTimeout, restrictTeX, texEngine, texLimits, writeDocument)
+import Wiki.Server.Export (engineReport, newExports, oneAtATime, probeOutputLimit, probeTexEngine, probeTexEngineWithin, probeTimeout, restrictTeX, texEngine, texLimits, writeDocument, beamerLook)
 import Wiki.Server.Export.Document
 import Wiki.Server.Options (ServeOptions (..))
 
@@ -712,6 +712,14 @@ slides = describe "a deck, as pandoc's slide writers read it" $ do
     let P.Pandoc (P.Meta meta) _ = slidesDocument "Deck" [("aspectratio", P.MetaString "43")] []
     Map.lookup "aspectratio" meta `shouldBe` Just (P.MetaString "43")
     Map.lookup "title" meta `shouldBe` Just (P.MetaInlines [P.Str "Deck"])
+
+  it "gives Beamer's class the deck's size of text in points, and the normal size none, as before" $ do
+    let classLine size = do
+          written <- writeDocument Nothing BeamerTex mempty False (slidesDocument "Deck" (beamerLook DeckOptions {theme = Beamer, aspect = Wide, size}) [P.Header 2 P.nullAttr [P.Str "A"]])
+          pure (fmap (T.takeWhile (/= '}') . snd . T.breakOn "\\documentclass" . decodeUtf8) written)
+    classLine NormalText `shouldReturn` Right "\\documentclass[\n  ignorenonframetext,\n  aspectratio=169,\n]{beamer"
+    classLine SmallText `shouldReturn` Right "\\documentclass[\n  9pt,\n  ignorenonframetext,\n  aspectratio=169,\n]{beamer"
+    classLine LargeText `shouldReturn` Right "\\documentclass[\n  12pt,\n  ignorenonframetext,\n  aspectratio=169,\n]{beamer"
 
 -- | A deck with steps: pauses (one in the notes, one in a quotation, one
 -- among a paragraph's words), an

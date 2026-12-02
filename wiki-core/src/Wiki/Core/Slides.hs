@@ -55,13 +55,17 @@
 --
 -- A footnote at the slide's end is shown from the earliest step any of
 -- its references on the slide is shown from, so that its text at the
--- foot appears with the text that refers to it ('footnoteSteps'). A
--- reference in the title is shown from the first step, and so is a
--- footnote the slide's text does not refer to (one referred to only in
--- the speaker's notes, or one of those put on the last slide). The
--- footnotes' separator is shown from the earliest step of any of them. A
--- footnote adds no step of its own. Beamer's PDF, written by pandoc,
--- shows a footnote from the overlay its reference is on too, with two
+-- foot appears with the text that refers to it ('noteSteps'). Only the
+-- references the renderer draws count: not those in an embed's text,
+-- which is plain. A reference in the title is shown from the first step,
+-- and one in another footnote's text from that footnote's step. A
+-- footnote the slide's text does not lead to (one referred to only in the
+-- speaker's notes, or one of those put on the last slide) is shown from
+-- the first step. The footnotes' separator is shown from the earliest
+-- step of any of them. The steps are counted with the footnotes at the
+-- step of the slide's last pause, as before footnotes had steps of their
+-- own and as Beamer counts them. Beamer's PDF, written by pandoc, shows a
+-- footnote from the overlay its reference is on too, with two
 -- differences. A reference after an incremental list with no pause
 -- between is shown with the list's first item here, but pandoc shows its
 -- footnote from the list's last item on (inside the incremental box) or
@@ -133,6 +137,7 @@ module Wiki.Core.Slides
   )
 where
 
+import Data.IntMap.Strict qualified as IntMap
 import Data.IntSet qualified as IntSet
 import Data.Sequence qualified as Seq
 import Data.Text qualified as T
@@ -339,30 +344,47 @@ withFootnotes notes slides = case go IntSet.empty slides of
 
 -- | The numbers of the footnotes some blocks refer to, in order.
 footnoteRefs :: [Block] -> [Int]
-footnoteRefs = map fst . shownRefs 1
+footnoteRefs = map fst . refsIn Written 1
 
--- | The footnotes some blocks refer to, in order: each reference's
+-- | 'Refs' says which references to footnotes 'refsIn' counts: every
+-- reference written ('Written'), or only those the renderer draws as a
+-- footnote's number ('Drawn'). An embed's text is its @alt@, plain text
+-- without the numbers, and a spoiler written wrongly shows its marker
+-- line instead of its description: the references in either are written
+-- and not drawn. A slide's footnotes are placed by the references written
+-- on it ('withFootnotes'), and shown by those drawn ('shownRefs').
+data Refs = Written | Drawn
+  deriving stock (Eq)
+
+-- | The footnotes the renderer draws a reference to in some blocks, in
+-- order: each reference's footnote number, with the step the reference
+-- is shown from ('refsIn').
+shownRefs :: Int -> [Block] -> [(Int, Int)]
+shownRefs = refsIn Drawn
+
+-- | The references to footnotes in some blocks, in order: each one's
 -- footnote number, with the step the reference is shown from. The blocks
 -- are shown from the step given. Inside them, a step's marks ('stepMark',
 -- 'itemMark', a 'Marked' run) say from which later step a piece is
 -- shown, so that in a slide's body cut into steps ('cutSteps') a
 -- reference gets the step it ended up at. Blocks not cut into steps have
 -- no marks, and all their references get the step given.
-shownRefs :: Int -> [Block] -> [(Int, Int)]
-shownRefs at = concatMap $ \case
-  Div attrs bs | Just (_, k) <- markOf attrs -> shownRefs (max at k) bs
-  Div _ bs -> shownRefs at bs
-  Para xs -> inlines at xs
-  Plain xs -> inlines at xs
-  Heading _ _ xs -> inlines at xs
-  BlockQuote bs -> shownRefs at bs
-  -- An item is shown from the step of the mark at its end, if it has one.
-  List _ items -> concat [shownRefs (foldr max at [k | Div attrs [] <- bs, Just (True, k) <- [markOf attrs]]) bs | ListItem _ bs <- items]
-  Table _ header rows -> concatMap (inlines at) (header <> concat rows)
-  Alert _ box bs -> foldMap (inlines at) box.title <> shownRefs at bs
-  Spoiler h bs -> inlines at h.description <> shownRefs at bs
-  _ -> []
+refsIn :: Refs -> Int -> [Block] -> [(Int, Int)]
+refsIn which = go
   where
+    go at = concatMap $ \case
+      Div attrs bs | Just (_, k) <- markOf attrs -> go (max at k) bs
+      Div _ bs -> go at bs
+      Para xs -> inlines at xs
+      Plain xs -> inlines at xs
+      Heading _ _ xs -> inlines at xs
+      BlockQuote bs -> go at bs
+      -- An item is shown from the step of the mark at its end, if it has one.
+      List _ items -> concat [go (foldr max at [k | Div attrs [] <- bs, Just (True, k) <- [markOf attrs]]) bs | ListItem _ bs <- items]
+      Table _ header rows -> concatMap (inlines at) (header <> concat rows)
+      Alert _ box bs -> foldMap (inlines at) box.title <> go at bs
+      Spoiler h bs -> (if which == Written || isNothing h.problem then inlines at h.description else []) <> go at bs
+      _ -> []
     inlines step = concatMap $ \case
       FootnoteRef n _ -> [(n, step)]
       Marked attrs xs | Just (_, k) <- markOf attrs -> inlines (max step k) xs
@@ -372,7 +394,7 @@ shownRefs at = concatMap $ \case
       Strikeout xs -> inlines step xs
       Hidden xs -> inlines step xs
       Link _ _ _ xs -> inlines step xs
-      Image _ _ _ xs -> inlines step xs
+      Image _ _ _ xs | which == Written -> inlines step xs
       _ -> []
 
 ----------------------------------------------------------------------
@@ -395,39 +417,66 @@ data Counter = Counter
 -- later step marked, and its steps counted. The footnotes placed at the
 -- slide's end ('withFootnotes') are not cut with the rest: each is shown
 -- from the earliest step of its references, which is known only once the
--- rest is cut ('footnoteSteps'). So they add no step of their own. The
--- last slide can have two blocks of footnotes, its own and those no slide
--- refers to: they stay two, since the renderer numbers a block's
--- footnotes one after the other from its first.
+-- rest is cut ('noteSteps'). The steps are still counted with the
+-- footnotes where they are, at the step of the slide's last pause, as
+-- Beamer counts them: a pause that only footnotes follow makes a last
+-- step, in which nothing new appears. The last slide can have two blocks
+-- of footnotes, its own and those no slide refers to: they stay two,
+-- since the renderer numbers a block's footnotes one after the other from
+-- its first.
 cutSteps :: Slide -> Slide
 cutSteps s =
-  let (body, counter) = runState (piecesOf False 1 content) (Counter 1 1 1)
+  let (body, counter) = runState cut (Counter 1 1 1)
       refs = shownRefs 1 (foldMap (pure . titleBlock) s.title) <> shownRefs 1 body
-   in s {body = body <> concat [footnoteSteps refs ns | Footnotes ns <- s.body], steps = counter.highest}
+      steps = noteSteps refs (concat blocks)
+   in s {body = body <> concatMap (markedNotes steps) blocks, steps = counter.highest}
   where
-    content = filter (\case Footnotes _ -> False; _ -> True) s.body
+    blocks = [ns | Footnotes ns <- s.body, not (null ns)]
+    cut = do
+      body <- piecesOf False 1 (filter (\case Footnotes _ -> False; _ -> True) s.body)
+      unless (null blocks) (gets (\c -> c.shown) >>= reach)
+      pure body
 
--- | A block of a slide's footnotes, each shown from the smallest step
--- among its references ('shownRefs'), or from the first step when the
--- slide's text does not refer to it. The block stays one 'Footnotes'
--- block, so that its numbers and its separator are drawn as on a page.
--- Each footnote
--- shown later than the earliest of them gets an 'itemMark' as its first
--- block: the renderer draws a footnote as a list item, and the stylesheet
--- hides an item with that mark, its number included. The mark goes first
+-- | The step each footnote of a slide is shown from, by its number: the
+-- smallest step among its references. A reference in the slide's title
+-- or body has the step it is shown from ('shownRefs'). A reference in the
+-- text of another of the slide's footnotes has the step that footnote is
+-- shown from, so the steps are found again until none changes (a
+-- footnote that refers to one that refers to another), and a cycle of
+-- footnotes ends at the smallest step in it. A footnote that nothing
+-- shown on the slide leads to (none of the slide's text refers to it,
+-- nor to a footnote that refers to it) is shown from the first step, and
+-- the footnotes it refers to with it.
+noteSteps :: [(Int, Int)] -> [Footnote] -> IntMap.IntMap Int
+noteSteps refs notes = settle (IntMap.union reached (IntMap.fromList [(n, 1) | Footnote n _ _ <- notes, not (IntMap.member n reached)]))
+  where
+    placed = IntSet.fromList [n | Footnote n _ _ <- notes]
+    cites = [(n, [m | (m, _) <- shownRefs 1 bs, IntSet.member m placed]) | Footnote n _ bs <- notes]
+    reached = settle (IntMap.fromListWith min [(n, at) | (n, at) <- refs, IntSet.member n placed])
+    -- Each footnote a shown footnote refers to is shown from that
+    -- footnote's step at the latest. Steps only fall, and there are
+    -- finitely many, so this ends.
+    settle m =
+      let m' = IntMap.unionWith min m (IntMap.fromListWith min [(b, at) | (a, bs) <- cites, Just at <- [IntMap.lookup a m], b <- bs])
+       in if m' == m then m else settle m'
+
+-- | A block of a slide's footnotes, each marked with the step it is shown
+-- from ('noteSteps'). The block stays one 'Footnotes' block, so that its
+-- numbers and its separator are drawn as on a page. Each footnote shown
+-- later than the earliest of them gets an 'itemMark' as its first block:
+-- the renderer draws a footnote as a list item, and the stylesheet hides
+-- an item with that mark, its number included. The mark goes first
 -- because the renderer puts the link back to the reference at the end of
 -- the footnote's last paragraph. The block is wrapped in a 'stepMark' of
 -- the earliest step when that is later than the first, which hides the
 -- separator too until then.
-footnoteSteps :: [(Int, Int)] -> [Footnote] -> [Block]
-footnoteSteps refs = \case
-  [] -> []
-  notes ->
-    let earliest = foldr min maxBound [stepOf n | Footnote n _ _ <- notes]
-        marked = Footnotes [Footnote n label ([itemMark (stepOf n) | stepOf n > earliest] <> bs) | Footnote n label bs <- notes]
-     in [if earliest > 1 then stepMark earliest [marked] else marked]
+markedNotes :: IntMap.IntMap Int -> [Footnote] -> [Block]
+markedNotes steps notes =
+  let earliest = foldr min maxBound [stepOf n | Footnote n _ _ <- notes]
+      marked = Footnotes [Footnote n label ([itemMark (stepOf n) | stepOf n > earliest] <> bs) | Footnote n label bs <- notes]
+   in [if earliest > 1 then stepMark earliest [marked] else marked]
   where
-    stepOf n = fromMaybe 1 (minimumMay [at | (m, at) <- refs, m == n])
+    stepOf n = IntMap.findWithDefault 1 n steps
 
 -- | Some blocks, shown from the step @shownFrom@ on (their box's or their list
 -- item's), as pieces: each run of blocks shown from a later step is

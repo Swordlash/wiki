@@ -8,25 +8,37 @@
 module Test.Cabal
   ( root
   , cabalPackages
+  , projectPackages
   , parsePackage
   , readPackage
-  , libraryOf
+  , Kind (..)
+  , Component (..)
+  , components
+  , treeCount
   , dependsOf
-  , libraryModules
-  , libraryDirs
+  , isLibrary
   )
 where
 
 import Data.ByteString qualified as BS
 import Data.Text qualified as T
+import Distribution.ModuleName (ModuleName)
 import Distribution.ModuleName qualified as ModuleName
 import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, runParseResult)
+import Distribution.Types.Benchmark (benchmarkBuildInfo)
 import Distribution.Types.BuildInfo (BuildInfo (..))
 import Distribution.Types.CondTree (CondBranch (..), CondTree (..))
-import Distribution.Types.Dependency (depPkgName)
+import Distribution.Types.Dependency (Dependency, depPkgName)
+import Distribution.Types.Executable (buildInfo)
+import Distribution.Types.ForeignLib (foreignLibBuildInfo)
 import Distribution.Types.GenericPackageDescription (GenericPackageDescription (..))
-import Distribution.Types.Library (Library (..))
+import Distribution.Types.GenericPackageDescription.Lens (allCondTrees)
+import Distribution.Types.Library (exposedModules, libBuildInfo)
+import Distribution.Types.PackageDescription (setupBuildInfo)
 import Distribution.Types.PackageName (unPackageName)
+import Distribution.Types.SetupBuildInfo (setupDepends)
+import Distribution.Types.TestSuite (testBuildInfo)
+import Distribution.Types.UnqualComponentName (unUnqualComponentName)
 import Distribution.Utils.Path (getSymbolicPath)
 import Protolude
 import System.Directory (doesFileExist, listDirectory)
@@ -42,6 +54,23 @@ cabalPackages = do
   entries <- sort <$> listDirectory root
   map toS <$> filterM (\d -> doesFileExist (root <> "/" <> d <> "/" <> d <> ".cabal")) entries
 
+-- | The packages @cabal.project@'s @packages:@ field names: the
+-- repository's packages that the builds, the tests and the deployment
+-- build. The maker (@maker/@) is not among them: it has a project of its
+-- own and is no part of the wiki.
+projectPackages :: IO [Text]
+projectPackages = do
+  project <- decodeUtf8 <$> BS.readFile (root <> "/cabal.project")
+  pure (packagesField project)
+  where
+    -- The field's first line and the lines indented under it, each a
+    -- directory, until the next line that is not indented.
+    packagesField text = case break ("packages:" `T.isPrefixOf`) (T.lines text) of
+      (_, fieldLine : rest) ->
+        concatMap T.words (T.drop (T.length "packages:") fieldLine : takeWhile indented rest)
+      _ -> []
+    indented l = " " `T.isPrefixOf` l || T.null l
+
 -- | A package's @.cabal@ file, parsed. A file cabal refuses stops the
 -- test with cabal's errors.
 readPackage :: Text -> IO GenericPackageDescription
@@ -56,49 +85,79 @@ parsePackage bytes = case snd (runParseResult (parseGenericPackageDescription by
   Right description -> Right description
   Left (_, errors) -> Left ("cabal refuses it: " <> show errors)
 
--- | The package's main library, under every condition: the fields of each
--- branch of its @if@ blocks, as a list.
-libraryOf :: GenericPackageDescription -> [Library]
-libraryOf description = maybe [] nodes (condLibrary description)
+-- | The kinds of component a package has, one for each kind of stanza.
+data Kind = MainLibrary | SubLibrary | ForeignLibrary | Executable | TestSuite | Benchmark
+  deriving stock (Eq, Show)
 
--- | The packages a @.cabal@ file depends on, in every component (the
--- libraries, the executables, the test suites, the benchmarks) and under
--- every condition, by name (@wiki-app@ for @wiki-app:contract@), each once.
+-- | Whether a kind of component is a library: the package's own code,
+-- rather than a program, a suite or a benchmark built from it.
+isLibrary :: Kind -> Bool
+isLibrary kind = kind `elem` [MainLibrary, SubLibrary]
+
+-- | A component of a package, as the parser gives it, with what each
+-- branch of its @if@ blocks adds to it: the packages it depends on (by
+-- name, @wiki-app@ for @wiki-app:contract@), the modules it lists
+-- (exposed and other), and its source directories.
+data Component = Component
+  { kind :: Kind
+  , name :: Text
+  , depends :: [Text]
+  , modules :: [Text]
+  , sourceDirs :: [FilePath]
+  }
+  deriving stock (Eq, Show)
+
+-- | Every component of a package. This is the one place that lists the
+-- kinds of component; 'treeCount', Cabal's own count of them, checks that
+-- none is left out.
+components :: GenericPackageDescription -> [Component]
+components description =
+  [component MainLibrary "" exposedModules libBuildInfo t | Just t <- [condLibrary description]]
+    <> [component SubLibrary (named n) exposedModules libBuildInfo t | (n, t) <- condSubLibraries description]
+    <> [component ForeignLibrary (named n) none foreignLibBuildInfo t | (n, t) <- condForeignLibs description]
+    <> [component Executable (named n) none buildInfo t | (n, t) <- condExecutables description]
+    <> [component TestSuite (named n) none testBuildInfo t | (n, t) <- condTestSuites description]
+    <> [component Benchmark (named n) none benchmarkBuildInfo t | (n, t) <- condBenchmarks description]
+  where
+    named = toS . unUnqualComponentName
+    none = const []
+
+-- | A component from its tree of conditions: the fields of every node, the
+-- one outside any @if@ and each branch's.
+component :: Kind -> Text -> (a -> [ModuleName]) -> (a -> BuildInfo) -> CondTree v [Dependency] a -> Component
+component kind name exposed info tree =
+  Component
+    { kind
+    , name
+    , depends = ordNub [dependencyName d | (_, ds) <- nodes, d <- ds]
+    , modules = ordNub [dotted m | (a, _) <- nodes, m <- exposed a <> otherModules (info a)]
+    , sourceDirs = ordNub [getSymbolicPath d | (a, _) <- nodes, d <- hsSourceDirs (info a)]
+    }
+  where
+    nodes = nodesWith tree
+    dotted = T.intercalate "." . map toS . ModuleName.components
+
+-- | How many components the package has, as Cabal's own traversal of
+-- every component's tree of conditions ('allCondTrees') counts them.
+treeCount :: GenericPackageDescription -> Int
+treeCount = length . getConst . allCondTrees (\_ -> Const [()])
+
+-- | The packages a @.cabal@ file depends on, in every component and under
+-- every condition, and in its @custom-setup@ stanza, by name, each once.
 dependsOf :: GenericPackageDescription -> [Text]
 dependsOf description =
-  ordNub [toS (unPackageName (depPkgName d)) | ds <- everyComponent, d <- ds]
-  where
-    everyComponent =
-      maybe [] constraintsOf (condLibrary description)
-        <> concatMap (constraintsOf . snd) (condSubLibraries description)
-        <> concatMap (constraintsOf . snd) (condForeignLibs description)
-        <> concatMap (constraintsOf . snd) (condExecutables description)
-        <> concatMap (constraintsOf . snd) (condTestSuites description)
-        <> concatMap (constraintsOf . snd) (condBenchmarks description)
-    constraintsOf = map snd . nodesWith
-
--- | The modules the main library lists, exposed and other, under every
--- condition.
-libraryModules :: GenericPackageDescription -> [Text]
-libraryModules description =
   ordNub
-    [ T.intercalate "." (map toS (ModuleName.components m))
-    | library <- libraryOf description
-    , m <- exposedModules library <> otherModules (libBuildInfo library)
-    ]
+    ( concatMap (\c -> c.depends) (components description)
+        <> maybe [] (map dependencyName . setupDepends) (setupBuildInfo (packageDescription description))
+    )
 
--- | The main library's source directories, under every condition.
-libraryDirs :: GenericPackageDescription -> [FilePath]
-libraryDirs description =
-  ordNub [getSymbolicPath d | library <- libraryOf description, d <- hsSourceDirs (libBuildInfo library)]
-
--- | The data of every node of a tree of conditions: the component's fields
--- outside any @if@, and those of each branch.
-nodes :: CondTree v c a -> [a]
-nodes = map fst . nodesWith
+-- | A dependency's package, by name.
+dependencyName :: Dependency -> Text
+dependencyName = toS . unPackageName . depPkgName
 
 -- | The data and the constraints (the dependencies) of every node of a
--- tree of conditions.
+-- tree of conditions: the component's fields outside any @if@, and those
+-- of each branch.
 nodesWith :: CondTree v c a -> [(a, c)]
 nodesWith (CondNode a c branches) =
   (a, c) : concatMap (\(CondBranch _ yes no) -> nodesWith yes <> maybe [] nodesWith no) branches

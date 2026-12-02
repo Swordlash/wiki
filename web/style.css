@@ -3275,6 +3275,29 @@ body:has(.slides-view) {
   transform-origin: 0 0;
 }
 
+/* A presentation's preview whose cards are not measured (the detached
+   preview, Wiki.App.View.LivePreview): each card is as wide as the column,
+   sized by the slide's container alone as a viewer's in a page is, so no
+   script sets its size and the page the server renders is the page the
+   program shows. The cards not shown are not laid out, and no card has a
+   mark of its fit. */
+.slides-preview.slides-fluid .slide-frame.slide-offstage {
+  display: none;
+}
+
+.slides-preview.slides-fluid .slide-scaled {
+  height: auto;
+}
+
+.slides-preview.slides-fluid .slide-slot {
+  width: 100%;
+  transform: none;
+}
+
+.slides-preview.slides-fluid .slide-fit {
+  display: none;
+}
+
 /* A presentation's viewer in a page (Wiki.App.View.DeckViewer): the
    slide shown as the preview's card, as wide as the viewer, with its
    controls under it. It is sized as the slides view is, by the slide's
@@ -9732,8 +9755,10 @@ a.mention {
 }
 
 /* In the preview's own window the page scrolls, under the sticky header and
-   the window's line: a block followed there stops below both. */
-.live-preview .source-line {
+   the window's line: a block followed there, or the card of a slide
+   brought into view, stops below both. */
+.live-preview .source-line,
+.live-preview .slide-frame {
   scroll-margin-top: calc(var(--header-height) + var(--page-actions-height) + 0.75rem);
 }
 

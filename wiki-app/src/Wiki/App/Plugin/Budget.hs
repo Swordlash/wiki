@@ -61,7 +61,8 @@
 --
 -- Who paid: the reader, by their login. The sheet's administrators (the
 -- space's administrators, and the sheet's author) have a field "Paid by"
--- instead, filled with their own login as @\@login@: @\@@ and a login is
+-- instead, filled with their own login ('paidByDefault': @\@login@ where
+-- a mention can name the login): @\@@ and a login is
 -- that user, any other text a person named so, nothing is unknown. That
 -- rule is the form's only: the cell is text of the page, which whoever may
 -- edit the page may change in the editor.
@@ -72,8 +73,11 @@
 module Wiki.App.Plugin.Budget
   ( budget
   , budgetId
+  , expenseWrite
   , machineInput
   , noteShown
+  , paidByDefault
+  , payerKept
   , payerOfField
   , surface
   )
@@ -698,16 +702,34 @@ childOf st page = find (\c -> c.page.id == page) st.input.under <|> ((\w -> w.ch
 -- text the host gives when the write runs, so that a change of them since
 -- the click counts; the expense is appended to the month's text the host
 -- gives ('appendExpense'), and why it cannot be is said in the reader's
--- words ('writeErrorText').
+-- words ('writeErrorText'). An expense whose payer those settings would
+-- drop is refused ('payerKept').
 expenseWrite :: Expense -> PageWrite
 expenseWrite expense =
   PageWrite
     { title = monthTitle month
     , target = FirstTitled
-    , change = \sheetText monthText -> first (writeErrorText month) (appendExpense (readSettings sheetText) month expense monthText)
+    , change = \sheetText monthText -> do
+        let settings = readSettings sheetText
+        payerKept settings expense
+        first (writeErrorText month) (appendExpense settings month expense monthText)
     }
   where
     month = dayPeriod expense.day
+
+-- | Whether a write of this expense keeps who paid, under the sheet's
+-- settings read when the write runs: a refusal in the reader's words
+-- otherwise. With settlement off, the writer writes no payer
+-- ('Wiki.Core.Budget.writtenExpense'). An expense made with a payer while
+-- settlement was on (at the click, or before an expense refused is tried
+-- again) would then be saved without one, and the form would say it was
+-- added. So such an expense is refused, and the reader discards it and
+-- adds it again under the settings as they are. Every write of an expense
+-- row asks this first: adding one, and replacing one.
+payerKept :: Settings -> Expense -> Either Text ()
+payerKept settings expense
+  | not settings.settlement && expense.payer /= Unknown = Left "Settlement was turned off on this sheet, so who paid cannot be saved. Discard this expense and add it again."
+  | otherwise = Right ()
 
 -- | The state of the writes as the page view is told it.
 writesState :: M.WritesNow -> WritesState
@@ -723,10 +745,26 @@ administers input = input.mayAdminister || (isJust input.user && ((\a -> a.id) <
 newForm :: Int -> Maybe Day -> Form
 newForm number defaultDay = Form {number, defaultDay, problem = Nothing}
 
--- | The default of the field "Paid by": the reader's own login as
--- @\@login@.
+-- | The default of the field "Paid by": the reader's own login, as
+-- 'paidByDefault' writes it, or nothing without one.
 loginField :: KindInput m -> Text
-loginField input = maybe "" (\l -> "@" <> l.text) input.login
+loginField input = maybe "" (\l -> paidByDefault l.text) input.login
+
+-- | The text of the field "Paid by" that names the user with this login,
+-- as its default. It is @\@login@ when a mention can name the login whole
+-- ('mentionsWhole'). A valid login such as @ada.@ cannot be: @\@ada.@
+-- would be read as a person named so, whose cell holds a partial mention,
+-- and the writer would refuse the expense until the reader changed the
+-- field. Then the default is the bare login, which the field reads as a
+-- person named by it ('payerOfField'), as the writer writes such a login
+-- ('Wiki.Core.Budget.writtenExpense'). A login that starts with @\@@
+-- (@\@ada@) keeps @\@login@: bare, the field would read it as the mention
+-- of another user (@ada@).
+paidByDefault :: Text -> Text
+paidByDefault login
+  | mentionsWhole login = "@" <> login
+  | payerOfField login == Named login = login
+  | otherwise = "@" <> login
 
 -- | What the form's fields hold now, read from their elements in the form:
 -- what the reader sees, typed, chosen or the default. A field the form

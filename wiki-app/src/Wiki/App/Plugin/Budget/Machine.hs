@@ -141,8 +141,9 @@
 -- time, in the order asked, whatever its kind ('Change'). The rules:
 --
 -- 1. /Which row./ The row the reader opens ('EditOpened', 'DeleteAsked')
---    is named by its page's id, its exact line and the number of equal
---    rows before it in its table ("Wiki.Core.Budget"'s @RowKey@), taken
+--    is named by its page's id, its exact line, the number of equal rows
+--    before it in its table and the number of equal rows in the table
+--    ("Wiki.Core.Budget"'s @RowKey@), taken
 --    from the read kept of the page in the step that takes the click: the
 --    row must be shown then, readable, from a read held now. Never by its
 --    place in the sorted list. One row is open at a time ('open'): a
@@ -157,34 +158,48 @@
 --    notice stays until the reader opens a row, or closes or saves the
 --    open one, or another reader or sheet comes.
 -- 2. /Keys made stale by the reader's own writes./ A correction or a
---    delete moves the count of equal rows on its page; an add does not (it
---    writes after the last row). So Edit and Delete are offered on a
---    page's rows ('editable') only while no correction or delete of that
---    page waits, is out, is made and its page not read since, or is
---    refused and shown: "Try again" sends a refused one again with its
---    key, which another correction made meanwhile would have moved. That
---    last case is stricter than the plan's contract. Nor are they offered
---    on the page of a correction or a delete still out for a reader or a
---    sheet before ('awayPage'), and that page is read again once it
---    answers. A click on a row that
---    is not offered is ignored in the step that takes it. An unconfirmed
---    one does not hold the page: its answer drops the reads of the page,
+--    delete moves the counts of equal rows on its page. So Edit and Delete
+--    are offered on a page's rows ('editable') only while no correction or
+--    delete of that page waits, is out, is made and its page not read
+--    since, or is refused and shown: "Try again" sends a refused one again
+--    with its key, which another correction made meanwhile would have
+--    moved. That last case is stricter than the plan's contract. Nor are
+--    they offered on the page of a correction or a delete still out for a
+--    reader or a sheet before ('awayPage'), and that page is read again
+--    once it answers. A click on a row that is not offered is ignored in
+--    the step that takes it. An unconfirmed one holds the page only until
+--    a read of the page is kept: its answer drops the reads of the page,
 --    so every key the reader opens after it is from a read asked after
---    the write was sent.
--- 3. /When a correction or a delete leaves the list of writes./ Not when
+--    the write was sent. An add of a row equal to rows of the page moves
+--    their count of equal rows in all, but it is not held for: a key it
+--    made stale is refused by the write ("Wiki.Core.Budget"'s @RowGone@),
+--    never taken for another row.
+-- 3. /Refusals./ A correction or a delete refused ('Refused') drops the
+--    read kept of its page, and the page is read again: the refusal may
+--    say the row changed since the read. Until that read is kept, the
+--    refusal offers only "Discard"; then "Try again" too, if the read
+--    holds a readable row of the write's key ('mayAddAgain'), and
+--    otherwise still only "Discard": sent again, the write would be
+--    refused again. A step that asks to try again what is not offered
+--    changes nothing.
+-- 4. /When a correction or a delete leaves the list of writes./ Not when
 --    the rows shown look like it: equal rows are allowed, and a deleted
 --    row's equal twin would look like the delete undone. It leaves, as an
 --    expense added does, once the write is made and a read of its page
 --    asked after the write's answer is kept. Until then the rows shown
 --    come from the reads kept, with the row's old values; the writes are
 --    never drawn into the rows or the sums ('shown' does not read them).
--- 4. /Lost answers./ A correction or a delete whose answer did not arrive
+-- 5. /Lost answers./ A correction or a delete whose answer did not arrive
 --    ('Unconfirmed') stays, with what happened, until the reader discards
 --    it. It is never sent again, by the machine or by the reader
 --    ('AddAgain' ignores it): with two equal rows, a second send would
 --    change the other one. Its page is read again; it cannot have made a
 --    page, so the pages are not listed again for it.
--- 5. The counts told ('WritesNow') count the corrections and the deletes
+-- 6. /Made./ A correction or a delete made never makes a page. Its
+--    answer gives the page's new version, and the page's reads are
+--    dropped, only while the sheet still lists the page ('months'): a
+--    page the input stopped listing before the answer stays unlisted.
+-- 7. The counts told ('WritesNow') count the corrections and the deletes
 --    with the expenses added.
 --
 -- Accepted from the start (WP5.142): text typed into an open edit form is
@@ -193,9 +208,8 @@
 -- corrected on its page; a delete is not undone from the sheet. And a
 -- known gap: an unconfirmed correction or delete whose request reaches
 -- the server only after its page was read again is not in that read. A
--- row opened from that read may then name another row by the time its
--- own write runs: with two equal rows, a correction can change the other
--- one.
+-- key from that read is refused when the late write changed the number
+-- of rows equal to it, and names a row of the same text otherwise.
 module Wiki.App.Plugin.Budget.Machine
   ( -- * The model
     Model (..)
@@ -232,6 +246,7 @@ module Wiki.App.Plugin.Budget.Machine
   , listedIn
   , writesNow
   , editable
+  , mayAddAgain
   , monthOfWrite
   , MonthState (..)
   , stateOf
@@ -452,8 +467,12 @@ data Model c = Model
   -- listing ('months'), and the page itself while the input does not
   -- list it.
   --
-  -- A known gap: a page written that someone else deletes, or moves out
-  -- from under the sheet, before the write's answer comes, and that an
+  -- Only an add's answer puts a page here that the sheet does not list:
+  -- a correction or a delete changes the version of a page listed, and
+  -- nothing else (rule 6).
+  --
+  -- A known gap: a page an add wrote that someone else deletes, or moves
+  -- out from under the sheet, before the add's answer comes, and that an
   -- input stopped listing before the answer, is put back by the answer
   -- among the pages made. An input that lists it no more again says
   -- nothing new of it, so it stays, until its read fails.
@@ -658,64 +677,55 @@ stepOnly event model = case event of
     -- correction or a delete may have moved the keys of its page's rows:
     -- the page is read again, the reads before dropped, still in flight.
     | model.writeAway == Just ticket ->
-        let pages = maybe Set.empty Set.singleton model.awayPage
-            outOfPages = Map.filter (\x -> Set.member x.page pages) model.out
-         in fill
-              model
-                { writeAway = Nothing
-                , awayPage = Nothing
-                , reads = Map.withoutKeys model.reads pages
-                , out = Map.difference model.out outOfPages
-                , dropped = model.dropped <> map (\x -> x.page) outOfPages
-                }
+        fill (readAgain (maybe Set.empty Set.singleton model.awayPage) model {writeAway = Nothing, awayPage = Nothing})
     | otherwise -> case find (\a -> a.ticket == ticket && a.state == Sending) model.adding of
         Nothing -> (model, [])
         Just a -> case answer of
-          Left why@(Refused _) -> fill (setState ticket (NotAdded why) model)
+          -- An add refused changed no page. A correction or a delete refused
+          -- may have been refused because its row changed: its page is
+          -- read again (rule 3).
+          Left why@(Refused _) -> case rowOf a.change of
+            Nothing -> fill (setState ticket (NotAdded why) model)
+            Just r -> fill (readAgain (Set.singleton r.page) (setState ticket (NotAdded why) model))
           -- The page may hold the write: the pages it may have written
-          -- are read again, the reads before dropped, still in flight. For
-          -- an add, those are the pages listed for its month, and the write
-          -- may have made a page, though one is listed (the page listed may
-          -- have been deleted since): the pages are listed again. A
-          -- correction or a delete writes its row's page only, and makes
-          -- none.
+          -- are read again. For an add, those are the pages listed for
+          -- its month, and the write may have made a page, though one is
+          -- listed (the page listed may have been deleted since): the
+          -- pages are listed again. A correction or a delete writes its
+          -- row's page only, and makes none.
           Left why@(Unconfirmed _) ->
             let pages = case a.change of
                   Append -> Set.fromList [l.page | l <- months model, l.month == monthOfWrite a]
                   Replace r -> Set.singleton r.page
                   Remove r -> Set.singleton r.page
-                outOfPages = Map.filter (\x -> Set.member x.page pages) model.out
-                (filled, effects) =
-                  fill
-                    (setState ticket (NotAdded why) model)
-                      { reads = Map.withoutKeys model.reads pages
-                      , out = Map.difference model.out outOfPages
-                      , dropped = model.dropped <> map (\x -> x.page) outOfPages
-                      }
+                (filled, effects) = fill (readAgain pages (setState ticket (NotAdded why) model))
              in (filled, effects <> [ListAgain | a.change == Append])
           Right (page, address, version, c) ->
             let listed = Listed {page, address, month = monthOfWrite a, version}
-                -- The reads of the page out now may be older than the
-                -- write: dropped, still in flight, so that the page is
-                -- read once more after them.
-                outOfPage = Map.filter (\x -> x.page == page) model.out
+                -- An add's page is the answer's, listed or not. A
+                -- correction or a delete makes no page: its answer tells
+                -- the version of a page the sheet still lists, and of no
+                -- other (rule 6).
+                kept = a.change == Append || any (\l -> l.page == page) (months model)
                 written =
-                  (setState ticket (Added page) model)
-                    { made = Map.insert page Made {listed, child = c} model.made
-                    , reads = Map.delete page model.reads
-                    , out = Map.difference model.out outOfPage
-                    , dropped = model.dropped <> map (\x -> x.page) outOfPage
-                    }
+                  readAgain
+                    (Set.fromList [page | kept])
+                    (setState ticket (Added page) model)
+                      { made = if kept then Map.insert page Made {listed, child = c} model.made else model.made
+                      }
                 (filled, effects) = fill written
                 -- The input does not list the page, or lists it elsewhere:
-                -- the page was made, or moved since the write.
+                -- the page was made, or moved since the write. A page a
+                -- correction or a delete wrote that the input does not
+                -- list is none of the sheet's now.
                 listedAt = [l.address | l <- model.input.months, l.page == page]
-             in (filled, effects <> [ListAgain | listedAt /= [address]])
+                listAgain = case a.change of
+                  Append -> listedAt /= [address]
+                  _ -> not (null listedAt) && listedAt /= [address]
+             in (filled, effects <> [ListAgain | listAgain])
   -- A refused write, or an add whose answer did not arrive, sent again at
-  -- the end of the queue. A correction or a delete whose answer did not
-  -- arrive is never sent again: with two equal rows, it would change the
-  -- other one.
-  AddAgain ticket -> case find (\a -> a.ticket == ticket && againAllowed a) model.adding of
+  -- the end of the queue, when it is offered ('mayAddAgain').
+  AddAgain ticket -> case find (\a -> a.ticket == ticket && mayAddAgain model a) model.adding of
     Just a -> queued a.expense a.change model {adding = filter (\x -> x.ticket /= ticket) model.adding}
     Nothing -> (model, [])
   Discarded ticket -> (model {adding = filter (\a -> a.ticket /= ticket || not (refused a)) model.adding}, [])
@@ -746,10 +756,6 @@ stepOnly event model = case event of
     refused a = case a.state of
       NotAdded _ -> True
       _ -> False
-    againAllowed a = case a.state of
-      NotAdded (Refused _) -> True
-      NotAdded (Unconfirmed _) -> a.change == Append
-      _ -> False
     opened asking page key = case find (\(l, r, _) -> l.page == page && rowKey r == key) (rowsShown model) of
       Just (l, _, e)
         | editable model page ->
@@ -761,6 +767,45 @@ stepOnly event model = case event of
             , []
             )
       _ -> (model, [])
+
+-- | The model with the reads of these pages to make again: the reads kept
+-- dropped, and the reads out moved among the dropped reads, still in
+-- flight, so that each page is read once more after them ('fill' asks).
+readAgain :: Set PageId -> Model c -> Model c
+readAgain pages model =
+  let outOfPages = Map.filter (\x -> Set.member x.page pages) model.out
+   in model
+        { reads = Map.withoutKeys model.reads pages
+        , out = Map.difference model.out outOfPages
+        , dropped = model.dropped <> map (\x -> x.page) outOfPages
+        }
+
+-- | Whether the reader is offered to send a write again ("Try again", "Add
+-- again"): a refused add, always; an add whose answer did not arrive; a
+-- refused correction or delete only while a read of its page, kept since
+-- the refusal, holds a readable row of its key (rule 3). A correction or a
+-- delete whose answer did not arrive, never (rule 5).
+mayAddAgain :: Model c -> Adding -> Bool
+mayAddAgain model a = case a.state of
+  NotAdded (Refused _) -> maybe True (keyHeld model) (rowOf a.change)
+  NotAdded (Unconfirmed _) -> a.change == Append
+  _ -> False
+
+-- | Whether a read held of the row's page, as the page is listed for the
+-- row's month, has a readable row of the row's key.
+keyHeld :: Model c -> RowRef -> Bool
+keyHeld model r =
+  or
+    [ any (\x -> rowKey x == r.key && isRight x.reading) m.rows
+    | l <- months model
+    , l.page == r.page
+    , l.month == r.month
+    , Got m <- [stateOf model l]
+    ]
+
+-- | Whether a read of the page is held, as the page is listed now.
+readHeld :: Model c -> PageId -> Bool
+readHeld model page = any (\l -> l.page == page && isJust (held model l)) (months model)
 
 -- | A write asked, last in the queue under a new ticket, and sent if its
 -- turn has come.
@@ -787,13 +832,15 @@ monthOfWrite a = case a.change of
 -- | Whether the reader is offered to correct or delete the rows of this
 -- page (rule 2 of the module's header): no correction or delete of the
 -- page waits, is out, is made and the page not read since, or is refused
--- and shown. An add does not count: it moves no row's key.
+-- and shown; and one whose answer did not arrive has a read of the page
+-- kept since. An add does not count: a key it makes stale is refused by
+-- the write, never taken for another row.
 editable :: Model c -> PageId -> Bool
 editable model page = model.awayPage /= Just page && not (any holds model.adding)
   where
     holds a =
       onPage a.change && case a.state of
-        NotAdded (Unconfirmed _) -> False
+        NotAdded (Unconfirmed _) -> not (readHeld model page)
         _ -> True
     onPage = \case
       Append -> False

@@ -35,6 +35,7 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as T
 import Data.Time (LocalTime (..), TimeOfDay (..), diffLocalTime, fromGregorian)
+import Data.Time.Calendar.Month qualified as Time
 import Halogen.Router (Router)
 import Halogen.Router qualified as Router
 import Halogen.Subscription qualified as HS
@@ -49,7 +50,8 @@ import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Plugin (Child (..), KindInput (..), KindOutput (..), PageText (..), PageWrite (..), ReaderClock (..), WriteFailure (..), WritesState (..), linkTo, writesAtRest)
-import Wiki.App.Plugin.Budget (noteShown, payerOfField, surface)
+import Wiki.App.Plugin.Budget (Typed (..), correctedExpense, noteShown, openedWith, payerOfField, surface)
+import Wiki.App.Plugin.Budget.Machine qualified as M
 import Wiki.App.Plugin.Host (ownWrite)
 import Wiki.App.Plugin.Host.Ref (PageRef (..))
 import Wiki.App.Route (Route (..), pageRoute, route)
@@ -57,7 +59,7 @@ import Wiki.App.View.Common (Context (..), pageRouteOf, spacePathOf)
 import Wiki.App.View.NewPage qualified as NewPage
 import Wiki.App.View.Page qualified as Page
 import Wiki.Core.Budget qualified as Budget
-import Wiki.Core.Id (PageId, UserId (..))
+import Wiki.Core.Id (PageId (..), UserId (..))
 import Wiki.Core.Markdown.Ast (Inline (..), MathKind (..))
 import Wiki.Core.Page (PageSummary (..))
 import Wiki.Core.Page qualified as P
@@ -91,6 +93,16 @@ december =
     , "| 2026-12-01 | home | 2100.00 | @ania | Rent for [December](https://example.org/rent) |"
     , "| 2026-12-02 | groceries | 42,50 PLN | Mama | Market, **fresh** |"
     , "| 2026-12-05 | gifts | 10.00 |  | Flowers |"
+    ]
+
+-- | A December page whose one row has a payer in inline code, which reads
+-- as a name and looks like a mention, and a note with a spoiler.
+coded :: Text
+coded =
+  T.unlines
+    [ "| Day | Category | Amount | Paid by | Note |"
+    , "|---|---|--:|---|---|"
+    , "| 2026-12-05 | gifts | 10.00 | `@ada` | Flowers \\|\\|for Ann\\|\\| |"
     ]
 
 -- | November's two pages: the second made by a second reader at once.
@@ -908,6 +920,27 @@ spec = describe "a budget's sheet" $ do
       map payerOfField ["@ania", " @ania ", "Mama", "", "  ", "@", "@x y", "ania"]
         `shouldBe` [Budget.Login "ania", Budget.Login "ania", Budget.Named "Mama", Budget.Unknown, Budget.Unknown, Budget.Named "@", Budget.Named "@x y", Budget.Named "ania"]
 
+  describe "the form to correct a row (correctedExpense)" $ do
+    let settings = Budget.readSettings sheetText
+        row = either (panic . show) identity . Budget.readMonth settings (Time.YearMonth 2026 12)
+        was = case (row coded).rows of
+          r : _ -> either (panic . show) identity r.reading
+          [] -> panic "no row"
+        opened = M.Open {number = 0, row = M.RowRef {page = PageId "p", month = Time.YearMonth 2026 12, key = Budget.RowKey "" 0 1}, was, asking = M.Editing}
+        shown = openedWith settings was
+    it "gives the row's own value for a field left as it opened, though its text reads as something else" $ do
+      -- Inline code in "Paid by" reads as the name "@ada", and the field
+      -- shows it as "@ada", which the field reads as the user ada.
+      (was.payer, shown.typedPayer, payerOfField "@ada") `shouldBe` (Budget.Named "@ada", Just "@ada", Budget.Login "ada")
+      correctedExpense settings opened shown {typedAmount = "12"} `shouldBe` Right (Budget.Expense was.day was.category 1200 was.payer was.note was.noteInlines)
+      -- Changed, the field is read.
+      ((\e -> e.payer) <$> correctedExpense settings opened shown {typedPayer = Just "@ania"}) `shouldBe` Right (Budget.Login "ania")
+      -- Without the field (a reader who does not administer), the row's.
+      correctedExpense settings opened shown {typedPayer = Nothing} `shouldBe` Right was
+    it "keeps a note left as it opened with its inlines, and gives a note typed as its text" $ do
+      ((\e -> (e.note, e.noteInlines)) <$> correctedExpense settings opened shown) `shouldBe` Right (was.note, was.noteInlines)
+      ((\e -> (e.note, e.noteInlines)) <$> correctedExpense settings opened shown {typedNote = " Roses "}) `shouldBe` Right ("Roses", [Str "Roses"])
+
   describe "correcting and deleting an expense" $ do
     it "opens the form in the row's place with the row's values, saves what its fields show with the payer kept, and offers no Edit on the page until it is read again" $ withWiki sheetText household $ \w -> do
       gate <- newGate
@@ -987,12 +1020,13 @@ spec = describe "a budget's sheet" $ do
         column view "budget-note" `shouldReturn` ["Rent for December", "Market, fresh"]
         isJust <$> find view ".budget-pending" `shouldReturn` False
 
-    it "refuses a change of a row someone else changed since, says why, and offers Try again and Discard" $ withWiki sheetText household $ \w -> do
+    it "refuses a change of a row someone else changed since, says why, reads the page again, and offers only Discard once the row is gone" $ withWiki sheetText household $ \w -> do
       gate <- newGate
       writes <- newGate
       input <- writingInput w gate writes (Just (stopped noon)) editorReading
       withView (run w.wiki) surface input $ \view -> do
         let quiet = settleHolding view (holds gate <> holds writes)
+            buttons = findAll view ".budget-refused button" >>= traverse (fmap T.strip . N.textContent)
         quiet
         answerHeld w gate
         quiet
@@ -1006,16 +1040,82 @@ spec = describe "a budget's sheet" $ do
         writeHeld writes
         quiet
         textOf view ".budget-refused .budget-pending-state" `shouldReturn` "Not changed: This expense was changed or deleted since you saw it."
-        findAll view ".budget-refused button" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["Try again", "Discard"])
         lastMay <$> writesTold view `shouldReturn` Just WritesState {out = 0, waiting = 0, refused = 1}
-        -- Refused, the change holds the page: "Try again" sends its key
-        -- again, which another change of the page would have moved.
+        -- The page is read again; until then, and after, since the read no
+        -- longer holds the row, only "Discard": sent again, the change would
+        -- be refused again.
+        heldOf w gate `shouldReturn` ["2026-12"]
+        buttons `shouldReturn` ["Discard"]
+        answerHeld w gate
+        quiet
+        column view "budget-amount" `shouldReturn` ["2200.00 PLN", "42.50 PLN", "10.00 PLN"]
+        buttons `shouldReturn` ["Discard"]
+        -- Refused, the change holds the page until it is discarded.
         length <$> findAll view ".budget-edit-button" `shouldReturn` 0
         monthText w "2026-12" `shouldReturn` T.replace "| 2100.00 |" "| 2200.00 |" december
         click view ".budget-refused button:not(.retry)"
         quiet
         isJust <$> find view ".budget-pending" `shouldReturn` False
         length <$> findAll view ".budget-edit-button" `shouldReturn` 3
+
+    it "offers Try again on a refused change once a read of its page since still holds the row, and sends it again" $ withWiki sheetText household $ \w -> do
+      gate <- newGate
+      writes <- newGate
+      input <- writingInput w gate writes (Just (stopped noon)) editorReading
+      withView (run w.wiki) surface input $ \view -> do
+        let quiet = settleHolding view (holds gate <> holds writes)
+            buttons = findAll view ".budget-refused button" >>= traverse (fmap T.strip . N.textContent)
+        quiet
+        answerHeld w gate
+        quiet
+        clickNth view ".budget-edit-button" 0
+        quiet
+        typeInto view ".budget-edit-form input[name=amount]" "2000"
+        click view ".budget-edit-form button[type=submit]"
+        quiet
+        held writes >>= traverse_ (\h -> answer writes h (Left (Refused "The server could not be reached.")))
+        quiet
+        textOf view ".budget-refused .budget-pending-state" `shouldReturn` "Not changed: The server could not be reached."
+        buttons `shouldReturn` ["Discard"]
+        answerHeld w gate
+        quiet
+        buttons `shouldReturn` ["Try again", "Discard"]
+        length <$> findAll view ".budget-edit-button" `shouldReturn` 0
+        click view ".budget-refused button.retry"
+        quiet
+        textOf view ".budget-pending-state" `shouldReturn` "Changing…"
+        writeHeld writes
+        quiet
+        monthText w "2026-12" `shouldReturn` T.replace "| 2100.00 |" "| 2000.00 |" december
+
+    it "writes only the cell changed: a payer in inline code, which a reader who does not administer cannot name, and a note the row hides stay; the list of writes hides the note too" $ withWiki sheetText [("2026-12", coded)] $ \w -> do
+      gate <- newGate
+      writes <- newGate
+      input <- writingInput w gate writes (Just (stopped noon)) editorReading
+      withView (run w.wiki) surface input $ \view -> do
+        let quiet = settleHolding view (holds gate <> holds writes)
+        quiet
+        answerHeld w gate
+        quiet
+        column view "budget-note" `shouldReturn` ["Flowers (hidden)"]
+        clickNth view ".budget-edit-button" 0
+        quiet
+        typeInto view ".budget-edit-form input[name=amount]" "12"
+        click view ".budget-edit-form button[type=submit]"
+        quiet
+        textOf view ".budget-pending-what" `shouldReturn` "Sat 5 Dec · gifts · 12.00 PLN · @ada · Flowers (hidden)"
+        writeHeld writes
+        quiet
+        monthText w "2026-12" `shouldReturn` T.replace "| 10.00 |" "| 12.00 |" coded
+        answerHeld w gate
+        quiet
+        -- A delete waiting shows the note as the row does.
+        clickNth view ".budget-delete-button" 0
+        quiet
+        click view ".budget-delete-ask button.danger"
+        quiet
+        textOf view ".budget-pending-what" `shouldReturn` "Sat 5 Dec · gifts · 12.00 PLN · @ada · Flowers (hidden)"
+        findAll view ".budget-pending" >>= traverse N.textContent >>= (`shouldSatisfy` all (not . T.isInfixOf "for Ann"))
 
     it "says a change whose answer was lost may have been made, links its page, offers no repeat, and reads the page again" $ withWiki sheetText household $ \w -> do
       gate <- newGate

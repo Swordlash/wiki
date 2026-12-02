@@ -71,21 +71,25 @@
 -- row's place, the add form's fields with the row's values as their
 -- defaults, read from the elements at "Save" as the add form's are. A
 -- reader who does not administer the sheet has no "Paid by" there, and the
--- payer stays as it was. "Delete" asks in the row: "Delete this
--- expense?". One row is open at a time. The row is named by its page, its
--- line and its count of equal rows before it, and the host writes exactly
--- that page ('replaceRow', 'deleteRow'); a row changed or deleted by
--- someone else since is refused, and an open row whose page no longer
--- holds it closes and says so. Edit and Delete are not offered on a page
--- while a correction or a delete of it is under way or refused (the
+-- payer stays as it was. A field left as the form showed it gives the
+-- row's own value, and the cell stays as written ('correctedExpense').
+-- "Delete" asks in the row: "Delete this expense?". One row is open at a
+-- time. The row is named by its page, its line and its counts of equal
+-- rows, and the host writes exactly that page, while its title still
+-- names the row's month ('replaceRow', 'deleteRow'); a row changed or
+-- deleted by someone else since is refused, and an open row whose page no
+-- longer holds it closes and says so. Edit and Delete are not offered on a
+-- page while a correction or a delete of it is under way or refused (the
 -- machine's rule 2), and a row that cannot be read is corrected on its
 -- page. The corrections and the deletes go through the same queue as the
 -- expenses added, and the list of writes shows them: "Changing…",
--- "Deleting…", refused with why, "Try again" and "Discard"; or, when the
--- answer did not arrive, "It may have been changed" or "It may have been
--- deleted", with the page's link and "Discard" only. Such a write is
--- never sent again: with two equal rows, a second one would change the
--- other.
+-- "Deleting…", refused with why and "Discard", and "Try again" once a
+-- read of the page made since still holds the row (the machine's rule
+-- 3); or, when the answer did not arrive, "It may have been changed" or
+-- "It may have been deleted", with the page's link and "Discard" only.
+-- Such a write is never sent again: with two equal rows, a second one
+-- would change the other. The list shows a row's note as the row shows
+-- it ('noteShown').
 --
 -- Accepted from the start: text typed into an open edit form is not
 -- guarded when the page is left (only writes are); moving an expense to
@@ -101,6 +105,12 @@ module Wiki.App.Plugin.Budget
   , noteShown
   , payerOfField
   , surface
+
+    -- * The form to correct a row
+  , Typed (..)
+  , Field (..)
+  , openedWith
+  , correctedExpense
   )
 where
 
@@ -246,7 +256,7 @@ data Typed = Typed
 
 -- | 'Field' is a field of the form that can be wrong.
 data Field = DayField | AmountField
-  deriving stock (Eq)
+  deriving stock (Eq, Show)
 
 data Action m
   = Initialize
@@ -418,11 +428,11 @@ surface =
                 <ul class="budget-pending" aria-label="Expenses being saved">
                   {% for a in model.adding %}
                     <li class={{ pendingClass a.state }}>
-                      <span class="budget-pending-what">{{ pendingText a.expense }}</span>
+                      {{ pendingWhat a }}
                       {% for why in maybeToList (refusalOf a.state) %}
                         <span class="budget-pending-state" role="alert">{{ refusedWords a.change }} {{ why }}</span>
                         <span class="budget-pending-actions">
-                          <button type="button" class="retry" onClick={{ const (AddAgain a.ticket) }}>Try again</button>
+                          {% if M.mayAddAgain model a %}<button type="button" class="retry" onClick={{ const (AddAgain a.ticket) }}>Try again</button>{% end %}
                           <button type="button" onClick={{ const (Discard a.ticket) }}>Discard</button>
                         </span>
                       {% end %}
@@ -457,7 +467,18 @@ surface =
           M.Append -> True
           M.Replace r -> r.page == l.page
           M.Remove r -> r.page == l.page
-        pendingText e = T.intercalate " · " (filter (not . T.null) [dayText e.day, e.category, amountText settings e.amount, if settings.settlement then payerText e.payer else "", e.note])
+        -- What a write is of: the expense's fields, and its note. An
+        -- added expense's note is shown as the reader typed it. The note of
+        -- a correction or a delete is a row's (or typed in its place) and
+        -- is shown as the row shows it ('noteShown'), so a spoiler stays
+        -- hidden.
+        pendingWhat a =
+          let e = a.expense
+              written = T.intercalate " · " (filter (not . T.null) [dayText e.day, e.category, amountText settings e.amount, if settings.settlement then payerText e.payer else ""])
+              noteShownHere = case a.change of
+                M.Append -> [HH.text e.note | not (T.null e.note)]
+                _ -> if null (noteShown e.noteInlines) then [] else noteOf e
+           in HH.span [HP.class_ "budget-pending-what"] (HH.text written : (if null noteShownHere then [] else HH.text " · " : noteShownHere))
 
         -- The view's switch, and the order of the list.
         controls =
@@ -622,11 +643,13 @@ surface =
                 _ -> Nothing
               editIds = "budget-edit-" <> show o.number
               editInvalid f = [attr "aria-invalid" "true" | isJust (editProblemOf f)] <> [attr "aria-describedby" (editIds <> fieldName f) | isJust (editProblemOf f)]
+              -- What the fields show as the form opens.
+              opened = openedWith settings o.was
               -- The row's category as written, chosen; the sheet's
               -- categories besides. A category the sheet does not name (a
               -- former name, another name) is an option of its own, so
               -- that a correction of another field leaves it as written.
-              written = T.strip o.was.category
+              written = opened.chosenCategory
               options = [written | written `notElem` map (\c -> c.name) settings.categories] <> map (\c -> c.name) settings.categories
               between = (periodFirstDay o.row.month, periodLastDay o.row.month)
            in HH.keyed
@@ -638,7 +661,7 @@ surface =
                     , [hh|
                         <label class="field budget-add-day">
                           <span>Day</span>
-                          <input type="date" name="day" {{ [attr "value" (isoText o.was.day), attr "min" (isoText (fst between)), attr "max" (isoText (snd between))] }} {{ editInvalid DayField }} onValueInput={{ const (EditedRow o.number) }}>
+                          <input type="date" name="day" {{ [attr "value" opened.typedDay, attr "min" (isoText (fst between)), attr "max" (isoText (snd between))] }} {{ editInvalid DayField }} onValueInput={{ const (EditedRow o.number) }}>
                           {% for why in maybeToList (editProblemOf DayField) %}<span class="budget-add-problem" id={{ editIds <> fieldName DayField }}>{{ why }}</span>{% end %}
                         </label>
                       |]
@@ -657,7 +680,7 @@ surface =
                     , [hh|
                         <label class="field budget-add-amount">
                           <span>Amount{{ maybe "" ((" in " <>) . currencyCode) settings.currency :: Text }}</span>
-                          <input type="text" name="amount" inputmode="decimal" autocomplete="off" {{ [attr "value" (writeAmount (minorDigits settings.currency) o.was.amount)] }} {{ editInvalid AmountField }} onValueInput={{ const (EditedRow o.number) }}>
+                          <input type="text" name="amount" inputmode="decimal" autocomplete="off" {{ [attr "value" opened.typedAmount] }} {{ editInvalid AmountField }} onValueInput={{ const (EditedRow o.number) }}>
                           {% for why in maybeToList (editProblemOf AmountField) %}<span class="budget-add-problem" id={{ editIds <> fieldName AmountField }}>{{ why }}</span>{% end %}
                         </label>
                       |]
@@ -667,7 +690,7 @@ surface =
                          , [hh|
                              <label class="field budget-add-payer">
                                <span>Paid by</span>
-                               <input type="text" name="paid-by" autocomplete="off" {{ [attr "value" (payerText o.was.payer)] }} onValueInput={{ const (EditedRow o.number) }}>
+                               <input type="text" name="paid-by" autocomplete="off" {{ [attr "value" (fromMaybe "" opened.typedPayer)] }} onValueInput={{ const (EditedRow o.number) }}>
                              </label>
                            |]
                          )
@@ -678,7 +701,7 @@ surface =
                          , [hh|
                              <label class="field budget-add-note">
                                <span>Note</span>
-                               <input type="text" name="note" autocomplete="off" {{ [attr "value" o.was.note] }} onValueInput={{ const (EditedRow o.number) }}>
+                               <input type="text" name="note" autocomplete="off" {{ [attr "value" opened.typedNote] }} onValueInput={{ const (EditedRow o.number) }}>
                              </label>
                            |]
                          )
@@ -944,8 +967,10 @@ expenseWrite expense =
 -- ('Nothing'): to exactly the row's page, and no other. The settings are
 -- read from the sheet's text the host gives when the write runs, as for
 -- an add; the row is looked for by its key in the page's text the host
--- gives ('replaceRow', 'deleteRow'). A page the host finds no more is
--- refused by the host; one that has no text cannot hold the row.
+-- gives ('replaceRow', 'deleteRow'). A page the host finds no more, or
+-- finds under another title (renamed to another month, whose days a row's
+-- day number would then name), is refused by the host; one that has no
+-- text cannot hold the row.
 changeWrite :: M.RowRef -> Maybe Expense -> PageWrite
 changeWrite row new =
   PageWrite
@@ -993,17 +1018,56 @@ noPageWords = \case
   M.Append -> "The sheet lists no page for this month."
   _ -> "The sheet no longer lists this expense's page."
 
+-- | What the fields of the form to correct a row show as it opens, under
+-- the sheet's settings: the row's day, its category as read, its amount
+-- written as the wiki writes amounts, its payer as the list shows it, and
+-- its note's source.
+openedWith :: Settings -> Expense -> Typed
+openedWith settings was =
+  Typed
+    { typedDay = isoText was.day
+    , chosenCategory = T.strip was.category
+    , typedAmount = writeAmount (minorDigits settings.currency) was.amount
+    , typedNote = was.note
+    , typedPayer = Just (payerText was.payer)
+    }
+
 -- | The expense the open row's form says, under the sheet's settings, or
 -- the field that is wrong and why. As the add form's ('formExpense'),
 -- but who paid stays the row's when the form shows no "Paid by", and the
 -- day must be in the row's month: moving an expense to another month is a
 -- delete and an add.
+--
+-- A field whose text is what the form opened with ('openedWith') gives
+-- the row's own value, not its text read again. Not every field's text
+-- reads back as the value it shows. A payer named by text that looks like
+-- a mention (inline code @\@ada@ in the cell, read as the name @\@ada@)
+-- is shown as @\@ada@, which the field reads as the user ada. A note with
+-- a no-break space at an end is shown so, and the field's text is trimmed
+-- of it. With the row's own values, the correction ("Wiki.Core.Budget"'s
+-- 'replaceRow') keeps the cells of the fields the reader did not change
+-- as written. A note left as it was keeps the row's note's inlines too, and
+-- a note typed is its text, so that the list of writes shows a note as
+-- the row shows it.
 correctedExpense :: Settings -> M.Open -> Typed -> Either (Field, Text) Expense
 correctedExpense settings o typed = do
   e <- formExpense settings o.was.payer typed
-  when (dayPeriod e.day /= o.row.month) $
+  let opened = openedWith settings o.was
+      untouched :: (Eq a) => (Typed -> a) -> Bool
+      untouched f = f typed == f opened
+      noteKept = untouched (\t -> t.typedNote)
+      kept =
+        e
+          { day = if untouched (\t -> t.typedDay) then o.was.day else e.day
+          , category = if untouched (\t -> t.chosenCategory) then o.was.category else e.category
+          , amount = if untouched (\t -> t.typedAmount) then o.was.amount else e.amount
+          , payer = if untouched (\t -> t.typedPayer) then o.was.payer else e.payer
+          , note = if noteKept then o.was.note else e.note
+          , noteInlines = if noteKept then o.was.noteInlines else [Str e.note | not (T.null e.note)]
+          }
+  when (dayPeriod kept.day /= o.row.month) $
     Left (DayField, "Choose a day of " <> monthName o.row.month <> ". To move the expense to another month, delete it and add it again.")
-  pure e
+  pure kept
 
 -- | The state of the writes as the page view is told it.
 writesState :: M.WritesNow -> WritesState

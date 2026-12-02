@@ -37,6 +37,7 @@ $( browserJS
      , ("js_live_heard_all", "wiki_test_live_heard_all", Safe, [t|IO JSText|])
      , ("js_live_send", "wiki_test_live_send", Safe, [t|JSText -> JSText -> Int -> IO ()|])
      , ("js_live_send_slides", "wiki_test_live_send_slides", Safe, [t|JSText -> JSText -> Int -> JSText -> IO ()|])
+     , ("js_live_caret", "wiki_test_live_caret", Safe, [t|Int -> IO ()|])
      , ("js_live_close", "wiki_test_live_close", Safe, [t|IO ()|])
      , ("js_live_cursor", "wiki_test_live_cursor", Safe, [t|Int -> IO ()|])
      , ("js_history_back", "wiki_test_history_back", Safe, [t|IO ()|])
@@ -318,6 +319,26 @@ spec m = do
     find deck ".live-preview-state" >>= (`shouldHaveText` "Following the editor.")
     eventually $ length <$> findAll deck ".live-preview .slide-offstage" `shouldReturn` 2
     find deck ".live-preview .slide-frame[data-slide='2']" >>= \card -> getAttribute card "class" >>= (`shouldSatisfy` maybe False (not . T.isInfixOf "slide-offstage"))
+    -- Long notes under each slide: the window scrolls. Scrolled down to the
+    -- foot of the notes, a change on the slide shown leaves the window where
+    -- it is; the caret on another slide brings that slide's card to the top.
+    unsafeIOToPageM (js_live_send_slides (toJSText noted) (toJSText "Deck") (lineIn noted "First.") (toJSText "\"slide\""))
+    eventually $ find deck ".live-preview .slide-frame[data-slide='2'] .slide-notes" >>= textContent >>= (`shouldSatisfy` T.isInfixOf "Note 40 of One")
+    unsafeIOToPageM (js_scroll_to 100000)
+    bottom <- scrolled ""
+    bottom `shouldSatisfy` (> 300)
+    let again = T.replace "First." "First, again." noted
+    unsafeIOToPageM (js_live_send_slides (toJSText again) (toJSText "Deck") (lineIn again "First, again.") (toJSText "\"slide\""))
+    eventually $ find deck ".live-preview .slide-frame[data-slide='2']" >>= textContent >>= (`shouldSatisfy` T.isInfixOf "First, again.")
+    settle
+    scrolled "" `shouldReturn` bottom
+    unsafeIOToPageM (js_live_caret (lineIn again "## Two"))
+    eventually $ find deck ".live-preview .slide-frame[data-slide='3']" >>= \card -> getAttribute card "class" >>= (`shouldSatisfy` maybe False (not . T.isInfixOf "slide-offstage"))
+    settle
+    -- Laid out (a card not shown has an empty box), its top in the window.
+    box ".live-preview .slide-frame[data-slide='3']" >>= \case
+      [cardTop, cardBottom, windowSize] -> (cardTop, cardBottom, windowSize) `shouldSatisfy` (\(t, b, h) -> b > t && t >= (0 :: Double) && t < h)
+      found -> expectationFailure ("no card of the third slide: " <> show found)
     unmount deck
     unsafeIOToPageM js_live_stop
   where
@@ -326,6 +347,10 @@ spec m = do
     helloWindow = LivePreview (slugs ["blog"]) (slugs ["hello-world"])
     -- A presentation of three slides: its title's, and two more.
     deckText = T.intercalate "\n" ["# Deck", "", "By me.", "", "## One", "", "First.", "", "## Two", "", "Second."]
+    -- The same slides, each with forty paragraphs of notes.
+    noted = T.intercalate "\n" (["# Deck", "", "By me.", ""] <> concat [["## " <> t, "", body, "", "[[!notes]]", ""] <> concat [["Note " <> show n <> " of " <> t <> ".", ""] | n <- [1 .. 40 :: Int]] <> ["[[/notes]]", ""] | (t, body) <- [("One", "First."), ("Two", "Second."), ("Three", "Third.")]])
+    -- The number of the first line of a text that is this one.
+    lineIn text l = 1 + length (takeWhile (/= l) (T.splitOn "\n" text))
     -- Sixty sections, each a heading and a paragraph: four lines each.
     long = T.concat ["## Section " <> show n <> "\n\nSome text of section " <> show n <> ".\n\n" | n <- [1 .. 60 :: Int]]
     -- The same under the page's title line, which the editor keeps.

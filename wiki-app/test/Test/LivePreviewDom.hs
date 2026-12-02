@@ -20,6 +20,7 @@ import Data.Aeson (Value (..), encode, object, (.=))
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.Text qualified as T
 import Halogen.Router qualified as Router
+import Halogen.Trace qualified as Trace
 import Halogen.VDom.DOM.Monad (MemDOM, runMemDOM)
 import Halogen.VDom.DOM.Monad.Native qualified as N
 import Protolude hiding (find)
@@ -172,13 +173,29 @@ messages = describe "Wiki.App.View.LivePreview's messages" $ do
     caretIn (object ["line" .= (12 :: Int), "caret" .= (3 :: Int)]) `shouldBe` Right (Just 12, Just 3)
     caretIn (object ["line" .= (12 :: Int)]) `shouldBe` Right (Just 12, Nothing)
 
+  it "takes a message that changes nothing drawn for nothing: a scroll of a document, a caret moved within the slide shown" $ do
+    let deckShown = taken (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (7 :: Int), "caret" .= (7 :: Int), "slides" .= ("slide" :: Text)]) (LivePreview.draftOf LivePreview.Loading)
+        documentShown = taken (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (7 :: Int), "caret" .= (7 :: Int)]) (LivePreview.draftOf LivePreview.Loading)
+        heardOn d message = LivePreview.heardIn False (heard message) d
+    LivePreview.shownSlidesIn False deckShown `shouldBe` Just (Preview.SlideAt 1)
+    -- The caret within the slide, the text scrolled: nothing.
+    isJust (heardOn deckShown (object ["line" .= (6 :: Int), "caret" .= (5 :: Int)])) `shouldBe` False
+    isJust (heardOn deckShown (object ["line" .= (14 :: Int), "caret" .= (7 :: Int)])) `shouldBe` False
+    -- The same text again, the same slide: nothing.
+    isJust (heardOn deckShown (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (7 :: Int), "caret" .= (6 :: Int), "slides" .= ("slide" :: Text)])) `shouldBe` False
+    -- The caret on another slide: that slide.
+    (LivePreview.shownSlidesIn False <$> heardOn deckShown (object ["line" .= (10 :: Int), "caret" .= (10 :: Int)])) `shouldBe` Just (Just (Preview.SlideAt 2))
+    -- A document's lines, the text the same: nothing.
+    isJust (heardOn documentShown (object ["line" .= (14 :: Int), "caret" .= (14 :: Int)])) `shouldBe` False
+    -- Another text: the text.
+    isJust (heardOn documentShown (object ["text" .= T.unlines split, "title" .= ("Deck" :: Text), "line" .= (7 :: Int), "caret" .= (7 :: Int)])) `shouldBe` True
+
   it "lets go of the text, and of everything made from it or sent with it, when an encrypted space's editor goes" $ do
-    let heard message = either (panic . toS) identity (LivePreview.heardOf (decodeUtf8 (toS (encode message))))
-        -- One slide of a deck shown, then the same text as a document: the
+    let -- One slide of a deck shown, then the same text as a document: the
         -- slides and the "Contents" entries both worked out.
         full =
-          LivePreview.heardIn False (heard (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (9 :: Int), "caret" .= (7 :: Int)]))
-            . LivePreview.heardIn False (heard (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (9 :: Int), "caret" .= (7 :: Int), "slides" .= ("slide" :: Text)]))
+          taken (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (9 :: Int), "caret" .= (7 :: Int)])
+            . taken (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (9 :: Int), "caret" .= (7 :: Int), "slides" .= ("slide" :: Text)])
             $ LivePreview.draftOf LivePreview.Loading
         textHeld (d :: LivePreview.Draft) = (case d.shown of LivePreview.Shows {} -> True; _ -> False, isJust d.said, d.caretLine /= 1, isJust d.entries, isJust d.spans)
         closed = LivePreview.closedIn full
@@ -215,6 +232,10 @@ messages = describe "Wiki.App.View.LivePreview's messages" $ do
   where
     slidesIn message = (\h -> h.slides) <$> LivePreview.heardOf (decodeUtf8 (toS (encode message)))
     caretIn message = (\h -> (h.line, h.caret)) <$> LivePreview.heardOf (decodeUtf8 (toS (encode message)))
+    heard message = either (panic . toS) identity (LivePreview.heardOf (decodeUtf8 (toS (encode message))))
+    -- The draft after a message, the page saved as a document: as it was
+    -- when the message changes nothing drawn.
+    taken message d = fromMaybe d (LivePreview.heardIn False (heard message) d)
 
 mounted :: Spec
 mounted = describe "Wiki.App.View.LivePreview, mounted on the in-memory DOM" $ do
@@ -340,6 +361,42 @@ mounted = describe "Wiki.App.View.LivePreview, mounted on the in-memory DOM" $ d
       settle rig.view
       present rig.view ".slides-preview" `shouldReturn` False
       panelEntries rig.view `shouldReturn` ["Deck", "One", "Two", "Three"]
+
+  it "renders nothing for a message that changes nothing drawn, and brings the card of a new slide into view" $ do
+    events <- newIORef []
+    bracket (Trace.subscribe (\e -> atomicModifyIORef' events (\es -> (e : es, ())))) identity $ \_ ->
+      withWindowOf False Presentation (Just deck) $ \rig -> do
+        root <- headMay <$> N.childNodes rig.view.container
+        let -- How many times a component of the window changed its state.
+            changes = do
+              es <- readIORef events
+              mine <- filterM (\i -> (\n -> isJust root && (N.toNative <$> n) == root) <$> Trace.rootNode i) (ordNub [e.tag.id | e <- es])
+              pure (length [() | e <- es, e.tag.id `elem` mine, Trace.StateChanged {} <- [e.what]])
+            -- How many times a slide's card was scrolled into view.
+            scrolls n = element rig.view (".slides-preview .slide-frame[data-slide='" <> n <> "']") >>= N.performedOn <&> \ps -> length [() | N.Called "scrollIntoView" <- ps]
+            said message = speak rig.editor message >> settle rig.view
+        -- One slide shown where the whole deck was: its card brought into
+        -- view.
+        said (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (10 :: Int), "caret" .= (10 :: Int), "slides" .= ("slide" :: Text)])
+        cardsShown rig.view `shouldReturn` ["3"]
+        scrolls "3" `shouldReturn` 1
+        -- The caret within that slide: nothing rendered, nothing scrolled.
+        oneSlide <- changes
+        said (object ["line" .= (11 :: Int), "caret" .= (11 :: Int)])
+        changes `shouldReturn` oneSlide
+        scrolls "3" `shouldReturn` 1
+        -- The caret on another slide: rendered, and that card brought into
+        -- view, once.
+        said (object ["line" .= (14 :: Int), "caret" .= (14 :: Int)])
+        cardsShown rig.view `shouldReturn` ["4"]
+        changes >>= (`shouldSatisfy` (> oneSlide))
+        scrolls "4" `shouldReturn` 1
+        -- A document, then its lines alone: nothing rendered.
+        said (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (14 :: Int), "caret" .= (14 :: Int)])
+        present rig.view ".slides-preview" `shouldReturn` False
+        shownDocument <- changes
+        said (object ["line" .= (3 :: Int), "caret" .= (3 :: Int)])
+        changes `shouldReturn` shownDocument
 
   it "keeps the slide shown when the editor goes" $
     withWindowOf False Presentation (Just deck) $ \rig -> do

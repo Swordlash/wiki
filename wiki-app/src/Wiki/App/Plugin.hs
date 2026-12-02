@@ -116,6 +116,7 @@ module Wiki.App.Plugin
   , attr
   , focusElement
   , clearField
+  , putBackField
   )
 where
 
@@ -132,7 +133,7 @@ import Halogen.Subscription (Emitter)
 import Protolude
 import Wiki.Api.Plugins (PluginId (..))
 import Wiki.App.Browser (ReaderClock (..))
-import Wiki.App.Editor.Browser (clearField, focusElement)
+import Wiki.App.Editor.Browser (clearField, focusElement, putBackField)
 import Wiki.App.Plugin.Capability.Assistant (AssistantCapabilities)
 import Wiki.App.Plugin.Host.Ref (PageRef)
 import Wiki.App.Route (Route)

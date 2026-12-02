@@ -106,12 +106,13 @@ import Data.Set qualified as Set
 import Data.Text qualified as T
 import Data.Time (UTCTime, getCurrentTime)
 import Halogen qualified as H
+import Halogen.HTML.Properties qualified as HP
 import Halogen.Machine qualified as Machine
 import Halogen.Subscription qualified as HS
 import Halogen.Sync qualified as Sync
 import Halogen.TH (hh)
 import Protolude hiding (State)
-import Wiki.App.Plugin (Capabilities (..), FieldInput (..), FieldOutput (..), FieldSlot, Local (..), OptionsInput (..), OptionsOutput (..), SecretField (..), Secrets (..), Unavailable (Failed), attr, secretField)
+import Wiki.App.Plugin (Capabilities (..), FieldInput (..), FieldOutput (..), FieldSlot, Local (..), OptionsInput (..), OptionsOutput (..), SecretField (..), Secrets (..), Unavailable (Failed), attr, putBackField, secretField)
 import Wiki.App.Plugin.Assistant.Settings qualified as Settings
 import Wiki.App.Plugin.Capability.Assistant
   ( AssistantApi (..)
@@ -190,6 +191,9 @@ data State m = State
   , scripted :: Bool
   , typedModels :: Map Provider Text
   -- ^ A model typed in the "Another" field, kept while another model is chosen.
+  , modelFields :: Map Provider H.RefLabel
+  -- ^ Each provider's "Another" field, which 'TypedModel' writes when it
+  -- turns a model down.
   , checks :: Map Provider Check
   , listings :: Map Provider Listing
   , otherModels :: Set Provider
@@ -236,7 +240,8 @@ component :: forall query m. (Typeable m, MonadUUID m, MonadUnliftIO m) => H.Com
 component =
   H.mkComponent
     H.ComponentSpec
-      { initialState = \input ->
+      { initialState = \input -> do
+          modelFields <- Map.fromList <$> traverse (\p -> (p,) <$> H.newRefLabel ("assistant-model-" <> providerKey p)) [minBound .. maxBound]
           pure
             State
               { input
@@ -244,6 +249,7 @@ component =
               , secure = True
               , scripted = False
               , typedModels = mempty
+              , modelFields
               , checks = mempty
               , listings = mempty
               , otherModels = mempty
@@ -430,7 +436,7 @@ component =
               {% end %}
             </div>
             {% if other %}
-              <input type="text" class="assistant-model-name" spellcheck="false" placeholder="A model's id" aria-label={{ "Another model of " <> providerLabel p }} value={{ if listed then typedModel else chosen.text }} onValueChange={{ TypedModel p }}>
+              <input type="text" class="assistant-model-name" spellcheck="false" placeholder="A model's id" aria-label={{ "Another model of " <> providerLabel p }} value={{ modelFieldText st s p }} onValueChange={{ TypedModel p }} {{ foldMap (\label -> [HP.ref label]) (Map.lookup p st.modelFields) }}>
             {% end %}
             {{ listingView }}
           </fieldset>
@@ -484,7 +490,6 @@ component =
           Just Listing -> Just [hh|<p class="assistant-listing" role="status">Fetching {{ providerLabel p }}'s models…</p>|]
           Just (Fetched n) -> Just [hh|<p class="assistant-listing assistant-listed" role="status">{{ show n :: Text }} models fetched from {{ providerLabel p }}, {{ show (length choices.recommended + length choices.others) :: Text }} of them offered for a chat.</p>|]
           Just (NotFetched why) -> Just [hh|<p class="error assistant-listing assistant-not-listed" role="alert">The list of models could not be fetched. {{ why }}</p>|]
-        typedModel = Map.findWithDefault "" p st.typedModels
         effortName e = if e == defaultEffort then e <> " (default)" else e
         -- The service and the model cannot change while a key is tested,
         -- so that the key kept is the one tested at that address.
@@ -581,11 +586,18 @@ component =
       ChooseModel p m -> do
         happen (Settings.Changed (withModel p m))
         modify (\st -> st {checks = Map.delete p st.checks, otherModels = Set.delete p st.otherModels})
+      -- A model left blank keeps the model chosen, and so does one typed
+      -- as the model chosen with spaces around it. Neither changes the
+      -- value the field renders, so the render does not write the field:
+      -- the field is given the model kept here.
       TypedModel p m -> do
         modify (\st -> st {typedModels = Map.insert p m st.typedModels})
         unless (T.null (T.strip m)) $ do
           happen (Settings.Changed (withModel p m))
           modify (\st -> st {checks = Map.delete p st.checks})
+        st <- get
+        for_ ((,) <$> Settings.settings (Machine.current st.machine) <*> Map.lookup p st.modelFields) $ \(s, label) ->
+          H.getRef label >>= traverse_ (H.liftEffect . putBackField m (modelFieldText st s p))
       Test p ->
         gets (\st -> Settings.settings (Machine.current st.machine)) >>= \case
           Just s | Right r <- readyFor p s -> do
@@ -704,6 +716,17 @@ component =
 -- check is out; and the key is kept with that service ('checkFor').
 serviceBinding :: Provider -> Settings -> Text
 serviceBinding p s = serviceText (serviceFor p s)
+
+-- | The text a provider's "Another" field shows: the model chosen, or,
+-- while the model chosen is one of the list's, the text typed in the
+-- field last.
+modelFieldText :: State m -> Settings -> Provider -> Text
+modelFieldText st s p = if listed then Map.findWithDefault "" p st.typedModels else chosen.text
+  where
+    ps = settingsOf p s
+    choices = modelChoices p ps
+    chosen = chosenModel p ps
+    listed = chosen `elem` map (\m -> m.id) (choices.recommended <> choices.others)
 
 -- | The model a key is tested with: the one chosen, if the provider's
 -- list has it, else the list's first.

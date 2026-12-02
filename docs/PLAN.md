@@ -2916,6 +2916,29 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   fixed in (5): a list of the pages is dropped when the reader changed
   since it was asked, and typing in the form renders nothing unless it
   clears a problem shown.
+  **(5) merged, #415 (2026-12-02; four rounds, the last not clean,
+  merged on the owner's word: "Scalmy i skupmy się na moich
+  uwagach").** As built it is the contract below with one more binding:
+  the write is also bound to the version of the month's page that came
+  back with the text of the read (`ExactlyAt page version words`, a
+  third case of `Target`; the host checks it after its fresh read in
+  every try and refuses, and a conflict followed by a read of another
+  version refuses instead of starting again), since a row deleted and
+  an identical one appended give the same bytes back. A Save that
+  changes no field writes nothing. Left: the sheet's settings changing
+  between the host's read of the sheet and its save of the month's page
+  (checked before the save, not in its transaction, as the sheet's kind
+  is); a month's page made a template by someone else refuses a
+  correction, but the sheet goes on counting it and offers a retry that
+  fails again, until the pages are listed again; a refusal caused by
+  settings this tab has not heard of offers "Try again", refused again
+  until the sheet is loaded again; a refused correction or delete holds
+  Edit and Delete on its page until it is discarded; category and
+  payer cells are shown as plain text, so a spoiler in them is visible;
+  the reader's own add to a month closes their open correction form on
+  that month and loses what was typed in it; hand-typed padding of a
+  corrected row is lost. Budget's sixth pull request (settings from the
+  sheet) is not started and waits for the owner.
   **(5), correcting and deleting an expense: the contract (2026-12-02,
   before it is built).** Edit and Delete on a readable row of the list,
   for everyone who may edit the page; a reader who is not an
@@ -3472,6 +3495,21 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   reproduction in a real browser (a click on a closed row's header, a
   click in an open row's text, a click in another open row) and fixes
   what lets the cursor go undrawn, with that reproduction as its test.
+- **WP5.146 A slide's footnote is shown with the text that refers to
+  it (the owner, 2026-12-02: a footnote on a slide that appears only
+  when its text does, with pauses).** A slide may hold footnotes
+  today: those it refers to are placed at its end (`withFootnotes` in
+  `Wiki.Core.Slides`), as one block, which `cutSteps` shows from the
+  step of the slide's last pause: later than a text shown from an
+  earlier step, and before a text in an incremental list's later item.
+  The Beamer PDF shows a footnote with the text it is in. The
+  contract: in the browser each footnote of a slide is shown from the
+  step its first reference on that slide is shown from, as in the PDF
+  (so that one page of the PDF is still one step of the browser); a
+  footnote no text of the slide refers to (placed on the last slide)
+  is shown from the slide's first step; the rule above the notes and
+  their numbers are as now. Pure, in `wiki-core`, with properties
+  beside the steps' own.
 - **WP5.140 What a load may show while a sign-out is out (found by
   #407, 2026-12-01; on `main` before it).** `sealScreen` drops the
   reads out at that moment only. A `reload` asked while the

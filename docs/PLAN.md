@@ -3466,8 +3466,30 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   build's time with one more package that has quotes (GHC runs with
   `-j` there, and the project's own comment says local packages
   building together overlap); a pure suite run under Node linking a
-  library with a `jsFields` or `browserJS` splice (steps 3 and 4). (1)
-  starts after #415 merges, which touches the budget's files.
+  library with a `jsFields` or `browserJS` splice (steps 3 and 4).
+  **(1) merged, #419 (2026-12-02; three rounds, the last with findings
+  on the new check only, merged on the owner's word).** As built:
+  `wiki-plugin-budget` holds `Wiki.Plugin.Budget.Format`, `.Amount`,
+  `.Sums` and `.Machine`, depends on `wiki-core` alone, and has two
+  suites, the pure one run on wasm too and the machine's native, which
+  the nightly's search of machines runs. On wasm the package builds
+  beside `wiki-api` after `wiki-core`, off the critical path.
+  `Test.PluginImports` reads every package of `cabal.project` and every
+  component of each with Cabal's own parser (`Test.Cabal`, shared with
+  `Test.Licence`): a plugin's package depends, of the local ones, on
+  `wiki-core` and itself only; of the others only `wiki-app` may depend
+  on a plugin's package; a plugin's library modules live under
+  `Wiki.Plugin.<Name>`. AGENTS.md says where a plugin's code lives.
+  **Carried into (2), which extends that test for the interface's
+  package (round 3's findings, none a fault of the moved code):** an
+  unindented comment inside `packages:` ends the list the test reads;
+  an import with a package qualifier is not recognised; a library's
+  `reexported-modules` alias is not held to the namespace; two
+  libraries of one plugin sharing a source directory are counted twice
+  and fail the test wrongly; `build-tool-depends` on a local package is
+  not counted. Also left: the README's and AGENTS.md's sentences on a
+  view's native tests still name `wiki-app-test` for machines;
+  `wiki-core-test`'s budget of time on wasm was not lowered.
 - **WP5.144 The detached preview shows a presentation as slides (the
   owner, 2026-12-02: "Czy detached preview prezentacji nie powinno
   pokazywać prezentacji? Tylko side by side pokazuje").** Left out by

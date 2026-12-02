@@ -172,6 +172,38 @@ function wiki_test_slide_row_caret(index) {
   return JSON.stringify({ focus, head, faults });
 }
 
+// The editor's preview pane scrolled to its end, as an author scrolls it
+// to a slide's notes: how far it scrolled.
+function wiki_test_preview_to_end() {
+  const pane = document.querySelector(".editor-preview");
+  if (!pane) return 0;
+  pane.scrollTop = pane.scrollHeight;
+  return pane.scrollTop;
+}
+
+// Where the editor's preview pane is, as JSON {shown, top, past, margin,
+// gutter}: the numbers (from 1) of the cards shown in it; where the top of
+// the card numbered `slide` is below the pane's top (negative when it is
+// above, out of sight), how far the pane can be scrolled below that
+// card's foot, and the card's bottom margin, which the pane may scroll
+// past; and the pane's
+// scrollbar-gutter, which says whether the room of its scrollbar is kept
+// when it does not scroll. The browser the tests run in hides its
+// scrollbars, which then take no room: what that room does to the cards'
+// scale cannot be seen there.
+function wiki_test_preview_pane(slide) {
+  const pane = document.querySelector(".editor-preview");
+  const frames = [...(pane?.querySelectorAll(".slides-preview .slide-frame") ?? [])];
+  const shown = frames.flatMap((frame, i) => (frame.classList.contains("slide-offstage") ? [] : [i + 1]));
+  const card = pane?.querySelector(`.slides-preview .slide-frame[data-slide="${slide}"]`);
+  const gutter = pane ? getComputedStyle(pane).scrollbarGutter : "";
+  if (!pane || !card) return JSON.stringify({ shown, top: 0, past: 0, margin: 0, gutter });
+  const box = pane.getBoundingClientRect();
+  const own = card.getBoundingClientRect();
+  const foot = own.bottom - box.top + pane.scrollTop;
+  return JSON.stringify({ shown, top: own.top - box.top, past: pane.scrollHeight - foot, margin: parseFloat(getComputedStyle(card).marginBottom), gutter });
+}
+
 // Where in the row at an index a click on the middle of its text puts the
 // cursor, as the row's CodeMirror reads that point (UTF-16 units: the
 // tests click in ASCII); -1 without the row.

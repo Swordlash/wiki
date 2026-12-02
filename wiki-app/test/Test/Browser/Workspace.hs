@@ -40,6 +40,8 @@ $( browserJS
      , ("js_live_send_slides", "wiki_test_live_send_slides", Safe, [t|JSText -> JSText -> Int -> JSText -> IO ()|])
      , ("js_live_caret", "wiki_test_live_caret", Safe, [t|Int -> IO ()|])
      , ("js_live_close", "wiki_test_live_close", Safe, [t|IO ()|])
+     , ("js_live_to_end", "wiki_test_live_to_end", Safe, [t|IO Double|])
+     , ("js_live_card_top", "wiki_test_live_card_top", Safe, [t|Int -> IO Double|])
      , ("js_live_cursor", "wiki_test_live_cursor", Safe, [t|Int -> IO ()|])
      , ("js_history_back", "wiki_test_history_back", Safe, [t|IO ()|])
      , ("js_scrolled", "wiki_test_live_scrolled", Safe, [t|JSText -> IO Double|])
@@ -360,6 +362,26 @@ spec m = do
     box ".live-preview .slide-frame[data-slide='3']" >>= \case
       [cardTop, cardBottom, windowSize] -> (cardTop, cardBottom, windowSize) `shouldSatisfy` (\(t, b, h) -> b > t && t >= (0 :: Double) && t < h)
       found -> expectationFailure ("no card of the third slide: " <> show found)
+    -- The same with the whole deck shown: the window, scrolled down to the
+    -- notes of the caret's slide, goes to the top of the next slide when
+    -- the caret goes there.
+    unsafeIOToPageM (js_live_send_slides (toJSText notesDeck) (toJSText "Deck") (lineOf "[[/notes]]") (toJSText "\"deck\""))
+    -- The new text shown this way, the caret in the second slide.
+    eventually $ do
+      length <$> findAll deck ".live-preview .slide-notes" `shouldReturn` 2
+      length <$> findAll deck ".live-preview .slide-offstage" `shouldReturn` 0
+      find deck ".live-preview .slides-preview" >>= (`getAttribute` "data-cursor-slide") >>= (`shouldBe` Just "2")
+    settle
+    unsafeIOToPageM js_live_to_end >>= (`shouldSatisfy` (> 0))
+    -- Scrolled past the top of the cursor's slide.
+    unsafeIOToPageM (js_live_card_top 2) >>= (`shouldSatisfy` (< 0))
+    unsafeIOToPageM (js_live_send_slides (toJSText notesDeck) (toJSText "Deck") (lineOf "## Two") (toJSText "\"deck\""))
+    -- The message is heard outside the program: once the preview has
+    -- rendered the caret's new slide, the card is read once, which a
+    -- render's own changes to the cards bring into sight.
+    eventually $ find deck ".live-preview .slides-preview" >>= (`getAttribute` "data-cursor-slide") >>= (`shouldBe` Just "3")
+    settle
+    unsafeIOToPageM (js_live_card_top 3) >>= (`shouldSatisfy` (\t -> t >= -1 && t < 360))
     unmount deck
     unsafeIOToPageM js_live_stop
   where
@@ -372,6 +394,12 @@ spec m = do
     noted = T.intercalate "\n" (["# Deck", "", "By me.", ""] <> concat [["## " <> t, "", body, "", "[[!notes]]", ""] <> concat [["Note " <> show n <> " of " <> t <> ".", ""] | n <- [1 .. 40 :: Int]] <> ["[[/notes]]", ""] | (t, body) <- [("One", "First."), ("Two", "Second."), ("Three", "Third.")]])
     -- The number of the first line of a text that is this one.
     lineIn text l = 1 + length (takeWhile (/= l) (T.splitOn "\n" text))
+    -- A presentation of three slides whose second and third have notes
+    -- taller than the window.
+    notesDeck = T.intercalate "\n" (["# Deck", "", "## One", "", "First."] <> notes <> ["", "## Two", "", "Second."] <> notes)
+    -- The line, from 1, a text starts on in 'notesDeck', the first time.
+    lineOf line = 1 + T.count "\n" (fst (T.breakOn line notesDeck))
+    notes = ["", "[[!notes]]"] <> intersperse "" (replicate 24 "Two paths that end at the same price can pay very different amounts, depending on where the price was along the way.") <> ["[[/notes]]"]
     -- Sixty sections, each a heading and a paragraph: four lines each.
     long = T.concat ["## Section " <> show n <> "\n\nSome text of section " <> show n <> ".\n\n" | n <- [1 .. 60 :: Int]]
     -- The same under the page's title line, which the editor keeps.

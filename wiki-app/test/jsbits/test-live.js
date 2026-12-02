@@ -107,3 +107,29 @@ function wiki_test_live_scrolled(selector) {
   return element ? element.scrollTop : -1;
 }
 
+
+// What scrolls the window's preview: the nearest element around its cards
+// that scrolls, as jsbits/slide-fit.js's follow of the cursor's slide finds
+// it, or the page.
+function wikiTestLiveScroller() {
+  let scroller = document.querySelector(".live-preview .slides-preview")?.parentElement ?? null;
+  while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+  return scroller ?? document.scrollingElement;
+}
+
+// The window's preview scrolled to its end, as a reader scrolls it down to
+// a slide's notes: how far it scrolled.
+function wiki_test_live_to_end() {
+  const scroller = wikiTestLiveScroller();
+  scroller.scrollTop = scroller.scrollHeight;
+  return scroller.scrollTop;
+}
+
+// How far below the top of what scrolls the window's preview the card of
+// the slide numbered `slide` (from 1) is; NaN without that card.
+function wiki_test_live_card_top(slide) {
+  const card = document.querySelector(`.live-preview .slide-frame[data-slide="${slide}"]`);
+  const scroller = wikiTestLiveScroller();
+  const top = scroller === document.scrollingElement ? 0 : scroller.getBoundingClientRect().top;
+  return card ? card.getBoundingClientRect().top - top : NaN;
+}

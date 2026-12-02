@@ -59,6 +59,8 @@ $( browserJS
      , ("js_cm_selection", "wiki_test_cm_selection", Safe, [t|JSText -> IO JSText|])
      , ("js_cm_drag", "wiki_test_cm_drag", Safe, [t|JSText -> Int -> Int -> Int -> IO JSText|])
      , ("js_cm_double_click", "wiki_test_cm_double_click", Safe, [t|JSText -> JSText -> IO Bool|])
+     , ("js_preview_to_end", "wiki_test_preview_to_end", Safe, [t|IO Double|])
+     , ("js_preview_pane", "wiki_test_preview_pane", Safe, [t|Int -> IO JSText|])
      , ("js_drop_filePromise", "wiki_test_drop_file", Safe, [t|JSText -> JSText -> JSText -> JSText -> IO (Promise ())|])
      , ("js_pastePromise", "wiki_test_paste", Safe, [t|JSText -> JSText -> JSText -> JSText -> JSText -> IO (Promise Bool)|])
      , ("js_row_text", "wiki_test_slide_row_text", Safe, [t|Int -> IO JSText|])
@@ -1363,6 +1365,50 @@ spec m = readsOnce Idle $ do
     waitQuiet
     selectsByPointer masterText "Second" (secondStart, secondStart + 6) (twoStart + T.length "## Two", secondStart + T.length "Second.")
 
+  -- The preview beside the text keeps the cursor's slide in sight. Slide
+  -- by slide it shows that slide alone: scrolled down to a slide's notes,
+  -- it kept that place when the cursor went to another slide, and the
+  -- cards not shown, laid out off the pane from its top, let it scroll
+  -- past the card shown, so that the author saw the foot of the slide, or
+  -- nothing. In the raw Markdown it shows the whole deck, and did not
+  -- follow the cursor at all: the slides have no marks of their lines,
+  -- which the follow of a document looks for.
+  it "shows the cursor's slide from its top in the preview beside the text when the cursor goes to another slide, slide by slide and in the raw Markdown" $ runPage $ do
+    let lineAt line = T.length (fst (T.breakOn line notesDeck))
+    (ui, _) <- openDeck notesDeck
+    find ui ".editor-side-by-side" >>= click
+    -- The cursor starts in the second slide, under the title line.
+    openTitles ui `shouldReturn` ["Notes"]
+    rowSelect 1 3 3
+    waitQuiet
+    (\p -> p.shown) <$> previewPane 2 `shouldReturn` [2]
+    -- The pane scrolled to the slide's notes, as the author scrolls it.
+    unsafeIOToPageM js_preview_to_end >>= (`shouldSatisfy` (> 0))
+    rowHeader ui "Four" >>= click
+    rowSelect 3 3 3
+    waitQuiet
+    pane <- previewPane 4
+    pane.shown `shouldBe` [4]
+    pane.top `shouldSatisfy` (\t -> t >= -1 && t <= 1)
+    pane.past `shouldSatisfy` (<= pane.margin + 1)
+    -- The room of the pane's scrollbar is kept, so that the cards' scale,
+    -- which follows the width inside the pane, does not change as the
+    -- scrollbar comes and goes: at the threshold where the cards' height
+    -- makes the pane scroll, it changed at every frame (WP5.145).
+    pane.gutter `shouldBe` "stable"
+    -- The whole deck, in the raw Markdown: the cursor in the second
+    -- slide, the pane scrolled to its end, then the cursor on the fourth
+    -- slide's heading.
+    modeButton ui "Raw" >>= click
+    waitQuiet
+    selectText ui (lineAt "Body.") (lineAt "Body.")
+    waitQuiet
+    (\p -> p.shown) <$> previewPane 2 `shouldReturn` [1, 2, 3, 4]
+    unsafeIOToPageM js_preview_to_end >>= (`shouldSatisfy` (> 0))
+    selectText ui (lineAt "## Four") (lineAt "## Four")
+    waitQuiet
+    (\p -> p.top) <$> previewPane 4 >>= (`shouldSatisfy` (\t -> t >= -1 && t <= 1))
+
   -- The editor's search over the whole text (WP5.103b), slide by slide.
   it "searches the whole presentation from a row with Ctrl+F: the closed rows' headers count their matches, Enter opens the closed row of the next with it selected and in sight, the rows open before stay open, and Escape gives the focus to the match, past an emoji" $ runPage $ do
     (ui, _) <- openDeck searchDeck
@@ -2240,6 +2286,15 @@ spec m = readsOnce Idle $ do
 deck :: Text
 deck = T.intercalate "\n" ["# Deck", "", "By me.", "", "## One", "", "First.", "", "## Two", "", "Second.", "", "## Three", "", "Third."]
 
+-- | A presentation whose second and fourth slides have notes longer than
+-- the preview beside the rows is tall.
+notesDeck :: Text
+notesDeck =
+  T.intercalate "\n" (["# Deck", "", "## Notes", "", "Body."] <> notes <> ["", "## Three", "", "Third."] <> ["", "## Four", "", "Fourth."] <> notes)
+  where
+    paragraph = "An Asian call option pays the average price of the underlying over the trade's life minus the strike, rather than the price at maturity minus the strike. Two paths that end at the same price can pay very different amounts, depending on where the price was along the way."
+    notes = ["", "[[!notes]]", paragraph, "", paragraph, "", paragraph, "[[/notes]]"]
+
 -- | Where the line "## Two" and the line "Second." start in 'deck'.
 twoStart, secondStart :: Int
 twoStart = T.length (fst (T.breakOn "## Two" deck))
@@ -2538,6 +2593,22 @@ rowCaret :: Int -> PageM s Caret
 rowCaret i = do
   json <- unsafeIOToPageM (fromJSText <$> js_row_caret i)
   maybe (expectationFailure ("no caret read: " <> toS json)) pure (decodeStrict (encodeUtf8 json))
+
+-- | 'Pane' is where the editor's preview pane is (test-slides.js's
+-- wiki_test_preview_pane): the cards shown in it, by their numbers from
+-- 1; where the top of the card asked about is below the pane's top, how
+-- far the pane can be scrolled below its foot, and its bottom margin; and
+-- the pane's scrollbar-gutter.
+data Pane = Pane {shown :: [Int], top :: Double, past :: Double, margin :: Double, gutter :: Text}
+  deriving stock (Show)
+
+instance FromJSON Pane where
+  parseJSON = withObject "Pane" $ \o -> Pane <$> o .: "shown" <*> o .: "top" <*> o .: "past" <*> o .: "margin" <*> o .: "gutter"
+
+previewPane :: Int -> PageM s Pane
+previewPane slide = do
+  json <- unsafeIOToPageM (fromJSText <$> js_preview_pane slide)
+  maybe (expectationFailure ("no pane read: " <> toS json)) pure (decodeStrict (encodeUtf8 json))
 
 -- | 'Shown' is a CodeMirror's selection, anchor and head, and the page's
 -- selection in its text, which is what the browser draws: nothing when

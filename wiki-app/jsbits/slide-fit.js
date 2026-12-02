@@ -155,3 +155,54 @@ function wiki_fit_stop(id) {
 function wiki_fit_again(id) {
   wikiFitAgain.get(id)?.();
 }
+
+// The slide the cursor is in kept in sight, in the editor's preview of a
+// presentation and in the preview in a window of its own, whether or not
+// their cards are measured. The number, from 1, of that slide is the cards'
+// element's data-cursor-slide, which Wiki.App.View.Preview renders with
+// data-cursor-slide-is, what tells that slide from another of the same
+// number. When either changes, or its card comes into sight (a render
+// shows another slide), what scrolls the cards goes to that card's top. A
+// render that shows another slide comes after the cursor's line was told,
+// so it is watched for here, in the render's own changes to the element,
+// and not scrolled to when the line is told. Until then the pane kept the
+// place it had in the slide before: scrolled down to that slide's notes, it
+// showed the foot of the next slide, or nothing. The number to stop with.
+const wikiSlideFollows = new Map();
+
+function wiki_slides_follow(root) {
+  const id = ++wikiFitNext;
+  let followed = "";
+  const follow = () => {
+    const number = root.dataset.cursorSlide ?? "";
+    // The slide by its number and what tells it from another slide that
+    // comes to have that number (data-cursor-slide-is): the next slide,
+    // after the one shown is deleted, is brought into view too.
+    const wanted = `${number} ${root.dataset.cursorSlideIs ?? ""}`;
+    if (wanted === followed || number === "" || !root.isConnected) return;
+    // The deck's own cards, the element's children: a slide's own HTML may
+    // hold an element of that class.
+    const card = [...root.children].find((child) => child.classList.contains("slide-frame") && child.dataset.slide === number);
+    // A card off the pane, or a pane not shown, is hidden: nothing to go to
+    // yet.
+    if (!card || getComputedStyle(card).visibility !== "visible") return;
+    followed = wanted;
+    // The element the cards scroll in (the editor's pane), whether or not it
+    // has anything to scroll now; with none, the window (the preview in a
+    // window of its own).
+    let scroller = root.parentElement;
+    while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+    if (scroller) scroller.scrollTop += card.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    else card.scrollIntoView({ block: "start" });
+  };
+  const slides = new MutationObserver(follow);
+  slides.observe(root, { subtree: true, attributes: true, attributeFilter: ["class", "data-cursor-slide", "data-cursor-slide-is"] });
+  follow();
+  wikiSlideFollows.set(id, () => slides.disconnect());
+  return id;
+}
+
+function wiki_slides_follow_stop(id) {
+  wikiSlideFollows.get(id)?.();
+  wikiSlideFollows.delete(id);
+}

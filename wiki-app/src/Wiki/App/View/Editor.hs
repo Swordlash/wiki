@@ -1096,6 +1096,13 @@ previewSlides st work
   | slidesShown st || st.oneSlide = Just (Preview.SlideAt (fromMaybe 0 (Slides.slideAtLine st.checked.slides st.cursorAt)))
   | otherwise = Just Preview.WholeDeck
 
+-- | The slide the cursor is in, for the preview, which keeps that slide in
+-- sight: 'Nothing' for a document.
+cursorSlideOf :: State -> Work -> Maybe Preview.InSight
+cursorSlideOf st work
+  | work.page.kind /= Kind.Presentation = Nothing
+  | otherwise = Just (Preview.inSight st.checked.slides st.cursorAt)
+
 -- | The title a new slide gets, selected so that typing replaces it.
 newSlideTitle :: Text
 newSlideTitle = "New slide"
@@ -1727,7 +1734,7 @@ component =
           Just
             [hh|
               <div class="editor-preview" aria-label="Preview">
-                {{ HH.slot "preview" () Preview.component Preview.Input {place = placeOf st.input work, title = work.shownTitle, body = work.shownBody, titled = True, slides = previewSlides st work, measureFits = True} FromPreview }}
+                {{ HH.slot "preview" () Preview.component Preview.Input {place = placeOf st.input work, title = work.shownTitle, body = work.shownBody, titled = True, slides = previewSlides st work, measureFits = True, cursorSlide = cursorSlideOf st work} FromPreview }}
               </div>
             |]
       | otherwise = Nothing

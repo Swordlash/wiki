@@ -347,9 +347,7 @@ mounted = describe "Wiki.App.View.LivePreview, mounted on the in-memory DOM" $ d
       settle rig.view
       cardsShown rig.view `shouldReturn` ["3"]
       -- The whole deck shown in the editor. The window shows every card,
-      -- and does not scroll to the cursor's: the cards have no markers of
-      -- their lines, and the editor's own preview does not scroll to it
-      -- either.
+      -- and keeps the caret's in view (the next example).
       speak rig.editor (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (14 :: Int), "slides" .= ("deck" :: Text)])
       settle rig.view
       cardsShown rig.view `shouldReturn` ["1", "2", "3", "4"]
@@ -368,7 +366,7 @@ mounted = describe "Wiki.App.View.LivePreview, mounted on the in-memory DOM" $ d
       present rig.view ".slides-preview" `shouldReturn` False
       panelEntries rig.view `shouldReturn` ["Deck", "One", "Two", "Three"]
 
-  it "renders nothing for a message that changes nothing drawn, and brings the card of a new slide into view" $ do
+  it "renders nothing for a message that changes nothing drawn, and names the caret's slide to keep in view when it changes, one slide shown or the whole deck" $ do
     events <- newIORef []
     bracket (Trace.subscribe (\e -> atomicModifyIORef' events (\es -> (e : es, ())))) identity $ \_ ->
       withWindowOf False Presentation (Just deck) $ \rig -> do
@@ -378,25 +376,46 @@ mounted = describe "Wiki.App.View.LivePreview, mounted on the in-memory DOM" $ d
               es <- readIORef events
               mine <- filterM (\i -> (\n -> isJust root && (N.toNative <$> n) == root) <$> Trace.rootNode i) (ordNub [e.tag.id | e <- es])
               pure (length [() | e <- es, e.tag.id `elem` mine, Trace.StateChanged {} <- [e.what]])
-            -- How many times a slide's card was scrolled into view.
-            scrolls n = element rig.view (".slides-preview .slide-frame[data-slide='" <> n <> "']") >>= N.performedOn <&> \ps -> length [() | N.Called "scrollIntoView" <- ps]
+            -- The slide the preview keeps in view: its cards' element
+            -- names it, and jsbits/slide-fit.js, which the browser runs,
+            -- scrolls its card into view when it changes.
+            kept = element rig.view ".slides-preview" >>= N.attribute "data-cursor-slide"
+            -- What tells that slide from another of the same number.
+            keptIs = element rig.view ".slides-preview" >>= N.attribute "data-cursor-slide-is"
             said message = speak rig.editor message >> settle rig.view
-        -- One slide shown where the whole deck was: its card brought into
-        -- view.
+        -- One slide shown where the whole deck was: its card kept in view.
         said (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (10 :: Int), "caret" .= (10 :: Int), "slides" .= ("slide" :: Text)])
         cardsShown rig.view `shouldReturn` ["3"]
-        scrolls "3" `shouldReturn` 1
-        -- The caret within that slide: nothing rendered, nothing scrolled.
+        kept `shouldReturn` Just "3"
+        -- The caret within that slide: nothing rendered.
         oneSlide <- changes
         said (object ["line" .= (11 :: Int), "caret" .= (11 :: Int)])
         changes `shouldReturn` oneSlide
-        scrolls "3" `shouldReturn` 1
-        -- The caret on another slide: rendered, and that card brought into
-        -- view, once.
+        kept `shouldReturn` Just "3"
+        -- The caret on another slide: rendered, and that card kept in view.
         said (object ["line" .= (14 :: Int), "caret" .= (14 :: Int)])
         cardsShown rig.view `shouldReturn` ["4"]
         changes >>= (`shouldSatisfy` (> oneSlide))
-        scrolls "4" `shouldReturn` 1
+        kept `shouldReturn` Just "4"
+        -- The whole deck: the caret on another slide is rendered, and that
+        -- card kept in view; within it, nothing is rendered.
+        said (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (14 :: Int), "caret" .= (14 :: Int), "slides" .= ("deck" :: Text)])
+        cardsShown rig.view `shouldReturn` ["1", "2", "3", "4"]
+        kept `shouldReturn` Just "4"
+        wholeDeck <- changes
+        said (object ["line" .= (15 :: Int), "caret" .= (15 :: Int)])
+        changes `shouldReturn` wholeDeck
+        said (object ["line" .= (10 :: Int), "caret" .= (10 :: Int)])
+        changes >>= (`shouldSatisfy` (> wholeDeck))
+        kept `shouldReturn` Just "3"
+        -- The third slide deleted, the caret in the one that takes its
+        -- number: the same number, another slide, brought into view.
+        twoIs <- keptIs
+        let withoutTwo = take 8 deck <> drop 12 deck
+        said (object ["text" .= T.unlines withoutTwo, "title" .= ("Deck" :: Text), "line" .= (10 :: Int), "caret" .= (10 :: Int), "slides" .= ("deck" :: Text)])
+        cardsShown rig.view `shouldReturn` ["1", "2", "3"]
+        kept `shouldReturn` Just "3"
+        keptIs >>= (`shouldSatisfy` (\threeIs -> isJust threeIs && threeIs /= twoIs))
         -- A document, then its lines alone: nothing rendered.
         said (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (14 :: Int), "caret" .= (14 :: Int)])
         present rig.view ".slides-preview" `shouldReturn` False

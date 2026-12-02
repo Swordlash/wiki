@@ -11,6 +11,9 @@ module Wiki.App.SlideFit
   , watchFits
   , stopFits
   , measureAgain
+  , SlideFollow
+  , followSlides
+  , stopFollowing
   )
 where
 
@@ -24,6 +27,8 @@ $( browserJS
      [ ("js_fit_watch", "wiki_fit_watch", Safe, [t|Element -> Callback -> IO Int|])
      , ("js_fit_stop", "wiki_fit_stop", Safe, [t|Int -> IO ()|])
      , ("js_fit_again", "wiki_fit_again", Safe, [t|Int -> IO ()|])
+     , ("js_slides_follow", "wiki_slides_follow", Safe, [t|Element -> IO Int|])
+     , ("js_slides_follow_stop", "wiki_slides_follow_stop", Safe, [t|Int -> IO ()|])
      ]
  )
 
@@ -53,3 +58,21 @@ stopFits (FitWatch i callback) = liftIO (js_fit_stop i >> freeCallback callback)
 -- name changed for the same colours), and nothing else would measure.
 measureAgain :: (MonadIO m) => FitWatch -> m ()
 measureAgain (FitWatch i _) = liftIO (js_fit_again i)
+
+-- | 'SlideFollow' is the keeping in sight of the slide the cursor is in,
+-- in an element of slide cards (@jsbits/slide-fit.js@): its number there.
+-- The element says which slide by its @data-cursor-slide@; when that
+-- changes, or the slide's card comes into sight, what the cards scroll in
+-- goes to that card's top. It runs whether or not the cards are measured.
+newtype SlideFollow = SlideFollow Int
+
+-- | Start keeping the cursor's slide in sight in an element. Natively
+-- there is no browser, and nothing to scroll.
+followSlides :: (MonadIO m) => Element -> m (Maybe SlideFollow)
+followSlides element
+  | inBrowser = liftIO (Just . SlideFollow <$> js_slides_follow element)
+  | otherwise = pure Nothing
+
+-- | Stop keeping it in sight.
+stopFollowing :: (MonadIO m) => SlideFollow -> m ()
+stopFollowing (SlideFollow i) = liftIO (js_slides_follow_stop i)

@@ -26,6 +26,8 @@
 module Wiki.App.View.Preview
   ( Input (..)
   , Slides (..)
+  , InSight (..)
+  , inSight
   , Output (..)
   , component
 
@@ -49,7 +51,7 @@ import Wiki.App.Backend.Notifications (MonadNotifications)
 import Wiki.App.Browser (ArticleLink, followArticleLink)
 import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Islands qualified as Islands
-import Wiki.App.SlideFit (FitWatch, measureAgain, stopFits, watchFits)
+import Wiki.App.SlideFit (FitWatch, SlideFollow, followSlides, measureAgain, stopFits, stopFollowing, watchFits)
 import Wiki.App.View.Body (IslandSlots, Place (..))
 import Wiki.App.View.Body qualified as Body
 import Wiki.App.View.Common (Context (..))
@@ -57,7 +59,7 @@ import Wiki.App.View.Slides (deckClasses, slideCard)
 import Wiki.Core.Markdown (parseMarkdown)
 import Wiki.Core.Markdown.Ast (mentions)
 import Wiki.Core.Markdown.Render (IslandKey)
-import Wiki.Core.Slides (Deck (..), Fit (..), Slide (..), deckOf, fitOf, showingStep)
+import Wiki.Core.Slides (Deck (..), Fit (..), Slide (..), SlideSpan (..), deckOf, fitOf, showingStep, slideAtLine)
 
 -- | The preview's input: the draft's title and Markdown, the place it is
 -- read in, and, for a presentation, which of its slides are shown.
@@ -79,7 +81,26 @@ data Input = Input
   -- window of its own does not: its cards are as wide as its column, sized
   -- by the stylesheet alone (@slides-fluid@), as a viewer's in a page is,
   -- and nothing measures them.
+  , cursorSlide :: Maybe InSight
+  -- ^ The slide the cursor is in, when it is known ('inSight'). When it
+  -- changes, or when its card comes into sight, the preview is scrolled to
+  -- that card's top (@jsbits/slide-fit.js@, which reads it from the cards'
+  -- element).
   }
+
+-- | 'InSight' is the slide the preview keeps in sight, the cursor's: its
+-- number, from 1, which finds its card, and what tells it from another
+-- slide that comes to have that number (the next one, after this one is
+-- deleted): the line it starts on and its title. A change of either brings
+-- its card into view.
+data InSight = InSight {number :: Int, identity :: Text}
+  deriving stock (Eq, Show)
+
+-- | The slide a line is in, among a text's slides ('Wiki.Core.Slides.slideSpans').
+inSight :: [SlideSpan] -> Int -> InSight
+inSight spans line =
+  let i = fromMaybe 0 (slideAtLine spans line)
+   in InSight {number = i + 1, identity = maybe "" (\sp -> show sp.from <> " " <> sp.title) (atMay spans i)}
 
 -- | Which slides of a presentation the preview shows (WP5.97 of
 -- docs/PLAN.md), each as a card of the slide's shape and look, with its
@@ -102,6 +123,9 @@ data State = State
   -- ^ A presentation's cards, which are measured.
   , watch :: Maybe FitWatch
   -- ^ The measuring of a presentation's cards, once started.
+  , follow :: Maybe SlideFollow
+  -- ^ The keeping in sight of the cursor's slide among a presentation's
+  -- cards, once started, measured or not.
   , measured :: Maybe (Text, [Fit])
   -- ^ Whether each slide fits, by its place in the deck, and the text it
   -- was measured for.
@@ -154,7 +178,7 @@ component =
     H.ComponentSpec
       { initialState = \input -> do
           root <- H.newRefLabel "slides-preview"
-          pure State {input, parsed = parse input.body, known = Body.noPeople, root, watch = Nothing, measured = Nothing}
+          pure State {input, parsed = parse input.body, known = Body.noPeople, root, watch = Nothing, follow = Nothing, measured = Nothing}
       , render
       , eval =
           H.mkEval
@@ -167,7 +191,7 @@ component =
       }
   where
     render :: State -> H.ComponentHTML Action IslandSlots m
-    render st@State {input = Input {place, title, body, titled, slides, measureFits}, known} = case slides of
+    render st@State {input = Input {place, title, body, titled, slides, measureFits, cursorSlide}, known} = case slides of
       Nothing ->
         [hh|
           <div class="preview">{% if titled %}{{ Body.heading title body }}{% end %}{{ Body.articleLines FollowLink FromIsland (Body.withPeople known.found place) body }}</div>
@@ -190,7 +214,7 @@ component =
               _ -> []
             fitAt n = fromMaybe Unmeasured (atMay fits (n - 1))
          in [hh|
-              <div ref={{ st.root }} class="preview slides-preview {{ deckClasses d }}{% if not measureFits %} slides-fluid{% end %}" {{ Body.followingLinks FollowLink withPlace }}>
+              <div ref={{ st.root }} class="preview slides-preview {{ deckClasses d }}{% if not measureFits %} slides-fluid{% end %}" data-cursor-slide={{ maybe "" (\c -> show c.number) cursorSlide :: Text }} data-cursor-slide-is={{ maybe "" (\c -> c.identity) cursorSlide }} {{ Body.followingLinks FollowLink withPlace }}>
                 {% for ((n, s), html) in zip (zip [1 ..] d.slides) rendered %}
                   {{ slideCard title count n (picked n) (fitAt n) s html }}
                 {% end %}
@@ -200,7 +224,9 @@ component =
     handleAction :: Action -> H.HalogenM State Action IslandSlots Output m ()
     handleAction = \case
       Initialize -> resolvePeople >> startWatch
-      Finalize -> gets (\st -> st.watch) >>= traverse_ (H.sync . stopFits)
+      Finalize -> do
+        gets (\st -> st.watch) >>= traverse_ (H.sync . stopFits)
+        gets (\st -> st.follow) >>= traverse_ (H.sync . stopFollowing)
       -- Another slide shown is only another card in sight: the deck is
       -- not parsed again, and the cards, laid out the same, are not
       -- measured again.
@@ -248,6 +274,14 @@ component =
                 watch <- H.liftEffect (watchFits element (HS.notify channel.listener . Measured))
                 modify (\s -> s {watch})
             )
+      -- The cursor's slide kept in sight, in the same way, measured or not.
+      when (isJust st.input.slides && isNothing st.follow) $
+        H.getRef st.root
+          >>= traverse_
+            ( \element -> do
+                follow <- H.liftEffect (followSlides element)
+                modify (\s -> s {follow})
+            )
 
     resolvePeople :: H.HalogenM State Action IslandSlots Output m ()
     resolvePeople = do
@@ -261,7 +295,7 @@ component =
 -- | Whether two inputs show the same thing: the same draft, and the same
 -- slides of it, measured or not.
 same :: Input -> Input -> Bool
-same a b = sameDraft a b && a.slides == b.slides && a.measureFits == b.measureFits
+same a b = sameDraft a b && a.slides == b.slides && a.measureFits == b.measureFits && a.cursorSlide == b.cursorSlide
 
 -- | Whether two inputs hold the same draft, read in the same place, at the
 -- same revision of the wiki, whichever slides they show. (The router, the

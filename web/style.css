@@ -3304,8 +3304,13 @@ body:has(.slides-view) {
   margin-bottom: 1.5rem;
 }
 
+/* A card not shown is placed against the window, not the pane: laid out
+   and measured as before, but outside what the pane scrolls over. Placed
+   absolutely from the pane's top, its slide and notes made the pane taller
+   than the card shown, and the pane could stay scrolled below that card,
+   showing nothing. */
 .slides-preview .slide-frame.slide-offstage {
-  position: absolute;
+  position: fixed;
   top: 0;
   left: -40000px;
   width: 1024px;

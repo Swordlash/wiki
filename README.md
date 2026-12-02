@@ -4071,8 +4071,15 @@ through which ghcup and cabal download, and git read `https_proxy` or
 `HTTPS_PROXY` for `https://` addresses and `http_proxy` for `http://` ones, in
 small letters only; none of them reads `HTTP_PROXY`. Where Hackage itself is
 refused but a mirror of it is reachable, `--hackage-mirror URL` (above) takes
-cabal's index and packages from the mirror. A mirror's URL may carry a user and
-a password: the messages print it as `https://***@host/…`.
+cabal's index and packages from the mirror. For cabal's own downloads the
+message says they come from the repository cabal's configuration names
+(hackage.haskell.org unless it or `--hackage-mirror` says otherwise), and leaves
+the failing address to cabal's and curl's lines above it: no URL is read from
+cabal's configuration to be printed. A mirror given with `--hackage-mirror` is
+named by its scheme and host alone (`https://mirror.example.org`), and a proxy
+that answers its probe with 407 is said to want a user and a password. A URL's
+user and password are masked (`https://***@host/…`) in every line of the log the
+scripts show, old lines included; the log itself is left as it is.
 
 The discovery and reuse regression tests run with fake tools and isolated temporary
 homes, without downloads or changes to your installations:

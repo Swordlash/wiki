@@ -1904,8 +1904,9 @@ status=0
 env -u WIKI_MAKER FAKE_BOOTSTRAP_MAKER_STATUS=3 sh "$case_dir/repo/toolchain/deploy-local.sh" --prefix "$case_dir/why" --name why \
   --hackage-mirror https://me:s3cretpw@mirror.example.org/ >"$out" 2>&1 || status=$?
 [ "$status" = 3 ] || fail "a deploy with a mirror whose bootstrap failed exited $status: $(cat "$out")"
-assert_contains "$out" "sh toolchain/bootstrap.sh maker --hackage-mirror=https://***@mirror.example.org/ ended with status 3"
+assert_contains "$out" "sh toolchain/bootstrap.sh maker --hackage-mirror=<the mirror> ended with status 3"
 assert_lacks "$out" 's3cretpw'
+assert_lacks "$out" 'mirror.example.org'
 assert_contains "$EVENTS" 'bootstrap maker --hackage-mirror=https://me:s3cretpw@mirror.example.org/'
 status=0
 env -u WIKI_MAKER FAKE_BOOTSTRAP_ENV_STATUS=4 sh "$case_dir/repo/toolchain/deploy-local.sh" --prefix "$case_dir/why" --name why >"$out" 2>&1 || status=$?

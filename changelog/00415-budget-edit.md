@@ -16,11 +16,12 @@ title: Correct or delete an expense from a budget's sheet
   ```
 
   shows as "Changing…" under the add form, and a moment later the row in
-  the list and the sums say 2000.00. On December's page the row's line is
-  written again, and no other line changes:
+  the list and the sums say 2000.00. On December's page only the cells
+  you changed are written again; the row's other cells keep their text
+  as it was, formatting included, and no other line changes:
 
   ```markdown
-  | 2026-12-01 | home | 2000.00 | @ania | Rent for December |
+  | 2026-12-01 | home | 2000.00 | @ania | Rent for **December** |
   ```
 
   Who paid stays as it was; the space's administrators and the sheet's
@@ -34,11 +35,17 @@ title: Correct or delete an expense from a budget's sheet
   page's history has the version before it.
 
 - Two equal rows stay two expenses: the one you click is the one changed.
-  If someone else changed or deleted it since you saw it, nothing is
-  written, and the expense shows "Not changed: This expense was changed
-  or deleted since you saw it.", with "Try again" and "Discard". A form
-  you have open closes when the sheet reads the page again without that
-  row, and says the same.
+  If someone else changed or deleted it since you saw it, or one of its
+  equal rows, nothing is written, and the expense shows "Not changed:
+  This expense was changed or deleted since you saw it." The month's
+  page is read again; "Try again" is offered while the row is still
+  there, and "Discard" always. So two people who each delete the first
+  of two equal rows delete one row, not both. A form you have open
+  closes when the sheet reads the page again without that row, and says
+  the same.
+
+- A month's page renamed while you correct one of its expenses refuses
+  the change: "This page was renamed, so nothing was written."
 
 - While a correction or a delete of a month's page is under way, or was
   refused and is still shown, the rows of that page have no "Edit" or

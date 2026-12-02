@@ -3515,9 +3515,24 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   measure made independent of what it changes. Also the owner's: the
   side-by-side preview does not follow the cursor in slide mode; with
   the cursor on the last slide's heading the pane shows the slide's
-  lower part and has to be scrolled up. The rule: when the slide shown
-  changes, the pane is at the slide's top; within a slide it follows
-  the cursor's block. The cause is not known yet: the package starts with a
+  lower part and has to be scrolled up. **As cut (2026-12-03):** the
+  cursor and selection's fix and the scrollbar's are #424; the
+  following of the cursor is a pull request of its own, stacked on it,
+  with this contract, narrowed after a first review round on a wider
+  one: the preview keeps the cursor's slide in sight, in the editor's
+  pane and in the detached window, through one mechanism. It scrolls
+  when the number of the cursor's slide changes, when what is shown
+  changes between the whole deck and one slide, and when the pane
+  comes to be shown with a scroll still owed; the card's top goes to
+  the top of the view where the content is long enough to allow it,
+  and as near as the scroll can go otherwise (no room is added after
+  the last card). The preview works out the cursor's slide itself from
+  the cursor's line, on the parse it makes to draw the deck: neither
+  the editor nor the window parses the text a second time for it.
+  Accepted from the start: a slide deleted while another takes its
+  number scrolls nothing; renaming a slide scrolls nothing; within a
+  slide nothing follows the cursor's block (the notes), which needs
+  line marks from the deck's renderer. The cause was not known at first: the package starts with a
   reproduction in a real browser (a click on a closed row's header, a
   click in an open row's text, a click in another open row) and fixes
   what lets the cursor go undrawn, with that reproduction as its test.

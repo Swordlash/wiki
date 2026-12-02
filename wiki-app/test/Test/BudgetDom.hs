@@ -283,6 +283,21 @@ monthText w title = do
     c : _ -> (\p -> p.body) . orPanic <$> runMemDOM (run w.wiki (getPage w.team.id [w.sheet.slug, c.slug]))
     [] -> pure ""
 
+-- | Someone else's save of the month's page with this title under the
+-- sheet: its text changed so.
+savedByOther :: Wiki -> Text -> (Text -> Text) -> IO ()
+savedByOther w title f = do
+  ps <- orPanic <$> runMemDOM (run w.wiki (listPages w.team.id))
+  case [c | c <- ps, c.parent == Just w.sheet.id, c.title == title] of
+    c : _ -> runMemDOM . run w.wiki $ do
+      p <- orPanic <$> getPage w.team.id [w.sheet.slug, c.slug]
+      void (orPanic <$> savePage p.id p.updatedAt p.title (f p.body))
+    [] -> expectationFailure ("no page " <> toS title)
+
+-- | Click the element at this place among those the selector names.
+clickNth :: View q i o -> Text -> Int -> IO ()
+clickNth view selector n = findAll view selector >>= maybe (expectationFailure ("no " <> toS selector <> " at " <> show n)) clickNode . (`atMay` n)
+
 -- | The states of the writes the surface told, in order.
 writesTold :: View q i KindOutput -> IO [WritesState]
 writesTold view = outputs view <&> \os -> [x | Writes x <- os]
@@ -524,7 +539,7 @@ spec = describe "a budget's sheet" $ do
         settleHolding view (holds gate)
         column view "budget-amount" `shouldReturn` ["2100.00 PLN", "42.50 PLN", "10.00 PLN"]
         column view "budget-payer" `shouldReturn` []
-        findAll view ".budget-expenses th" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["Day", "Category", "Amount", "Note"])
+        findAll view ".budget-expenses th" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["Day", "Category", "Amount", "Note", "Actions"])
         findAll view ".budget-settings dd" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldSatisfy` (\ds -> atMay ds 1 == Just "Off"))
 
     it "says an empty sheet has no expenses, and how to add some to whoever may edit it" $ withWiki "Nothing yet.\n" [] $ \w -> do
@@ -892,6 +907,227 @@ spec = describe "a budget's sheet" $ do
     it "reads who paid from the field: @ and a login is that user, other text a name, nothing unknown" $
       map payerOfField ["@ania", " @ania ", "Mama", "", "  ", "@", "@x y", "ania"]
         `shouldBe` [Budget.Login "ania", Budget.Login "ania", Budget.Named "Mama", Budget.Unknown, Budget.Unknown, Budget.Named "@", Budget.Named "@x y", Budget.Named "ania"]
+
+  describe "correcting and deleting an expense" $ do
+    it "opens the form in the row's place with the row's values, saves what its fields show with the payer kept, and offers no Edit on the page until it is read again" $ withWiki sheetText household $ \w -> do
+      gate <- newGate
+      writes <- newGate
+      input <- writingInput w gate writes (Just (stopped noon)) editorReading
+      withView (run w.wiki) surface input $ \view -> do
+        let quiet = settleHolding view (holds gate <> holds writes)
+        quiet
+        answerHeld w gate
+        quiet
+        length <$> findAll view ".budget-edit-button" `shouldReturn` 3
+        clickNth view ".budget-edit-button" 0
+        quiet
+        -- A reader who does not administer the sheet: no "Paid by".
+        findAll view ".budget-edit-form label > span" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["Day", "Category", "Amount in PLN", "Note"])
+        valueOf view ".budget-edit-form input[name=day]" `shouldReturn` "2026-12-01"
+        valueOf view ".budget-edit-form input[name=amount]" `shouldReturn` "2100.00"
+        valueOf view ".budget-edit-form input[name=note]" `shouldReturn` "Rent for [December](https://example.org/rent)"
+        (findAll view ".budget-edit-form select option" >>= traverse (N.attribute "selected")) `shouldReturn` [Just "", Nothing, Nothing, Nothing]
+        -- The other rows stay.
+        column view "budget-note" `shouldReturn` ["Market, fresh", "Flowers"]
+        typeInto view ".budget-edit-form input[name=amount]" "2000"
+        click view ".budget-edit-form button[type=submit]"
+        quiet
+        isJust <$> find view ".budget-edit-form" `shouldReturn` False
+        textOf view ".budget-pending-state" `shouldReturn` "Changing…"
+        -- The row keeps its old values, and December's rows offer nothing,
+        -- until the write and a read after it.
+        column view "budget-amount" `shouldReturn` ["2100.00 PLN", "42.50 PLN", "10.00 PLN"]
+        length <$> findAll view ".budget-edit-button" `shouldReturn` 0
+        held writes >>= (`shouldBe` ["2026-12"]) . map (\h -> h.asked)
+        lastMay <$> writesTold view `shouldReturn` Just WritesState {out = 1, waiting = 0, refused = 0}
+        writeHeld writes
+        quiet
+        monthText w "2026-12" `shouldReturn` T.replace "| 2100.00 |" "| 2000.00 |" december
+        textOf view ".budget-pending-state" `shouldReturn` "Changing…"
+        answerHeld w gate
+        quiet
+        isJust <$> find view ".budget-pending" `shouldReturn` False
+        column view "budget-amount" `shouldReturn` ["2000.00 PLN", "42.50 PLN", "10.00 PLN"]
+        length <$> findAll view ".budget-edit-button" `shouldReturn` 3
+        lastMay <$> writesTold view `shouldReturn` Just writesAtRest
+
+    it "sends nothing on Cancel; asks in the row before a delete, sends nothing on Cancel, and deletes the row on Delete" $ withWiki sheetText household $ \w -> do
+      gate <- newGate
+      writes <- newGate
+      input <- writingInput w gate writes (Just (stopped noon)) editorReading
+      withView (run w.wiki) surface input $ \view -> do
+        let quiet = settleHolding view (holds gate <> holds writes)
+        quiet
+        answerHeld w gate
+        quiet
+        clickNth view ".budget-edit-button" 0
+        quiet
+        click view ".budget-edit-form button[type=button]"
+        quiet
+        isJust <$> find view ".budget-edit-form" `shouldReturn` False
+        clickNth view ".budget-delete-button" 2
+        quiet
+        textOf view ".budget-delete-ask > span" `shouldReturn` "Delete this expense?"
+        click view ".budget-delete-ask button:not(.danger)"
+        quiet
+        isJust <$> find view ".budget-delete-ask" `shouldReturn` False
+        held writes >>= (`shouldBe` []) . map (\h -> h.asked)
+        isJust <$> find view ".budget-pending" `shouldReturn` False
+        clickNth view ".budget-delete-button" 2
+        quiet
+        click view ".budget-delete-ask button.danger"
+        quiet
+        textOf view ".budget-pending-what" `shouldReturn` "Sat 5 Dec · gifts · 10.00 PLN · Flowers"
+        textOf view ".budget-pending-state" `shouldReturn` "Deleting…"
+        writeHeld writes
+        quiet
+        monthText w "2026-12" `shouldReturn` T.unlines (take 4 (T.lines december))
+        answerHeld w gate
+        quiet
+        column view "budget-note" `shouldReturn` ["Rent for December", "Market, fresh"]
+        isJust <$> find view ".budget-pending" `shouldReturn` False
+
+    it "refuses a change of a row someone else changed since, says why, and offers Try again and Discard" $ withWiki sheetText household $ \w -> do
+      gate <- newGate
+      writes <- newGate
+      input <- writingInput w gate writes (Just (stopped noon)) editorReading
+      withView (run w.wiki) surface input $ \view -> do
+        let quiet = settleHolding view (holds gate <> holds writes)
+        quiet
+        answerHeld w gate
+        quiet
+        clickNth view ".budget-edit-button" 0
+        quiet
+        typeInto view ".budget-edit-form input[name=amount]" "2000"
+        click view ".budget-edit-form button[type=submit]"
+        quiet
+        -- Someone else corrects the row before the write runs.
+        savedByOther w "2026-12" (T.replace "| 2100.00 |" "| 2200.00 |")
+        writeHeld writes
+        quiet
+        textOf view ".budget-refused .budget-pending-state" `shouldReturn` "Not changed: This expense was changed or deleted since you saw it."
+        findAll view ".budget-refused button" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["Try again", "Discard"])
+        lastMay <$> writesTold view `shouldReturn` Just WritesState {out = 0, waiting = 0, refused = 1}
+        -- Refused, the change holds the page: "Try again" sends its key
+        -- again, which another change of the page would have moved.
+        length <$> findAll view ".budget-edit-button" `shouldReturn` 0
+        monthText w "2026-12" `shouldReturn` T.replace "| 2100.00 |" "| 2200.00 |" december
+        click view ".budget-refused button:not(.retry)"
+        quiet
+        isJust <$> find view ".budget-pending" `shouldReturn` False
+        length <$> findAll view ".budget-edit-button" `shouldReturn` 3
+
+    it "says a change whose answer was lost may have been made, links its page, offers no repeat, and reads the page again" $ withWiki sheetText household $ \w -> do
+      gate <- newGate
+      writes <- newGate
+      input <- writingInput w gate writes (Just (stopped noon)) editorReading
+      withView (run w.wiki) surface input $ \view -> do
+        let quiet = settleHolding view (holds gate <> holds writes)
+        quiet
+        answerHeld w gate
+        quiet
+        clickNth view ".budget-delete-button" 1
+        quiet
+        click view ".budget-delete-ask button.danger"
+        quiet
+        held writes >>= traverse_ (\h -> answer writes h (Left (Unconfirmed "The connection dropped.")))
+        quiet
+        textOf view ".budget-unconfirmed .budget-pending-state" `shouldReturn` "It may have been deleted: The connection dropped."
+        textOf view ".budget-unconfirmed .budget-pending-page a" `shouldReturn` "December 2026"
+        findAll view ".budget-unconfirmed button" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["Discard"])
+        lastMay <$> writesTold view `shouldReturn` Just WritesState {out = 0, waiting = 0, refused = 1}
+        heldOf w gate `shouldReturn` ["2026-12"]
+        answerHeld w gate
+        quiet
+        -- Read again, the page's rows are offered: their keys are of a read
+        -- asked after the write. The lost one stays until discarded.
+        length <$> findAll view ".budget-edit-button" `shouldReturn` 3
+        isJust <$> find view ".budget-unconfirmed" `shouldReturn` True
+        map (\h -> h.asked) <$> held writes `shouldReturn` []
+
+    it "keeps the open form, and what is typed in it, while its page is read again after an expense added to it, and saves it" $ withWiki sheetText household $ \w -> do
+      gate <- newGate
+      writes <- newGate
+      input <- writingInput w gate writes (Just (stopped noon)) editorReading
+      withView (run w.wiki) surface input $ \view -> do
+        let quiet = settleHolding view (holds gate <> holds writes)
+        quiet
+        answerHeld w gate
+        quiet
+        clickNth view ".budget-edit-button" 0
+        quiet
+        typeInto view ".budget-edit-form input[name=note]" "Rent, corrected"
+        noteField <- element view ".budget-edit-form input[name=note]"
+        -- An expense added to December: its write made, the page is read
+        -- again, and its rows are not shown until that read answers.
+        typeInto view ".budget-add input[name=amount]" "5"
+        click view ".budget-add button[type=submit]"
+        quiet
+        writeHeld writes
+        quiet
+        heldOf w gate `shouldReturn` ["2026-12"]
+        N.isConnected noteField `shouldReturn` True
+        valueOf view ".budget-edit-form input[name=note]" `shouldReturn` "Rent, corrected"
+        answerHeld w gate
+        quiet
+        N.isConnected noteField `shouldReturn` True
+        click view ".budget-edit-form button[type=submit]"
+        quiet
+        writeHeld writes
+        quiet
+      monthText w "2026-12" >>= (`shouldSatisfy` T.isInfixOf "| 2026-12-01 | home | 2100.00 | @ania | Rent, corrected |")
+
+    it "closes the open row and says why when a newer read of its page no longer holds it" $ withWiki sheetText household $ \w -> do
+      gate <- newGate
+      writes <- newGate
+      input <- writingInput w gate writes (Just (stopped noon)) editorReading
+      withView (run w.wiki) surface input $ \view -> do
+        let quiet = settleHolding view (holds gate <> holds writes)
+        quiet
+        answerHeld w gate
+        quiet
+        clickNth view ".budget-edit-button" 0
+        quiet
+        savedByOther w "2026-12" (T.replace "| 2100.00 |" "| 2200.00 |")
+        -- The list read again gives the page's new version.
+        input' <- writingInput w gate writes (Just (stopped noon)) editorReading
+        setInput view input'
+        quiet
+        -- While the page is read again, the form stays.
+        isJust <$> find view ".budget-edit-form" `shouldReturn` True
+        answerHeld w gate
+        quiet
+        isJust <$> find view ".budget-edit-form" `shouldReturn` False
+        textOf view ".budget-notice" `shouldReturn` "This expense was changed or deleted since you saw it."
+        column view "budget-amount" `shouldReturn` ["2200.00 PLN", "42.50 PLN", "10.00 PLN"]
+
+    it "gives the sheet's administrator Paid by, filled with the row's payer, and a reader who may not edit no Edit or Delete" $ withWiki sheetText household $ \w -> do
+      gate <- newGate
+      writes <- newGate
+      admin <- writingInput w gate writes (Just (stopped noon)) adminReading
+      withView (run w.wiki) surface admin $ \view -> do
+        let quiet = settleHolding view (holds gate <> holds writes)
+        quiet
+        answerHeld w gate
+        quiet
+        clickNth view ".budget-edit-button" 1
+        quiet
+        -- A category the sheet names by a former name stays as written.
+        findAll view ".budget-edit-form select option" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["groceries", "home", "transport", "food", "pets"])
+        valueOf view ".budget-edit-form input[name=paid-by]" `shouldReturn` "Mama"
+        typeInto view ".budget-edit-form input[name=paid-by]" "@admin"
+        click view ".budget-edit-form button[type=submit]"
+        quiet
+        writeHeld writes
+        quiet
+        monthText w "2026-12" >>= (`shouldSatisfy` T.isInfixOf "| 2026-12-02 | groceries | 42.50 | @admin | Market, **fresh** |")
+        answerHeld w gate
+        quiet
+        length <$> findAll view ".budget-row-actions" `shouldReturn` 4
+        setInput view admin {mayEdit = False}
+        quiet
+        length <$> findAll view ".budget-row-actions" `shouldReturn` 0
+        column view "budget-payer" `shouldReturn` ["@ania", "@admin", ""]
 
   describe "a note's inlines (noteShown)" $ do
     it "keeps text, its styles, code, math, mentions and links to an absolute address, and makes everything else its text" $ do

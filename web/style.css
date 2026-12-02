@@ -2563,6 +2563,54 @@ pre.numbered > code {
   }
 }
 
+/* A row's "Edit" and "Delete", small, at the row's end; the question
+   whether to delete it in their place; the form to correct it across the
+   row, its fields as the add form's. Why an open row was closed, muted,
+   over the list. */
+.budget-row-actions {
+  white-space: nowrap;
+  text-align: right;
+}
+
+.budget-row-buttons,
+.budget-delete-ask,
+.budget-edit-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.4rem;
+}
+
+.budget-row-buttons button,
+.budget-delete-ask button {
+  font-size: 0.85rem;
+  padding: 0.1rem 0.45rem;
+}
+
+.budget-edit-form .field {
+  flex: 0 1 auto;
+}
+
+.budget-edit-form .budget-add-note {
+  flex: 1 1 12rem;
+}
+
+.budget-edit-form input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.budget-notice {
+  color: var(--muted);
+  font-style: italic;
+}
+
+@media (max-width: 30rem) {
+  .budget-edit-form .field,
+  .budget-edit-form .budget-add-note {
+    flex: 1 1 100%;
+  }
+}
+
 /* The expenses being added, under the form: muted while their write is
    under way, in the danger colour with "Try again" and "Discard" when it
    was refused. */

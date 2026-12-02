@@ -318,7 +318,7 @@ spec = describe "a route followed away from a budget's sheet while an expense is
     let asked = do
           click view ".wiki-brand"
           quiet
-          textOf view ".leave-confirm p" `shouldReturn` "This page has an expense that was not added. Leave the page and lose it?"
+          textOf view ".leave-confirm p" `shouldReturn` "This page has a change to its expenses that was not saved. Leave the page and lose it?"
           findAll view ".leave-confirm button" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["Leave", "Stay"])
           sheetShown view `shouldReturn` True
     asked
@@ -340,7 +340,7 @@ spec = describe "a route followed away from a budget's sheet while an expense is
     textOf view ".budget-unconfirmed .budget-pending-state" >>= (`shouldSatisfy` T.isPrefixOf "It may have been added: ")
     click view ".wiki-brand"
     quiet
-    textOf view ".leave-confirm p" `shouldReturn` "This page has an expense that was not added. Leave the page and lose it?"
+    textOf view ".leave-confirm p" `shouldReturn` "This page has a change to its expenses that was not saved. Leave the page and lose it?"
     sheetShown view `shouldReturn` True
 
   it "keeps the sheet's buttons working under the question, and closes it, staying, when the refused expense is tried again" $ withSheet $ \view _ wiki gate quiet -> do
@@ -350,7 +350,7 @@ spec = describe "a route followed away from a budget's sheet while an expense is
     quiet
     click view ".wiki-brand"
     quiet
-    textOf view ".leave-confirm p" `shouldReturn` "This page has an expense that was not added. Leave the page and lose it?"
+    textOf view ".leave-confirm p" `shouldReturn` "This page has a change to its expenses that was not saved. Leave the page and lose it?"
     -- The sheet's buttons are there under the question.
     click view ".budget-refused button.retry"
     quiet
@@ -451,7 +451,7 @@ spec = describe "a route followed away from a budget's sheet while an expense is
     quiet
     click view ".wiki-brand"
     quiet
-    textOf view ".leave-confirm p" `shouldReturn` "This page has ticked tasks that are not saved and an expense that was not added. Leave the page and lose them?"
+    textOf view ".leave-confirm p" `shouldReturn` "This page has ticked tasks that are not saved and a change to its expenses that was not saved. Leave the page and lose them?"
     click view ".leave-confirm button.danger"
     quiet
     sheetShown view `shouldReturn` False
@@ -463,7 +463,7 @@ spec = describe "a route followed away from a budget's sheet while an expense is
     quiet
     click view ".wiki-brand"
     quiet
-    textOf view ".leave-confirm p" `shouldReturn` "This page has ticked tasks that are not saved and an expense still being added, which leaving now does not wait for. Leave the page and lose them?"
+    textOf view ".leave-confirm p" `shouldReturn` "This page has ticked tasks that are not saved and a change to its expenses still being saved, which leaving now does not wait for. Leave the page and lose them?"
     click view ".leave-confirm button:not(.danger)"
     quiet
     isJust <$> find view ".leave-confirm" `shouldReturn` False
@@ -559,7 +559,7 @@ spec = describe "a route followed away from a budget's sheet while an expense is
     click view ".wiki-brand"
     quiet
     isJust <$> find view ".leave-waiting" `shouldReturn` False
-    textOf view ".leave-confirm p" `shouldReturn` "This page has an expense that was not added and an expense still being added, which leaving now does not wait for. Leave the page and lose them?"
+    textOf view ".leave-confirm p" `shouldReturn` "This page has a change to its expenses that was not saved and a change to its expenses still being saved, which leaving now does not wait for. Leave the page and lose them?"
 
   it "closes the question when one of two refused expenses is discarded" $ withSheet $ \view _ _ gate quiet -> do
     for_ ["3", "4"] $ \amount -> do

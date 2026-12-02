@@ -1758,16 +1758,16 @@ component =
         question = case named of
           [EditorChanges] -> "This page has changes that are not saved. Leave the editor and lose them?"
           [PageTicks] -> "This page has ticked tasks that are not saved. Leave the page and lose them?"
-          [KindWritesRefused] -> "This page has an expense that was not added. Leave the page and lose it?"
+          [KindWritesRefused] -> "This page has a change to its expenses that was not saved. Leave the page and lose it?"
           _ -> "This page has " <> listed (map phrase named) <> ". Leave the page and lose them?"
         -- In the order the question names them.
         named = [u | u <- [EditorChanges, PageTicks, KindWritesRefused, KindWritesOut, KindWritesWaiting], Set.member u unsaved]
         phrase = \case
           EditorChanges -> "changes in the editor that are not saved"
           PageTicks -> "ticked tasks that are not saved"
-          KindWritesRefused -> "an expense that was not added"
-          KindWritesOut -> "an expense still being added, which leaving now does not wait for"
-          KindWritesWaiting -> "expenses waiting their turn to be added, which leaving now drops"
+          KindWritesRefused -> "a change to its expenses that was not saved"
+          KindWritesOut -> "a change to its expenses still being saved, which leaving now does not wait for"
+          KindWritesWaiting -> "changes to its expenses waiting their turn to be saved, which leaving now drops"
         listed = \case
           [] -> ""
           [a] -> a

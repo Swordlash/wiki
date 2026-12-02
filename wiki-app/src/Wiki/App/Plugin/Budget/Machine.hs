@@ -133,6 +133,66 @@
 --   another address than the answer's, and by every unconfirmed write.
 --   The list has no answer of its own: it comes back as a new input. A
 --   list that fails changes nothing, and the machine does not ask again.
+--
+-- The machine also runs the corrections and the deletes of an expense
+-- the reader makes from the list ('Saved', 'Confirmed'). Each is a write
+-- of the host's too, of exactly the row's page ("Wiki.App.Plugin"'s
+-- @Exactly@), in the same queue as the expenses added: one write out at a
+-- time, in the order asked, whatever its kind ('Change'). The rules:
+--
+-- 1. /Which row./ The row the reader opens ('EditOpened', 'DeleteAsked')
+--    is named by its page's id, its exact line and the number of equal
+--    rows before it in its table ("Wiki.Core.Budget"'s @RowKey@), taken
+--    from the read kept of the page in the step that takes the click: the
+--    row must be shown then, readable, from a read held now. Never by its
+--    place in the sorted list. One row is open at a time ('open'): a
+--    click on another closes the first. The open row closes, and the
+--    surface says why ('notice': "This expense was changed or deleted
+--    since you saw it."), when a newer read kept of its page has no row of
+--    that key, or when the page is no longer among the sheet's months for
+--    that month (deleted, moved away, renamed). It closes without a word
+--    when the period shown no longer holds its day (the reader chose
+--    another view, or the day moved on), and at a change of the reader or
+--    the sheet. While its page is being read again, it stays open. The
+--    notice stays until the reader opens a row, or closes or saves the
+--    open one, or another reader or sheet comes.
+-- 2. /Keys made stale by the reader's own writes./ A correction or a
+--    delete moves the count of equal rows on its page; an add does not (it
+--    writes after the last row). So Edit and Delete are offered on a
+--    page's rows ('editable') only while no correction or delete of that
+--    page waits, is out, is made and its page not read since, or is
+--    refused and shown: "Try again" sends a refused one again with its
+--    key, which another correction made meanwhile would have moved. That
+--    last case is stricter than the plan's contract. Nor are they offered
+--    on the page of a correction or a delete still out for a reader or a
+--    sheet before ('awayPage'), and that page is read again once it
+--    answers. A click on a row that
+--    is not offered is ignored in the step that takes it. An unconfirmed
+--    one does not hold the page: its answer drops the reads of the page,
+--    so every key the reader opens after it is from a read asked after
+--    the write was sent.
+-- 3. /When a correction or a delete leaves the list of writes./ Not when
+--    the rows shown look like it: equal rows are allowed, and a deleted
+--    row's equal twin would look like the delete undone. It leaves, as an
+--    expense added does, once the write is made and a read of its page
+--    asked after the write's answer is kept. Until then the rows shown
+--    come from the reads kept, with the row's old values; the writes are
+--    never drawn into the rows or the sums ('shown' does not read them).
+-- 4. /Lost answers./ A correction or a delete whose answer did not arrive
+--    ('Unconfirmed') stays, with what happened, until the reader discards
+--    it. It is never sent again, by the machine or by the reader
+--    ('AddAgain' ignores it): with two equal rows, a second send would
+--    change the other one. Its page is read again; it cannot have made a
+--    page, so the pages are not listed again for it.
+-- 5. The counts told ('WritesNow') count the corrections and the deletes
+--    with the expenses added.
+--
+-- Accepted from the start (WP5.142): text typed into an open edit form is
+-- not guarded when the page is left, only writes are; moving an expense
+-- to another month is a delete and an add; a row that cannot be read is
+-- corrected on its page; a delete is not undone from the sheet. And an
+-- unconfirmed write whose request reaches the server after the page was
+-- read again is not seen until the page is read once more.
 module Wiki.App.Plugin.Budget.Machine
   ( -- * The model
     Model (..)
@@ -146,6 +206,10 @@ module Wiki.App.Plugin.Budget.Machine
   , Summary (..)
   , WriteTicket (..)
   , Adding (..)
+  , Change (..)
+  , RowRef (..)
+  , Open (..)
+  , Asking (..)
   , AddState (..)
   , Failure (..)
   , Made (..)
@@ -164,6 +228,8 @@ module Wiki.App.Plugin.Budget.Machine
   , months
   , listedIn
   , writesNow
+  , editable
+  , monthOfWrite
   , MonthState (..)
   , stateOf
   , Shown (..)
@@ -180,7 +246,7 @@ import Data.Set qualified as Set
 import Data.Time (Day, UTCTime)
 import Data.Time.Calendar (DayPeriod (..))
 import Protolude hiding (Read)
-import Wiki.Core.Budget (Expense (..), Month (..), Row (..), Settings (..), YearMonth, monthName, readMonth)
+import Wiki.Core.Budget (Expense (..), Month (..), Row (..), RowKey (..), Settings (..), YearMonth, monthName, readMonth, rowKey)
 import Wiki.Core.Budget.Sums (Period, SortBy (..), Sums, View (..), inPeriod, monthOfTitle, monthsOf, periodOf, sortedBy, sums)
 import Wiki.Core.Id (PageId)
 
@@ -260,13 +326,51 @@ data Summary = PerCategory | PerStretch
 newtype WriteTicket = WriteTicket Int
   deriving stock (Eq, Ord, Show)
 
--- | 'Adding' is an expense the reader asked to add, with its write's
--- ticket and where its write is.
+-- | 'Adding' is a write the reader asked: an expense to add, a row to
+-- correct or a row to delete ('Change'), with its write's ticket and where
+-- its write is.
 data Adding = Adding
   { ticket :: WriteTicket
   , expense :: Expense
+  -- ^ The expense to add, or the row's new values for a correction, or
+  -- the row's values as read for a delete: what the list of writes shows.
+  , change :: Change
   , state :: AddState
   }
+  deriving stock (Eq, Show)
+
+-- | 'Change' is what a write does: add its expense to the first page of
+-- its month ('Append'), write the row again with the expense's values
+-- ('Replace'), or take the row out ('Remove').
+data Change = Append | Replace RowRef | Remove RowRef
+  deriving stock (Eq, Show)
+
+-- | 'RowRef' names the row a correction or a delete writes: its month's
+-- page by id, the month that page was listed for, and the row's key
+-- ("Wiki.Core.Budget"'s 'RowKey'), as the read kept when the reader
+-- clicked gave it.
+data RowRef = RowRef
+  { page :: PageId
+  , month :: YearMonth
+  , key :: RowKey
+  }
+  deriving stock (Eq, Show)
+
+-- | 'Open' is the row the reader opened ('EditOpened', 'DeleteAsked'): its
+-- number, which the surface keys the form's fields by and the reader's
+-- answer comes back with; the row; its values as read; and whether it is
+-- the form to correct it or the question whether to delete it.
+data Open = Open
+  { number :: Int
+  , row :: RowRef
+  , was :: Expense
+  , asking :: Asking
+  }
+  deriving stock (Eq, Show)
+
+-- | 'Asking' is what an open row shows: the form to correct the expense,
+-- or the question whether to delete it.
+data Asking = Editing | Deleting
   deriving stock (Eq, Show)
 
 -- | 'AddState' is where an expense's write is: waiting for its turn
@@ -360,13 +464,25 @@ data Model c = Model
   -- no write is sent until it answers, and its answer changes nothing
   -- else.
   , nextWrite :: WriteTicket
+  , awayPage :: Maybe PageId
+  -- ^ The page of the write out for a reader or a sheet before
+  -- ('writeAway'), when that write is a correction or a delete: its rows
+  -- are not offered until it answers, and the page is read again then,
+  -- since the write may move the keys of its rows (rule 2).
+  , open :: Maybe Open
+  -- ^ The row the reader opened to correct or delete, if any.
+  , nextOpen :: Int
+  -- ^ The number the next row opened gets.
+  , notice :: Maybe Text
+  -- ^ Why the row the reader had open was closed, until the reader opens,
+  -- closes or saves a row, or another reader or sheet comes.
   }
   deriving stock (Eq, Show)
 
 -- | The model of a surface that has read nothing and knows no day yet: the
 -- month, listed by date, summed per category; nothing being added.
 initial :: Input -> Model c
-initial input = Model {input, today = Nothing, view = MonthView, sortBy = ByDate, summary = PerCategory, reads = mempty, out = mempty, dropped = mempty, next = Ticket 0, adding = [], made = mempty, writeAway = Nothing, nextWrite = WriteTicket 0}
+initial input = Model {input, today = Nothing, view = MonthView, sortBy = ByDate, summary = PerCategory, reads = mempty, out = mempty, dropped = mempty, next = Ticket 0, adding = [], made = mempty, writeAway = Nothing, nextWrite = WriteTicket 0, awayPage = Nothing, open = Nothing, nextOpen = 0, notice = Nothing}
 
 -- | How many reads are out at most. A year reads up to twelve months, more
 -- where a month has two pages; four overlap the waits for the network, as
@@ -404,6 +520,17 @@ data Event c
     AddAgain WriteTicket
   | -- | The reader discarded a refused or unconfirmed expense.
     Discarded WriteTicket
+  | -- | The reader clicked "Edit" on the row of this page with this key.
+    EditOpened PageId RowKey
+  | -- | The reader clicked "Delete" on the row of this page with this key.
+    DeleteAsked PageId RowKey
+  | -- | The reader closed the open row with this number ("Cancel").
+    Closed Int
+  | -- | The reader saved the form of the open row with this number: the
+    -- expense its fields hold.
+    Saved Int Expense
+  | -- | The reader confirmed the delete of the open row with this number.
+    Confirmed Int
   deriving stock (Eq, Show)
 
 data Effect
@@ -414,6 +541,12 @@ data Effect
   | -- | Ask the host to add this expense to its month's page, under this
     -- ticket: its answer is 'Wrote'.
     WriteExpense WriteTicket Expense
+  | -- | Ask the host to write the row again with this expense's values, on
+    -- exactly the row's page, under this ticket: its answer is 'Wrote'.
+    WriteChange WriteTicket RowRef Expense
+  | -- | Ask the host to take the row out of exactly the row's page, under
+    -- this ticket: its answer is 'Wrote'.
+    WriteDelete WriteTicket RowRef
   | -- | Tell the page view the state of the writes, which changed.
     TellWrites WritesNow
   | -- | Tell the page view that expenses not made were forgotten, for
@@ -466,6 +599,11 @@ stepOnly event model = case event of
             , adding = []
             , made = mempty
             , writeAway = model.writeAway <|> head [a.ticket | a <- model.adding, a.state == Sending]
+            , awayPage = case (model.writeAway, find (\a -> a.state == Sending) model.adding) of
+                (Nothing, Just a) -> (\r -> r.page) <$> rowOf a.change
+                _ -> model.awayPage
+            , open = Nothing
+            , notice = Nothing
             }
     -- A read, kept or out, is of the page as it was listed when it was
     -- asked. One whose page the model lists otherwise now, or not at all,
@@ -511,24 +649,38 @@ stepOnly event model = case event of
   Retry ->
     let failed = Set.fromList [l.page | (l, Failed _) <- map (\l -> (l, stateOf model l)) (listedIn model)]
      in fill model {reads = Map.withoutKeys model.reads failed}
-  Submitted expense ->
-    let WriteTicket n = model.nextWrite
-     in fill model {adding = model.adding <> [Adding {ticket = model.nextWrite, expense, state = Waiting}], nextWrite = WriteTicket (n + 1)}
+  Submitted expense -> queued expense Append model
   Wrote ticket answer
-    -- The write out for a reader or a sheet before: the turn is free.
-    | model.writeAway == Just ticket -> fill model {writeAway = Nothing}
+    -- The write out for a reader or a sheet before: the turn is free. A
+    -- correction or a delete may have moved the keys of its page's rows:
+    -- the page is read again, the reads before dropped, still in flight.
+    | model.writeAway == Just ticket ->
+        let pages = maybe Set.empty Set.singleton model.awayPage
+            outOfPages = Map.filter (\x -> Set.member x.page pages) model.out
+         in fill
+              model
+                { writeAway = Nothing
+                , awayPage = Nothing
+                , reads = Map.withoutKeys model.reads pages
+                , out = Map.difference model.out outOfPages
+                , dropped = model.dropped <> map (\x -> x.page) outOfPages
+                }
     | otherwise -> case find (\a -> a.ticket == ticket && a.state == Sending) model.adding of
         Nothing -> (model, [])
         Just a -> case answer of
           Left why@(Refused _) -> fill (setState ticket (NotAdded why) model)
-          -- The page may hold the expense: the pages listed for its month
-          -- are read again, the reads before dropped, still in flight.
-          -- The write may have made a page, though one is listed (the
-          -- page listed may have been deleted since): the pages are listed
-          -- again.
+          -- The page may hold the write: the pages it may have written
+          -- are read again, the reads before dropped, still in flight. For
+          -- an add, those are the pages listed for its month, and the write
+          -- may have made a page, though one is listed (the page listed may
+          -- have been deleted since): the pages are listed again. A
+          -- correction or a delete writes its row's page only, and makes
+          -- none.
           Left why@(Unconfirmed _) ->
-            let month = dayPeriod a.expense.day
-                pages = Set.fromList [l.page | l <- months model, l.month == month]
+            let pages = case a.change of
+                  Append -> Set.fromList [l.page | l <- months model, l.month == monthOfWrite a]
+                  Replace r -> Set.singleton r.page
+                  Remove r -> Set.singleton r.page
                 outOfPages = Map.filter (\x -> Set.member x.page pages) model.out
                 (filled, effects) =
                   fill
@@ -537,9 +689,9 @@ stepOnly event model = case event of
                       , out = Map.difference model.out outOfPages
                       , dropped = model.dropped <> map (\x -> x.page) outOfPages
                       }
-             in (filled, effects <> [ListAgain])
+             in (filled, effects <> [ListAgain | a.change == Append])
           Right (page, address, version, c) ->
-            let listed = Listed {page, address, month = dayPeriod a.expense.day, version}
+            let listed = Listed {page, address, month = monthOfWrite a, version}
                 -- The reads of the page out now may be older than the
                 -- write: dropped, still in flight, so that the page is
                 -- read once more after them.
@@ -556,17 +708,98 @@ stepOnly event model = case event of
                 -- the page was made, or moved since the write.
                 listedAt = [l.address | l <- model.input.months, l.page == page]
              in (filled, effects <> [ListAgain | listedAt /= [address]])
-  AddAgain ticket -> case find (\a -> a.ticket == ticket && refused a) model.adding of
-    Just a ->
-      let WriteTicket n = model.nextWrite
-       in fill model {adding = filter (\x -> x.ticket /= ticket) model.adding <> [a {ticket = model.nextWrite, state = Waiting}], nextWrite = WriteTicket (n + 1)}
+  -- A refused write, or an add whose answer did not arrive, sent again at
+  -- the end of the queue. A correction or a delete whose answer did not
+  -- arrive is never sent again: with two equal rows, it would change the
+  -- other one.
+  AddAgain ticket -> case find (\a -> a.ticket == ticket && againAllowed a) model.adding of
+    Just a -> queued a.expense a.change model {adding = filter (\x -> x.ticket /= ticket) model.adding}
     Nothing -> (model, [])
   Discarded ticket -> (model {adding = filter (\a -> a.ticket /= ticket || not (refused a)) model.adding}, [])
+  -- A row opened: the row of that key among the rows shown, from a read
+  -- held now, readable, on a page whose rows are offered ('editable').
+  -- Any other click changes nothing.
+  EditOpened page key -> opened Editing page key
+  DeleteAsked page key -> opened Deleting page key
+  Closed number
+    | Just o <- model.open, o.number == number -> (model {open = Nothing, notice = Nothing}, [])
+    | otherwise -> (model, [])
+  Saved number expense
+    | Just o <- model.open
+    , o.number == number
+    , o.asking == Editing
+    , editable model o.row.page ->
+        queued expense (Replace o.row) model {open = Nothing, notice = Nothing}
+    | otherwise -> (model, [])
+  Confirmed number
+    | Just o <- model.open
+    , o.number == number
+    , o.asking == Deleting
+    , editable model o.row.page ->
+        queued o.was (Remove o.row) model {open = Nothing, notice = Nothing}
+    | otherwise -> (model, [])
   where
     setState ticket new m = m {adding = [if a.ticket == ticket then a {state = new} else a | a <- m.adding]}
     refused a = case a.state of
       NotAdded _ -> True
       _ -> False
+    againAllowed a = case a.state of
+      NotAdded (Refused _) -> True
+      NotAdded (Unconfirmed _) -> a.change == Append
+      _ -> False
+    opened asking page key = case find (\(l, r, _) -> l.page == page && rowKey r == key) (rowsShown model) of
+      Just (l, _, e)
+        | editable model page ->
+            ( model
+                { open = Just Open {number = model.nextOpen, row = RowRef {page, month = l.month, key}, was = e, asking}
+                , nextOpen = model.nextOpen + 1
+                , notice = Nothing
+                }
+            , []
+            )
+      _ -> (model, [])
+
+-- | A write asked, last in the queue under a new ticket, and sent if its
+-- turn has come.
+queued :: Expense -> Change -> Model c -> (Model c, [Effect])
+queued expense change model =
+  let WriteTicket n = model.nextWrite
+   in fill model {adding = model.adding <> [Adding {ticket = model.nextWrite, expense, change, state = Waiting}], nextWrite = WriteTicket (n + 1)}
+
+-- | The row a correction or a delete writes.
+rowOf :: Change -> Maybe RowRef
+rowOf = \case
+  Append -> Nothing
+  Replace r -> Just r
+  Remove r -> Just r
+
+-- | The month a write writes: an added expense's day's, or the month its
+-- row's page was listed for.
+monthOfWrite :: Adding -> YearMonth
+monthOfWrite a = case a.change of
+  Append -> dayPeriod a.expense.day
+  Replace r -> r.month
+  Remove r -> r.month
+
+-- | Whether the reader is offered to correct or delete the rows of this
+-- page (rule 2 of the module's header): no correction or delete of the
+-- page waits, is out, is made and the page not read since, or is refused
+-- and shown. An add does not count: it moves no row's key.
+editable :: Model c -> PageId -> Bool
+editable model page = model.awayPage /= Just page && not (any holds model.adding)
+  where
+    holds a =
+      onPage a.change && case a.state of
+        NotAdded (Unconfirmed _) -> False
+        _ -> True
+    onPage = \case
+      Append -> False
+      Replace r -> r.page == page
+      Remove r -> r.page == page
+
+-- | The readable rows shown, each with its page and expense.
+rowsShown :: Model c -> [(Listed, Row, Expense)]
+rowsShown model = [(l, r, e) | Just s <- [shown model], (l, r) <- s.rows, Right e <- [r.reading]]
 
 -- | The listing of a page in an input, if it lists it: its address, month
 -- and version.
@@ -577,13 +810,31 @@ listingOf p input = head [(l.address, l.month, l.version) | l <- input.months, l
 -- page's month the period does not cover, taken out: the rows shown come
 -- from the page. A read kept of a page made was asked after its write,
 -- since the write's answer dropped the reads before it.
+--
+-- And the open row closed when it is no longer there to correct (rule 1
+-- of the module's header): with the notice when its page is no longer
+-- listed for its month, or a read held of its page has no readable row of
+-- its key; without one when the period shown does not hold its day.
 settle :: Model c -> Model c
-settle model = model {adding = filter (not . done) model.adding}
+settle model = closeOpen model {adding = filter (not . done) model.adding}
   where
     shownPages = Set.fromList (map (\l -> l.page) (listedIn model))
     done a = case a.state of
       Added p -> Map.member p model.reads || not (Set.member p shownPages)
       _ -> False
+
+-- | The open row closed, if it is no longer there to correct ('settle').
+closeOpen :: Model c -> Model c
+closeOpen model = case model.open of
+  Nothing -> model
+  Just o
+    | not (any (\l -> l.page == o.row.page && l.month == o.row.month) (months model)) -> gone
+    | not (maybe False (\p -> inPeriod p o.was.day) (period model)) -> model {open = Nothing}
+    | otherwise -> case [st | l <- listedIn model, l.page == o.row.page, let st = stateOf model l] of
+        Got m : _ | not (any (\r -> rowKey r == o.row.key && isRight r.reading) m.rows) -> gone
+        _ -> model
+  where
+    gone = model {open = Nothing, notice = Just "This expense was changed or deleted since you saw it."}
 
 -- | The state of the writes, as the surface tells it: the counts of the
 -- expenses out, waiting and not added. A write out for a reader or sheet
@@ -625,8 +876,12 @@ onDay day model = model {today = day <|> model.today}
 fill :: Model c -> (Model c, [Effect])
 fill model =
   let (m, writes) = case (model.writeAway, any (\a -> a.state == Sending) model.adding, find (\a -> a.state == Waiting) model.adding) of
-        (Nothing, False, Just a) -> (model {adding = [if x.ticket == a.ticket then x {state = Sending} else x | x <- model.adding]}, [WriteExpense a.ticket a.expense])
+        (Nothing, False, Just a) -> (model {adding = [if x.ticket == a.ticket then x {state = Sending} else x | x <- model.adding]}, [writeOf a])
         _ -> (model, [])
+      writeOf a = case a.change of
+        Append -> WriteExpense a.ticket a.expense
+        Replace r -> WriteChange a.ticket r a.expense
+        Remove r -> WriteDelete a.ticket r
       (m', reads') = fillReads m
    in (m', writes <> reads')
 

@@ -479,6 +479,95 @@ noMentionWritten payer written = case parserTable written of
       Named _ -> True
       _ -> False
 
+-- | The lines of a text with their endings (@\\r\\n@, @\\r@, @\\n@, or
+-- none for a last line without one), as the writers keep them.
+withEndings :: Text -> [(Text, Text)]
+withEndings t
+  | T.null t = []
+  | otherwise =
+      let (content, rest) = T.break (`elem` ['\r', '\n']) t
+          ending = if "\r\n" `T.isPrefixOf` rest then "\r\n" else T.take 1 rest
+       in (content, ending) : withEndings (T.drop (T.length ending) rest)
+
+-- | A key for a correction or a delete, from a page's rows: the key of a
+-- row, most often, with the row, a row that can be read more often than
+-- one that cannot; or a key no row has, 'Nothing': a line not on the
+-- page, or a row's line with as many equal rows before it as the page has
+-- of that line.
+genKeyed :: Month -> Gen (Maybe Row, RowKey)
+genKeyed m = case m.rows of
+  [] -> pure (Nothing, absent)
+  rs ->
+    frequency
+      [ (if any (isRight . (\r -> r.reading)) rs then 8 else 0, (\r -> (Just r, rowKey r)) <$> elements (filter (isRight . (\r -> r.reading)) rs))
+      , (1, (\r -> (Just r, rowKey r)) <$> elements rs)
+      , (1, pure (Nothing, absent))
+      , (1, (\r -> (Nothing, RowKey {source = r.source, occurrence = length (filter (\q -> q.source == r.source) rs)})) <$> elements rs)
+      ]
+  where
+    absent = RowKey {source = "| 2026-11-09 | nowhere | 1.00 |  |  |", occurrence = 0}
+
+-- | Whether a written page's row at this place among the expenses
+-- table's rows, as the parser reads it, holds no mention in its
+-- category's cell, nor in its payer's cell when the payer is a name.
+noMentionAt :: Int -> Payer -> Text -> Property
+noMentionAt index payer written = case parserTable written of
+  Nothing -> counterexample "no expenses table" False
+  Just (_, names, body) ->
+    let cell n = fromMaybe [] (elemIndex n names >>= \i -> atMay body index >>= (`atMay` i))
+        mentionsIn n = [l | Mention l <- allInlines [Plain (cell n)]]
+     in counterexample "a mention in the category" (mentionsIn "category" === [])
+          .&&. counterexample "a mention in the payer's name" (case payer of Named _ -> mentionsIn "paid by" === []; _ -> property True)
+
+-- | Whether a page's expenses table has a row that can be read under these
+-- settings.
+withRows :: Settings -> PageShape -> Bool
+withRows s shape = any (isRight . (\r -> r.reading)) (monthOf s shape.text).rows
+
+-- | The checks of a correction: each line of the page but the row's the
+-- same, with its ending, and the row's line one line still, with the
+-- row's ending; the rows after the rows before, each on its line with its
+-- text and reading, but the row, read as the expense written; a cell of a
+-- column the writer does not fill the same as before; the same lines
+-- outside the table; no mention where none may be.
+replaceChecks :: Settings -> Expense -> Text -> Row -> Text -> Property
+replaceChecks s e page target written =
+  let old = monthOf s page
+      new = monthOf s written
+      wanted = plain (writtenExpense s {settlement = True} e)
+      index = length (takeWhile (\r -> r.line /= target.line) old.rows)
+      linesBefore = withEndings page
+      linesAfter = withEndings written
+      others xs = [x | (n, x) <- zip [1 :: Int ..] xs, n /= target.line]
+      triple r = (r.line, r.source, r.reading)
+      newRow = atMay new.rows index
+      extraOf t = case parserTable t of
+        Just (_, names, body) -> (\i -> atMay body index >>= (`atMay` i)) <$> elemIndex "extra" names
+        Nothing -> Nothing
+   in counterexample (toS written) $
+        counterexample "the other lines, byte for byte" (others linesAfter === others linesBefore)
+          .&&. counterexample "the row's line, with its ending" (fmap snd (atMay linesAfter (target.line - 1)) === fmap snd (atMay linesBefore (target.line - 1)) .&&. length linesAfter === length linesBefore)
+          .&&. counterexample "the other rows" (map triple (take index new.rows <> drop (index + 1) new.rows) === map triple (take index old.rows <> drop (index + 1) old.rows))
+          .&&. counterexample "the row, read as the expense" (fmap (\r -> (r.line, fmap plain r.reading)) newRow === Just (target.line, Right wanted))
+          .&&. counterexample "the cell of a column not filled" (extraOf written === extraOf page)
+          .&&. map snd new.outside === map snd old.outside
+          .&&. noMentionAt index wanted.payer written
+
+-- | The checks of a delete: the page's lines but the row's, each with its
+-- ending; the rows after the rows before but the row, those after it one
+-- line up, each with its text and reading; the same lines outside the
+-- table.
+deleteChecks :: Settings -> Text -> Row -> Text -> Property
+deleteChecks s page target written =
+  let old = monthOf s page
+      new = monthOf s written
+      up n = if n > target.line then n - 1 else n
+      kept = [(up r.line, r.source, r.reading) | r <- old.rows, r.line /= target.line]
+   in counterexample (toS written) $
+        counterexample "the other lines, byte for byte" (withEndings written === [x | (n, x) <- zip [1 ..] (withEndings page), n /= target.line])
+          .&&. counterexample "the other rows" (map (\r -> (r.line, r.source, r.reading)) new.rows === kept)
+          .&&. map snd new.outside === map snd old.outside
+
 -- | The text a longer text holds in one place more than a shorter one:
 -- 'Just' when the longer is the shorter with one run of text put in.
 insertion :: Text -> Text -> Maybe Text
@@ -871,6 +960,86 @@ spec = describe "Wiki.Core.Budget" $ do
               $ case result of
                 Left err -> counterexample ("refused: " <> show err) (not mustWrite && err /= NotOnlyTheRow)
                 Right written -> appendChecks s e shape.text written .&&. noMentionWritten wanted.payer written
+
+  describe "a correction (replaceRow) and a delete (deleteRow)" $ do
+    let settings = readSettings designSheet
+        expense = Expense (nov 20) "food" 1999 (Login "ania") "Bread | butter" []
+        designLines = T.lines designMonth
+        withLine n l = T.unlines (take (n - 1) designLines <> maybe [] pure l <> drop n designLines)
+        twin = RowKey {source = "| 2026-11-03 | food | 42.50 | @bartek | Groceries at the market |", occurrence = 1}
+    it "replaces the second of two equal rows, and no other line" $
+      replaceRow settings november twin expense designMonth
+        `shouldBe` Right (withLine 5 (Just "| 2026-11-20 | food | 19.99 | @ania | Bread \\| butter |"))
+    it "deletes the first of two equal rows, and no other line" $
+      deleteRow settings november (RowKey twin.source 0) designMonth `shouldBe` Right (withLine 4 Nothing)
+    it "refuses a key whose line is gone, or has fewer equal rows than it says, and a row that cannot be read" $ do
+      replaceRow settings november (RowKey twin.source 2) expense designMonth `shouldBe` Left RowGone
+      deleteRow settings november (RowKey "| 2026-11-03 | food | 42.50 | @bartek | Groceries |" 1) designMonth `shouldBe` Left RowGone
+      deleteRow settings november twin "Notes, and no table.\n" `shouldBe` Left RowGone
+      -- Read under no currency, a code after the amount is no amount.
+      let coded = "| Day | Category | Amount |\n|---|---|---|\n| 2 | food | 42,50 PLN |\n"
+      deleteRow defaultSettings november (RowKey "| 2 | food | 42,50 PLN |" 0) coded `shouldBe` Left RowUnreadable
+      replaceRow defaultSettings november (RowKey "| 2 | food | 42,50 PLN |" 0) expense {payer = Unknown, note = ""} coded `shouldBe` Left RowUnreadable
+      deleteRow (readSettings designSheet) november (RowKey "| 2 | food | 42,50 PLN |" 0) coded `shouldBe` Right "| Day | Category | Amount |\n|---|---|---|\n"
+    it "refuses a day of another month: that is a delete and an add" $
+      replaceRow settings november twin expense {day = fromGregorian 2026 12 1} designMonth `shouldBe` Left (DayNotInMonth (fromGregorian 2026 12 1))
+    it "keeps a line's own ending, a last line without one, and carriage returns elsewhere" $ do
+      let page = "| Day | Category | Amount | Note |\r\n|---|---|---|---|\r\n| 1 | food | 2 | a |\r\n| 1 | food | 2 | a |"
+          key = RowKey "| 1 | food | 2 | a |" 1
+      replaceRow defaultSettings november key expense {payer = Unknown} page
+        `shouldBe` Right "| Day | Category | Amount | Note |\r\n|---|---|---|---|\r\n| 1 | food | 2 | a |\r\n| 2026-11-20 | food | 19.99 | Bread \\| butter |"
+      deleteRow defaultSettings november key page `shouldBe` Right "| Day | Category | Amount | Note |\r\n|---|---|---|---|\r\n| 1 | food | 2 | a |\r\n"
+      deleteRow defaultSettings november (RowKey key.source 0) page `shouldBe` Right "| Day | Category | Amount | Note |\r\n|---|---|---|---|\r\n| 1 | food | 2 | a |"
+    it "keeps the cells of a column it does not fill, and writes the payer given while settlement is off" $
+      replaceRow defaultSettings november (RowKey "| 3 | kept \\| text | food | 1 | @ania |" 0) expense {note = ""} "| Day | Extra | Category | Amount | Paid by |\n|---|---|---|---|---|\n| 3 | kept \\| text | food | 1 | @ania |\n"
+        `shouldBe` Right "| Day | Extra | Category | Amount | Paid by |\n|---|---|---|---|---|\n| 2026-11-20 | kept \\| text | food | 19.99 | @ania |\n"
+    it "refuses rather than lose a payer or a note, or write a mention" $ do
+      let bare = "| Day | Category | Amount |\n|---|---|---|\n| 3 | food | 1 |\n"
+          key = RowKey "| 3 | food | 1 |" 0
+      replaceRow settings november key expense bare `shouldBe` Left NoPaidByColumn
+      replaceRow settings november key expense {payer = Unknown} bare `shouldBe` Left NoNoteColumn
+      replaceRow settings november key expense {payer = Unknown, note = ""} bare `shouldBe` Right "| Day | Category | Amount |\n|---|---|---|\n| 2026-11-20 | food | 19.99 |\n"
+      replaceRow settings november twin expense {category = "Gifts for @ada"} designMonth `shouldBe` Left (NotWritable "category")
+      replaceRow settings november twin expense {payer = Named "Ada (@ada)"} designMonth `shouldBe` Left (NotWritable "payer")
+    prop "replaces its own row only, and reads back (the key's row, every other line byte for byte)" $
+      coverage . forAll genSettings $ \s -> forAll (genPage `suchThat` withRows s) $ \shape -> forAll (genExpense s) $ \e -> forAll (genKeyed (monthOf s shape.text)) $ \(target, key) ->
+        let result = replaceRow s november key e shape.text
+            wanted = writtenExpense s {settlement = True} e
+            columns = maybe [] (\p -> p.columns) (monthOf s shape.text).table
+            mayRefuse = \case
+              NoPaidByColumn -> wanted.payer /= Unknown && PaidByColumn `notElem` columns
+              NoNoteColumn -> not (T.null wanted.note) && NoteColumn `notElem` columns
+              NotWritable "category" -> mentioning wanted.category
+              NotWritable "payer" -> mentioningPayer wanted.payer
+              _ -> False
+            unreadableBeside = any (\r -> isLeft r.reading && Just r /= target) (monthOf s shape.text).rows
+         in cover 30 (isRight result) "written"
+              . cover 5 (isNothing target) "a key no row has"
+              . cover 5 (maybe False (isLeft . (\r -> r.reading)) target) "a row that cannot be read"
+              . cover 2 (isRight result && maybe False (\r -> r.occurrence > 0) target) "the second or a later of equal rows"
+              . cover 5 (isRight result && any (\r -> r.occurrence > 0 && Just r /= target) (monthOf s shape.text).rows) "beside equal rows"
+              . cover 10 (isRight result && unreadableBeside) "beside a row that cannot be read"
+              . cover 10 (isRight result && "\r" `T.isInfixOf` shape.text) "carriage returns"
+              . cover 3 (isRight result && "Extra" `T.isInfixOf` shape.text) "a column not filled"
+              $ case (target, result) of
+                (Nothing, _) -> result === Left RowGone
+                (Just r, _) | isLeft r.reading -> result === Left RowUnreadable
+                (Just _, Left err) -> counterexample ("refused: " <> show err) (mayRefuse err)
+                (Just r, Right written) -> replaceChecks s e shape.text r written
+    prop "deletes its own row only (the key's row, every other line byte for byte)" $
+      coverage . forAll genSettings $ \s -> forAll (genPage `suchThat` withRows s) $ \shape -> forAll (genKeyed (monthOf s shape.text)) $ \(target, key) ->
+        let result = deleteRow s november key shape.text
+         in cover 30 (isRight result) "deleted"
+              . cover 5 (isNothing target) "a key no row has"
+              . cover 5 (maybe False (isLeft . (\r -> r.reading)) target) "a row that cannot be read"
+              . cover 2 (isRight result && maybe False (\r -> r.occurrence > 0) target) "the second or a later of equal rows"
+              . cover 2 (isRight result && maybe False (\r -> any (\q -> q.source == r.source && q.occurrence > r.occurrence) (monthOf s shape.text).rows) target) "the first of equal rows"
+              . cover 10 (isRight result && "\r" `T.isInfixOf` shape.text) "carriage returns"
+              $ case (target, result) of
+                (Nothing, _) -> result === Left RowGone
+                (Just r, _) | isLeft r.reading -> result === Left RowUnreadable
+                (Just _, Left err) -> counterexample ("refused: " <> show err) False
+                (Just r, Right written) -> deleteChecks s shape.text r written
   where
     isLogin = \case
       Login _ -> True

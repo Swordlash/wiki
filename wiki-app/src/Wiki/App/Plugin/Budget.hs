@@ -82,7 +82,8 @@
 -- while its title still names the row's month. When the page changed
 -- since, the write is refused with "This expense's page changed since you
 -- saw it.", and an open row whose page's read is no longer the one it was
--- opened on closes and says so, in the empty sheet too. Edit and Delete
+-- opened on closes and says why (the machine's rule 1), in the empty
+-- sheet too. Edit and Delete
 -- are not offered on a page while any write of it, an add included, is
 -- under way or refused (the machine's rule 2), and a row that cannot be
 -- read is corrected on its page. The corrections and the deletes go
@@ -1243,7 +1244,7 @@ unconfirmedOf = \case
   _ -> Nothing
 
 -- | A month's page, read for a month and parsed under the sheet's
--- settings ('M.monthOfPage': 'M.Unreadable' when the page's title names
+-- settings ('M.monthOfPage': 'M.Renamed' when the page's title names
 -- that month no more; a read that failed is 'M.NotRead'), and evaluated before it is given back, so that the
 -- parse is done in the read's fork, not in the step that takes the answer
 -- or in a render.

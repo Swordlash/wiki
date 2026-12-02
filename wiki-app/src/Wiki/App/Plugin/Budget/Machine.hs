@@ -153,12 +153,12 @@
 --    settings, or not at all ('rowChange'): equal values are not
 --    identity, and inside that text the key finds the line exactly. One
 --    row is open at a time ('open'): a click on another closes the first.
---    The open row closes, and the surface says why ('notice': "This
---    expense was changed or deleted since you saw it."), when the read
---    kept of its page is not the one it was opened on: another text, the
---    sheet's settings changed, the page read as no month's page now
---    (renamed), or the page no longer among the sheet's months for that
---    month (deleted, moved away, renamed). It closes without a word when
+--    The open row closes, and the surface says why ('notice',
+--    'closeOpen'), when the read kept of its page is not the one it was
+--    opened on: another text, the sheet's settings changed, the page
+--    read under another title (renamed), or the page no longer among the
+--    sheet's months for that month (deleted, moved away, renamed). It
+--    closes without a word when
 --    the period shown no longer holds its day (the reader chose another
 --    view, or the day moved on), and at a change of the reader or the
 --    sheet. While its page is being read again, or after a read of it
@@ -266,6 +266,11 @@ module Wiki.App.Plugin.Budget.Machine
     -- * A correction's or a delete's write
   , rowChange
   , pageChanged
+
+    -- * Why an open row closed
+  , rowGone
+  , pageChangedSince
+  , notThisMonth
   )
 where
 
@@ -336,22 +341,24 @@ data Read = Read
 -- | 'Answer' is what a read of a month's page answers. 'Table' is the
 -- page's text and the table read from it. The text is kept because a
 -- correction or a delete is bound to it: the write is made on that text
--- or not at all ('RowRef', 'rowChange'). 'Unreadable' is a page that was
--- read and is not this month's page any more, with why: renamed to
--- another title, or a text that cannot be read as a month. 'NotRead' is a
--- read that failed, with why. It says nothing of the page's text.
+-- or not at all ('RowRef', 'rowChange'). 'Renamed' is a page that was
+-- read under a title that no longer names this month, with why.
+-- 'Unreadable' is a page whose text cannot be read as a month, with why.
+-- 'NotRead' is a read that failed, with why. It says nothing of the page.
 --
--- The two failures are apart because an open row's form closes on the
--- first and stays on the second ('closeOpen'). A page that was read and is
--- not a month's page cannot hold the text the form was opened on, since
--- that text was read as one. A read that merely failed proves nothing.
-data Answer = Table Text Month | Unreadable Text | NotRead Text
+-- The failures are apart because an open row's form closes on the first
+-- two, each with its own words, and stays on the third ('closeOpen'). A
+-- page that was read and is not this month's readable page cannot hold
+-- the text the form was opened on, since that text was read as one. A
+-- read that merely failed proves nothing.
+data Answer = Table Text Month | Renamed Text | Unreadable Text | NotRead Text
   deriving stock (Eq, Show)
 
 -- | What the sheet shows of an answer: its table, or why there is none.
 answerState :: Answer -> MonthState
 answerState = \case
   Table _ m -> Got m
+  Renamed why -> Failed why
   Unreadable why -> Failed why
   NotRead why -> Failed why
 
@@ -933,27 +940,55 @@ settle model = closeOpen model {adding = filter (not . done) model.adding}
       _ -> False
 
 -- | The open row closed when the read it was opened on is no longer the
--- one kept ('settle'). It closes with the notice when its page is no
--- longer listed for its month, when the sheet's settings are no longer
--- those of its read, or when the read held of its page is another: another
--- text, or a page read that is no month's page now ('Unreadable', a page
--- renamed for one). It closes without a word when the period shown does
--- not hold its day. It stays while its page is being read, and while the
--- read held is one that failed ('NotRead'), which says nothing of the
--- text. A write saved from it is still refused if the text changed.
+-- one kept ('settle'), with words that say what the machine knows:
+--
+-- * 'notThisMonth' when its page is no longer listed for its month
+--   (deleted, moved away, renamed), or was read under another title
+--   ('Renamed').
+-- * 'rowGone' when the read held of its page is another text, and has no
+--   readable row of the open row's key.
+-- * 'pageChangedSince' when the read held is another text that still has
+--   such a row, or a text that cannot be read as a month ('Unreadable'),
+--   or when the sheet's settings are no longer those of its read. The
+--   reader's own add to the page is one such change.
+--
+-- It closes without a word when the period shown does not hold its day.
+-- It stays while its page is being read, and while the read held is one
+-- that failed ('NotRead'), which says nothing of the text. A write saved
+-- from it is still refused if the text changed.
 closeOpen :: Model c -> Model c
 closeOpen model = case model.open of
   Nothing -> model
   Just o
-    | not (any (\l -> l.page == o.row.page && l.month == o.row.month) (months model)) -> gone
+    | not (any (\l -> l.page == o.row.page && l.month == o.row.month) (months model)) -> closed notThisMonth
     | not (maybe False (\p -> inPeriod p o.was.day) (period model)) -> model {open = Nothing}
-    | o.row.settings /= model.input.settings -> gone
+    | o.row.settings /= model.input.settings -> closed pageChangedSince
     | otherwise -> case [rd.answer | l <- listedIn model, l.page == o.row.page, Just rd <- [held model l]] of
-        Table t _ : _ | t /= o.row.text -> gone
-        Unreadable _ : _ -> gone
+        Table t m : _
+          | t == o.row.text -> model
+          | any (\r -> rowKey r == o.row.key && isRight r.reading) m.rows -> closed pageChangedSince
+          | otherwise -> closed rowGone
+        Renamed _ : _ -> closed notThisMonth
+        Unreadable _ : _ -> closed pageChangedSince
         _ -> model
   where
-    gone = model {open = Nothing, notice = Just "This expense was changed or deleted since you saw it."}
+    closed why = model {open = Nothing, notice = Just why}
+
+-- | Why an open row closed: the new read of its page has no row of its
+-- key.
+rowGone :: Text
+rowGone = "This expense was changed or deleted since you saw it."
+
+-- | Why an open row closed: its page's text or the sheet's settings
+-- changed since the read it was opened on, and the row may still be
+-- there.
+pageChangedSince :: Text
+pageChangedSince = "This expense's page changed since you saw it. Open the expense again to change it."
+
+-- | Why an open row closed: its page is no longer the sheet's page of the
+-- row's month.
+notThisMonth :: Text
+notThisMonth = "This expense's page is no longer this month's page."
 
 -- | The state of the writes, as the surface tells it: the counts of the
 -- expenses out, waiting and not added. A write out for a reader or sheet
@@ -1102,14 +1137,14 @@ shown model = do
       , doubled = [(m, ls) | m <- monthsOf p, let ls = [l | l <- months model, l.month == m], length ls > 1]
       }
 
--- | A month's page read for a month, from its title and text:
--- 'Unreadable', with the reason, when its title names that month no more
--- (the page was renamed since the sheet's list of pages was read) or its
--- text cannot be read as a month; else the text and its table, read under
+-- | A month's page read for a month, from its title and text: 'Renamed',
+-- with the reason, when its title names that month no more (the page was
+-- renamed since the sheet's list of pages was read); 'Unreadable' when
+-- its text cannot be read as a month; else the text and its table, read under
 -- the sheet's settings ("Wiki.Core.Budget"'s 'readMonth').
 monthOfPage :: Settings -> YearMonth -> Text -> Text -> Answer
 monthOfPage settings m title body
-  | monthOfTitle title /= Just m = Unreadable (monthName m <> "'s page has another title now.")
+  | monthOfTitle title /= Just m = Renamed (monthName m <> "'s page has another title now.")
   | otherwise = either Unreadable (Table body) (readMonth settings m body)
 
 -- | What a correction ('Just' the row's new values) or a delete

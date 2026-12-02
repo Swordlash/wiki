@@ -1277,7 +1277,7 @@ spec = describe "a budget's sheet" $ do
         answerHeld w gate
         quiet
         isJust <$> find view ".budget-edit-form" `shouldReturn` False
-        textOf view ".budget-notice" `shouldReturn` "This expense was changed or deleted since you saw it."
+        textOf view ".budget-notice" `shouldReturn` "This expense's page changed since you saw it. Open the expense again to change it."
         length <$> findAll view ".budget-edit-button" `shouldReturn` 4
 
     it "closes the open row and says why when a newer read of its page is another text, though the row is still there" $ withWiki sheetText household $ \w -> do
@@ -1301,7 +1301,7 @@ spec = describe "a budget's sheet" $ do
         answerHeld w gate
         quiet
         isJust <$> find view ".budget-edit-form" `shouldReturn` False
-        textOf view ".budget-notice" `shouldReturn` "This expense was changed or deleted since you saw it."
+        textOf view ".budget-notice" `shouldReturn` "This expense's page changed since you saw it. Open the expense again to change it."
         column view "budget-amount" `shouldReturn` ["2100.00 PLN", "42.50 PLN", "10.00 PLN"]
 
     it "says why the open row closed in the empty sheet, when its page leaves the list and the sheet has no other month" $ withWiki sheetText [("2026-12", december)] $ \w -> do
@@ -1320,7 +1320,7 @@ spec = describe "a budget's sheet" $ do
         quiet
         isJust <$> find view ".budget-edit-form" `shouldReturn` False
         isJust <$> find view ".budget-empty" `shouldReturn` True
-        textOf view ".budget-notice" `shouldReturn` "This expense was changed or deleted since you saw it."
+        textOf view ".budget-notice" `shouldReturn` "This expense's page is no longer this month's page."
 
     it "gives the sheet's administrator Paid by, filled with the row's payer, and a reader who may not edit no Edit or Delete" $ withWiki sheetText household $ \w -> do
       gate <- newGate

@@ -143,8 +143,8 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
       let played = foldl' play (startWith (serverOf editPages startSettings)) moves
           (sim, checks) = drain played
        in checkCoverage
-            . cover 5 (sim.changesMade > 0) "a correction made"
-            . cover 5 (sim.deletesMade > 0) "a delete made"
+            . cover 10 (sim.changesMade > 0) "a correction made"
+            . cover 10 (sim.deletesMade > 0) "a delete made"
             . cover 5 (sim.rowGone > 0) "a correction or a delete refused: its page changed by someone else"
             . cover 1 (sim.recreatedRefused > 0) "a correction or a delete refused: its page's row deleted and added again by someone else"
             . cover 1 (sim.swappedRefused > 0) "a correction or a delete refused: its page's headers swapped by someone else"
@@ -459,7 +459,7 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
         (m3, _) = step (EditOpened p (RowKey bread 0 1)) m2
         -- The list gives a new version: the page is read again.
         (m4, _) = step (Inputs input {months = [Listed p (Address "p") (ym 2026 12) (versionOf 2)]} Nothing) m3
-        notice = Just "This expense was changed or deleted since you saw it."
+        changedNotice = Just "This expense's page changed since you saw it. Open the expense again to change it."
         answered answer = let (m, _) = step (Answered (Ticket 1) answer) m4 in (isJust m.open, m.notice)
     -- While the page is read again, the form stays.
     (isJust m4.open, m4.notice) `shouldBe` (True, Nothing)
@@ -468,14 +468,16 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
     -- A read that failed says nothing of the text: it stays.
     answered (NotRead "The connection dropped.") `shouldBe` (True, Nothing)
     -- Another text with the same row: it closes.
-    answered (monthOfPage defaultSettings (ym 2026 12) "2026-12" (text <> "\nA paragraph.\n")) `shouldBe` (False, notice)
+    answered (monthOfPage defaultSettings (ym 2026 12) "2026-12" (text <> "\nA paragraph.\n")) `shouldBe` (False, changedNotice)
+    -- Another text without the row: it closes, saying the row changed.
+    answered (monthOfPage defaultSettings (ym 2026 12) "2026-12" header) `shouldBe` (False, Just "This expense was changed or deleted since you saw it.")
     -- Two headers swapped, the row's line unchanged: it closes.
-    answered (monthOfPage defaultSettings (ym 2026 12) "2026-12" (T.replace "| Category | Amount | Paid by | Note |" "| Note | Amount | Paid by | Category |" text)) `shouldBe` (False, notice)
+    answered (monthOfPage defaultSettings (ym 2026 12) "2026-12" (T.replace "| Category | Amount | Paid by | Note |" "| Note | Amount | Paid by | Category |" text)) `shouldBe` (False, changedNotice)
     -- The page read and renamed since the list: it closes.
-    answered (monthOfPage defaultSettings (ym 2026 12) "2027-01" text) `shouldBe` (False, notice)
+    answered (monthOfPage defaultSettings (ym 2026 12) "2027-01" text) `shouldBe` (False, Just "This expense's page is no longer this month's page.")
     -- The sheet's settings changed: it closes in the step that takes them.
     let (m5, _) = step (Inputs (underSettings pln input) Nothing) m3
-    (isJust m5.open, m5.notice) `shouldBe` (False, notice)
+    (isJust m5.open, m5.notice) `shouldBe` (False, changedNotice)
 
   it "offers no row of a page while an add to its month waits, is out, is refused, or is made and its page not read again, and holds no page for a month that has none" $ do
     let p = PageId "p"
@@ -521,7 +523,7 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
 
   it "takes a month's page only while its title names the month it was read for" $ do
     monthOfPage defaultSettings (ym 2026 11) "2026-11" firstText `shouldSatisfy` isTable
-    monthOfPage defaultSettings (ym 2026 11) "2026-12" firstText `shouldBe` Unreadable "November 2026's page has another title now."
+    monthOfPage defaultSettings (ym 2026 11) "2026-12" firstText `shouldBe` Renamed "November 2026's page has another title now."
 
   describe "a correction's or a delete's write (rowChange)" $ do
     let header = "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n"
@@ -847,6 +849,41 @@ data Move
     -- the page chosen as for 'OtherRow': no row's line changes, and the
     -- rows read otherwise.
     Swap Int
+  | -- The moves below set up on purpose cases that are rare by chance, so
+    -- that 'checkCoverage' is sure of their labels after few tests.
+
+    -- | The page of the oldest read out is renamed (to another month, or
+    -- to no month), and that read answers.
+    RenameOut (Maybe Int)
+  | -- | The reader adds an expense; the page the write out appends to is
+    -- deleted before it runs; its answer is lost after it ran.
+    VanishLost Int Int Int
+  | -- | The pages of an expense's month under the shown sheet are deleted,
+    -- the reader adds the expense, the writes answer, made, the reads
+    -- answer, and an input from a list read before the write comes: a
+    -- page made, read, and not listed yet.
+    Fresh Int
+  | -- | The reader opens a row shown (this place among them), saves it
+    -- ('True') or confirms its delete, and the write out answers so.
+    Act Bool Int HostAnswer
+  | -- | The reader opens a row shown to correct it, adds an expense to
+    -- its month, and saves the row while the add holds its page.
+    SaveBehind Int
+  | -- | The reader confirms the delete of a row shown, and the write out
+    -- runs, its page is deleted and the list read again before it answers.
+    Orphan Int
+  | -- | The reader saves a correction of a row shown, the write out is
+    -- refused with nothing written, the reads out answer, and the reader
+    -- tries the newest refused correction or delete again: its page read
+    -- again as the same text.
+    RetryBound Int
+  | -- | The reader looks at the rows and opens one shown (this place
+    -- among them); someone else corrects it; the list is read again and
+    -- the reads answer, while the row is open; then the reader clicks a
+    -- row as last looked at, which may be gone.
+    Stale Int
+  | -- | The reader tries the newest refused correction or delete again.
+    TryNewest
   deriving stock (Show)
 
 -- | 'HostAnswer' is how the write out answers: made, refused with nothing
@@ -887,6 +924,9 @@ genMove =
     , (1, OtherAdd <$> choose (0, 30) <*> choose (0, 5))
     , (1, TryAdding <$> choose (0, 2))
     , (1, Throw <$> choose (0, 2))
+    , (1, RenameOut <$> frequency [(3, Just <$> choose (8, 14)), (1, pure Nothing)])
+    , (1, VanishLost <$> choose (0, 5) <*> choose (0, 3) <*> choose (1, 40))
+    , (1, Fresh <$> choose (0, 5))
     ]
 
 -- | The moves of the corrections' and deletes' property: mostly the
@@ -927,6 +967,11 @@ genEditMove =
     , (1, Jump <$> elements [fromGregorian 2026 11 20, fromGregorian 2026 12 2, fromGregorian 2026 11 30])
     , (1, Reader <$> elements [0, 0, 0, 1])
     , (1, Sheet <$> elements [SheetA, SheetA, SheetA, SheetB])
+    , (3, Act <$> arbitrary <*> choose (0, 9) <*> frequency [(4, pure Written), (1, pure Turned), (1, pure LostAfter)])
+    , (1, SaveBehind <$> choose (0, 9))
+    , (1, Orphan <$> choose (0, 9))
+    , (1, RetryBound <$> choose (0, 9))
+    , (1, Stale <$> choose (0, 9))
     ]
 
 -- | The pages the corrections' property starts with: two pages of
@@ -1298,7 +1343,7 @@ playMove (sim, checks) = \case
               , staleEpoch = sim.staleEpoch + (if sent.sentEra /= sim.era then 1 else 0)
               , oldVersion = sim.oldVersion + (if sent.sentEra == sim.era && listed /= [(sent.month, sent.version)] then 1 else 0)
               , movedAway = sim.movedAway + (if sent.sentEra == sim.era && listed == [(sent.month, sent.version)] && listedAt /= [sent.address] then 1 else 0)
-              , renamedRefused = sim.renamedRefused + (if ok && sent.sentEra == sim.era && (case answer of Unreadable why -> "another title" `T.isInfixOf` why; _ -> False) then 1 else 0)
+              , renamedRefused = sim.renamedRefused + (if ok && sent.sentEra == sim.era && (case answer of Renamed _ -> True; _ -> False) then 1 else 0)
               , deletedRead = sim.deletedRead + (if ok && sent.sentEra == sim.era && Map.notMember sent.page sim.server.onServer then 1 else 0)
               , answerClock = Map.insert ticket sim.clock sim.answerClock
               , answerBody = Map.insert ticket ((\p -> p.body) <$> Map.lookup sent.page sim.server.onServer) sim.answerBody
@@ -1370,6 +1415,29 @@ playMove (sim, checks) = \case
     _ -> (sim, checks)
   Sidestep -> foldl' play (sim, checks) [Commit, Shift, Refresh]
   Rebuff -> foldl' play (sim, checks) ([WriteAnswer Turned] <> replicate outAtOnce (Answer 0 True) <> [TryAdding 0])
+  RenameOut target -> case sim.pending of
+    (_, sent) : _ -> play (changed sim sent.page (\p -> p {title = maybe "Notes" (monthTitle . monthAt) target}), checks) (Answer 0 True)
+    [] -> (sim, checks)
+  VanishLost d c a -> foldl' play (sim, checks) [Submit d c a, Vanish, WriteAnswer LostAfter]
+  Fresh d ->
+    let month = dayPeriod (expenseOf d 0 1).day
+        sv = sim.server
+        kept = Map.filter (\x -> not (x.sheet == sim.shownSheet && x.title == monthTitle month)) sv.onServer
+     in foldl' play (sim {server = sv {onServer = kept}}, checks) ([Submit d 0 1] <> replicate 3 (WriteAnswer Written) <> replicate (outAtOnce + 2) (Answer 0 True) <> [Lag])
+  Act edit n how -> foldl' play (sim, checks) [Click edit False n, if edit then SaveOpen n 0 (n + 1) else ConfirmOpen, WriteAnswer how]
+  SaveBehind n ->
+    let (s1, c1) = play (sim, checks) (Click True False n)
+     in case s1.model.open of
+          Just o | o.asking == Editing -> foldl' play (stepped s1 c1 (Submitted (rowExpense o.row.month 1 1 1))) [SaveOpen 0 1 2]
+          _ -> (s1, c1)
+  Orphan n -> foldl' play (sim, checks) [Click False False n, ConfirmOpen, Unlist, WriteAnswer Written]
+  RetryBound n -> foldl' play (sim, checks) ([Click True False n, SaveOpen 1 0 1, WriteAnswer Turned] <> replicate outAtOnce (Answer 0 True) <> [TryNewest])
+  Stale n -> foldl' play (sim, checks) ([Look, Click True False n, OtherRow False True n, Refresh] <> replicate outAtOnce (Answer 0 True) <> [Click True True n])
+  TryNewest -> case lastMay [a.ticket | a <- sim.model.adding, a.change /= Append, NotAdded (Refused _) <- [a.state]] of
+    Just t ->
+      let row = any (\a -> a.ticket == t) sim.model.adding
+       in stepped sim {addedAgain = sim.addedAgain + 1, changeRetried = sim.changeRetried + (if row then 1 else 0)} checks (AddAgain t)
+    Nothing -> (sim, checks)
   Unlist ->
     let (s1, c1) = play (sim, checks) Commit
      in case s1.writesOut of
@@ -1847,7 +1915,7 @@ stepped sim checks event =
                 counterexample (show o) $
                   any (\l -> l.page == o.row.page && l.month == o.row.month) (months model)
                     && maybe False (\per -> inPeriod per o.was.day) (period model)
-                    && not (otherRead o)
+                    && isNothing (otherRead o)
         , counterexample ("rule 1: an open row closed by the machine says why exactly when its page is no longer listed for its month, or, its day still shown, the read held of its page is not its read, " <> when') $
             case (prior.open, model.open) of
               (Just o, Nothing)
@@ -1855,7 +1923,7 @@ stepped sim checks event =
                 , not (answersOpen o.number) ->
                     let listed = any (\l -> l.page == o.row.page && l.month == o.row.month) (months model)
                         shownNow' = maybe False (\per -> inPeriod per o.was.day) (period model)
-                     in model.notice === if not listed || (shownNow' && otherRead o) then Just "This expense was changed or deleted since you saw it." else Nothing
+                     in model.notice === if not listed then Just "This expense's page is no longer this month's page." else if shownNow' then otherRead o else Nothing
               _ -> property True
         , counterexample ("rule 2: the rows of a page offered exactly while no write of it, an add included, waits, is out, is made and not read since, or is refused, " <> when') $
             conjoin [counterexample (show l.page) (editable model l.page === offeredOn model l.page) | rowsKinds, l <- months model]
@@ -1908,15 +1976,21 @@ stepped sim checks event =
           , Just sent <- Map.lookup t sim.sentLog ->
               model.open === Just Open {number = prior.nextOpen, row = RowRef {page = p, month = l.month, key = k, text, settings = sent.settings}, was = e, asking}
         _ -> (model, effects) === (prior, [])
-      -- Whether the read held of an open row's page is not the read it was
-      -- opened on: the sheet's settings changed, or the page was read as
-      -- another text, or as no month's page.
-      otherRead o =
-        o.row.settings /= model.input.settings
-          || case [a | l <- listedIn model, l.page == o.row.page, Just a <- [heldAnswer model l]] of
-            Table t _ : _ -> t /= o.row.text
-            Unreadable _ : _ -> True
-            _ -> False
+      -- Why the read held of an open row's page is not the read it was
+      -- opened on, in the words the reader is told, if it is not: the
+      -- sheet's settings changed, or the page was read as another text
+      -- (with or without a readable row of the key), under another title,
+      -- or as no month.
+      otherRead o
+        | o.row.settings /= model.input.settings = Just "This expense's page changed since you saw it. Open the expense again to change it."
+        | otherwise = case [a | l <- listedIn model, l.page == o.row.page, Just a <- [heldAnswer model l]] of
+            Table t m : _
+              | t == o.row.text -> Nothing
+              | any (\r -> rowKey r == o.row.key && isRight r.reading) m.rows -> Just "This expense's page changed since you saw it. Open the expense again to change it."
+              | otherwise -> Just "This expense was changed or deleted since you saw it."
+            Renamed _ : _ -> Just "This expense's page is no longer this month's page."
+            Unreadable _ : _ -> Just "This expense's page changed since you saw it. Open the expense again to change it."
+            _ -> Nothing
       -- A read kept in the place of another of the page, of another
       -- address, version or settings, lets the page be read once more at
       -- those, should the list or the settings come back to them.

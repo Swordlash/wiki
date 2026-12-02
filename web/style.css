@@ -3411,6 +3411,16 @@ body:has(.slides-view) {
   pointer-events: none;
 }
 
+/* The room of the pane's scrollbar is kept whether the scrollbar is there
+   or not. The cards are scaled to the width inside the pane
+   (wiki-app/jsbits/slide-fit.js), and their height decides whether the
+   pane scrolls: without the room kept, a deck at the threshold scaled its
+   cards down when the scrollbar came, which then went, which scaled them
+   up again, at every frame, for ever. */
+.editor-form.deck .editor-panes .editor-preview {
+  scrollbar-gutter: stable;
+}
+
 @media (min-width: 961px) {
   .editor-form.deck.side-by-side:not(.conflicting) .editor-panes .editor-preview {
     position: static;

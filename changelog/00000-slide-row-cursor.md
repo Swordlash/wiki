@@ -1,6 +1,6 @@
 ---
 pr: 0
-title: The cursor and the selection in a slide's editor
+title: The cursor, the selection and the preview in a presentation's editor
 ---
 
 ## Bug fixes
@@ -12,3 +12,6 @@ title: The cursor and the selection in a slide's editor
 - In a slide's text, a double click selects the word, and a selection
   dragged with the mouse stays drawn while you drag and ends where you let
   go. Before, the selection disappeared and came back as you dragged.
+- The preview beside a presentation's slides no longer jumps between two
+  sizes for ever when a slide with its notes is just as tall as the
+  preview.

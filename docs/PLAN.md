@@ -2864,6 +2864,32 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   is not compared when the page view decides whether a surface's input
   changed; on the sealed route a conflict with its retry and `Exactly`
   are not tested.
+  **(5), correcting and deleting an expense: the contract (2026-12-02,
+  before it is built).** Edit and Delete on a readable row of the list,
+  for everyone who may edit the page; a reader who is not an
+  administrator of the sheet has no "Paid by" in the edit form, and the
+  payer stays. The row is named by its page, its exact line and its
+  occurrence among equal lines, taken from the kept read in the step
+  that takes the click, never by its place in the sorted list; a newer
+  read without that key closes the form and says why. `replaceRow` and
+  `deleteRow` in wiki-core find the occurrence-th equal line in the page
+  as it is when the write runs and change that line only; a line no
+  longer there refuses with "This expense was changed or deleted since
+  you saw it."; the day stays in the row's month, refused in the pure
+  function. The write is the host's, `Exactly` the row's page, in the
+  same queue as the adds. A change or a delete shifts occurrences on its
+  page, so Edit and Delete are offered on a row only while no change or
+  delete of that page waits, is out, or is made and not yet read. A
+  change leaves the pending list once it is made and a read of its page
+  asked after it is kept; the row shows its old values and stays in the
+  sums until then. An unconfirmed change or delete is never sent again
+  by the machine, and is not worded as safe to repeat: with two equal
+  rows a second send would hit the other one. Accepted from the start:
+  text typed into an open edit form is not guarded when the page is left
+  (only writes are); moving an expense to another month is a delete and
+  an add, not an edit; a row that cannot be read is corrected on its
+  page, not from the sheet; a delete asks once, in the row, and is not
+  undone from the sheet (the page's history holds the version before).
   **Where the write runs (the owner, 2026-12-01: "Poczekać, może
   dać jakiś spinner czy coś"):** the surface runs it, one request an
   expense, made whole or not at all, and a route followed while a

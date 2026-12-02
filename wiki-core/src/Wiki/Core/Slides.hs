@@ -394,21 +394,24 @@ data Counter = Counter
 -- | A slide cut into steps: its pauses taken out, the pieces shown from a
 -- later step marked, and its steps counted. The footnotes placed at the
 -- slide's end ('withFootnotes') are not cut with the rest: each is shown
--- from the step of its first reference, which is known only once the
--- rest is cut ('footnoteSteps'). So they add no step of their own.
+-- from the earliest step of its references, which is known only once the
+-- rest is cut ('footnoteSteps'). So they add no step of their own. The
+-- last slide can have two blocks of footnotes, its own and those no slide
+-- refers to: they stay two, since the renderer numbers a block's
+-- footnotes one after the other from its first.
 cutSteps :: Slide -> Slide
 cutSteps s =
   let (body, counter) = runState (piecesOf False 1 content) (Counter 1 1 1)
       refs = shownRefs 1 (foldMap (pure . titleBlock) s.title) <> shownRefs 1 body
-   in s {body = body <> footnoteSteps refs footnotes, steps = counter.highest}
+   in s {body = body <> concat [footnoteSteps refs ns | Footnotes ns <- s.body], steps = counter.highest}
   where
-    footnotes = concat [ns | Footnotes ns <- s.body]
     content = filter (\case Footnotes _ -> False; _ -> True) s.body
 
--- | A slide's footnotes, each shown from the smallest step among its
--- references ('shownRefs'), or from the first step when the slide's text
--- does not refer to it. They stay one 'Footnotes' block, so that their
--- numbers and their separator are drawn as on a page. Each footnote
+-- | A block of a slide's footnotes, each shown from the smallest step
+-- among its references ('shownRefs'), or from the first step when the
+-- slide's text does not refer to it. The block stays one 'Footnotes'
+-- block, so that its numbers and its separator are drawn as on a page.
+-- Each footnote
 -- shown later than the earliest of them gets an 'itemMark' as its first
 -- block: the renderer draws a footnote as a list item, and the stylesheet
 -- hides an item with that mark, its number included. The mark goes first

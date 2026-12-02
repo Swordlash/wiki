@@ -284,6 +284,10 @@ spec = describe "Slides" $ do
       map (`notesShownAt` t) [1, 2] `shouldBe` [[1], [1, 2]]
       let u = slide ("Text.\n\n[[!pause]]\n\nMore.\n\n[[!notes]]\nSee[^a].\n[[/notes]]" <> noteOnly)
       map (`notesShownAt` u) [1, 2] `shouldBe` [[1], [1]]
+      -- The last slide's own footnotes and those no slide refers to stay
+      -- two blocks, each numbered from its first, each with its separator.
+      let v = slide "Text.\n\n[[!pause]]\n\nOne[^a].\n\n[^z]: Nobody's.\n\n[^a]: Note a.\n"
+      drop 2 v.body `shouldBe` [stepMark 2 [Footnotes [Footnote 2 "a" [Para [Str "Note a."]]]], Footnotes [Footnote 1 "z" [Para [Str "Nobody's."]]]]
 
     it "adds no step of its own, after a pause that nothing else follows" $ do
       let s = slide ("Text[^a].\n\n[[!pause]]\n" <> noteOnly)
@@ -316,9 +320,14 @@ spec = describe "Slides" $ do
                       , k <- [1 .. s.steps]
                       ]
                   , conjoin
-                      [ counterexample (show s.body) (separatorStep s === foldr (min . step s) maxBound (placedOn s))
+                      [ counterexample (show s.body) (separator === foldr (min . step s) maxBound blockNotes)
                       | s <- d.slides
-                      , not (null (placedOn s))
+                      , (separator, blockNotes) <- footnoteBlocks s
+                      ]
+                  , conjoin
+                      [ counterexample (show (j, s.body)) (hiddenNotes (showingStep j s) === [n | n <- placedOn s, step s n > j])
+                      | s <- d.slides
+                      , j <- [1 .. s.steps]
                       ]
                   , conjoin [atStep k (showingStep j s) === atStep k s | s <- d.slides, j <- [1 .. s.steps], k <- [1 .. s.steps]]
                   ]
@@ -670,10 +679,27 @@ placedOn s = [n | Footnote n _ _ <- notesIn s.body]
       Div _ bs -> notesIn bs
       _ -> []
 
--- | The step a slide's footnotes' separator is shown from: the step of
--- the mark around its footnotes, or the first when they have none.
-separatorStep :: Slide -> Int
-separatorStep s = fromMaybe 1 (head [k | Div attrs [Footnotes _] <- s.body, Just k <- [readMaybe . T.unpack =<< attribute "data-step" attrs]])
+-- | Each block of a slide's footnotes: the step its separator is shown
+-- from (the step of the mark around the block, or the first when it has
+-- none) and its footnotes' numbers.
+footnoteBlocks :: Slide -> [(Int, [Int])]
+footnoteBlocks s = concatMap block s.body
+  where
+    block = \case
+      Footnotes ns -> [(1, [n | Footnote n _ _ <- ns])]
+      Div attrs [Footnotes ns] | Just k <- readMaybe . T.unpack =<< attribute "data-step" attrs -> [(k, [n | Footnote n _ _ <- ns])]
+      _ -> []
+
+-- | The footnotes a slide as presented ('showingStep') hides: those in a
+-- box of the class that hides, and those whose own mark has it.
+hiddenNotes :: Slide -> [Int]
+hiddenNotes s = concatMap (block False) s.body
+  where
+    block hidden = \case
+      Div attrs bs -> concatMap (block (hidden || later attrs)) bs
+      Footnotes ns -> [n | Footnote n _ bs <- ns, hidden || or [later attrs | Div attrs [] <- take 1 bs]]
+      _ -> []
+    later attrs = "slide-step-later" `elem` classes attrs
 
 -- | A presentation whose slides refer to footnotes from every place a
 -- step can show text from, and the same presentation without the
@@ -692,7 +718,9 @@ aFootnotedDeck = do
       pieces <- choose (0, 6) >>= (`vectorOf` aPieceWithRefs)
       pure (\withRefs -> T.intercalate "\n\n" (("## S" <> show i <> written withRefs titleRef) : map ($ withRefs) pieces))
   unreferenced <- elements [True, False]
-  let definitions = ["[^" <> l <> "]: Note " <> l <> "." | l <- labels] <> ["[^z]: Unreferenced." | unreferenced]
+  -- The footnote referred to by nothing is defined first, so that it has
+  -- the first number but comes after the last slide's own footnotes.
+  let definitions = ["[^z]: Unreferenced." | unreferenced] <> ["[^" <> l <> "]: Note " <> l <> "." | l <- labels]
       source withRefs = T.intercalate "\n\n" (map ($ withRefs) slides <> (if withRefs then definitions else [])) <> "\n"
   pure (source True, source False)
   where

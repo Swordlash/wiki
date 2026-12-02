@@ -1151,12 +1151,12 @@ presentations =
   , ""
   , "## Steps"
   , ""
-  , "A slide can show its content a step at a time. `[[!pause]]`, on a line of"
+  , "A slide can show its content a step at a time.[^steps] `[[!pause]]`, on a line of"
   , "its own, is a pause: what follows waits for the next press of → or Space."
   , ""
   , "[[!pause]]"
   , ""
-  , "Like this line, which waited for you.[^steps] ← hides it again."
+  , "Like this line, which waited for you. ← hides it again."
   , ""
   , "[[!pause]]"
   , ""
@@ -1190,7 +1190,8 @@ presentations =
   , "Themes are `beamer` (the default), `light` and `dark`; slides are `16:9`"
   , "(the default) or `4:3`."
   , ""
-  , "[^steps]: A footnote waits too: it appears with the text that refers to it."
+  , "[^steps]: A footnote is shown from the step of the text that refers to it:"
+  , "    this one from the first, a footnote after a pause with what follows the pause."
   ]
 
 diagrams :: [Text]

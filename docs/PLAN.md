@@ -3554,6 +3554,17 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
 
 ## Known gaps and notes
 
+- **The smoke suites' examples on the Markdown guide time out when the
+  machine is loaded (seen 2026-12-01 and 2026-12-02, on two pins of the
+  library).** Run beside the native suites (`npm run test-native` runs
+  both, load average about 13 on the owner's machine), up to four
+  examples of `wiki-smoke-demo` and `wiki-smoke-screenshots` that open
+  `/s/docs/p/markdown-guide/` fail with "did not answer within 30000ms:
+  its thread is held" or "had not started within 30000ms"; each passes
+  three of three alone, in 5 to 16 s, and CI has not shown it. The page
+  is the heaviest the demo has (formulas, diagrams, a TikZ picture). Not
+  read further: whether the 30 s is spent in the page's own start or
+  waiting for a core.
 - **Seen in the calendar while the budget was built (2026-12-01), and
   left.** The calendar's surface on a page tells its machine the time
   and then the input as two steps, so one render falls between them with

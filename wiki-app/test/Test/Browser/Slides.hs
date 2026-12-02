@@ -4,23 +4,31 @@
 -- offered from the page, and not offered for a document, one slide at a time, moved through by the
 -- keys with the slide kept in the address, its islands drawn on the slide
 -- shown, its notes and its overview opened and closed, its steps shown and
--- hidden in place, and left by its link back to the page.
+-- hidden in place, and left by its link back to the page. On a slide, a
+-- list right after a paragraph sits closer under it than the next
+-- paragraph (WP5.148), and stays where it is as its steps come.
 module Test.Browser.Slides (spec) where
 
 import Control.Monad.UUID (MonadUUID)
+import Data.Map.Strict qualified as Map
 import Data.Text qualified as T
 import Halogen.JSBits (JSText, Safety (..), browserJS, fromJSText, toJSText)
 import Halogen.VDom.DOM.Monad.Class (MonadBrowserDOM)
 import Protolude hiding (find)
-import Test.Browser.Mount (slugs, start)
+import Test.Browser.Mount (slugs, start, startChanged)
 import Test.Hspec.Halogen
 import Wiki.App.Assistant (MonadAssistant)
+import Wiki.App.Backend.Mem.State (MemState (..), insertPageOf)
+import Wiki.App.Demo (demoNow)
 import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Route (Route (..))
+import Wiki.Core.PageKind qualified as Kind
+import Wiki.Core.Space qualified as Core
 
 $( browserJS
-     ["jsbits/test-location.js", "jsbits/test-keys.js"]
+     ["jsbits/test-location.js", "jsbits/test-keys.js", "jsbits/test-layout.js"]
      [ ("js_location_hash", "wiki_test_location_hash", Safe, [t|IO JSText|])
+     , ("js_gap", "wiki_test_gap", Safe, [t|JSText -> JSText -> IO Double|])
      , ("js_dispatch_key", "wiki_test_dispatch_key", Safe, [t|JSText -> IO Bool|])
      , ("js_location_after_key", "wiki_test_location_after_key", Safe, [t|JSText -> IO JSText|])
      ]
@@ -250,6 +258,37 @@ spec m = do
     click box
     length <$> findAll ui ".slide-step-copy" `shouldReturn` 0
 
+  it "sets a list right after a paragraph closer under it than the next paragraph, in its steps too, and a list after a heading as before" $ runPage $ do
+    ui <- startChanged m (withDeck spacingDeck) (Just "user-admin") (PageSlides projects spacing 1 1)
+    _ <- find ui (onSlide "ul:nth-of-type(2)")
+    aboveList <- gap (onSlide "p:nth-of-type(1)") (onSlide "ul:nth-of-type(1)")
+    betweenParagraphs <- gap (onSlide "p:nth-of-type(2)") (onSlide "p:nth-of-type(3)")
+    aboveList `shouldSatisfy` (> 0)
+    aboveList `shouldSatisfy` (< betweenParagraphs)
+    -- Below a heading the gap is a line of the slide's text, as between
+    -- two paragraphs: what it was before lists came closer to paragraphs.
+    afterHeading <- gap (onSlide "h3") (onSlide "ul:nth-of-type(2)")
+    afterHeading `shouldSatisfy` (\g -> abs (g - betweenParagraphs) < 0.1)
+    -- An incremental list is in a box of its own, and as close; the gap
+    -- stays as it is when the next item appears.
+    press "ArrowRight"
+    find ui ".slide-frame.current .slide-title" >>= (`shouldHaveText` "One at a time")
+    atFirstItem <- gap (onSlide "p") (onSlide ".incremental > ul")
+    atFirstItem `shouldSatisfy` (\g -> abs (g - aboveList) < 0.1)
+    press "ArrowRight"
+    findAll ui ".slide-frame.current .incremental li" >>= traverse isVisible >>= (`shouldBe` [True, True])
+    gap (onSlide "p") (onSlide ".incremental > ul") `shouldReturn` atFirstItem
+    -- A list after a pause is in the box of its step, hidden until the
+    -- step comes, and as close; it appears where it was.
+    press "ArrowRight"
+    find ui ".slide-frame.current .slide-title" >>= (`shouldHaveText` "After a pause")
+    findAll ui ".slide-frame.current .slide-step > ul" >>= traverse isVisible >>= (`shouldBe` [False])
+    hidden <- gap (onSlide "p") (onSlide ".slide-step > ul")
+    hidden `shouldSatisfy` (\g -> abs (g - aboveList) < 0.1)
+    press "ArrowRight"
+    findAll ui ".slide-frame.current .slide-step > ul" >>= traverse isVisible >>= (`shouldBe` [True])
+    gap (onSlide "p") (onSlide ".slide-step > ul") `shouldReturn` hidden
+
   it "says a page the reader may not read is not there, with no slides" $ runPage $ do
     ui <- start m (Just "user-reader") (PageSlides (slugs ["team"]) (slugs ["team-handbook"]) 1 1)
     find ui ".wiki-content .error-not-found" >>= textContent >>= (`shouldSatisfy` T.isInfixOf "nothing here")
@@ -258,4 +297,49 @@ spec m = do
     docs = slugs ["docs"]
     presentations = slugs ["markdown-guide", "presentations"]
     location = unsafeIOToPageM (fromJSText <$> js_location_hash)
+    -- A presentation in the demo's Projects space, of lists after
+    -- paragraphs and after a heading, shown at once, item by item, and
+    -- after a pause.
+    projects = slugs ["team", "projects"]
+    spacing = slugs ["spacing"]
+    spacingDeck =
+      T.unlines
+        [ "## A slide"
+        , ""
+        , "Text before the list:"
+        , "- one"
+        , "- two"
+        , ""
+        , "After the list."
+        , ""
+        , "Another paragraph."
+        , ""
+        , "### A heading"
+        , ""
+        , "- three"
+        , ""
+        , "## One at a time"
+        , ""
+        , "Before an incremental list:"
+        , ""
+        , "[[!incremental]]"
+        , "- a"
+        , "- b"
+        , "[[/incremental]]"
+        , ""
+        , "## After a pause"
+        , ""
+        , "Before a pause:"
+        , ""
+        , "[[!pause]]"
+        , ""
+        , "- later"
+        ]
+    -- A child of the current slide's body.
+    onSlide = (".slide-frame.current .slide-body > " <>)
+    -- The space between two blocks, one above the other ('wiki_test_gap').
+    gap above below = unsafeIOToPageM (js_gap (toJSText above) (toJSText below))
+    withDeck body st = case head (filter (\s -> s.name == "Projects") (Map.elems st.spaces)) of
+      Just (s :: Core.Space) -> fst (insertPageOf Kind.Presentation s.id Nothing "Spacing" body demoNow st)
+      Nothing -> panic "the demo has no space Projects"
     dispatchKey key = unsafeIOToPageM (js_dispatch_key (toJSText key))

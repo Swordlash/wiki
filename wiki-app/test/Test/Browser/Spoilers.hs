@@ -14,6 +14,8 @@
 -- heading's id; and a code
 -- block with @rows=3@ three lines high, scrolling inside. The behaviour is
 -- the islands' script's (web/src/islands.js), which the test page loads.
+-- And, of the style sheet's (web/style.css), a list right after a
+-- paragraph closer under it than the next paragraph (WP5.148).
 module Test.Browser.Spoilers (spec) where
 
 import Control.Monad.UUID (MonadUUID)
@@ -35,11 +37,13 @@ import Wiki.App.Shell qualified as Shell
 import Wiki.Core.Space qualified as Core
 
 -- How the style sheet draws an element (test/jsbits/test-style.js), and a
--- code block's heights (test/jsbits/test-layout.js).
+-- code block's heights and the gap between two blocks
+-- (test/jsbits/test-layout.js).
 $( browserJS
      ["jsbits/test-style.js", "jsbits/test-layout.js"]
      [ ("js_computed_style", "wiki_test_computed_style", Safe, [t|JSText -> JSText -> IO JSText|])
      , ("js_listing", "wiki_test_listing", Safe, [t|JSText -> IO JSText|])
+     , ("js_gap", "wiki_test_gap", Safe, [t|JSText -> JSText -> IO Double|])
      , ("js_box", "wiki_test_box", Safe, [t|JSText -> IO JSText|])
      , ("js_scroll_into_viewPromise", "wiki_test_scroll_into_view", Safe, [t|JSText -> IO (Promise ())|])
      , ("js_scroll_toPromise", "wiki_test_scroll_to", Safe, [t|Int -> IO (Promise ())|])
@@ -220,6 +224,21 @@ spec m = describe "spoilers and listings in a page" $ do
     let (content, line) = measured
     abs (content - 3 * line) `shouldSatisfy` (<= 2)
 
+  -- The style sheet's rule for a list right after a paragraph (WP5.148).
+  describe "a list right after a paragraph" $
+    it "sits closer under the paragraph than the next paragraph does, and as far below a heading as before" $
+      runPage $ do
+        ui <- page m "Text before the list:\n- one\n- two\n\nAfter the list.\n\nAnother paragraph.\n\n## A heading\n\n- three\n"
+        _ <- find ui (inBody "ul:nth-of-type(2)")
+        aboveList <- gap (inBody "p:nth-of-type(1)") (inBody "ul:nth-of-type(1)")
+        betweenParagraphs <- gap (inBody "p:nth-of-type(2)") (inBody "p:nth-of-type(3)")
+        aboveList `shouldSatisfy` (> 0)
+        aboveList `shouldSatisfy` (< betweenParagraphs)
+        -- Below a heading the gap is the heading's own bottom margin, 19.9
+        -- pixels, as it was before lists came closer to paragraphs.
+        afterHeading <- gap (inBody "h2") (inBody "ul:nth-of-type(2)")
+        afterHeading `shouldSatisfy` (\g -> abs (g - 19.9) < 0.1)
+
 -- | The demo's Projects space with a page of this text, shown to an
 -- administrator.
 page
@@ -246,6 +265,14 @@ withPage :: Text -> Text -> MemState -> MemState
 withPage title body st = case head (filter (\s -> s.name == "Projects") (Map.elems st.spaces)) of
   Just (s :: Core.Space) -> fst (insertPage s.id Nothing title body demoNow st)
   Nothing -> panic "the demo has no space Projects"
+
+-- | A child of the page's rendered Markdown, in the page view.
+inBody :: Text -> Text
+inBody = (".page-view .page-body > " <>)
+
+-- | The space between two blocks, one above the other ('wiki_test_gap').
+gap :: Text -> Text -> PageM s Double
+gap above below = unsafeIOToPageM (js_gap (toJSText above) (toJSText below))
 
 -- | A property the style sheet gives the first element a selector finds.
 computedStyle :: Text -> Text -> PageM s Text

@@ -852,7 +852,14 @@ surface =
       ChoseSummary k -> happen (M.Summed k)
       TryAgain -> happen M.Retry
       Followed l click -> followLink l click
-      Edited k -> modify (\st -> if k == st.form.number then st {form = st.form {problem = Nothing}} else st)
+      -- A keystroke in the form clears the problem it shows. With no
+      -- problem shown, the state is given back as it was: the library
+      -- renders only a state that is not the same value in memory, so
+      -- typing does not draw the sheet again for each character. 'state',
+      -- not 'modify': the pair it answers is taken apart by the library,
+      -- so the state it holds is the one given, where 'modify' would give
+      -- a new, unevaluated value, which never counts as the same.
+      Edited k -> state (\st -> if k == st.form.number && isJust st.form.problem then ((), st {form = st.form {problem = Nothing}}) else ((), st))
       -- The form read, its fields from their elements, in place: what is
       -- wrong is said beside its field, and nothing is sent; or the
       -- expense is asked of the machine, and a new form made in the same

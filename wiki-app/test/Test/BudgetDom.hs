@@ -41,6 +41,7 @@ import Data.Time.Calendar.Month qualified as Time
 import Halogen.Router (Router)
 import Halogen.Router qualified as Router
 import Halogen.Subscription qualified as HS
+import Halogen.Trace qualified as Trace
 import Halogen.VDom.DOM.Monad (MemDOM, runMemDOM)
 import Halogen.VDom.DOM.Monad.Native qualified as N
 import Protolude hiding (find)
@@ -630,6 +631,43 @@ spec = describe "a budget's sheet" $ do
         isJust <$> find view ".budget-pending" `shouldReturn` False
         -- What is typed stays, to be corrected.
         valueOf view ".budget-add input[name=amount]" `shouldReturn` "12,3,4"
+
+    -- The library renders a component only when its state is not the
+    -- same value ("Halogen.Trace"'s 'Trace.StateChanged' says each time).
+    it "changes no state while the reader types with no problem shown, and clears a problem shown at the first keystroke" $ withWiki sheetText household $ \w -> do
+      gate <- newGate
+      writes <- newGate
+      input <- writingInput w gate writes (Just (stopped noon)) editorReading
+      events <- newIORef []
+      bracket (Trace.subscribe (\e -> atomicModifyIORef' events (\es -> (e : es, ())))) identity $ \_ ->
+        withView (run w.wiki) surface input $ \view -> do
+          let quiet = settleHolding view (holds gate <> holds writes)
+          quiet
+          answerHeld w gate
+          quiet
+          root <- headMay <$> N.childNodes view.container
+          -- How many times a component of the view changed its state.
+          let changes = do
+                es <- readIORef events
+                mine <- filterM (\i -> (\n -> isJust root && (N.toNative <$> n) == root) <$> Trace.rootNode i) (ordNub [e.tag.id | e <- es])
+                pure (length [() | e <- es, e.tag.id `elem` mine, Trace.StateChanged {} <- [e.what]])
+          typedFrom <- changes
+          typeInto view ".budget-add input[name=amount]" "12"
+          typeInto view ".budget-add input[name=note]" "Bread"
+          quiet
+          changes `shouldReturn` typedFrom
+          -- A problem shown: the next keystroke clears it, which is a
+          -- change of the state.
+          typeInto view ".budget-add input[name=amount]" "x"
+          click view ".budget-add button[type=submit]"
+          quiet
+          isJust <$> find view ".budget-add-problem" `shouldReturn` True
+          shown <- changes
+          typeInto view ".budget-add input[name=amount]" "12"
+          quiet
+          isJust <$> find view ".budget-add-problem" `shouldReturn` False
+          changes >>= (`shouldSatisfy` (> shown))
+          held writes >>= (`shouldBe` []) . map (\h -> h.asked)
 
     it "clears the form at a submit and shows the expense as being added, then its row and the sums once written and read" $ withWiki sheetText household $ \w -> do
       gate <- newGate

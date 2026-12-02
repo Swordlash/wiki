@@ -317,17 +317,23 @@ fi
 # the run under set -e with nothing printed. net is the EXIT trap that
 # catches it: when the status is not 0 and nothing has spoken, it prints
 # one line with the step the run was in (current_step, which the main
-# steps, run and run_long set), the status and the log's path. It prints
-# none of the log's lines: they may hold what a tool was given, a
-# mirror's URL with its password among them. The usage errors above come
-# before it and print their usage.
+# steps, run and run_long set), the status, and the log's path once this
+# run has written its first line there (logged). It prints none of the
+# log's lines: they may hold what a tool was given, a mirror's URL with
+# its password among them. The usage errors above come before it and
+# print their usage.
 spoke=
-current_step=
+logged=
+current_step="finding ghcup"
 net() {
   status=$?
   if [ "$status" != 0 ] && [ -z "$spoke" ]; then
-    printf 'bootstrap: stopped%s (status %s) without saying why; the end of its log, %s, may say more\n' \
-      "${current_step:+ while $current_step}" "$status" "$LOG" >&2
+    if [ -n "$logged" ]; then
+      printf 'bootstrap: stopped while %s (status %s) without saying why; the end of its log, %s, may say more\n' \
+        "$current_step" "$status" "$LOG" >&2
+    else
+      printf 'bootstrap: stopped while %s (status %s) without saying why\n' "$current_step" "$status" >&2
+    fi
   fi
   exit "$status"
 }
@@ -415,6 +421,7 @@ path_lines() {
   printf '%s\n' "$GHCUP_BIN" "$STATE/node/bin"
 }
 
+current_step="printing the environment's lines"
 case $mode in
   env)
     env_lines
@@ -779,6 +786,7 @@ if [ "$mode" = system-tools ]; then
   check_system_tools "$@"
   exit $?
 fi
+current_step="checking this machine's tools and the wasm sysroot"
 if [ -n "$system_tools" ]; then
   check_system_tools "$mode" || exit 1
 fi
@@ -789,6 +797,7 @@ case $mode in
   native | static | maker | node) ;;
   *) guard_wasm_sysroot || exit 1 ;;
 esac
+current_step="making the toolchain's directory $STATE"
 mkdir -p "$STATE"
 
 say() {
@@ -1121,6 +1130,7 @@ write_env() {
 }
 
 toolchain() {
+  current_step="checking that this machine is x86_64 Linux"
   case "$(uname -s)/$(uname -m)" in
     Linux/x86_64) ;;
     *)
@@ -1199,7 +1209,9 @@ hand_over() {
 
 # --- Main -------------------------------------------------------------------
 
+current_step="starting this run's lines in the toolchain's log"
 printf '\n=== %s bootstrap %s (%s)\n' "$(date '+%F %T')" "$mode" "$ROOT" >>"$LOG"
+logged=1
 
 # The toolchain's lock, held through the maker's part of the run, which lets
 # it go before it warms the store under a lock of its own: a run that is only

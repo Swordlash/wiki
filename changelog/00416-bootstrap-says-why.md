@@ -18,7 +18,7 @@ technical: true
   and when the bootstrap fails, the deploy's last line is:
 
   ```text
-  deploy-local: installing GHC and cabal failed: toolchain/bootstrap.sh maker ended with status 1; the lines above say why, and its log is /home/me/.wiki-toolchain/bootstrap.log
+  deploy-local: installing GHC and cabal failed: toolchain/bootstrap.sh maker ended with status 1; the lines above say why, and its log, if it got as far as writing one, is /home/me/.wiki-toolchain/bootstrap.log
   ```
 
 - cabal no longer reads a `cabal.project` above the toolchain's directory

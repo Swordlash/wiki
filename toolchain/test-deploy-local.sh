@@ -1883,11 +1883,13 @@ pass 'a move is refused before the service stops: with other options, for no suc
 
 # Without WIKI_MAKER, a bootstrap that fails (a proxy that refuses its
 # downloads) stops the deploy with the bootstrap's status, and the deploy
-# says so in its own words last: the command, the status and the log, and
-# no option's value (a mirror's URL may hold a password). A failure
-# nothing wraps (here the bootstrap's env mode, which fails without a
-# word) still ends with one line that names the step: the EXIT trap's,
-# whose words the first run shows absent after a message.
+# says so in its own words last: the command, the status and where its
+# log is if it wrote one (this fake fails before writing any), and no
+# option's value (a mirror's URL may hold a password). A failure nothing
+# wraps (here the bootstrap's env mode, which fails without a word, and a
+# prefix whose parent cannot be written) still ends with one line that
+# names the step: the EXIT trap's, whose words the first run shows absent
+# after a message.
 out=$case_dir/bootstrap-fails
 : >"$EVENTS"
 status=0
@@ -1895,8 +1897,9 @@ env -u WIKI_MAKER FAKE_BOOTSTRAP_MAKER_STATUS=3 sh "$case_dir/repo/toolchain/dep
   --hackage-mirror https://me:s3cretpw@mirror.example.org/ >"$out" 2>&1 || status=$?
 [ "$status" = 3 ] || fail "a deploy whose bootstrap failed with status 3 exited $status: $(cat "$out")"
 assert_contains "$out" 'bootstrap: downloading ghcup failed (the fake)'
-[ "$(tail -n 1 "$out")" = "deploy-local: installing GHC and cabal failed: toolchain/bootstrap.sh maker ended with status 3; the lines above say why, and its log is $case_dir/why/toolchain/.wiki-toolchain/bootstrap.log" ] ||
+[ "$(tail -n 1 "$out")" = "deploy-local: installing GHC and cabal failed: toolchain/bootstrap.sh maker ended with status 3; the lines above say why, and its log, if it got as far as writing one, is $case_dir/why/toolchain/.wiki-toolchain/bootstrap.log" ] ||
   fail "the deploy's own message is not its last line: $(cat "$out")"
+assert_lacks "$out" 'its log is'
 assert_lacks "$out" 's3cretpw'
 assert_lacks "$out" 'without saying why'
 assert_contains "$EVENTS" "bootstrap maker --hackage-mirror=https://me:s3cretpw@mirror.example.org/ WIKI_TOOLCHAIN_HOME=$case_dir/why/toolchain"
@@ -1906,7 +1909,15 @@ env -u WIKI_MAKER FAKE_BOOTSTRAP_ENV_STATUS=4 sh "$case_dir/repo/toolchain/deplo
 [ "$status" = 4 ] || fail "a deploy whose bootstrap env failed with status 4 exited $status: $(cat "$out")"
 assert_contains "$out" "deploy-local: stopped while loading the toolchain's environment (status 4) without saying why"
 [ "$(grep -c 'without saying why' "$out")" = 1 ] || fail "the EXIT trap did not speak once: $(cat "$out")"
-pass 'a bootstrap that fails stops the deploy with its status, and the deploy names the command and the log; a failure nothing wraps ends with one line naming the step'
+mkdir "$case_dir/read-only"
+chmod 555 "$case_dir/read-only"
+status=0
+env -u WIKI_MAKER sh "$case_dir/repo/toolchain/deploy-local.sh" --prefix "$case_dir/read-only/why" --name why >"$out" 2>&1 || status=$?
+chmod 755 "$case_dir/read-only"
+[ "$status" != 0 ] || fail "a deploy under a prefix that cannot be made went on: $(cat "$out")"
+assert_contains "$out" "deploy-local: stopped while claiming the prefix $case_dir/read-only/why (the directory and its .wiki-demo-deployment) (status $status) without saying why"
+[ "$(grep -c 'without saying why' "$out")" = 1 ] || fail "the EXIT trap did not speak once: $(cat "$out")"
+pass 'a bootstrap that fails stops the deploy with its status, and the deploy names the command and where its log is if it wrote one; a failure nothing wraps ends with one line naming the step, a prefix that cannot be made among them'
 
 # A failure before the switch starts the service again on SQLite, and
 # empties PostgreSQL's database when the copy had filled it.

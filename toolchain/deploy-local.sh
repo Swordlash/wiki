@@ -781,15 +781,17 @@ done
 if [ -n "$opt_libsodium_source" ] && { [ ! -f "$opt_libsodium_source" ] || [ ! -r "$opt_libsodium_source" ]; }; then
   die "--libsodium-source $opt_libsodium_source: no such file here (or it cannot be read); give libsodium's release tarball, libsodium-<version>.tar.gz"
 fi
-deploy_step="reading the deployment's state"
+deploy_step="checking the name and the prefix"
 check_name "$name"
 resolve_prefix
 layout
 
 if [ "$action" = stop ]; then
+  deploy_step="taking the deployment down (--stop)"
   undeploy
   exit 0
 fi
+deploy_step="reading the deployment's state"
 prefix_hint=', or deploy this one under another --name'
 require_prefix_of_unit
 
@@ -899,6 +901,7 @@ if [ "$action" = move ]; then
     die "there is no $prev_dir/data/wiki.sqlite to move: the deployment's wiki is not where the deploy keeps it"
 fi
 
+deploy_step="choosing the toolchain's directory"
 user=$(id -un)
 
 # The directory the toolchain is under: --toolchain's, the previous run's,
@@ -1216,6 +1219,7 @@ find_maker() {
 }
 
 if [ "$action" = status ]; then
+  deploy_step="reporting the deployment (--status)"
   if [ ! -f "$state_file" ] && [ ! -f "$unit_file" ]; then
     say "nothing is deployed under the name $name${prefix:+ under $prefix}${prefix:-: a deployment under a prefix is found with --prefix DIR}"
     exit 0
@@ -1367,6 +1371,7 @@ if [ -z "${WIKI_MAKER:-}" ]; then
   # bootstrap would leave a toolchain in a directory the maker then
   # refuses to empty.
   if [ -n "$prefix" ] && [ "$toolchain_home" = "$prefix/toolchain" ] && [ -n "$build" ] && [ "$action" = deploy ]; then
+    deploy_step="claiming the prefix $prefix (the directory and its $MARKER)"
     if [ -e "$prefix" ] && [ ! -d "$prefix" ]; then
       die "refusing to install into $prefix: it is not a directory"
     fi
@@ -1391,15 +1396,16 @@ if [ -z "${WIKI_MAKER:-}" ]; then
     if [ "$bootstrap_status" != 0 ]; then
       # The line names no option's value: a mirror's URL may carry a
       # password.
-      printf '%s: installing GHC and cabal failed: toolchain/bootstrap.sh maker ended with status %s; the lines above say why, and its log is %s\n' \
+      printf '%s: installing GHC and cabal failed: toolchain/bootstrap.sh maker ended with status %s; the lines above say why, and its log, if it got as far as writing one, is %s\n' \
         "$PROG" "$bootstrap_status" "$toolchain_base/.wiki-toolchain/bootstrap.log" >&2
       spoke=1
       exit "$bootstrap_status"
     fi
+    deploy_step="loading the toolchain's environment"
     load_toolchain_env
   fi
 fi
-deploy_step="building the maker"
+deploy_step="finding or building the maker"
 find_maker
 deploy_step="starting the maker ($maker)"
 WIKI_DEPLOY_ROOT=$ROOT

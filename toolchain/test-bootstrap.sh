@@ -998,6 +998,19 @@ assert_contains "$case_dir/lock" "bootstrap: stopped while opening the toolchain
 [ "$(grep -c -F "$NET" "$case_dir/lock")" = 1 ] || fail "the net did not speak once: $(cat "$case_dir/lock")"
 rmdir "$HOME/.wiki-toolchain/toolchain.lock"
 mv "$case_dir/lock-aside" "$HOME/.wiki-toolchain/toolchain.lock"
+# The log cannot be written (a directory in its place): the net names the
+# step and the status, and no log, since this run wrote none.
+mv "$HOME/.wiki-toolchain/bootstrap.log" "$case_dir/log-aside"
+mkdir "$HOME/.wiki-toolchain/bootstrap.log"
+status=0
+bootstrap maker >"$case_dir/no-log" 2>&1 || status=$?
+[ "$status" != 0 ] || fail 'a log that cannot be written went on'
+# (The shell's own message about the directory comes before it.)
+grep -x -F "bootstrap: stopped while starting this run's lines in the toolchain's log (status $status) without saying why" "$case_dir/no-log" >/dev/null ||
+  fail "the net's line without a log is not as expected: $(cat "$case_dir/no-log")"
+assert_lacks "$case_dir/no-log" 'the end of its log'
+rmdir "$HOME/.wiki-toolchain/bootstrap.log"
+mv "$case_dir/log-aside" "$HOME/.wiki-toolchain/bootstrap.log"
 # Silent on success, on the read-only modes' answers and on usage errors.
 bootstrap maker >"$case_dir/ok" 2>&1 || fail "maker failed: $(cat "$case_dir/ok")"
 assert_lacks "$case_dir/ok" "$NET"

@@ -1156,7 +1156,7 @@ presentations =
   , ""
   , "[[!pause]]"
   , ""
-  , "Like this line, which waited for you. ← hides it again."
+  , "Like this line, which waited for you.[^steps] ← hides it again."
   , ""
   , "[[!pause]]"
   , ""
@@ -1189,6 +1189,8 @@ presentations =
   , ""
   , "Themes are `beamer` (the default), `light` and `dark`; slides are `16:9`"
   , "(the default) or `4:3`."
+  , ""
+  , "[^steps]: A footnote waits too: it appears with the text that refers to it."
   ]
 
 diagrams :: [Text]

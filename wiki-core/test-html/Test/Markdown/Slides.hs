@@ -103,9 +103,22 @@ spec = describe "Slides.renderDeck" $ do
                  ]
 
   it "titles a reference with its note when a pause puts the notes in a later step" $ do
-    let slides = rendered defaultOptions "A[^a].\n\n[[!pause]]\n\nB.\n\n[^a]: Note a.\n"
+    let slides = rendered defaultOptions "A.\n\n[[!pause]]\n\nB[^a].\n\n[^a]: Note a.\n"
     bodies <- traverse (\s -> renderHtml s.body) slides
+    bodies `shouldSatisfy` any (T.isInfixOf "<div class=\"slide-step\"><section class=\"footnotes\">")
     bodies `shouldSatisfy` any (T.isInfixOf "title=\"Note a.\"")
+
+  it "hides a footnote, number and all, until the step of the text that refers to it, and the separator until the first footnote's" $ do
+    let deck = either (panic . show) deckOf (parseMarkdown "A.\n\n[[!pause]]\n\nB[^a].\n\n[[!pause]]\n\nC[^b].\n\n[^a]: Note a.\n\n[^b]: Note b.\n")
+        shown k = deck {slides = map (showingStep k) deck.slides}
+        notesAt k = traverse (\s -> snd . T.breakOn "<div class=\"slide-step" . snd . T.breakOn "C<sup" <$> renderHtml s.body) (renderDeck defaultOptions (shown k))
+        noteItem n hidden = "<li id=\"fn-" <> show n <> "\"><div class=\"slide-step-item" <> hidden <> "\"></div><p>Note " <> (if n == (1 :: Int) then "a" else "b") <> ". <a class=\"footnote-back\" href=\"#fnref-" <> show n <> "\">↩</a></p></li>"
+    -- The separator is the section's top border: hidden with the box
+    -- around the section. The first footnote has no mark of its own: it is
+    -- shown from the step of that box.
+    notesAt 1 `shouldReturn` ["<div class=\"slide-step slide-step-later\"><section class=\"footnotes\"><ol><li id=\"fn-1\"><p>Note a. <a class=\"footnote-back\" href=\"#fnref-1\">↩</a></p></li>" <> noteItem 2 " slide-step-later" <> "</ol></section></div>"]
+    notesAt 2 `shouldReturn` ["<div class=\"slide-step\"><section class=\"footnotes\"><ol><li id=\"fn-1\"><p>Note a. <a class=\"footnote-back\" href=\"#fnref-1\">↩</a></p></li>" <> noteItem 2 " slide-step-later" <> "</ol></section></div>"]
+    notesAt 3 `shouldReturn` ["<div class=\"slide-step\"><section class=\"footnotes\"><ol><li id=\"fn-1\"><p>Note a. <a class=\"footnote-back\" href=\"#fnref-1\">↩</a></p></li>" <> noteItem 2 "" <> "</ol></section></div>"]
 
   it "renders a slide's steps in place, the later ones in the class that hides them" $ do
     let deck = either (panic . show) deckOf (parseMarkdown "One\n\n[[!pause]]\n\n[[!incremental]]\n- a\n- b\n[[/incremental]]\n")

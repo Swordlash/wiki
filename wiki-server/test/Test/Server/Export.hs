@@ -897,8 +897,9 @@ overHttp backing = describe "over HTTP" $ do
     (_, pages) <- docsIds r
     let deck = pages Map.! "Presentations"
     files <- zipped =<< exported' r deck.id Pptx
-    -- The title slide pandoc makes from the title, and the deck's nine.
-    length [n | n <- Map.keys files, "ppt/slides/slide" `T.isPrefixOf` n, ".xml" `T.isSuffixOf` n] `shouldBe` 10
+    -- The title slide pandoc makes from the title, the deck's nine and
+    -- pandoc's slide of footnotes.
+    length [n | n <- Map.keys files, "ppt/slides/slide" `T.isPrefixOf` n, ".xml" `T.isSuffixOf` n] `shouldBe` 11
     [n | n <- Map.keys files, "ppt/notesSlides/" `T.isPrefixOf` n] `shouldSatisfy` (not . null)
     tex <- decodeUtf8 <$> exported' r deck.id BeamerTex
     tex `shouldSatisfy` T.isInfixOf "\\documentclass[\n  ignorenonframetext,\n  aspectratio=169,\n]{beamer}"

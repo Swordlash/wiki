@@ -6,9 +6,10 @@ module Test.Slides (spec, aDeck, aDeckWithBreaks, aMove) where
 import Data.Text qualified as T
 import Protolude
 import System.Mem (getAllocationCounter, setAllocationCounter)
+import Test.Cases (coverage)
 import Test.Hspec
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
-import Test.QuickCheck (Gen, choose, conjoin, counterexample, elements, forAll, listOf, suchThat, vectorOf, (.&&.), (===), (==>))
+import Test.QuickCheck (Gen, choose, conjoin, counterexample, cover, elements, forAll, listOf, suchThat, vectorOf, (.&&.), (===), (==>))
 import Wiki.Core.Markdown.Ast
 import Wiki.Core.Markdown.Folds qualified as Folds
 import Wiki.Core.Markdown.Problems (Checked (..), Problem (..), checkText, kindProblems)
@@ -239,6 +240,88 @@ spec = describe "Slides" $ do
                    , Div [later, ("data-step", "3")] [Div [("class", "incremental")] [List BulletList [ListItem Nothing [Plain [Str "b"]], ListItem Nothing [Plain [Str "c"], Div [("class", "slide-step-item slide-step-later"), ("data-step", "4")] []]]]]
                    ]
       atStep 3 (showingStep 1 s) `shouldBe` atStep 3 s
+
+  describe "footnotes in steps" $ do
+    -- Footnotes nothing refers to are put on the last slide: a slide
+    -- defines only those it refers to.
+    let notes = "\n\n[^a]: Note a.\n\n[^b]: Note b.\n"
+        noteOnly = "\n\n[^a]: Note a.\n"
+        noteA = Footnote 1 "a" [Para [Str "Note a."]]
+    it "shows each footnote from the step of the text that refers to it" $ do
+      let s = slide ("Text[^a].\n\n[[!pause]]\n\nMore[^b]." <> notes)
+      s.steps `shouldBe` 2
+      map (`notesShownAt` s) [1, 2] `shouldBe` [[1], [1, 2]]
+      lastMay s.body `shouldBe` Just (Footnotes [noteA, Footnote 2 "b" [itemMark 2, Para [Str "Note b."]]])
+      -- In the browser: the second footnote is hidden at the first step,
+      -- marker and all, as an incremental list's item is.
+      lastMay (showingStep 1 s).body
+        `shouldBe` Just (Footnotes [noteA, Footnote 2 "b" [Div [("class", "slide-step-item slide-step-later"), ("data-step", "2")] [], Para [Str "Note b."]]])
+
+    it "shows a footnote referred to after a pause among a paragraph's words from that pause's step, the separator with it" $ do
+      let s = slide ("One [[!pause]] two[^a].\n\nThree." <> noteOnly)
+      s.steps `shouldBe` 2
+      map (`notesShownAt` s) [1, 2] `shouldBe` [[], [1]]
+      lastMay s.body `shouldBe` Just (stepMark 2 [Footnotes [noteA]])
+
+    it "shows a footnote referred to in an incremental list's third item from that item's step" $ do
+      let s = slide ("[[!incremental]]\n- a\n- b\n- c[^a]\n[[/incremental]]" <> noteOnly)
+      s.steps `shouldBe` 3
+      map (`notesShownAt` s) [1, 2, 3] `shouldBe` [[], [], [1]]
+
+    it "shows a footnote referred to twice from the earlier of the two steps, not the first in the text" $ do
+      let s = slide ("Text.\n\n[[!pause]]\n\nFirst[^a].\n\n[[!pause]]\n\nAgain[^a]." <> noteOnly)
+      map (`notesShownAt` s) [1, 2, 3] `shouldBe` [[], [1], [1]]
+      -- What follows an incremental list without a pause is shown with its
+      -- first item, before the list's second item that refers to it first.
+      let t = slide ("[[!incremental]]\n- a\n- b[^a]\n[[/incremental]]\n\nAfter[^a]." <> noteOnly)
+      t.steps `shouldBe` 2
+      map (`notesShownAt` t) [1, 2] `shouldBe` [[1], [1]]
+
+    it "shows a footnote nothing on the slide refers to, or only the title or the speaker's notes, from the first step" $ do
+      let d = deck "## A\n\nOne[^a].\n\n## B\n\nTwo.\n\n[[!pause]]\n\nThree.\n\n[^a]: Note a.\n\n[^z]: Nobody's.\n"
+      [map (`notesShownAt` s) [1 .. s.steps] | s <- d.slides] `shouldBe` [[[1]], [[2], [2]]]
+      let t = slide ("## Title[^a]\n\nText.\n\n[[!pause]]\n\nMore[^a] and [^b].\n\n[[!notes]]\nSee[^b].\n[[/notes]]" <> notes)
+      map (`notesShownAt` t) [1, 2] `shouldBe` [[1], [1, 2]]
+      let u = slide ("Text.\n\n[[!pause]]\n\nMore.\n\n[[!notes]]\nSee[^a].\n[[/notes]]" <> noteOnly)
+      map (`notesShownAt` u) [1, 2] `shouldBe` [[1], [1]]
+
+    it "adds no step of its own, after a pause that nothing else follows" $ do
+      let s = slide ("Text[^a].\n\n[[!pause]]\n" <> noteOnly)
+      s.steps `shouldBe` 1
+      s.body `shouldBe` [Para [Str "Text", FootnoteRef 1 "a", Str "."], Footnotes [noteA]]
+
+    it "leaves a slide without pauses as it was" $ do
+      let s = slide ("Text[^a] and [^b].\n\n- one\n- two" <> notes)
+      s.steps `shouldBe` 1
+      lastMay s.body `shouldBe` Just (Footnotes [noteA, Footnote 2 "b" [Para [Str "Note b."]]])
+      atStep 1 s `shouldBe` s.body
+
+    prop "shows each footnote from the smallest step among its references, adding no step, its separator with the first" $
+      coverage $
+        forAll aFootnotedDeck $ \(source, bare) ->
+          let d = deck source
+              step s n = fromMaybe 0 (head [k | k <- [1 .. s.steps], n `elem` notesShownAt k s])
+              -- How many references to a footnote a step shows.
+              refCount s n k = if k < 1 then 0 else length (filter (== n) (refsShownAt k s))
+              -- The steps at which another reference to a footnote appears.
+              refSteps s n = [k | k <- [1 .. s.steps], refCount s n k > refCount s n (k - 1)]
+           in cover 10 (or [step s n > 1 | s <- d.slides, n <- placedOn s]) "a footnote shown from a later step"
+                . cover 5 (or [length (refSteps s n) > 1 | s <- d.slides, n <- placedOn s]) "a footnote referred to at two steps"
+                . cover 10 (or [null (refSteps s n) | s <- d.slides, n <- placedOn s]) "a footnote its slide's text does not refer to"
+                $ conjoin
+                  [ map (\s -> s.steps) d.slides === map (\s -> s.steps) (deck bare).slides
+                  , conjoin
+                      [ counterexample (show (k, s.body)) (notesShownAt k s === [n | n <- placedOn s, n `elem` refsShownAt k s || n `notElem` refsShownAt s.steps s])
+                      | s <- d.slides
+                      , k <- [1 .. s.steps]
+                      ]
+                  , conjoin
+                      [ counterexample (show s.body) (separatorStep s === foldr (min . step s) maxBound (placedOn s))
+                      | s <- d.slides
+                      , not (null (placedOn s))
+                      ]
+                  , conjoin [atStep k (showingStep j s) === atStep k s | s <- d.slides, j <- [1 .. s.steps], k <- [1 .. s.steps]]
+                  ]
 
   describe "slideSpans" $ do
     it "finds each slide's lines, its level and its title, and what comes before the first" $ do
@@ -562,6 +645,79 @@ aDeck = do
   pieces <- listOf ((,) <$> piece <*> elements ["\n", "\n\n", "\n\n\n"])
   end <- elements ["", "\n", "\n```\nleft open", "\n[[!notes]]\nleft open"]
   pure (preamble <> title <> T.concat [t <> sep | ((t, _), sep) <- pieces] <> end)
+
+-- | The footnotes a slide shows at a step, by number.
+notesShownAt :: Int -> Slide -> [Int]
+notesShownAt k s = [n | Footnotes ns <- atStep k s, Footnote n _ _ <- ns]
+
+-- | The references to footnotes in what a slide shows at a step, one
+-- number for each: in its title, which every step shows, and in its body,
+-- the footnotes themselves left out.
+refsShownAt :: Int -> Slide -> [Int]
+refsShownAt k s = [n | FootnoteRef n _ <- allInlines (foldMap (pure . titleBlock) s.title <> filter notFootnotes (atStep k s))]
+  where
+    notFootnotes = \case
+      Footnotes _ -> False
+      _ -> True
+
+-- | The footnotes placed on a slide, by number, wherever they are in its
+-- body.
+placedOn :: Slide -> [Int]
+placedOn s = [n | Footnote n _ _ <- notesIn s.body]
+  where
+    notesIn = concatMap $ \case
+      Footnotes ns -> ns
+      Div _ bs -> notesIn bs
+      _ -> []
+
+-- | The step a slide's footnotes' separator is shown from: the step of
+-- the mark around its footnotes, or the first when they have none.
+separatorStep :: Slide -> Int
+separatorStep s = fromMaybe 1 (head [k | Div attrs [Footnotes _] <- s.body, Just k <- [readMaybe . T.unpack =<< attribute "data-step" attrs]])
+
+-- | A presentation whose slides refer to footnotes from every place a
+-- step can show text from, and the same presentation without the
+-- references and the footnotes ("bare"). Each slide has a title, which
+-- may refer to a footnote, and pieces: paragraphs (one with emphasis),
+-- pauses on a line of their own and among a paragraph's words, an
+-- incremental list with a nested one, an ordinary list, a box and a
+-- quotation with a pause in each, a table, an alert's title, and the
+-- speaker's notes. The footnotes come last, and one of them, sometimes
+-- there, is referred to by nothing.
+aFootnotedDeck :: Gen (Text, Text)
+aFootnotedDeck = do
+  slides <-
+    choose (1, 3 :: Int) >>= \count -> for [1 .. count] $ \i -> do
+      titleRef <- aRef
+      pieces <- choose (0, 6) >>= (`vectorOf` aPieceWithRefs)
+      pure (\withRefs -> T.intercalate "\n\n" (("## S" <> show i <> written withRefs titleRef) : map ($ withRefs) pieces))
+  unreferenced <- elements [True, False]
+  let definitions = ["[^" <> l <> "]: Note " <> l <> "." | l <- labels] <> ["[^z]: Unreferenced." | unreferenced]
+      source withRefs = T.intercalate "\n\n" (map ($ withRefs) slides <> (if withRefs then definitions else [])) <> "\n"
+  pure (source True, source False)
+  where
+    labels = ["a", "b", "c"]
+    aRef = elements (Nothing : map Just labels)
+    written withRefs = \case
+      Just l | withRefs -> "[^" <> l <> "]"
+      _ -> ""
+    aPieceWithRefs = do
+      r1 <- aRef
+      r2 <- aRef
+      r3 <- aRef
+      elements
+        [ \w -> "Text" <> written w r1 <> "."
+        , \w -> "*Em" <> written w r1 <> "* and" <> written w r2 <> " more."
+        , const "[[!pause]]"
+        , \w -> "One" <> written w r1 <> " [[!pause]] two" <> written w r2 <> "."
+        , \w -> "[[!incremental]]\n- a" <> written w r1 <> "\n  - a1" <> written w r2 <> "\n- b\n- c" <> written w r3 <> "\n[[/incremental]]"
+        , \w -> "* x" <> written w r1 <> " [[!pause]] y\n* z" <> written w r2
+        , \w -> "[[!div]]{.warning}\nBoxed" <> written w r1 <> ".\n\n[[!pause]]\n\nLater" <> written w r2 <> ".\n[[/div]]"
+        , \w -> "> Quoted" <> written w r1 <> ".\n>\n> [[!pause]]\n>\n> Later" <> written w r2 <> "."
+        , \w -> "| Head |\n| --- |\n| Cell" <> written w r1 <> " |"
+        , \w -> "> [!TIP] Tip" <> written w r1 <> "\n> Body" <> written w r2 <> "."
+        , \w -> "[[!notes]]\nSay" <> written w r1 <> ".\n[[/notes]]"
+        ]
 
 -- | The bytes allocated in forcing a value: what its work costs, counted
 -- rather than timed, so that a slow or a busy machine changes nothing.

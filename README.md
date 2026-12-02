@@ -463,7 +463,7 @@ On a touch screen, swipe. **Print** puts one slide on each page: choose "Save as
 
 ## Steps
 
-A slide can show its content a step at a time. `[[!pause]]`, on a line of its own, is a pause: what follows waits for the next press of → or Space.
+A slide can show its content a step at a time.[^steps] `[[!pause]]`, on a line of its own, is a pause: what follows waits for the next press of → or Space.
 
 [[!pause]]
 
@@ -496,6 +496,8 @@ A `[[!style]]` line at the top level of the page says how the slides look:
 ```
 
 Themes are `beamer` (the default), `light` and `dark`; slides are `16:9` (the default) or `4:3`.
+
+[^steps]: A footnote is shown from the step of the text that refers to it: this one from the first, a footnote after a pause with what follows the pause.
 ````
 
 It is [these nine slides](https://swordlash.github.io/wiki/s/docs/p/markdown-guide/presentations/slides/)
@@ -518,7 +520,8 @@ It is [these nine slides](https://swordlash.github.io/wiki/s/docs/p/markdown-gui
 - **Steps.** `[[!pause]]`, a line of its own, is a pause: the slide shows what
   comes after it one press later. A list between `[[!incremental]]` and
   `[[/incremental]]`, or after a line `{.incremental}`, shows one item at a
-  time. On the page, a pause shows
+  time. A footnote at the slide's foot is shown from the step of the text
+  that refers to it. On the page, a pause shows
   nothing and the list is an ordinary one. The Beamer export makes the same
   steps, one PDF page each.
 - **Showing it.** "Present", above a presentation, opens it full screen:

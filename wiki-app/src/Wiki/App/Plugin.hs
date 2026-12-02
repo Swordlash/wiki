@@ -538,8 +538,8 @@ data PageWrite = PageWrite
   -- ^ The title of the target page, trimmed by the host as a create
   -- trims it. A page made has it; for 'FirstTitled' it is the title looked
   -- for, compared with each page's title trimmed too: a page imported with
-  -- blanks around its title is found. A title blank once trimmed is
-  -- refused.
+  -- blanks around its title is found. An 'Exactly' target must still have
+  -- it, compared so. A title blank once trimmed is refused.
   , target :: Target
   , change :: Text -> Maybe Text -> Either Text Text
   }
@@ -549,8 +549,9 @@ data PageWrite = PageWrite
 -- write's, the two compared trimmed, in the space's order, templates left
 -- out; when there is none,
 -- the host makes it (an add). 'Exactly' is that page and no other; when it
--- is no longer directly under the surface's page, or is a template, the
--- write is refused and nothing is made (an edit).
+-- is no longer directly under the surface's page, is a template, or has
+-- another title than the write's, the write is refused and nothing is
+-- made (an edit).
 data Target = FirstTitled | Exactly PageId
   deriving stock (Eq, Show)
 

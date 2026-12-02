@@ -376,8 +376,12 @@ ownWrite context kind at w = writeUnder kind at w <&> fmap childOf
 -- read at its path and must still be that page, directly under the kind's
 -- page. A 'FirstTitled' target whose read shows another title, or a
 -- template, changed since the list: the try ends and the next one starts
--- from the list. An 'Exactly' target is named by id and may have any
--- title; its read showing a template refuses the write. The change is
+-- from the list. An 'Exactly' target is named by id, and its read must
+-- still show the write's title, compared trimmed as for 'FirstTitled':
+-- the title can say what the text means (a budget's month's page names
+-- the month a row's day number is of), and a page renamed since the
+-- plugin read it is another thing now. Its read showing another title, or
+-- a template, refuses the write. The change is
 -- applied to the two texts. A text equal to the page's saves nothing, and
 -- the answer is the page as read. Otherwise it is saved on the version
 -- read with 'savePageKeepingDraft': the reader's draft of the page stays,
@@ -450,6 +454,7 @@ writeUnder kind at w
           | p.id /= pid || p.parent /= Just own.id -> pure (refused targetGone)
           | FirstTitled <- w.target, T.strip p.title /= title || p.template -> again n title
           | p.template -> pure (refused isTemplate)
+          | T.strip p.title /= title -> pure (refused renamed)
           | otherwise -> case w.change own.body (Just p.body) of
               Left why -> pure (refused why)
               Right body
@@ -481,6 +486,7 @@ writeUnder kind at w
     ownMoved = "This page was moved or deleted since it was shown, so nothing was written under it."
     targetGone = "The page moved or was deleted, so nothing was written."
     isTemplate = "The page is a template, so nothing was written."
+    renamed = "This page was renamed, so nothing was written."
 
 -- | The 'WriteFailure' of a create or a save of 'writeUnder' that failed.
 -- 'Unreachable' is 'Unconfirmed': the request may have reached the server

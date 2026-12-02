@@ -497,14 +497,26 @@ spec = describe "the host's write of a page under a page of a plugin's kind" $ d
       (count "save" calls', count "create" calls') `shouldBe` (0, 0)
       bodyOf w w.november.id `shouldReturn` Just novemberText
 
-    it "starts again from the list when the page found was renamed before its read, and writes a page named exactly whatever its title" $ withWiki $ \w -> do
+    it "starts again from the list when the page found was renamed before its read, and refuses a page named exactly that was renamed, writing nothing" $ withWiki $ \w -> do
       (added, calls) <- writeUnderSheetWith w [] [renamedByOther w w.november.id "November"] (addTo "2026-11" "milk")
       made <- titledUnderSheet w "2026-11"
       ((\c -> [c.page.id]) <$> added) `shouldBe` Right made
       (count "list" calls, count "save" calls, count "create" calls) `shouldBe` (2, 0, 1)
       bodyOf w w.november.id `shouldReturn` Just novemberText
-      (edited, _) <- writeUnderSheetWith w [] [renamedByOther w w.november.id "Old November"] (editOf w.november.id)
-      ((\c -> c.page.id) <$> edited) `shouldBe` Right w.november.id
+      let renamed = Left (Refused "This page was renamed, so nothing was written.")
+      -- Renamed between the list and the read of the page.
+      (edited, calls') <- writeUnderSheetWith w [] [renamedByOther w w.november.id "2026-12"] (editOf w.november.id)
+      (const () <$> edited) `shouldBe` renamed
+      (count "save" calls', count "create" calls') `shouldBe` (0, 0)
+      -- Renamed before the write: the list shows the new title already.
+      (again, calls'') <- writeUnderSheet w [] (editOf w.november.id)
+      (const () <$> again) `shouldBe` renamed
+      (count "save" calls'', count "create" calls'') `shouldBe` (0, 0)
+      bodyOf w w.november.id `shouldReturn` Just novemberText
+      -- Its title again, trimmed as a write's title is, it is written.
+      renamedByOther w w.november.id " 2026-11 "
+      (written, _) <- writeUnderSheet w [] (editOf w.november.id)
+      ((\c -> c.page.id) <$> written) `shouldBe` Right w.november.id
       bodyOf w w.november.id `shouldReturn` Just (novemberText <> "| edited |\n")
 
     it "is refused at the bound when each page found was renamed before its read, and writes and makes nothing" $ withWiki $ \w -> do

@@ -488,9 +488,9 @@ expenseOf d c a =
 -- A correction or a delete writes exactly its row's page, as the host's
 -- @Exactly@ does: a page no longer under the sheet refuses it; the row is
 -- looked for by its key in the page's text now ('replaceRow',
--- 'deleteRow'), under the month the row's page was listed for, whatever
--- the page's title is now. A text equal to the page's saves nothing, and
--- the answer is the page as it is.
+-- 'deleteRow'), under the month the row's page was listed for; a page
+-- whose title, trimmed, is no longer that month's refuses it. A text equal
+-- to the page's saves nothing, and the answer is the page as it is.
 hostWrite :: Server -> Int -> Sheet -> Change -> Expense -> (Server, Either Text (PageId, Address, Version, PageId))
 hostWrite server who s change e
   | who == 1 && s == SheetA = (server, Left "You may not write here.")
@@ -510,6 +510,7 @@ hostWrite server who s change e
       let n = server.versions
        in (server {onServer = Map.insert pid p {revision = n} server.onServer, versions = n + 1}, Right (pid, addressOf pid p.place, versionOf n, pid))
     exactly r rewrite = case Map.lookup r.page server.onServer of
+      Just p | p.sheet == s, T.strip p.title /= monthTitle r.month -> (server, Left "This page was renamed, so nothing was written.")
       Just p | p.sheet == s -> case rewrite p.body of
         Left why -> (server, Left (writeErrorText r.month why))
         Right text

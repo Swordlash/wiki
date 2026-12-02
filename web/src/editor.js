@@ -3088,7 +3088,7 @@ const titleLine = titleLineWhile(() => true);
 // What the editor of a page tells the preview beside it and the preview in a
 // window of its own (WP5.36 of docs/PLAN.md): the line being written (the
 // cursor's, or the top one while the text is scrolled), and to the window
-// the text, on the "wiki-live-preview" channel (wiki-app/jsbits/editor.js's
+// the text and the caret's line too, on the "wiki-live-preview" channel (wiki-app/jsbits/editor.js's
 // wiki_live_listen), keyed by the page (the host's data-live-key). A window
 // that starts listening says hello, and is told what there is.
 function following(host) {
@@ -3096,6 +3096,9 @@ function following(host) {
   const channel = typeof BroadcastChannel === "function" && key !== "" ? new BroadcastChannel("wiki-live-preview") : null;
   let view = null;
   let line = 1;
+  // The caret's line, which the window shows the slide of when it shows
+  // one: a scroll of the text changes the line followed, not this one.
+  let caret = 1;
   let timer = null;
   // Where the window was scrolled when the preview was shown alone, to go
   // back to with the text.
@@ -3144,7 +3147,7 @@ function following(host) {
     timer = null;
     if (view === null || stopped) return;
     const slides = host.dataset.liveSlides ?? "";
-    channel?.postMessage({ key, text: view.state.doc.toString(), title: host.dataset.liveTitle ?? "", line, ...(slides === "" ? {} : { slides: JSON.parse(slides) }) });
+    channel?.postMessage({ key, text: view.state.doc.toString(), title: host.dataset.liveTitle ?? "", line, caret, ...(slides === "" ? {} : { slides: JSON.parse(slides) }) });
   };
   const sendSoon = () => {
     if (stopped) return;
@@ -3182,21 +3185,24 @@ function following(host) {
     start: (v) => {
       view = v;
       line = v.state.doc.lineAt(v.state.selection.main.head).number;
+      caret = line;
       send();
     },
-    // The text changed, or the line followed did. The preview beside the
-    // text follows at once, and again once it has rendered the new text;
-    // the window is told when the typing pauses.
-    moved: (newLine, textToo) => {
+    // The text changed, or the line followed did, with the caret's line
+    // when the caret moved (not for a scroll). The preview beside the text
+    // follows at once, and again once it has rendered the new text; the
+    // window is told when the typing pauses.
+    moved: (newLine, textToo, caretLine) => {
       if (stopped) return;
       line = newLine;
+      if (caretLine !== undefined) caret = caretLine;
       scrollPane();
       if (textToo) later(scrollPane, 400);
       if (channel === null) return;
       if (textToo) {
         sendSoon();
       } else if (timer === null) {
-        channel.postMessage({ key, line });
+        channel.postMessage({ key, line, caret });
       }
     },
     // The preview was shown alone: the window goes to the block being
@@ -3380,7 +3386,8 @@ export function attach(textarea, host, original, codeTokens) {
       filesLeftToPanes,
       EditorView.updateListener.of((update) => {
         if (update.docChanged || update.selectionSet) {
-          follow.moved(update.state.doc.lineAt(update.state.selection.main.head).number, update.docChanged);
+          const head = update.state.doc.lineAt(update.state.selection.main.head).number;
+          follow.moved(head, update.docChanged, head);
         }
         if (update.docChanged) {
           host.dispatchEvent(new CustomEvent("wiki-input", { detail: update.state.doc.toString() }));

@@ -235,8 +235,8 @@ spec m = do
     eventually $ do
       heard <- unsafeIOToPageM (fromJSText <$> js_live_heard)
       let message = decodeStrict (encodeUtf8 heard) :: Maybe Value
-      (field "text" =<< message, field "line" =<< message, field "slides" =<< message)
-        `shouldBe` (Just (String "# Typed here\n\nand here"), Just (Number 3), Nothing)
+      (field "text" =<< message, field "line" =<< message, field "caret" =<< message, field "slides" =<< message)
+        `shouldBe` (Just (String "# Typed here\n\nand here"), Just (Number 3), Just (Number 3), Nothing)
     find ui ".editor-detach" >>= \detach -> getAttribute detach "target" `shouldReturn` Just "wiki-live-preview"
     -- The title, which is the first line's, goes with it.
     eventually $ (field "title" =<<) . lastMay <$> heardAll `shouldReturn` Just (String "Typed here")

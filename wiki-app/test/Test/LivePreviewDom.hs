@@ -163,9 +163,31 @@ messages = describe "Wiki.App.View.LivePreview's messages" $ do
 
   it "reads a message without the field, as an editor loaded before it sends, as before: a document" $ do
     LivePreview.heardOf "{\"key\":\"k\",\"text\":\"# A\",\"title\":\"A\",\"line\":2}"
-      `shouldBe` Right LivePreview.Heard {text = Just "# A", title = Just "A", line = Just 2, slides = Nothing, uploaded = False, closed = False}
+      `shouldBe` Right LivePreview.Heard {text = Just "# A", title = Just "A", line = Just 2, caret = Nothing, slides = Nothing, uploaded = False, closed = False}
     slidesIn (object ["line" .= (4 :: Int)]) `shouldBe` Right Nothing
     slidesIn (object ["text" .= ("x" :: Text), "slides" .= Null]) `shouldBe` Right Nothing
+
+  it "reads the caret's line apart from the line followed, and none from an editor that sends none" $ do
+    caretIn (object ["text" .= ("x" :: Text), "line" .= (12 :: Int), "caret" .= (3 :: Int)]) `shouldBe` Right (Just 12, Just 3)
+    caretIn (object ["line" .= (12 :: Int), "caret" .= (3 :: Int)]) `shouldBe` Right (Just 12, Just 3)
+    caretIn (object ["line" .= (12 :: Int)]) `shouldBe` Right (Just 12, Nothing)
+
+  it "lets go of the text, and of everything made from it or sent with it, when an encrypted space's editor goes" $ do
+    let heard message = either (panic . toS) identity (LivePreview.heardOf (decodeUtf8 (toS (encode message))))
+        -- One slide of a deck shown, then the same text as a document: the
+        -- slides and the "Contents" entries both worked out.
+        full =
+          LivePreview.heardIn False (heard (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (9 :: Int), "caret" .= (7 :: Int)]))
+            . LivePreview.heardIn False (heard (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (9 :: Int), "caret" .= (7 :: Int), "slides" .= ("slide" :: Text)]))
+            $ LivePreview.draftOf LivePreview.Loading
+        textHeld (d :: LivePreview.Draft) = (case d.shown of LivePreview.Shows {} -> True; _ -> False, isJust d.said, d.caretLine /= 1, isJust d.entries, isJust d.spans)
+        closed = LivePreview.closedIn full
+    -- Each field holds the text, or what was made from it, before.
+    textHeld full `shouldBe` (True, True, True, True, True)
+    case closed.shown of
+      LivePreview.Closed -> pass
+      _ -> expectationFailure "the text is still shown"
+    textHeld closed `shouldBe` (False, False, False, False, False)
 
   it "refuses a message whose field is neither \"deck\" nor \"slide\"" $ do
     isLeft (slidesIn (object ["text" .= ("x" :: Text), "slides" .= ("all" :: Text)])) `shouldBe` True
@@ -192,6 +214,7 @@ messages = describe "Wiki.App.View.LivePreview's messages" $ do
     LivePreview.slidesWith (Just LivePreview.CursorSlide) (Slides.slideSpans (T.unlines split)) 7 `shouldBe` Just (Preview.SlideAt 2)
   where
     slidesIn message = (\h -> h.slides) <$> LivePreview.heardOf (decodeUtf8 (toS (encode message)))
+    caretIn message = (\h -> (h.line, h.caret)) <$> LivePreview.heardOf (decodeUtf8 (toS (encode message)))
 
 mounted :: Spec
 mounted = describe "Wiki.App.View.LivePreview, mounted on the in-memory DOM" $ do
@@ -271,26 +294,35 @@ mounted = describe "Wiki.App.View.LivePreview, mounted on the in-memory DOM" $ d
       present rig.view ".page-contents" `shouldReturn` False
       present rig.view ".page-main.with-side" `shouldReturn` False
 
-  it "shows the slide of the editor's line, in the text sent with it, and a document when an editor sends no field" $
+  it "shows the slide of the editor's caret, in the text sent with it, and a document when an editor sends no field" $
     withWindowOf False Presentation (Just deck) $ \rig -> do
       -- The preview's cards are sized by the stylesheet alone: the window
       -- measures none.
       present rig.view ".slides-preview.slides-fluid" `shouldReturn` True
-      speak rig.editor (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (10 :: Int), "slides" .= ("slide" :: Text)])
+      speak rig.editor (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (10 :: Int), "caret" .= (10 :: Int), "slides" .= ("slide" :: Text)])
       settle rig.view
       textOf rig.view ".live-preview-state" `shouldReturn` "Following the editor."
       cardsShown rig.view `shouldReturn` ["3"]
-      -- The cursor moved to another slide, the text the same: its line
-      -- alone, and that line's slide.
+      -- The caret moved to another slide, the text the same: the lines
+      -- alone, and the caret's line's slide.
+      speak rig.editor (object ["line" .= (14 :: Int), "caret" .= (14 :: Int)])
+      settle rig.view
+      cardsShown rig.view `shouldReturn` ["4"]
+      speak rig.editor (object ["line" .= (2 :: Int), "caret" .= (2 :: Int)])
+      settle rig.view
+      cardsShown rig.view `shouldReturn` ["1"]
+      -- The editor's text scrolled, its top line on the fourth slide, the
+      -- caret still on the first: the slide is the caret's.
+      speak rig.editor (object ["line" .= (14 :: Int), "caret" .= (2 :: Int)])
+      settle rig.view
+      cardsShown rig.view `shouldReturn` ["1"]
+      -- An editor loaded before the caret's line was sent: its line.
       speak rig.editor (object ["line" .= (14 :: Int)])
       settle rig.view
       cardsShown rig.view `shouldReturn` ["4"]
-      speak rig.editor (object ["line" .= (2 :: Int)])
-      settle rig.view
-      cardsShown rig.view `shouldReturn` ["1"]
-      -- A heading typed on the cursor's line opens a slide there: the
+      -- A heading typed on the caret's line opens a slide there: the
       -- slide shown is the new one, found in the text that has it.
-      speak rig.editor (object ["text" .= T.unlines split, "title" .= ("Deck" :: Text), "line" .= (7 :: Int), "slides" .= ("slide" :: Text)])
+      speak rig.editor (object ["text" .= T.unlines split, "title" .= ("Deck" :: Text), "line" .= (7 :: Int), "caret" .= (7 :: Int), "slides" .= ("slide" :: Text)])
       settle rig.view
       cardsShown rig.view `shouldReturn` ["3"]
       -- The whole deck shown in the editor. The window shows every card,

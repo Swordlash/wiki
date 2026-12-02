@@ -34,10 +34,13 @@
 -- existed sends none, and its text is shown as a document, as it was then.
 --
 -- With one slide shown, the window works out which slide from the text and
--- the line it was sent, with that very text's slides ('slidesWith'): an
--- index worked out by the editor could be of an older draft than the text.
--- A message with only a line (the cursor moved, the text did not) shows
--- that line's slide. With the whole deck shown, the window does not scroll
+-- the caret's line it was sent, with that very text's slides
+-- ('slidesWith'): an index worked out by the editor could be of an older
+-- draft than the text. The caret's line is sent apart from the line the
+-- editor follows, which is the top one while its text is scrolled: a
+-- scroll moves a document shown, not the slide shown. A message with only
+-- the lines (the caret moved, the text did not) shows the caret's line's
+-- slide. With the whole deck shown, the window does not scroll
 -- to the cursor's slide: the slides carry no markers of their lines for
 -- 'followLine' to find, and the editor's own preview does not scroll to it
 -- either. The window does not measure whether a slide fits: its cards are
@@ -73,6 +76,14 @@ module Wiki.App.View.LivePreview
   , liveSlides
   , shownMode
   , slidesWith
+
+    -- * What the window holds of the text
+  , Draft (..)
+  , Shown (..)
+  , Source (..)
+  , draftOf
+  , heardIn
+  , closedIn
   )
 where
 
@@ -143,6 +154,7 @@ data Source
     Gone
   deriving stock (Eq)
 
+-- | What the window shows: the text of the page, or why there is none.
 data Shown
   = Loading
   | Failed WikiError
@@ -166,7 +178,6 @@ data Facts = Facts
 
 data State = State
   { input :: Input
-  , shown :: Shown
   , facts :: Maybe Facts
   , feed :: Maybe (IO (), H.SubscriptionId)
   -- ^ What stops the listening for the editor, and the subscription its
@@ -191,33 +202,95 @@ data State = State
   -- ^ Whether the saved page has been fetched: at once in the initial
   -- state when the backend can, so that the first render matches the
   -- server's prerender, and otherwise in 'Initialize'.
+  , draft :: Draft
+  }
+
+-- | 'Draft' is everything the window holds of the text it shows, and
+-- everything made from that text or sent with it by the editor. It is one
+-- record so that the window can let go of all of it in one step: when the
+-- editor of a page of an encrypted space goes, nothing of the text may stay
+-- ('closedIn'). The rest of the window's state is not made from the text:
+-- the page's facts and attachments come from the server, the rest is the
+-- window's own bookkeeping.
+data Draft = Draft
+  { shown :: Shown
+  -- ^ The text shown, with its title.
   , said :: Maybe (Maybe DeckShown)
   -- ^ How the editor's preview shows a presentation, as the editor sent it
   -- with its last text ('Nothing' inside for a document). 'Nothing' until
   -- the editor sends a text: the saved kind decides until then
   -- ('shownMode').
-  , cursorLine :: Int
-  -- ^ The editor's line last heard: the one slide shown is that line's.
+  , caretLine :: Int
+  -- ^ The line of the editor's caret last heard: the one slide shown is
+  -- that line's.
   , entries :: Maybe (Text, Maybe [Md.Entry])
   -- ^ The "Contents" panel's entries of a text, and the text. Worked out
-  -- when the text is shown as a document ('derived'), not at each render,
-  -- and not for a text shown as slides, which has no panel.
+  -- when the text is shown as a document ('derivedIn'), not at each
+  -- render, and not for a text shown as slides, which has no panel.
   , spans :: Maybe (Text, [SlideSpan])
   -- ^ The slides of a text, and the text: where each starts and ends.
-  -- Worked out when one slide of the text is shown ('derived'), to find
-  -- the slide of the line.
+  -- Worked out when one slide of the text is shown ('derivedIn'), to find
+  -- the slide of the caret's line.
   }
 
--- | 'Heard' is a message of the editor: the text and the line written,
--- with how the editor's preview shows a presentation; the line alone, when
--- only the cursor moved; that a file was uploaded to the page; or that the
--- editor has gone.
+-- | A draft that shows this, with nothing heard from the editor and
+-- nothing made from a text yet.
+draftOf :: Shown -> Draft
+draftOf shown = Draft {shown, said = Nothing, caretLine = 1, entries = Nothing, spans = Nothing}
+
+-- | How the text shown is shown: as slides, and which, or as a document;
+-- the page saved as a presentation or not.
+modeIn :: Bool -> Draft -> Maybe DeckShown
+modeIn savedDeck d = shownMode savedDeck d.said
+
+-- | The draft with what a render reads of the text shown worked out for
+-- that text, if it was not yet: the "Contents" panel's entries for a
+-- document, the slides for one slide shown. Each is kept with its text,
+-- so that the same text shown again, or shown another way and back, is
+-- not parsed again for it.
+derivedIn :: Bool -> Draft -> Draft
+derivedIn savedDeck d = case (d.shown, modeIn savedDeck d) of
+  (Shows _ _ body, Nothing)
+    | fmap fst d.entries /= Just body ->
+        d {entries = Just (body, either (const Nothing) Md.contentsPanel (Md.parseMarkdown body))}
+  (Shows _ _ body, Just CursorSlide)
+    | fmap fst d.spans /= Just body -> d {spans = Just (body, slideSpans body)}
+  _ -> d
+
+-- | The draft after a message of the editor with a text, a line or both,
+-- the page saved as a presentation or not. The text and the caret's line
+-- of one message are taken together, so that the slide shown is that
+-- line's in that text.
+heardIn :: Bool -> Heard -> Draft -> Draft
+heardIn savedDeck heard d =
+  let -- An editor loaded before the caret's line was sent sends only the
+      -- line it follows, which is the caret's unless its text is scrolled.
+      withLine = d {caretLine = fromMaybe d.caretLine (heard.caret <|> heard.line)}
+      kept = case d.shown of
+        Shows _ t _ -> t
+        _ -> ""
+      withText body = withLine {shown = Shows Editor (fromMaybe kept (mfilter (not . T.null) heard.title)) body, said = Just heard.slides}
+   in derivedIn savedDeck (maybe withLine withText heard.text)
+
+-- | The draft once the editor of a page of an encrypted space has gone:
+-- nothing of the text, and nothing made from it or sent with it.
+closedIn :: Draft -> Draft
+closedIn _ = draftOf Closed
+
+-- | 'Heard' is a message of the editor: the text, with the line it
+-- follows, its caret's line and how its preview shows a presentation; the
+-- lines alone, when only the caret moved or the text was scrolled; that a
+-- file was uploaded to the page; or that the editor has gone.
 data Heard = Heard
   { text :: Maybe Text
   , title :: Maybe Text
   , line :: Maybe Int
-  -- ^ The editor sends its line with every text. A text without one keeps
-  -- the line last heard.
+  -- ^ The line the editor follows: the caret's, or the top one while its
+  -- text is scrolled. A document is scrolled to it ('followLine').
+  , caret :: Maybe Int
+  -- ^ The line of the editor's caret, sent with every text and each time
+  -- it changes: the slide shown is that line's. A message without one
+  -- keeps the line last heard.
   , slides :: Maybe DeckShown
   -- ^ Read with a text only. Absent for a document, and in every message
   -- of an editor loaded before the field existed.
@@ -233,6 +306,7 @@ instance FromJSON Heard where
       .:? "text"
       <*> o .:? "title"
       <*> o .:? "line"
+      <*> o .:? "caret"
       <*> explicitParseFieldMaybe slidesFrom o "slides"
       <*> o .:? "attachments" .!= False
       <*> o .:? "closed" .!= False
@@ -274,8 +348,8 @@ shownMode :: Bool -> Maybe (Maybe DeckShown) -> Maybe DeckShown
 shownMode savedDeck = fromMaybe (if savedDeck then Just AllSlides else Nothing)
 
 -- | What the window's preview shows of a text, shown this way, with the
--- text's slides and the editor's line: the slide of that line, as the
--- editor's preview finds it ("Wiki.App.View.Editor"'s @previewSlides@).
+-- text's slides and the line of the editor's caret: the slide of that
+-- line, as the editor's preview finds it ("Wiki.App.View.Editor"'s @previewSlides@).
 slidesWith :: Maybe DeckShown -> [SlideSpan] -> Int -> Maybe Preview.Slides
 slidesWith mode spans line = case mode of
   Nothing -> Nothing
@@ -318,9 +392,9 @@ component =
       { initialState = \input -> do
           article <- H.newRefLabel "live-preview"
           found <- atOnce (fetchSaved noUrlOwner input)
-          pure . derived $ case found of
-            Just (Fetched shown facts attachments addresses) -> State {input, shown, facts, feed = Nothing, article, attachments, addresses, owners = Body.ownersOf noUrlOwner, page = 0, refreshes = 0, fetched = True, said = Nothing, cursorLine = 1, entries = Nothing, spans = Nothing}
-            Nothing -> State {input, shown = Loading, facts = Nothing, feed = Nothing, article, attachments = [], addresses = Body.noAddresses, owners = Body.ownersOf noUrlOwner, page = 0, refreshes = 0, fetched = False, said = Nothing, cursorLine = 1, entries = Nothing, spans = Nothing}
+          pure $ case found of
+            Just (Fetched shown facts attachments addresses) -> State {input, facts, feed = Nothing, article, attachments, addresses, owners = Body.ownersOf noUrlOwner, page = 0, refreshes = 0, fetched = True, draft = derivedIn (savedDeck facts) (draftOf shown)}
+            Nothing -> State {input, facts = Nothing, feed = Nothing, article, attachments = [], addresses = Body.noAddresses, owners = Body.ownersOf noUrlOwner, page = 0, refreshes = 0, fetched = False, draft = draftOf Loading}
       , render
       , eval = H.mkEval H.defaultEval {H.handleAction = handleAction, H.receive = Just . Receive, H.initialize = Just Initialize, H.finalize = Just Finalize}
       }
@@ -331,7 +405,7 @@ component =
     render st =
       [hh|
         <div class="live-preview page-view {{ Reading.widthClass width }}">
-          <div class="actions page-actions live-preview-bar"><p class="live-preview-state" role="status">{{ stateText st.shown }}</p>{{ Reading.widthSwitch ChooseWidth width }}</div>
+          <div class="actions page-actions live-preview-bar"><p class="live-preview-state" role="status">{{ stateText st.draft.shown }}</p>{{ Reading.widthSwitch ChooseWidth width }}</div>
           {{ bodyOf st }}
         </div>
       |]
@@ -346,11 +420,11 @@ component =
     -- shown as slides has no "Contents" panel: its entries would lead to
     -- headings that are slides' titles, on cards.
     bodyOf :: State -> [H.ComponentHTML Action Slots m]
-    bodyOf st = case st.shown of
+    bodyOf st = case st.draft.shown of
       Shows _ title text ->
-        let mode = modeOf st
-            slides = slidesWith mode (maybe [] snd (mfilter ((== text) . fst) st.spans)) st.cursorLine
-            contents = if isJust mode then Nothing else snd =<< mfilter ((== text) . fst) st.entries
+        let mode = modeIn (savedDeck st.facts) st.draft
+            slides = slidesWith mode (maybe [] snd (mfilter ((== text) . fst) st.draft.spans)) st.draft.caretLine
+            contents = if isJust mode then Nothing else snd =<< mfilter ((== text) . fst) st.draft.entries
          in toList (Reading.templateNote . (\f -> f.template) =<< st.facts)
               <> [Reading.titleRow title text [] | not (Body.startsWithHeading text)]
               <> toList (st.facts >>= \f -> Reading.postInfo Followed st.input.context st.input.space st.input.pages f.page f.createdAt)
@@ -401,20 +475,15 @@ component =
           owner <- Body.ensureOwned (\st -> st.owners) (\owners st -> st {owners})
           Fetched saved facts attachments addresses <- H.async (fetchSaved owner input)
           modifyFor shownPage $ \st ->
-            derived
-              st
-                { attachments
-                , addresses
-                , facts
-                , fetched = True
-                , shown = case (st.shown, saved) of
-                    -- The editor spoke while the page was loading: its text,
-                    -- under its title, or the page's if it sent none.
-                    (Shows source typed body, Shows _ title _) -> Shows source (if T.null typed then title else typed) body
-                    (Shows {}, _) -> st.shown
-                    (Closed, _) -> Closed
-                    _ -> saved
-                }
+            let d = st.draft
+                shown = case (d.shown, saved) of
+                  -- The editor spoke while the page was loading: its text,
+                  -- under its title, or the page's if it sent none.
+                  (Shows source typed body, Shows _ title _) -> Shows source (if T.null typed then title else typed) body
+                  (Shows {}, _) -> d.shown
+                  (Closed, _) -> Closed
+                  _ -> saved
+             in st {attachments, addresses, facts, fetched = True, draft = derivedIn (savedDeck facts) d {shown}}
         H.raise Loaded
       Finalize -> do
         Body.releaseOwned (\st -> st.owners) (\owners st -> st {owners})
@@ -428,14 +497,14 @@ component =
           stopListening
           -- The new page's fetch registers its own owner.
           Body.releaseOwned (\st -> st.owners) (\owners st -> st {owners})
-          modify (\st -> st {shown = Loading, facts = Nothing, attachments = [], addresses = Body.noAddresses, page = st.page + 1, fetched = False, said = Nothing, cursorLine = 1, entries = Nothing, spans = Nothing})
+          modify (\st -> st {draft = draftOf Loading, facts = Nothing, attachments = [], addresses = Body.noAddresses, page = st.page + 1, fetched = False})
           handleAction Initialize
       Listened raw -> case heardOf raw of
         Left _ -> pass
         Right heard
-          | heard.closed -> modify $ \st -> case st.shown of
-              _ | isJust st.input.space.encryption -> st {shown = Closed}
-              Shows _ title body -> st {shown = Shows Gone title body}
+          | heard.closed -> modify $ \st -> case st.draft.shown of
+              _ | isJust st.input.space.encryption -> st {draft = closedIn st.draft}
+              Shows _ title body -> let d = st.draft in st {draft = d {shown = Shows Gone title body}}
               _ -> st
           | heard.uploaded -> do
               -- The page's attachments as the server has them now. The
@@ -452,15 +521,7 @@ component =
                 -- Not fetched: the attachments as they were.
                 _ -> pass
           | otherwise -> do
-              -- The text and the line of one message are taken in one
-              -- step, so that the slide shown is that line's in that text.
-              modify $ \st ->
-                let withLine = st {cursorLine = fromMaybe st.cursorLine heard.line}
-                    kept = case st.shown of
-                      Shows _ t _ -> t
-                      _ -> ""
-                    withText body = withLine {shown = Shows Editor (fromMaybe kept (mfilter (not . T.null) heard.title)) body, said = Just heard.slides}
-                 in derived (maybe withLine withText heard.text)
+              modify (\st -> st {draft = heardIn (savedDeck st.facts) heard st.draft})
               for_ heard.line $ \n ->
                 gets (\st -> st.article) >>= H.getRef >>= traverse_ (H.liftEffect . (`followLine` n))
       -- The same choice as on a page: the shell keeps it, and gives it back
@@ -474,23 +535,9 @@ component =
         H.liftEffect (followArticleLink router target)
       Followed f -> gets (\st -> st.input.context.router) >>= (`Router.follow` f)
 
-    -- How the text shown is shown: as slides, and which, or as a document.
-    modeOf :: State -> Maybe DeckShown
-    modeOf st = shownMode (maybe False (\f -> f.deck) st.facts) st.said
-
-    -- The state with what its render reads of the text shown worked out
-    -- for that text, if it was not yet: the "Contents" panel's entries for
-    -- a document, the slides for one slide shown. Each is kept with its
-    -- text, so that the same text shown again, or shown another way and
-    -- back, is not parsed again for it.
-    derived :: State -> State
-    derived st = case (st.shown, modeOf st) of
-      (Shows _ _ body, Nothing)
-        | fmap fst st.entries /= Just body ->
-            st {entries = Just (body, either (const Nothing) Md.contentsPanel (Md.parseMarkdown body))}
-      (Shows _ _ body, Just CursorSlide)
-        | fmap fst st.spans /= Just body -> st {spans = Just (body, slideSpans body)}
-      _ -> st
+    -- Whether the page as saved is a presentation.
+    savedDeck :: Maybe Facts -> Bool
+    savedDeck = maybe False (\f -> f.deck)
 
     -- Change the state with what was read for a page, if the window still
     -- shows that page.

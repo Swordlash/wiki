@@ -369,8 +369,9 @@ function wiki_editor_completed_elsewhere(host, id, found) {
 // The preview of a page being edited, in a window of its own (WP5.36 of
 // docs/PLAN.md, Wiki.App.View.LivePreview). The editor's CodeMirror
 // (web/src/editor.js) sends what is typed on the "wiki-live-preview"
-// channel, as {key, text, title, line, slides} (slides only for a
-// presentation: "deck" or "slide", the cursor's), {key, line} when
+// channel, as {key, text, title, line, caret, slides} (line the one
+// followed, caret the caret's; slides only for a presentation: "deck" or
+// "slide", the caret's), {key, line, caret} when
 // only the line moved, {key, attachments: true} after an upload, and
 // {key, closed: true} when it goes; the
 // key names the page. A window that starts listening asks with {hello: key},

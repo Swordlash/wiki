@@ -130,8 +130,9 @@
 --   place. The host is asked
 --   to list the pages again ('ListAgain'), after every other effect of the
 --   step, by an add made whose page the input does not list, by a write
---   made whose page the input lists at another address than the
---   answer's, and by every unconfirmed add.
+--   answered whose page the input lists at another address than the
+--   answer's (a correction that wrote nothing included), and by every
+--   unconfirmed add.
 --   The list has no answer of its own: it comes back as a new input. A
 --   list that fails changes nothing, and the machine does not ask again.
 --
@@ -199,7 +200,9 @@
 --    come from the reads kept; the writes are never drawn into the rows
 --    or the sums ('shown' does not read them). A correction answered at
 --    the version it was bound to wrote nothing (every field kept): it
---    leaves at once, and the page is not read again.
+--    leaves at once, and the page is not read again. Its answer still
+--    gives the page's address now, and the pages are listed again when
+--    the input lists the page at another address, as for a write made.
 -- 5. /Lost answers./ A correction or a delete whose answer did not arrive
 --    ('Unconfirmed') stays, with what happened, until the reader discards
 --    it. It is never sent again, by the machine or by the reader
@@ -775,11 +778,14 @@ stepOnly event model = case event of
           -- nothing: every field was kept ("Wiki.Plugin.Budget.Format"'s
           -- @replaceRow@ gives the text back), and the host saved
           -- nothing. The read kept is still the page: the write leaves at
-          -- once, and nothing is read again.
-          Right (_, _, version, _)
+          -- once, and nothing is read again. The answer still gives the
+          -- page's address now: an input that lists the page at another
+          -- address is older than a move, and the pages are listed again.
+          Right (page, address, version, _)
             | Just r <- rowOf a.change
             , version == r.version ->
-                fill model {adding = filter (\x -> x.ticket /= ticket) model.adding}
+                let (filled, effects) = fill model {adding = filter (\x -> x.ticket /= ticket) model.adding}
+                 in (filled, effects <> [ListAgain | listedElsewhere page address])
           Right (page, address, version, c) ->
             let listed = Listed {page, address, month = monthOfWrite a, version}
                 -- An add's page is the answer's, listed or not. A
@@ -798,10 +804,9 @@ stepOnly event model = case event of
                 -- the page was made, or moved since the write. A page a
                 -- correction or a delete wrote that the input does not
                 -- list is none of the sheet's now.
-                listedAt = [l.address | l <- model.input.months, l.page == page]
                 listAgain = case a.change of
-                  Append -> listedAt /= [address]
-                  _ -> not (null listedAt) && listedAt /= [address]
+                  Append -> [l.address | l <- model.input.months, l.page == page] /= [address]
+                  _ -> listedElsewhere page address
              in (filled, effects <> [ListAgain | listAgain])
   -- A refused write, or an add whose answer did not arrive, sent again at
   -- the end of the queue, when it is offered ('mayAddAgain').
@@ -839,6 +844,10 @@ stepOnly event model = case event of
     refused a = case a.state of
       NotAdded _ -> True
       _ -> False
+    -- Whether the input lists a page that a write's answer names at
+    -- another address than the answer's: the page moved since the input's
+    -- list was read.
+    listedElsewhere page address = let listedAt = [l.address | l <- model.input.months, l.page == page] in not (null listedAt) && listedAt /= [address]
     opened asking page key = case [(l, e, t, v, rd.settings) | (l, r, e) <- rowsShown model, l.page == page, rowKey r == key, Just rd <- [held model l], Table t v _ <- [rd.answer]] of
       (l, e, text, version, settings) : _
         | editable model page ->

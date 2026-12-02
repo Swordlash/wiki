@@ -2911,23 +2911,37 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   before it is built).** Edit and Delete on a readable row of the list,
   for everyone who may edit the page; a reader who is not an
   administrator of the sheet has no "Paid by" in the edit form, and the
-  payer stays. The row is named by its page, its exact line and its
-  occurrence among equal lines, taken from the kept read in the step
-  that takes the click, never by its place in the sorted list; a newer
-  read without that key closes the form and says why. `replaceRow` and
-  `deleteRow` in wiki-core find the occurrence-th equal line in the page
-  as it is when the write runs and change that line only; a line no
-  longer there refuses with "This expense was changed or deleted since
-  you saw it."; the day stays in the row's month, refused in the pure
-  function. The write is the host's, `Exactly` the row's page, in the
-  same queue as the adds. A change or a delete shifts occurrences on its
-  page, so Edit and Delete are offered on a row only while no change or
-  delete of that page waits, is out, or is made and not yet read. A
-  change leaves the pending list once it is made and a read of its page
-  asked after it is kept; the row shows its old values and stays in the
-  sums until then. An unconfirmed change or delete is never sent again
-  by the machine, and is not worded as safe to repeat: with two equal
-  rows a second send would hit the other one. Accepted from the start:
+  payer stays. **Corrected 2026-12-02, after two review rounds on #415
+  found that a row cannot be named by its value:** a correction or a
+  delete is made on the month's text the row was read from, under the
+  settings that read was made under, or not at all. The row's key (its
+  exact line, its occurrence among equal lines and their count) only
+  finds the line inside that text, and is taken from the kept read in
+  the step that takes the click, never from the row's place in the
+  sorted list. When the write runs and the page's text or the sheet's
+  settings are no longer those, it is refused with "This expense's page
+  changed since you saw it.", the page is read again, and the reader
+  opens the row again; a refused one is never keyed again by value, so
+  "Try again" is offered only while the kept read is still the one the
+  write was bound to, and "Discard" always. A kept read that is not the
+  one a form was opened on closes the form and says why. The host
+  refuses an `Exactly` write whose page no longer carries the write's
+  title, so a month's page renamed is not read under the old month. A
+  correction changes only what the reader changed: a field left as the
+  form opened it gives the row's own value, `replaceRow` keeps the cell
+  of every field whose value is the row's own and the cells after the
+  header's columns, and writes the payer whatever the settlement; the
+  day stays in the row's month, refused in the pure function. The write
+  is the host's, in the same queue as the adds. Edit and Delete are
+  offered on a page's rows only while no write to that page, an add
+  included, waits, is out, was refused and is still shown, or is made
+  or lost and not yet read: any of them changes the text a new
+  correction would be bound to. Between a write's answer and the read
+  after it the page's rows are not shown and the sums say "Reading…",
+  as after an add (as built; the first contract kept the old row until
+  then). Only an add's answer can put a page among the made ones. An
+  unconfirmed correction or delete is never sent again by the machine.
+  Accepted from the start:
   text typed into an open edit form is not guarded when the page is left
   (only writes are); moving an expense to another month is a delete and
   an add, not an edit; a row that cannot be read is corrected on its

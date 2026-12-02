@@ -683,6 +683,7 @@ surface =
               Left _ -> M.Wrote ticket (Left (M.Unconfirmed "The expense's write stopped before its answer. Look at the month's page before adding it again."))
           )
       M.TellWrites now -> Machine.Now (Sync.raise (Writes (writesState now)))
+      M.TellDropped -> Machine.Now (Sync.raise WritesDropped)
       M.ListAgain -> Machine.Now (Sync.raise ListAgain)
 
 -- | The page under the sheet with this id, as the input lists it, else as
@@ -710,11 +711,7 @@ expenseWrite expense =
 
 -- | The state of the writes as the page view is told it.
 writesState :: M.WritesNow -> WritesState
-writesState = \case
-  M.UnderWay -> WritesUnderWay
-  M.AllMade -> WritesMade
-  M.SomeRefused -> WritesRefused
-  M.Dropped -> WritesDropped
+writesState now = WritesState {out = now.sending, waiting = now.waiting, refused = now.notAdded}
 
 -- | Whether the reader administers the sheet: an administrator of its
 -- space, or the sheet's author. Such a reader names who paid an expense.

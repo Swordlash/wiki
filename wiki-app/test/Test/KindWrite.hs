@@ -576,6 +576,14 @@ spec = describe "the host's write of a page under a page of a plugin's kind" $ d
       let readOnly = Page.kindInputOf (inputFor w w.admin w.team ps sheetPath) True (PluginId "budget") budgetKind w.sheet
       reader' readOnly `shouldBe` (Just (UserId "user-admin"), Just (Login "admin"), Just "Ada Admin", False, True)
 
+    it "refuses a write on a page shown read only, and reads and sends nothing" $ withWiki $ \w -> do
+      ps <- runMemWiki w.wiki (orPanic <$> listPages w.team.id)
+      sheetPath <- pathIn w w.team w.sheet.id
+      let input = Page.kindInputOf (inputFor w w.admin w.team ps sheetPath) True (PluginId "budget") budgetKind w.sheet :: KindInput Raced
+      (answer, calls) <- raced w [] (input.write (addTo "2026-12" "rent"))
+      ((\c -> c.page.id) <$> answer) `shouldBe` Left (Refused "This page is shown read-only, so nothing was written.")
+      calls `shouldBe` []
+
     it "writes a page directly under the page shown" $ withWiki $ \w -> do
       ps <- runMemWiki w.wiki (orPanic <$> listPages w.team.id)
       sheetPath <- pathIn w w.team w.sheet.id

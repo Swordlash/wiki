@@ -57,6 +57,7 @@ module Wiki.App.Plugin
   , KindInput (..)
   , KindOutput (..)
   , WritesState (..)
+  , writesAtRest
   , OptionsChange (..)
   , Child (..)
   , PageText (..)
@@ -135,7 +136,7 @@ import Wiki.App.Editor.Browser (clearField, focusElement)
 import Wiki.App.Plugin.Capability.Assistant (AssistantCapabilities)
 import Wiki.App.Plugin.Host.Ref (PageRef)
 import Wiki.App.Route (Route)
-import Wiki.App.View.Common (WritesState (..), attr)
+import Wiki.App.View.Common (WritesState (..), attr, writesAtRest)
 import Wiki.Core.Assistant.Edit (Change, Decision, Edit, Refusal, Replacement)
 import Wiki.Core.Assistant.Prompt (Span)
 import Wiki.Core.Id (PageId, SpaceId, UserId)
@@ -343,12 +344,16 @@ data KindView m = KindView
 -- ('OptionsChange').
 --
 -- 'Writes' is the state of the writes the surface asked of the host
--- through its input's @write@, told each time it changes ('WritesState').
--- The page view keeps the last state told while the surface stays mounted.
--- While writes are under way, a route followed away from the page waits
--- for them, and the browser asks before the tab is closed. While one
--- refused is shown ('WritesRefused'), a route followed away asks whether
--- to leave and lose it, and the browser asks too.
+-- through its input's @write@, told each time it changes ('WritesState':
+-- counts of those out, waiting and refused). The page view keeps the last
+-- state told while the surface stays mounted. While writes are only out
+-- or waiting, a route followed away from the page waits for them, and the
+-- browser asks before the tab is closed. While one refused is shown, or
+-- anything else not saved is beside them, a route followed away asks
+-- whether to leave and lose them, and the browser asks too.
+--
+-- 'WritesDropped' says that writes not made were forgotten (another
+-- reader signed in): nothing is pending now, but they were not saved.
 --
 -- 'ListAgain' asks for the space's pages to be listed again: a write may
 -- have made a page under the surface's page that the input's @under@ does
@@ -359,6 +364,7 @@ data KindView m = KindView
 data KindOutput
   = OptionsEdit OptionsChange
   | Writes WritesState
+  | WritesDropped
   | ListAgain
 
 -- | 'OptionsChange' is what a kind's surface tells the host: an edit of

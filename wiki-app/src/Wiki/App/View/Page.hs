@@ -187,7 +187,7 @@ import Wiki.App.Editor.Browser (focusInView, guardUnload)
 import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Live (Feed (..), Heard)
 import Wiki.App.Live qualified as Live
-import Wiki.App.Plugin (Child (..), KindInput (..), KindOutput (..), KindView (..), Manifest (..), OptionsChange (..), PluginId, linkTo)
+import Wiki.App.Plugin (Child (..), KindInput (..), KindOutput (..), KindView (..), Manifest (..), OptionsChange (..), PluginId, WriteFailure (..), linkTo)
 import Wiki.App.Plugin.Host (childRead, ownWrite)
 import Wiki.App.Plugin.Host.Ref (PageRef (..))
 import Wiki.App.Plugin.Registry (Contributed (..), contributed, optionsFor, plugins, pluginsOn, refusalFor)
@@ -1126,7 +1126,10 @@ component =
                 -- ticks: the focus goes back to the box set last.
                 focusLastBox
                 -- A newer version shown meanwhile stays ('takesPage'),
-                -- as the staging keeps it.
+                -- as the staging keeps it. The page saved may be of
+                -- another kind now (someone changed it): its surface then
+                -- goes, as after a fetch ('settleWrites').
+                beforeSaved <- get
                 modify $ \s ->
                   s
                     { loaded = case s.loaded of
@@ -1134,6 +1137,7 @@ component =
                         other -> other
                     , changed = False
                     }
+                settleWrites beforeSaved
                 gets (\now -> pageOf now.loaded) >>= traverse_ (H.raise . Showing)
                 H.raise (Changed Nothing)
               -- Saved elsewhere meanwhile: the page as it is now, with the
@@ -1166,13 +1170,17 @@ component =
       -- now, on this visit, for the shell's question before a route is
       -- left ('KindWritesNow') and the browser's before the tab is closed;
       -- and told to the shell, which may be waiting for them.
-      -- Writes dropped leave nothing pending: kept as made, and told the
-      -- shell as dropped.
       KindOut owner (Writes w) -> withPage $ \page -> do
         before <- get
-        modify (\st -> st {kindWrites = Just Told {owner, page = page.id, visit = st.visit, state = if w == WritesDropped then WritesMade else w}})
+        modify (\st -> st {kindWrites = Just Told {owner, page = page.id, visit = st.visit, state = w}})
         settleWrites before
         H.raise (KindWrites w)
+      -- Writes forgotten unsaved (another reader): nothing is pending, and
+      -- the shell is told they were dropped ('settleWrites').
+      KindOut _ WritesDropped -> do
+        before <- get
+        modify (\st -> st {kindWrites = Nothing})
+        settleWrites before
       -- A write that makes the shell reload, so, as a form, only without
       -- unsaved ticks.
       SetTemplate template -> withPage $ \page ->
@@ -1515,38 +1523,36 @@ component =
 
     -- The state of the writes the kind's surface asked for, as it last
     -- told: only while that surface is the one mounted, on the visit it
-    -- told on; 'WritesMade' otherwise, as for a surface with no write.
+    -- told on; 'writesAtRest' otherwise, as for a surface with no write.
     writesNow :: State -> WritesState
     writesNow st = case st.kindWrites of
       Just t | t.visit == st.visit && kindMounted st == Just (t.owner, t.page) -> t.state
-      _ -> WritesMade
+      _ -> writesAtRest
 
     -- Whether a failed fetch leaves the page shown as it is ('adopt'):
     -- while it has ticks not saved, or the surface of its kind has writes
     -- under way or refused, which showing the failure would lose.
     keepsOnFailure :: State -> Bool
-    keepsOnFailure st = unsaved st || writesNow st /= WritesMade
+    keepsOnFailure st = unsaved st || writesNow st /= writesAtRest
 
     isFailed :: Loaded -> Bool
     isFailed = \case
       Failed _ -> True
       _ -> False
 
-    -- Whether writes the kind's surface asked for are under way.
-    writesOut :: State -> Bool
-    writesOut st = writesNow st == WritesUnderWay
-
     -- Whether the browser asks before the tab is closed or reloaded: while
-    -- there are ticks not saved, writes of the kind's surface under way,
-    -- or one it shows refused, which closing the tab would lose.
+    -- there are ticks not saved, writes of the kind's surface out or
+    -- waiting, or one it shows refused, which closing the tab would lose.
     asksFirst :: State -> Bool
-    asksFirst st = unsaved st || writesNow st /= WritesMade
+    asksFirst st = unsaved st || writesNow st /= writesAtRest
 
     -- After a change of the state that may change 'writesNow', from the
     -- state before it: writes told by a surface no longer mounted are
     -- forgotten, the browser's question follows 'asksFirst', and the shell,
-    -- which may be waiting for writes no longer under way here, is told
-    -- there is nothing more to wait for. Nothing here waits.
+    -- which may be waiting for them, is told they were dropped when the
+    -- state forgotten was not at rest: they go unsaved, with the surface
+    -- unmounted (the page turned into another kind, the plugin turned off)
+    -- or forgetting them itself. Nothing here waits.
     --
     -- A known gap: the shell asks before writes are lost only when a route
     -- is followed away, and the browser only when the tab is closed. The
@@ -1561,7 +1567,7 @@ component =
         _ -> st
       after <- get
       when (asksFirst before /= asksFirst after) $ H.liftEffect (guardUnload (asksFirst after))
-      when (writesOut before && isNothing after.kindWrites) $ H.raise (KindWrites WritesMade)
+      when (writesNow before /= writesAtRest && writesNow after == writesAtRest && isNothing after.kindWrites) $ H.raise KindWritesDropped
 
     withPage :: (Page -> H.HalogenM State Action Slots ViewOutput m ()) -> H.HalogenM State Action Slots ViewOutput m ()
     withPage k =
@@ -1858,13 +1864,19 @@ copiedLabel c = case c.outcome of
 -- The reader may edit through the surface ('KindInput''s @mayEdit@) only
 -- where the page view offers its own Edit: they may edit the space, and
 -- the page is not shown read only (the Bool: the versions the server sent
--- of a page of an encrypted space were found wrong, 'chainProblem').
+-- of a page of an encrypted space were found wrong, 'chainProblem'). On a
+-- page shown read only the write itself refuses, and reads and sends
+-- nothing: a surface may call it without its form ("Try again", the next
+-- write waiting), and every plugin's surface gets the same rule here.
 kindInputOf :: (MonadLoad m) => Input -> Bool -> PluginId -> PageKind -> Page -> KindInput m
 kindInputOf input readOnly owner kind page =
   KindInput
     { page
     , under
-    , write = ownWrite input.context kind PageRef {space = input.space.id, path = input.path, page = page.id, route = pageRoute spacePath input.path}
+    , write =
+        if readOnly
+          then const (pure (Left (Refused "This page is shown read-only, so nothing was written.")))
+          else ownWrite input.context kind PageRef {space = input.space.id, path = input.path, page = page.id, route = pageRoute spacePath input.path}
     , user = (\u -> u.id) <$> signedIn
     , login = (\u -> u.login) <$> signedIn
     , displayName = (\u -> u.displayName) <$> signedIn

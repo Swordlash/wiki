@@ -23,6 +23,15 @@
 -- and a list that fails (the connection down) changes nothing; and a
 -- reload for another reason (the ticks of the sheet's tasks saved) that
 -- fails keeps the sheet while expenses are being added.
+--
+-- The question names everything leaving would lose, each count of the
+-- writes a fact of its own (an expense refused beside one still being
+-- added), and closes at any change of them (one of two refused
+-- discarded), or when the reader goes back to the sheet; expenses dropped
+-- unsaved (another reader, or the sheet gone from the screen) close the
+-- wait, and the reader stays. Underneath: one read of the space at a time,
+-- a load that fails and keeps the content taking no ticket from a list
+-- out, and a failed fetch letting go of its own addresses only.
 -- The page view's own rule, that
 -- only the surface mounted now counts, and the machine's, that the state
 -- is told at each change, are tested with them ("Test.BudgetDom",
@@ -62,9 +71,10 @@ import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Route (Route (..), route)
 import Wiki.App.Security (MonadSecurity)
 import Wiki.App.Shell qualified as Shell
+import Wiki.App.View.Common (WritesState (..))
 import Wiki.Core.Id (UserId (..))
 import Wiki.Core.Page qualified as P
-import Wiki.Core.PageKind (budgetKind)
+import Wiki.Core.PageKind (PageKind (..), budgetKind)
 import Wiki.Core.Slug (Slug, mkSlug)
 import Wiki.Core.Space (Space (..))
 
@@ -538,6 +548,92 @@ spec = describe "a route followed away from a budget's sheet while an expense is
     quiet
     held h.gate >>= (`shouldBe` []) . map (\x -> x.asked)
     sheetShown view `shouldReturn` True
+
+  it "names an expense refused beside one still being added, rather than wait for the second alone" $ withSheet $ \view _ _ gate quiet -> do
+    addExpense view "3"
+    quiet
+    held gate >>= traverse_ (\h -> answer gate h (Left Forbidden))
+    quiet
+    addExpense view "4"
+    quiet
+    click view ".wiki-brand"
+    quiet
+    isJust <$> find view ".leave-waiting" `shouldReturn` False
+    textOf view ".leave-confirm p" `shouldReturn` "This page has an expense that was not added and an expense still being added, which leaving now does not wait for. Leave the page and lose them?"
+
+  it "closes the question when one of two refused expenses is discarded" $ withSheet $ \view _ _ gate quiet -> do
+    for_ ["3", "4"] $ \amount -> do
+      addExpense view amount
+      quiet
+      held gate >>= traverse_ (\h -> answer gate h (Left Forbidden))
+      quiet
+    length <$> findAll view ".budget-refused" `shouldReturn` 2
+    click view ".wiki-brand"
+    quiet
+    isJust <$> find view ".leave-confirm" `shouldReturn` True
+    click view ".budget-refused button:not(.retry)"
+    quiet
+    isJust <$> find view ".leave-confirm" `shouldReturn` False
+    length <$> findAll view ".budget-refused" `shouldReturn` 1
+    sheetShown view `shouldReturn` True
+
+  -- The shell's harness has no encrypted space, which a sign-out seals:
+  -- the rule 'Wiki.App.Shell.sealScreen' asks ('loses') is checked here
+  -- as the shell computes it.
+  it "counts expenses waiting their turn as lost when the content is sealed, and the one request out alone as not" $ do
+    let losesWith w = Shell.losesAny (Shell.unsavedOf False False [w])
+    losesWith WritesState {out = 1, waiting = 2, refused = 0} `shouldBe` True
+    losesWith WritesState {out = 0, waiting = 1, refused = 0} `shouldBe` True
+    losesWith WritesState {out = 0, waiting = 0, refused = 1} `shouldBe` True
+    losesWith WritesState {out = 1, waiting = 0, refused = 0} `shouldBe` False
+    Shell.waitsOnly (Shell.unsavedOf False False [WritesState {out = 1, waiting = 2, refused = 0}]) `shouldBe` True
+    Shell.waitsOnly (Shell.unsavedOf False False [WritesState {out = 1, waiting = 0, refused = 1}]) `shouldBe` False
+
+  it "stays, closing the wait, when the sheet goes from the screen with its expense unsaved" $ withSheet $ \view _ wiki _ quiet -> do
+    addExpense view "4"
+    quiet
+    click view ".wiki-brand"
+    quiet
+    isJust <$> find view ".leave-waiting" `shouldReturn` True
+    -- Someone makes the sheet a document; the ticks saved read it again.
+    _ <- runMemDOM . runMemWiki wiki $ do
+      team <- orPanic <$> getSpace (slugs ["team"])
+      sheet <- orPanic <$> getPage team.id (slugs ["household"])
+      orPanic <$> setPageKind sheet.id Document
+    click view "input[data-task=\"0\"]"
+    quiet
+    click view ".page-ticks-save"
+    quiet
+    sheetShown view `shouldReturn` False
+    isJust <$> find view ".leave-confirm" `shouldReturn` False
+    -- The link was not followed: the page is still the household's.
+    textOf view ".page-text" >>= (`shouldSatisfy` T.isInfixOf "Our household's expenses.")
+
+  it "takes a list's answer after a load of the space that failed and kept the content" $ withSheetHolding $ \view _ wiki h quiet -> do
+    addExpense view "4"
+    quiet
+    writeIORef h.holdLists True
+    -- The save's answer is lost: the pages are listed again, held.
+    held h.gate >>= traverse_ (\x -> answer h.gate x (Left (Unreachable "the network")))
+    quiet
+    map (\x -> x.asked) <$> held h.gate `shouldReturn` ["list"]
+    -- A reload, the ticks saved, while the list is out: its load of the
+    -- space fails, and the content stays.
+    writeIORef h.offline True
+    click view "input[data-task=\"0\"]"
+    quiet
+    click view ".page-ticks-save"
+    quiet
+    isJust <$> find view ".stale-reload" `shouldReturn` True
+    -- Back online, someone makes November; the list answers with it.
+    writeIORef h.offline False
+    _ <- runMemDOM . runMemWiki wiki $ do
+      team <- orPanic <$> getSpace (slugs ["team"])
+      sheet <- orPanic <$> getPage team.id (slugs ["household"])
+      orPanic <$> createPage team.id (Just sheet.id) "2026-11" "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n"
+    held h.gate >>= traverse_ (\x -> answer h.gate x (Right ()))
+    quiet
+    monthsListed view `shouldReturn` ["December 2026", "November 2026"]
 
   it "follows a link at once once the refused expense is discarded" $ withSheet $ \view _ _ gate quiet -> do
     addExpense view "4"

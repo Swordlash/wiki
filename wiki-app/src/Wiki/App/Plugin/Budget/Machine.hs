@@ -117,14 +117,17 @@
 --   host is asked to list the pages again ('ListAgain'), whatever is
 --   listed. A read of the page never takes the expense out: a row equal
 --   to it may be another expense, since two equal expenses are allowed.
---   For the state told, it counts with the refused ones ('SomeRefused').
+--   For the state told, it counts with the refused ones ('WritesNow''s
+--   @notAdded@).
 -- * A change of the reader or of the sheet forgets every expense, the
 --   waiting ones unsent, in the step that takes it. The answer of a write
 --   out for the reader before changes nothing but the turn: the write
 --   cannot be recalled.
--- * Each change of 'writesNow' is told ('TellWrites'), except that the
---   step that forgets expenses not made, for another reader or sheet,
---   tells 'Dropped' in its place. The host is asked
+-- * Each change of 'writesNow' is told ('TellWrites'): the counts of the
+--   write out, of those waiting unsent, and of those refused or
+--   unconfirmed, each a fact of its own. The step that forgets expenses
+--   not made, for another reader or sheet, tells 'TellDropped' in its
+--   place. The host is asked
 --   to list the pages again ('ListAgain'), after every other effect of the
 --   step, by a write made whose page the input does not list or lists at
 --   another address than the answer's, and by every unconfirmed write.
@@ -147,6 +150,7 @@ module Wiki.App.Plugin.Budget.Machine
   , Failure (..)
   , Made (..)
   , WritesNow (..)
+  , atRest
   , initial
   , outAtOnce
 
@@ -289,16 +293,23 @@ data Made c = Made
   }
   deriving stock (Eq, Show)
 
--- | 'WritesNow' is the state of the writes as the surface tells it: some
--- waiting or out ('UnderWay'); every one answered and made, or none asked
--- ('AllMade'); every one answered and at least one refused
--- ('SomeRefused'). 'Dropped' is only told, never the state 'writesNow'
--- gives: the step that took another reader or sheet forgot expenses that
--- were not made (waiting, out, refused or unconfirmed). None is pending
--- after it, as after 'AllMade', but the expenses were not saved, so a
--- route held back for them is not followed as though they were.
-data WritesNow = UnderWay | AllMade | SomeRefused | Dropped
+-- | 'WritesNow' is the state of the writes as the surface tells it, as
+-- counts: the write out ('sending', 0 or 1); the expenses waiting their
+-- turn, not sent ('waiting'); and those refused or unconfirmed
+-- ('notAdded'). Each count is a fact the host needs apart: a write out
+-- may still be made, one waiting is lost if the sheet goes, one refused
+-- is lost and shown. All three are 0 when every expense asked was made,
+-- or none was asked ('atRest').
+data WritesNow = WritesNow
+  { sending :: Int
+  , waiting :: Int
+  , notAdded :: Int
+  }
   deriving stock (Eq, Show)
+
+-- | No write out, none waiting, none refused.
+atRest :: WritesNow
+atRest = WritesNow {sending = 0, waiting = 0, notAdded = 0}
 
 -- | 'Model' is what the machine knows: the input; today, as last read
 -- from the reader's clock ('Nothing' before the first read, and always
@@ -339,6 +350,11 @@ data Model c = Model
   -- input stopped listing before the answer, is put back by the answer
   -- among the pages made. An input that lists it no more again says
   -- nothing new of it, so it stays, until its read fails.
+  --
+  -- A known gap of the same kind: a page a write made, and read since,
+  -- that someone else deletes or moves out from under the sheet before
+  -- the list is read again, keeps its read: it stays among the pages made,
+  -- with its rows, until the sheet is opened again.
   , writeAway :: Maybe WriteTicket
   -- ^ A write asked for a reader or a sheet before this one, still out:
   -- no write is sent until it answers, and its answer changes nothing
@@ -400,6 +416,11 @@ data Effect
     WriteExpense WriteTicket Expense
   | -- | Tell the page view the state of the writes, which changed.
     TellWrites WritesNow
+  | -- | Tell the page view that expenses not made were forgotten, for
+    -- another reader or sheet: nothing is pending now ('atRest'), but
+    -- they were not saved, so a route held back for them is not followed
+    -- as though they were.
+    TellDropped
   | -- | Ask the host to list the sheet's pages again: a write's answer
     -- names a page the input does not list, or lists at another address,
     -- or did not arrive. Its answer is a new input; a list that fails
@@ -409,7 +430,7 @@ data Effect
 
 -- | The step: an event's own rule ('stepOnly'), then the expenses made
 -- whose page was read since taken out ('settle'), the state of the writes
--- told when it changed ('Dropped' when expenses not made were forgotten),
+-- told when it changed ('TellDropped' when expenses not made were forgotten),
 -- and last the ask to list the pages again, if the step asks it.
 step :: Event c -> Model c -> (Model c, [Effect])
 step event model =
@@ -419,7 +440,7 @@ step event model =
       another = after.input.reader /= model.input.reader || after.input.sheet /= model.input.sheet
       dropped = another && any (\a -> not (isAdded a.state)) model.adding
       told
-        | dropped = [TellWrites Dropped]
+        | dropped = [TellDropped]
         | otherwise = [TellWrites (writesNow after) | writesNow after /= writesNow model]
    in (after, others <> told <> take 1 lists)
   where
@@ -564,12 +585,18 @@ settle model = model {adding = filter (not . done) model.adding}
       Added p -> Map.member p model.reads || not (Set.member p shownPages)
       _ -> False
 
--- | The state of the writes, as the surface tells it.
+-- | The state of the writes, as the surface tells it: the counts of the
+-- expenses out, waiting and not added. A write out for a reader or sheet
+-- before ('writeAway') is not counted: nothing of it is shown.
 writesNow :: Model c -> WritesNow
-writesNow model
-  | any (\a -> a.state == Waiting || a.state == Sending) model.adding = UnderWay
-  | any (\a -> case a.state of NotAdded _ -> True; _ -> False) model.adding = SomeRefused
-  | otherwise = AllMade
+writesNow model =
+  WritesNow
+    { sending = count (== Sending)
+    , waiting = count (== Waiting)
+    , notAdded = count (\case NotAdded _ -> True; _ -> False)
+    }
+  where
+    count p = length (filter (p . (\a -> a.state)) model.adding)
 
 -- | Whether the model lists a page as a read kept of it was made for
 -- ('months': as the input lists it, or as a write made it): at the same

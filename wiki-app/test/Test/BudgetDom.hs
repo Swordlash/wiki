@@ -48,7 +48,7 @@ import Wiki.App.Backend (MonadWiki (..), Session, session)
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
-import Wiki.App.Plugin (Child (..), KindInput (..), KindOutput (..), PageText (..), PageWrite (..), ReaderClock (..), WriteFailure (..), WritesState (..), linkTo)
+import Wiki.App.Plugin (Child (..), KindInput (..), KindOutput (..), PageText (..), PageWrite (..), ReaderClock (..), WriteFailure (..), WritesState (..), linkTo, writesAtRest)
 import Wiki.App.Plugin.Budget (noteShown, payerOfField, surface)
 import Wiki.App.Plugin.Host (ownWrite)
 import Wiki.App.Plugin.Host.Ref (PageRef (..))
@@ -606,7 +606,7 @@ spec = describe "a budget's sheet" $ do
         textOf view ".budget-pending-what" `shouldReturn` "Wed 2 Dec · home · 12.30 PLN · @editor · Bread"
         textOf view ".budget-pending-state" `shouldReturn` "Adding…"
         held writes >>= (`shouldBe` ["2026-12"]) . map (\h -> h.asked)
-        writesTold view >>= (`shouldSatisfy` elem WritesUnderWay)
+        writesTold view >>= (`shouldSatisfy` any (\x -> x.out == 1))
         -- The write runs: December's page has the row; the page is read
         -- again, and until that read answers the expense is still being
         -- added.
@@ -620,7 +620,7 @@ spec = describe "a budget's sheet" $ do
         isJust <$> find view ".budget-pending" `shouldReturn` False
         column view "budget-note" `shouldReturn` ["Rent for December", "Market, fresh", "Bread", "Flowers"]
         lastMay <$> summaryRows view `shouldReturn` Just ("Total", "2164.80 PLN")
-        lastMay <$> writesTold view `shouldReturn` Just WritesMade
+        lastMay <$> writesTold view `shouldReturn` Just writesAtRest
 
     it "makes the month's page for a month that has none, and asks the page view to list the pages again" $ withWiki sheetText [] $ \w -> do
       gate <- newGate
@@ -660,7 +660,7 @@ spec = describe "a budget's sheet" $ do
         held writes >>= traverse_ (\h -> answer writes h (Left (Refused "The server could not be reached.")))
         quiet
         textOf view ".budget-refused .budget-pending-state" `shouldReturn` "Not added: The server could not be reached."
-        lastMay <$> writesTold view `shouldReturn` Just WritesRefused
+        lastMay <$> writesTold view `shouldReturn` Just WritesState {out = 0, waiting = 0, refused = 1}
         click view ".budget-refused button.retry"
         quiet
         held writes >>= (`shouldBe` ["2026-12"]) . map (\h -> h.asked)
@@ -692,7 +692,7 @@ spec = describe "a budget's sheet" $ do
         textOf view ".budget-unconfirmed .budget-pending-state" `shouldReturn` "It may have been added: The connection dropped. Look at the page before adding it again."
         textOf view ".budget-unconfirmed .budget-pending-page a" `shouldReturn` "December 2026"
         findAll view ".budget-unconfirmed button" >>= traverse (fmap T.strip . N.textContent) >>= (`shouldBe` ["Add again", "Discard"])
-        lastMay <$> writesTold view `shouldReturn` Just WritesRefused
+        lastMay <$> writesTold view `shouldReturn` Just WritesState {out = 0, waiting = 0, refused = 1}
         -- December's page is read again, and its answer does not take the
         -- expense out: an equal row may be another expense.
         heldOf w gate `shouldReturn` ["2026-12"]
@@ -719,7 +719,7 @@ spec = describe "a budget's sheet" $ do
         click view ".budget-unconfirmed button:not(.retry)"
         quiet
         isJust <$> find view ".budget-pending" `shouldReturn` False
-        lastMay <$> writesTold view `shouldReturn` Just WritesMade
+        lastMay <$> writesTold view `shouldReturn` Just writesAtRest
       december' <- monthText w "2026-12"
       december' `shouldSatisfy` T.isInfixOf "| 2026-12-02 | home | 3.00 | @editor |  |"
       december' `shouldSatisfy` (not . T.isInfixOf "| 4.00 |")

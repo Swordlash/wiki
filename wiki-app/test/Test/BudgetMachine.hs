@@ -258,15 +258,18 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
         (m1, _) = step (Clock (fromGregorian 2026 12 3)) (initial input)
         (m2, e2) = step (Submitted (expenseOf 0 0 1)) m1
         (m3, e3) = step (Submitted (expenseOf 1 1 2)) m2
-    e2 `shouldBe` [WriteExpense (WriteTicket 0) (expenseOf 0 0 1), TellWrites UnderWay]
-    e3 `shouldBe` []
+    e2 `shouldBe` [WriteExpense (WriteTicket 0) (expenseOf 0 0 1), TellWrites WritesNow {sending = 1, waiting = 0, notAdded = 0}]
+    -- The second waits: told, as a fact of its own.
+    e3 `shouldBe` [TellWrites WritesNow {sending = 1, waiting = 1, notAdded = 0}]
     let (m4, e4) = step (Wrote (WriteTicket 0) (Left (Refused "refused"))) m3
-    e4 `shouldBe` [WriteExpense (WriteTicket 1) (expenseOf 1 1 2)]
+    -- The first refused, the second sent: one out and one refused, told
+    -- both.
+    e4 `shouldBe` [WriteExpense (WriteTicket 1) (expenseOf 1 1 2), TellWrites WritesNow {sending = 1, waiting = 0, notAdded = 1}]
     map (\a -> a.state) m4.adding `shouldBe` [NotAdded (Refused "refused"), Sending]
     -- Tried again: at the end of the queue, under a new ticket, after the
     -- one out.
     let (m5, e5) = step (AddAgain (WriteTicket 0)) m4
-    e5 `shouldBe` []
+    e5 `shouldBe` [TellWrites WritesNow {sending = 1, waiting = 1, notAdded = 0}]
     map (\a -> (a.ticket, a.state)) m5.adding `shouldBe` [(WriteTicket 1, Sending), (WriteTicket 2, Waiting)]
 
   it "reads the page a write made at its new version, after the read out of it, and only then takes the expense out" $ do
@@ -277,7 +280,7 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
     -- The write answers while the read of its page is out: that read is
     -- dropped, still in flight, and the page is read once it answers.
     let (m3, e3) = step (Wrote (WriteTicket 0) (Right (PageId "d", Address "d", versionOf 7, PageId "d"))) m2
-    e3 `shouldBe` [TellWrites AllMade]
+    e3 `shouldBe` [TellWrites atRest]
     (Map.keys m3.out, Map.keys m3.dropped) `shouldBe` ([], [Ticket 0])
     map (\a -> a.state) m3.adding `shouldBe` [Added (PageId "d")]
     let (m4, e4) = step (Answered (Ticket 0) (Right emptyMonth)) m3
@@ -292,7 +295,7 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
         (m1, _) = step (Clock (fromGregorian 2026 12 3)) (initial input)
         (m2, _) = step (Submitted (expenseOf 2 0 1)) m1
         (m3, e3) = step (Wrote (WriteTicket 0) (Right (PageId "new", Address "new", versionOf 7, PageId "new"))) m2
-    e3 `shouldBe` [ReadMonth (Ticket 0) (PageId "new") (ym 2026 12) input.settings, TellWrites AllMade, ListAgain]
+    e3 `shouldBe` [ReadMonth (Ticket 0) (PageId "new") (ym 2026 12) input.settings, TellWrites atRest, ListAgain]
     months m3 `shouldBe` [Listed (PageId "new") (Address "new") (ym 2026 12) (versionOf 7)]
     let (m4, _) = step (Inputs input {months = [Listed (PageId "new") (Address "new") (ym 2026 12) (versionOf 7)]} Nothing) m3
     m4.made `shouldBe` mempty
@@ -309,7 +312,7 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
         (m4, _) = step (Inputs input {months = [movedWritten]} Nothing) m3
         (m5, e5) = step (Wrote (WriteTicket 0) (Right (PageId "d", Address "a", versionOf 7, PageId "d"))) m4
     months m5 `shouldBe` [movedWritten]
-    e5 `shouldBe` [TellWrites AllMade, ListAgain]
+    e5 `shouldBe` [TellWrites atRest, ListAgain]
     -- The list read again says the same: the page is still read at B.
     months (fst (step (Inputs input {months = [movedWritten]} Nothing) m5)) `shouldBe` [movedWritten]
 
@@ -326,12 +329,12 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
         (m2, _) = step (Submitted (expenseOf 2 0 2)) m1
         (m3, e3) = step (Inputs input {reader = 1} Nothing) m2
     -- Told as dropped, not as made: they were not saved.
-    e3 `shouldBe` [TellWrites Dropped]
+    e3 `shouldBe` [TellDropped]
     (m3.adding, m3.writeAway) `shouldBe` ([], Just (WriteTicket 0))
     let (m4, e4) = step (Submitted (expenseOf 2 0 3)) m3
-    e4 `shouldBe` [TellWrites UnderWay]
+    e4 `shouldBe` [TellWrites WritesNow {sending = 0, waiting = 1, notAdded = 0}]
     let (_, e5) = step (Wrote (WriteTicket 0) (Right (PageId "x", Address "x", versionOf 3, PageId "x"))) m4
-    e5 `shouldBe` [WriteExpense (WriteTicket 2) (expenseOf 2 0 3)]
+    e5 `shouldBe` [WriteExpense (WriteTicket 2) (expenseOf 2 0 3), TellWrites WritesNow {sending = 1, waiting = 0, notAdded = 0}]
 
   it "takes a month's page only while its title names the month it was read for" $ do
     monthOfPage defaultSettings (ym 2026 11) "2026-11" firstText `shouldSatisfy` isRight
@@ -784,7 +787,7 @@ start =
       , asked = []
       , sentNow = []
       , answeredAt = mempty
-      , told = AllMade
+      , told = atRest
       , writtenPages = mempty
       , writesMade = 0
       , pagesMade = 0
@@ -1125,7 +1128,7 @@ stepped sim checks event =
               | WriteExpense t _ <- effects
               ]
         , counterexample ("an unconfirmed expense counted with the refused ones for the state told, " <> when') $
-            not (any (isUnconfirmed . (\a -> a.state)) model.adding) || writesNow model /= AllMade
+            not (any (isUnconfirmed . (\a -> a.state)) model.adding) || (writesNow model).notAdded > 0
         , counterexample ("a refused or unconfirmed expense stays until it is tried again or discarded, " <> when') $
             conjoin
               [ counterexample (show a) (event == AddAgain a.ticket || event == Discarded a.ticket)
@@ -1135,11 +1138,19 @@ stepped sim checks event =
               ]
         , counterexample ("a change of the reader or the sheet leaves no expense being added and sends no write, " <> when') $
             not epochChanged || (null model.adding && null [() | WriteExpense {} <- effects])
-        , counterexample ("each change of the writes' state told, and only a change; dropped in its place when a change of the reader or the sheet forgets expenses not made, " <> when') $
-            [n | TellWrites n <- effects]
-              === if epochChanged && any (\a -> case a.state of Added _ -> False; _ -> True) prior.adding
-                then [Dropped]
-                else [writesNow model | writesNow model /= writesNow prior]
+        , counterexample ("each change of the writes' counts told, and only a change; dropped in its place when a change of the reader or the sheet forgets expenses not made, " <> when') $
+            let dropping = epochChanged && any (\a -> case a.state of Added _ -> False; _ -> True) prior.adding
+             in ([n | TellWrites n <- effects], length [() | TellDropped <- effects])
+                  === if dropping
+                    then ([], 1)
+                    else ([writesNow model | writesNow model /= writesNow prior], 0)
+        , counterexample ("the counts told are those of the expenses out, waiting and not added, " <> when') $
+            let w = writesNow model
+             in (w.sending, w.waiting, w.notAdded)
+                  === ( length [() | a <- model.adding, a.state == Sending]
+                      , length [() | a <- model.adding, a.state == Waiting]
+                      , length [() | a <- model.adding, NotAdded _ <- [a.state]]
+                      )
         , counterexample ("the host asked to list the pages again, after every other effect of the step, exactly when a write's answer names a page the input does not list, or lists at another address, or is unconfirmed, " <> when') $
             let lists = length [() | ListAgain <- effects]
                 sending t = any (\a -> a.ticket == t && a.state == Sending) prior.adding
@@ -1267,7 +1278,7 @@ stepped sim checks event =
           , obsolete = obsolete'
           , movedBack = sim'.movedBack + length cameBack
           , allowed = allowed'
-          , told = fromMaybe sim'.told (lastMay [if n == Dropped then AllMade else n | TellWrites n <- effects])
+          , told = fromMaybe sim'.told (lastMay (mapMaybe (\case TellWrites n -> Just n; TellDropped -> Just atRest; _ -> Nothing) effects))
           , leftAfterRead = sim'.leftAfterRead + length [() | (_, Just p) <- gone, Map.member p model.reads]
           , madeReadKept = sim'.madeReadKept + length (filter (`Map.member` model.reads) madeUnlisted)
           , atBound = sim'.atBound + (if Map.size model.out == outAtOnce then 1 else 0)
@@ -1326,6 +1337,7 @@ carry sim = \case
       , sentNow = sim.sentNow <> [t]
       }
   TellWrites _ -> sim
+  TellDropped -> sim
   ListAgain -> sim
 
 -- | When the events stop: every write out answers, made, then the list is

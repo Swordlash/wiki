@@ -1447,35 +1447,46 @@ select {
    under it: 0.35em, about a third of the gap between two paragraphs, so
    that the text and the list it introduces read as one. The browser gives
    a paragraph and a list each a margin of 1em, and the two margins
-   collapse into one gap, the larger of them; so both are made smaller,
-   the paragraph's bottom and the list's top. Only that pair changes: a
-   list after a heading or another list, a list at the start of its box,
-   and a paragraph after a list keep the browser's margins.
-   The list is the paragraph's next sibling, or comes right after it in
-   one of three wrappers the renderer adds: the empty marker of a block's
-   source line in the editor's previews (.source-line,
-   Wiki.Core.Markdown.Render.renderLines), the box of an incremental list
-   (.incremental), and the box of a slide's step (.slide-step,
-   Wiki.Core.Slides). A box's title is a paragraph too (.alert-title); a
-   list after it is the list at the start of the box. Rendered Markdown is
-   in a .page-body everywhere (a page, the previews, a slide, an html
-   fence's frame) but in a comment, whose text is in a .comment-body
-   outside any .page-body. */
+   collapse into one gap, the larger of them; so both are made smaller:
+   the paragraph's bottom, the list's top, and the top of the paragraph
+   that starts a loose list's first item, whose margin collapses into the
+   same gap. Only that pair changes: a list after a heading or another
+   list, a list at the start of its box, and a paragraph after a list keep
+   the browser's margins.
+   The list is the paragraph's next sibling, or comes right after it in a
+   wrapper the renderer adds: the empty marker of a block's source line in
+   the editor's previews (.source-line, Wiki.Core.Markdown.Render's
+   renderLines); the box a line of attributes before a list puts it in
+   ({.incremental}, {.nonincremental}, {.sorted}); and the box of a
+   slide's step (.slide-step, Wiki.Core.Slides). A box's title is a
+   paragraph too (.alert-title), and a list after it is the list at the
+   start of the box. Rendered Markdown is in a .page-body everywhere (a
+   page, the previews, a slide, What's new, an html fence's frame) but in
+   a comment, whose text is in a .comment-body outside any .page-body. */
 :is(.page-body, .comment-body) p:not(.alert-title):has(
     + :is(ul, ol),
     + .source-line + :is(ul, ol),
-    + :is(.incremental, .slide-step) > :is(ul, ol):first-child,
-    + .source-line + .incremental > :is(ul, ol):first-child,
-    + .slide-step > .incremental:first-child > :is(ul, ol):first-child
+    + :is(.incremental, .nonincremental, .sorted, .slide-step) > :is(ul, ol):first-child,
+    + .source-line + :is(.incremental, .nonincremental, .sorted) > :is(ul, ol):first-child,
+    + .slide-step > :is(.incremental, .nonincremental, .sorted):first-child > :is(ul, ol):first-child
   ) {
   margin-bottom: 0.35em;
 }
 
-:is(.page-body, .comment-body) p:not(.alert-title) + :is(ul, ol),
-:is(.page-body, .comment-body) p:not(.alert-title) + .source-line + :is(ul, ol),
-:is(.page-body, .comment-body) p:not(.alert-title) + :is(.incremental, .slide-step) > :is(ul, ol):first-child,
-:is(.page-body, .comment-body) p:not(.alert-title) + .source-line + .incremental > :is(ul, ol):first-child,
-:is(.page-body, .comment-body) p:not(.alert-title) + .slide-step > .incremental:first-child > :is(ul, ol):first-child {
+:is(.page-body, .comment-body) :is(
+    p:not(.alert-title) + :is(ul, ol),
+    p:not(.alert-title) + .source-line + :is(ul, ol),
+    p:not(.alert-title) + :is(.incremental, .nonincremental, .sorted, .slide-step) > :is(ul, ol):first-child,
+    p:not(.alert-title) + .source-line + :is(.incremental, .nonincremental, .sorted) > :is(ul, ol):first-child,
+    p:not(.alert-title) + .slide-step > :is(.incremental, .nonincremental, .sorted):first-child > :is(ul, ol):first-child
+  ),
+:is(.page-body, .comment-body) :is(
+    p:not(.alert-title) + :is(ul, ol),
+    p:not(.alert-title) + .source-line + :is(ul, ol),
+    p:not(.alert-title) + :is(.incremental, .nonincremental, .sorted, .slide-step) > :is(ul, ol):first-child,
+    p:not(.alert-title) + .source-line + :is(.incremental, .nonincremental, .sorted) > :is(ul, ol):first-child,
+    p:not(.alert-title) + .slide-step > :is(.incremental, .nonincremental, .sorted):first-child > :is(ul, ol):first-child
+  ) > li:first-child > p:first-child {
   margin-top: 0.35em;
 }
 

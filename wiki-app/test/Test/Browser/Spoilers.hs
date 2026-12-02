@@ -228,8 +228,8 @@ spec m = describe "spoilers and listings in a page" $ do
   describe "a list right after a paragraph" $
     it "sits closer under the paragraph than the next paragraph does, and as far below a heading as before" $
       runPage $ do
-        ui <- page m "Text before the list:\n- one\n- two\n\nAfter the list.\n\nAnother paragraph.\n\n## A heading\n\n- three\n"
-        _ <- find ui (inBody "ul:nth-of-type(2)")
+        ui <- page m "Text before the list:\n- one\n- two\n\nAfter the list.\n\nAnother paragraph.\n\n## A heading\n\n- three\n\nBefore a loose list:\n\n- four\n\n- five\n"
+        _ <- find ui (inBody "ul:nth-of-type(3)")
         aboveList <- gap (inBody "p:nth-of-type(1)") (inBody "ul:nth-of-type(1)")
         betweenParagraphs <- gap (inBody "p:nth-of-type(2)") (inBody "p:nth-of-type(3)")
         aboveList `shouldSatisfy` (> 0)
@@ -238,6 +238,10 @@ spec m = describe "spoilers and listings in a page" $ do
         -- pixels, as it was before lists came closer to paragraphs.
         afterHeading <- gap (inBody "h2") (inBody "ul:nth-of-type(2)")
         afterHeading `shouldSatisfy` (\g -> abs (g - 19.9) < 0.1)
+        -- A loose list's items are paragraphs, as far apart as any two;
+        -- the list as close under the paragraph before it.
+        gap (inBody "p:nth-of-type(4)") (inBody "ul:nth-of-type(3)") `shouldReturn` aboveList
+        gap (inBody "ul:nth-of-type(3) > li:first-child") (inBody "ul:nth-of-type(3) > li:nth-child(2)") `shouldReturn` betweenParagraphs
 
 -- | The demo's Projects space with a page of this text, shown to an
 -- administrator.

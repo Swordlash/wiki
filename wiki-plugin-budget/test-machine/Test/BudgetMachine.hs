@@ -508,7 +508,7 @@ spec = describe "Wiki.Plugin.Budget.Machine" $ do
         (m5, _) = step (Answered (Ticket 1) (readOf defaultSettings (ym 2026 12) "2026-12" (text <> "| 2026-12-05 | food | 25.00 |  | n1 |\n"))) m4
     (editable m4 p, editable m5 p) `shouldBe` (False, True)
 
-  it "takes out at once, reading nothing, a correction that changed no field and was answered at the version it was bound to" $ do
+  it "takes out at once, reading nothing, a correction that changed no field and was answered at the version it was bound to, and lists the pages again when its page moved" $ do
     let p = PageId "p"
         input = (inputOf (serverOf startPages startSettings) 0 SheetA) {months = [Listed p (Address "p") (ym 2026 12) (versionOf 1)]}
         bread = "| 3|food|4.00| |Bread|"
@@ -526,6 +526,22 @@ spec = describe "Wiki.Plugin.Budget.Machine" $ do
     let (m5, e5) = step (Wrote (WriteTicket 0) (Right (p, Address "p", versionOf 1, p))) m4
     e5 `shouldBe` [TellWrites atRest]
     (m5.adding, Map.member p m5.reads, editable m5 p) `shouldBe` ([], True, True)
+    -- The page moved since the input's list was read: the answer gives
+    -- its address now, and the pages are listed again, though the
+    -- correction wrote nothing.
+    let (m5', e5') = step (Wrote (WriteTicket 0) (Right (p, Address "q", versionOf 1, p))) m4
+    e5' `shouldBe` [TellWrites atRest, ListAgain]
+    (m5'.adding, Map.member p m5'.reads) `shouldBe` ([], True)
+
+  -- The case the property found (CI, 2026-12-02): a correction of a row of
+  -- 0001 to the values an earlier correction gave it is sent again
+  -- ('RetryBound'), and someone moves 0001 before it runs. It runs before
+  -- any list is read again, writes nothing, and answers 0001 at its new
+  -- address; the machine asked for no list.
+  it "asks the list again when a correction that wrote nothing answers its page at another address than the input's (a case the property found)" $
+    let moves = [Throw 0, Reader 0, TryAdding 0, WriteAnswer Written, Click False True 0, Restored 7, ConfirmOpen, CancelOpen, Rebuff, RetryBound 6, Act True 1 Written, Answer 7 True, Rebuff, Act True 8 Written, Answer 5 True, Restored 9, RetryBound 6, TryAdding 2, Answer 3 True, Answer 6 True, Answer 2 True, OtherRow True False 3, RetryBound 1, Click False False 5, Answer 7 True, CancelOpen, Rename 0 (Just 11), Click False True 7, SaveOpen 2 0 2, Show YearView, Refresh, Answer 7 True, Refresh, ConfirmOpen, Swap 8, Relocate False 1, SaveOpen 2 1 1, Click True False 4, Click True True 1, Submit 0 0 3]
+        (_, checks) = drain (foldl' play (startWith (serverOf editPages startSettings)) moves)
+     in once (conjoin (reverse checks))
 
   it "refuses a stale delete of the first of two equal last rows once someone deleted it and added an equal one, the text the same again, and deletes on the version read" $ do
     let pid = PageId "p"

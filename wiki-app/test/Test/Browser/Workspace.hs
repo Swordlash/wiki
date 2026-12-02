@@ -29,7 +29,7 @@ import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Route (Route (..))
 
 $( browserJS
-     ["jsbits/test-live.js", "jsbits/test-style.js", "jsbits/test-files.js", "jsbits/test-layout.js"]
+     ["jsbits/test-live.js", "jsbits/test-style.js", "jsbits/test-files.js", "jsbits/test-layout.js", "jsbits/test-slides.js"]
      [ ("js_live_start", "wiki_test_live_start", Safe, [t|IO ()|])
      , ("js_live_stop", "wiki_test_live_stop", Safe, [t|IO ()|])
      , ("js_live_hello", "wiki_test_live_hello", Safe, [t|IO JSText|])
@@ -45,6 +45,8 @@ $( browserJS
      , ("js_choose_filePromise", "wiki_test_choose_file", Safe, [t|JSText -> JSText -> JSText -> JSText -> IO (Promise ())|])
      , ("js_scroll_toPromise", "wiki_test_scroll_to", Safe, [t|Int -> IO (Promise ())|])
      , ("js_box", "wiki_test_box", Safe, [t|JSText -> IO JSText|])
+     , ("js_rect", "wiki_test_rect", Safe, [t|JSText -> IO JSText|])
+     , ("js_fit_watches", "wiki_test_fit_watches", Safe, [t|IO Int|])
      ]
  )
 
@@ -252,11 +254,12 @@ spec m = do
       heard <- heardAll
       map (field "closed") (take 1 (reverse heard)) `shouldBe` [Just (Bool True)]
       (field "text" =<< lastMay (filter (isJust . field "text") heard)) `shouldBe` Just (String "# Typed here\n\nand the last words")
-    -- A presentation's editor sends, with its text, what its preview
-    -- shows: slide by slide, the slide the cursor is on, the first.
+    -- A presentation's editor sends, with its text, how its preview
+    -- shows it: slide by slide, one slide, the cursor's, which the window
+    -- finds from the text and the line.
     makePresentation wiki deckText
     deck <- startOn m wiki helloEditor
-    eventually $ (field "slides" =<<) . lastMay . filter (isJust . field "text") <$> heardAll `shouldReturn` Just (Number 0)
+    eventually $ (field "slides" =<<) . lastMay . filter (isJust . field "text") <$> heardAll `shouldReturn` Just (String "slide")
     unmount deck
     unsafeIOToPageM js_live_stop
 
@@ -290,18 +293,28 @@ spec m = do
     eventually $ find ui ".live-preview-state" >>= textContent >>= (`shouldSatisfy` T.isInfixOf "The editor was closed")
     length <$> findAll ui ".live-preview .page-body h2" `shouldReturn` 60
     unmount ui
-    -- A presentation: as saved, every slide, scaled to the page's column,
+    -- A presentation: as saved, every slide, as wide as the page's column,
     -- with no "Contents" panel; then the slide the editor's preview shows.
+    -- The window measures no card, and marks none with its fit: the cards
+    -- are sized by the stylesheet alone (jsbits/slide-fit.js runs no
+    -- measuring for it).
+    watching <- unsafeIOToPageM js_fit_watches
     makePresentation wiki deckText
     deck <- startOn m wiki helloWindow
     eventually $ length <$> findAll deck ".live-preview .slides-preview .slide-frame" `shouldReturn` 3
     length <$> findAll deck ".live-preview .slide-offstage" `shouldReturn` 0
     length <$> findAll deck ".live-preview .page-contents" `shouldReturn` 0
-    -- The preview's measuring runs in the window too: it sets the cards'
-    -- scale from the column's width (jsbits/slide-fit.js), in a frame of
-    -- the browser's, outside the program.
-    eventually $ (readMaybe . T.unpack . T.strip . fromJSText <$> unsafeIOToPageM (js_computed_style (toJSText ".live-preview .slides-preview") (toJSText "--slide-scale"))) >>= (`shouldSatisfy` maybe False (\k -> k > 0 && k <= (1 :: Double)))
-    unsafeIOToPageM (js_live_send_slides (toJSText (deckText <> "\n\nMore.")) (toJSText "Deck") 7 (toJSText "1"))
+    unsafeIOToPageM js_fit_watches `shouldReturn` watching
+    fromJSText <$> unsafeIOToPageM (js_computed_style (toJSText ".live-preview .slide-fit") (toJSText "display")) `shouldReturn` "none"
+    column <- rect ".live-preview .slides-preview"
+    slide <- rect ".live-preview .slide-frame[data-slide='1'] .slide"
+    case (column, slide) of
+      ([cl, _, cr, _], [sl, st, sr, sb]) -> do
+        (sl - cl, sr - cr) `shouldSatisfy` (\(a, b) -> abs a < 1 && abs b < 1)
+        -- The deck's shape, wide: 16 by 9.
+        (sr - sl) / (sb - st) `shouldSatisfy` (\r -> abs (r - 16 / 9) < 0.01)
+      _ -> expectationFailure ("no column or slide: " <> show (column, slide))
+    unsafeIOToPageM (js_live_send_slides (toJSText (deckText <> "\n\nMore.")) (toJSText "Deck") 7 (toJSText "\"slide\""))
     find deck ".live-preview-state" >>= (`shouldHaveText` "Following the editor.")
     eventually $ length <$> findAll deck ".live-preview .slide-offstage" `shouldReturn` 2
     find deck ".live-preview .slide-frame[data-slide='2']" >>= \card -> getAttribute card "class" >>= (`shouldSatisfy` maybe False (not . T.isInfixOf "slide-offstage"))
@@ -327,6 +340,10 @@ spec m = do
     dotPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
     -- The links marked as the section being read in the "Contents" panel.
     current ui = traverse (`getAttribute` "href") =<< findAll ui ".page-contents .toc-list a[data-current]"
+    -- The box of the first element a selector finds: left, top, right
+    -- and bottom.
+    rect :: Text -> PageM s [Double]
+    rect selector = mapMaybe (readMaybe . T.unpack) . T.words . fromJSText <$> unsafeIOToPageM (js_rect (toJSText selector))
     -- Where the top of the first element a selector finds is in the
     -- window, and the window's height.
     box selector = mapMaybe (readMaybe . T.unpack) . T.words . fromJSText <$> unsafeIOToPageM (js_box (toJSText selector))

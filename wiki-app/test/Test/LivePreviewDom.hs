@@ -36,6 +36,7 @@ import Wiki.App.View.Preview qualified as Preview
 import Wiki.Core.Id (UserId (..))
 import Wiki.Core.Page (Page (..))
 import Wiki.Core.PageKind (PageKind (..))
+import Wiki.Core.Slides qualified as Slides
 import Wiki.Core.Slug (Slug, mkSlug)
 import Wiki.Core.Space (Space (..))
 import Wiki.Core.Vault (KeyId (..))
@@ -123,6 +124,11 @@ panelEntries view = findAll view ".page-side > details.page-contents nav .toc-li
 deck :: [Text]
 deck = ["# Deck", "", "By me.", "", "## One", "", "First.", "", "## Two", "", "Second.", "", "## Three", "", "Third."]
 
+-- | 'deck' with a heading typed on its seventh line, "First.": a slide
+-- opens there, the third.
+split :: [Text]
+split = ["# Deck", "", "By me.", "", "## One", "", "## Split", "", "## Two", "", "Second.", "", "## Three", "", "Third."]
+
 -- | The numbers of the slides whose cards are shown (not laid out off the
 -- pane), in order.
 cardsShown :: View q i o -> IO [Text]
@@ -146,13 +152,14 @@ spec = messages >> mounted
 -- shows of a presentation, without a view.
 messages :: Spec
 messages = describe "Wiki.App.View.LivePreview's messages" $ do
-  it "reads what the editor's preview shows of a deck: the whole deck, or a slide by its index" $ do
-    slidesIn (object ["text" .= ("x" :: Text), "slides" .= ("deck" :: Text)]) `shouldBe` Right (Just Preview.WholeDeck)
-    slidesIn (object ["text" .= ("x" :: Text), "slides" .= (3 :: Int)]) `shouldBe` Right (Just (Preview.SlideAt 3))
-    -- What the editor puts on its host is what the window reads back.
-    for_ [Nothing, Just Preview.WholeDeck, Just (Preview.SlideAt 0), Just (Preview.SlideAt 12)] $ \s ->
+  it "reads how the editor's preview shows a deck: every slide, or the cursor's" $ do
+    slidesIn (object ["text" .= ("x" :: Text), "slides" .= ("deck" :: Text)]) `shouldBe` Right (Just LivePreview.AllSlides)
+    slidesIn (object ["text" .= ("x" :: Text), "slides" .= ("slide" :: Text)]) `shouldBe` Right (Just LivePreview.CursorSlide)
+    -- What the editor puts on its host is what the window reads back, and
+    -- the same for every slide the cursor is on.
+    for_ [(Nothing, Nothing), (Just Preview.WholeDeck, Just LivePreview.AllSlides), (Just (Preview.SlideAt 0), Just LivePreview.CursorSlide), (Just (Preview.SlideAt 12), Just LivePreview.CursorSlide)] $ \(s, read') ->
       (\h -> h.slides) <$> LivePreview.heardOf ("{\"text\":\"x\"" <> (if T.null (LivePreview.liveSlides s) then "" else ",\"slides\":" <> LivePreview.liveSlides s) <> "}")
-        `shouldBe` Right s
+        `shouldBe` Right read'
 
   it "reads a message without the field, as an editor loaded before it sends, as before: a document" $ do
     LivePreview.heardOf "{\"key\":\"k\",\"text\":\"# A\",\"title\":\"A\",\"line\":2}"
@@ -160,16 +167,29 @@ messages = describe "Wiki.App.View.LivePreview's messages" $ do
     slidesIn (object ["line" .= (4 :: Int)]) `shouldBe` Right Nothing
     slidesIn (object ["text" .= ("x" :: Text), "slides" .= Null]) `shouldBe` Right Nothing
 
-  it "refuses a message whose field is neither the deck nor an index" $
+  it "refuses a message whose field is neither \"deck\" nor \"slide\"" $ do
     isLeft (slidesIn (object ["text" .= ("x" :: Text), "slides" .= ("all" :: Text)])) `shouldBe` True
+    isLeft (slidesIn (object ["text" .= ("x" :: Text), "slides" .= (2 :: Int)])) `shouldBe` True
 
   it "shows the editor's word once it has spoken, and until then the saved kind's" $ do
-    LivePreview.shownSlides True Nothing `shouldBe` Just Preview.WholeDeck
-    LivePreview.shownSlides False Nothing `shouldBe` Nothing
+    LivePreview.shownMode True Nothing `shouldBe` Just LivePreview.AllSlides
+    LivePreview.shownMode False Nothing `shouldBe` Nothing
     -- The writer may be changing the kind: the editor's word wins.
-    LivePreview.shownSlides False (Just (Just (Preview.SlideAt 2))) `shouldBe` Just (Preview.SlideAt 2)
-    LivePreview.shownSlides True (Just Nothing) `shouldBe` Nothing
-    LivePreview.shownSlides True (Just (Just Preview.WholeDeck)) `shouldBe` Just Preview.WholeDeck
+    LivePreview.shownMode False (Just (Just LivePreview.CursorSlide)) `shouldBe` Just LivePreview.CursorSlide
+    LivePreview.shownMode True (Just Nothing) `shouldBe` Nothing
+    LivePreview.shownMode True (Just (Just LivePreview.AllSlides)) `shouldBe` Just LivePreview.AllSlides
+
+  it "shows the slide of the line in the text it was sent with" $ do
+    let spans = Slides.slideSpans (T.unlines deck)
+    LivePreview.slidesWith Nothing spans 7 `shouldBe` Nothing
+    LivePreview.slidesWith (Just LivePreview.AllSlides) spans 7 `shouldBe` Just Preview.WholeDeck
+    -- The title's slide, "One" from its heading to its text, and "Three"
+    -- to the end and past it.
+    [LivePreview.slidesWith (Just LivePreview.CursorSlide) spans n | n <- [1, 5, 7, 13, 40]]
+      `shouldBe` map (Just . Preview.SlideAt) [0, 1, 1, 3, 3]
+    -- A heading typed on the line opens a slide there: the same line is on
+    -- the new slide, found in the new text.
+    LivePreview.slidesWith (Just LivePreview.CursorSlide) (Slides.slideSpans (T.unlines split)) 7 `shouldBe` Just (Preview.SlideAt 2)
   where
     slidesIn message = (\h -> h.slides) <$> LivePreview.heardOf (decodeUtf8 (toS (encode message)))
 
@@ -251,23 +271,39 @@ mounted = describe "Wiki.App.View.LivePreview, mounted on the in-memory DOM" $ d
       present rig.view ".page-contents" `shouldReturn` False
       present rig.view ".page-main.with-side" `shouldReturn` False
 
-  it "shows the slide the editor's preview shows, and a document when an editor sends none" $
+  it "shows the slide of the editor's line, in the text sent with it, and a document when an editor sends no field" $
     withWindowOf False Presentation (Just deck) $ \rig -> do
-      speak rig.editor (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "slides" .= (2 :: Int)])
+      -- The preview's cards are sized by the stylesheet alone: the window
+      -- measures none.
+      present rig.view ".slides-preview.slides-fluid" `shouldReturn` True
+      speak rig.editor (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (10 :: Int), "slides" .= ("slide" :: Text)])
       settle rig.view
       textOf rig.view ".live-preview-state" `shouldReturn` "Following the editor."
       cardsShown rig.view `shouldReturn` ["3"]
-      -- The cursor moved within the slide: the slide stays.
-      speak rig.editor (object ["line" .= (9 :: Int)])
+      -- The cursor moved to another slide, the text the same: its line
+      -- alone, and that line's slide.
+      speak rig.editor (object ["line" .= (14 :: Int)])
+      settle rig.view
+      cardsShown rig.view `shouldReturn` ["4"]
+      speak rig.editor (object ["line" .= (2 :: Int)])
+      settle rig.view
+      cardsShown rig.view `shouldReturn` ["1"]
+      -- A heading typed on the cursor's line opens a slide there: the
+      -- slide shown is the new one, found in the text that has it.
+      speak rig.editor (object ["text" .= T.unlines split, "title" .= ("Deck" :: Text), "line" .= (7 :: Int), "slides" .= ("slide" :: Text)])
       settle rig.view
       cardsShown rig.view `shouldReturn` ["3"]
-      -- The same text, the whole deck shown in the editor.
-      speak rig.editor (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "slides" .= ("deck" :: Text)])
+      -- The whole deck shown in the editor. The window shows every card,
+      -- and does not scroll to the cursor's: the cards have no markers of
+      -- their lines, and the editor's own preview does not scroll to it
+      -- either.
+      speak rig.editor (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (14 :: Int), "slides" .= ("deck" :: Text)])
       settle rig.view
       cardsShown rig.view `shouldReturn` ["1", "2", "3", "4"]
       present rig.view ".page-contents" `shouldReturn` False
       -- An editor's tab loaded before the field existed sends none: the
-      -- text is shown as a document, as it was then.
+      -- same text is shown as a document, as it was then, with its
+      -- "Contents" panel worked out now.
       typed rig.editor deck
       settle rig.view
       present rig.view ".slides-preview" `shouldReturn` False
@@ -275,7 +311,7 @@ mounted = describe "Wiki.App.View.LivePreview, mounted on the in-memory DOM" $ d
 
   it "keeps the slide shown when the editor goes" $
     withWindowOf False Presentation (Just deck) $ \rig -> do
-      speak rig.editor (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "slides" .= (0 :: Int)])
+      speak rig.editor (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (1 :: Int), "slides" .= ("slide" :: Text)])
       speak rig.editor (object ["closed" .= True])
       settle rig.view
       textOf rig.view ".live-preview-state" >>= (`shouldSatisfy` (T.isInfixOf "The editor was closed"))

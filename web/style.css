@@ -3670,6 +3670,24 @@ body:has(.slides-view) {
   font-size: 0.85em;
 }
 
+/* The parts of a slide whose size the page's rules fix in rem: a listing
+   that scrolls (rows=N), a code block's copy button and an interactive
+   SVG's download link. On a slide each takes the deck's factor too, so
+   that it follows the size of the text around it; at the normal size it
+   is as it was. The listing's height cap, N lines in lh, is of its own
+   font size, so it follows as well. */
+.slide .page-body pre.code-scroll {
+  font-size: calc(0.85rem * var(--slide-text-factor, 1));
+}
+
+.slide .code-copy {
+  font-size: calc(0.75rem * var(--slide-text-factor, 1));
+}
+
+.slide .svg-frame-download {
+  font-size: calc(0.8rem * var(--slide-text-factor, 1));
+}
+
 .slide .page-body .footnotes {
   margin-top: 1em;
   font-size: 0.7em;

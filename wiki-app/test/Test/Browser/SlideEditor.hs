@@ -77,6 +77,7 @@ $( browserJS
      , ("js_search_marks", "wiki_test_search_marks", Safe, [t|IO JSText|])
      , ("js_search_panel_seen", "wiki_test_search_panel_seen", Safe, [t|IO Bool|])
      , ("js_card_sizes", "wiki_test_card_sizes", Safe, [t|Int -> IO JSText|])
+     , ("js_card_listing", "wiki_test_card_listing", Safe, [t|Int -> IO JSText|])
      ]
  )
 
@@ -1719,29 +1720,40 @@ spec m = readsOnce Idle $ do
   it "draws a slide's text smaller or larger by the look's size, the slide's box the same, and marks its fit again" $ runPage $ do
     -- A line of code and eight paragraphs of one line on a slide: cut at
     -- the normal size and the large one, held at the small one (WP5.147).
-    let sized size = T.intercalate "\n\n" (["# Deck", "[[!style]]{size=" <> size <> "}", "## Long", "Some `code` here."] <> replicate 8 "A paragraph of its own, one line long.")
+    -- Then a listing that scrolls, three lines of six shown.
+    let sized size =
+          T.intercalate "\n\n" $
+            ["# Deck", "[[!style]]{size=" <> size <> "}", "## Long", "Some `code` here."]
+              <> replicate 8 "A paragraph of its own, one line long."
+              <> ["## Listing", "```text {rows=3}\none\ntwo\nthree\nfour\nfive\nsix\n```"]
     (ui, _) <- openDeck (sized "normal")
     normal <- cardSizes 2
+    normalListing <- cardListing 3
     -- The normal size is the one every deck had: the body's text is 2.4
-    -- hundredths of the slide's 1024 pixels.
+    -- hundredths of the slide's 1024 pixels, a listing that scrolls is
+    -- 0.85rem, as on a page.
     normal.body `shouldBe` 24.576
-    editorFits `shouldReturn` ["fits", "overflowing"]
+    normalListing.font `shouldBe` 13.6
+    editorFits `shouldReturn` ["fits", "overflowing", "fits"]
     let sizedTo size = do
           markdown ui >>= setMarkdown ui . T.replace "size=normal" ("size=" <> size)
           -- The preview's pause, the cards drawn again and measured.
           waitQuiet
-          (,) <$> cardSizes 2 <*> editorFits
-    (small, smallFits) <- sizedTo "small"
-    smallFits `shouldBe` ["fits", "fits"]
+          (,,) <$> cardSizes 2 <*> cardListing 3 <*> editorFits
+    (small, smallListing, smallFits) <- sizedTo "small"
+    smallFits `shouldBe` ["fits", "fits", "fits"]
     markdown ui >>= setMarkdown ui . T.replace "size=small" "size=normal"
     waitQuiet
-    editorFits `shouldReturn` ["fits", "overflowing"]
-    (large, largeFits) <- sizedTo "large"
-    largeFits `shouldBe` ["fits", "overflowing"]
-    for_ [("small" :: Text, small, 9 / 11), ("large", large, 12 / 11)] $ \(name, at, factor) -> do
-      -- Every text of the slide by the same factor, and the slide's box
-      -- as it was.
-      let ratios = [at.title / normal.title, at.body / normal.body, at.footer / normal.footer, at.code / normal.code]
+    editorFits `shouldReturn` ["fits", "overflowing", "fits"]
+    (large, largeListing, largeFits) <- sizedTo "large"
+    largeFits `shouldBe` ["fits", "overflowing", "fits"]
+    for_ [("normal" :: Text, normalListing), ("small", smallListing), ("large", largeListing)] $ \(name, listing) ->
+      -- The listing's box holds its three lines at every size.
+      (name, abs (listing.lines - 3) < 0.05) `shouldBe` (name, True)
+    for_ [("small" :: Text, small, smallListing, 9 / 11), ("large", large, largeListing, 12 / 11)] $ \(name, at, listing, factor) -> do
+      -- Every text of the slide by the same factor, the listing's too,
+      -- and the slide's box as it was.
+      let ratios = [at.title / normal.title, at.body / normal.body, at.footer / normal.footer, at.code / normal.code, listing.font / normalListing.font]
       (name, all (\r -> abs (r - factor) < 0.005) ratios) `shouldBe` (name, True)
       (name, at.width, at.height) `shouldBe` (name, normal.width, normal.height)
 
@@ -2340,6 +2352,21 @@ cardSizes :: Int -> PageM s CardSizes
 cardSizes n = do
   json <- unsafeIOToPageM (fromJSText <$> js_card_sizes n)
   maybe (expectationFailure ("no card of slide " <> show n <> ": " <> toS json) >> pure (CardSizes 0 0 0 0 0 0)) pure (decodeStrict (encodeUtf8 json))
+
+-- | 'CardListing' is the listing that scrolls on a card of the editor's
+-- preview (test-slides.js's wiki_test_card_listing): its font size, and
+-- how many of its own lines its box shows.
+data CardListing = CardListing {font :: Double, lines :: Double}
+
+instance FromJSON CardListing where
+  parseJSON = withObject "CardListing" $ \o -> CardListing <$> o .: "font" <*> o .: "lines"
+
+-- | The listing that scrolls on the card of the slide of this number; the
+-- test fails when there is none.
+cardListing :: Int -> PageM s CardListing
+cardListing n = do
+  json <- unsafeIOToPageM (fromJSText <$> js_card_listing n)
+  maybe (expectationFailure ("no listing on the card of slide " <> show n <> ": " <> toS json) >> pure (CardListing 0 0)) pure (decodeStrict (encodeUtf8 json))
 
 -- | A measure of the preview's cards, as the log keeps it.
 data Measure = Measure {diagrams :: Int, drawn :: Int}

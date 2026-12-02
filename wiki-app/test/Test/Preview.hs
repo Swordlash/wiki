@@ -56,7 +56,8 @@ mounted = describe "Wiki.App.View.Preview, mounted on the in-memory DOM" $
       pure (docs, ps)
     let readerContext = viewContext router 0
         place = Place {context = readerContext, space = docs, pages = ps, path = slugs ["deck"], attachments = [], urls = mempty, downloads = mempty, frames = mempty, people = mempty}
-        inputOf shown body = Preview.Input {place, title = "Deck", body, titled = False, slides = Just shown}
+        -- The editor's pane: it measures its cards.
+        inputOf shown body = Preview.Input {place, title = "Deck", body, titled = False, slides = Just shown, measureFits = True}
         deckIn size = "[[!style]]{theme=dark" <> size <> "}\n\n## One\n\nText.\n\n## Two\n"
         -- The classes of the element around the cards.
         classes view = fmap T.words . join <$> (find view ".slides-preview" >>= traverse (N.attribute "class"))

@@ -494,3 +494,15 @@ function wiki_test_card_sizes(n) {
     height: slide.offsetHeight,
   });
 }
+
+// The listing that scrolls (a fence with rows=N) on a card of the editor's
+// preview, by the slide's number: its font size, and how many of its own
+// lines its box shows (its height inside the padding over its line
+// height). "null" when the card has none.
+function wiki_test_card_listing(n) {
+  const listing = document.querySelector(`.editor-preview .slide-frame[data-slide="${n}"] .slide pre.code-scroll`);
+  if (!listing) return "null";
+  const style = getComputedStyle(listing);
+  const room = listing.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+  return JSON.stringify({ font: parseFloat(style.fontSize), lines: room / parseFloat(style.lineHeight) });
+}

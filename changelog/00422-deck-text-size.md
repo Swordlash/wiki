@@ -22,10 +22,11 @@ title: Smaller or larger text on a presentation's slides
   [[!style]]{theme=dark aspect=4:3 size=small}
   ```
 
-  On the page, in "Present", in the editor's preview and in a
-  presentation shown inside another page, everything on a slide is
-  smaller or larger together (the title, the text, code, tables,
-  footnotes and the footer), and the slide keeps its shape. The
+  On the page, in "Present", in the editor's preview, in the preview's
+  own window and in a presentation shown inside another page,
+  everything on a slide is smaller or larger together (the title, the
+  text, code and listings that scroll, tables, footnotes and the
+  footer), and the slide keeps its shape. The
   editor's mark of whether a slide fits follows the new size. The
   Beamer PDF export uses the same size: 9pt for `small` and 12pt for
   `large` instead of Beamer's usual 11pt, so a slide that fits on the

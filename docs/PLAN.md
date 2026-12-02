@@ -3491,7 +3491,14 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   muszę zrobić strzałkę żeby się pokazał").** In the slide mode of a
   presentation's editor (WP5.103, `Wiki.App.View.SlideRow`, a
   CodeMirror per open row) a click leaves no cursor drawn until a key
-  moves it. The cause is not known yet: the package starts with a
+  moves it. More from the owner the same day: a double click does not
+  select a word, and a selection dragged with the mouse disappears and
+  comes back while it is dragged, "jakby się coś przerysowywało". So
+  something acts on every change of the selection (a render that
+  touches the row, or a selection written back to the view that made
+  it); the reproduction counts, during one drag, the transactions our
+  code dispatches to the view, the attaches of its CodeMirror and the
+  renders, and checks the main editor too. The cause is not known yet: the package starts with a
   reproduction in a real browser (a click on a closed row's header, a
   click in an open row's text, a click in another open row) and fixes
   what lets the cursor go undrawn, with that reproduction as its test.

@@ -3403,6 +3403,15 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   rule, the attachments, the width's switch). Accepted from the start:
   no viewer's controls (keys, full screen) in the window; whether a
   slide fits is measured by the editor's own preview only.
+- **WP5.145 A click in a slide's editor shows the cursor (the owner,
+  2026-12-02: "Klikanie w edytor prezentacji (slides) znika kursor,
+  muszę zrobić strzałkę żeby się pokazał").** In the slide mode of a
+  presentation's editor (WP5.103, `Wiki.App.View.SlideRow`, a
+  CodeMirror per open row) a click leaves no cursor drawn until a key
+  moves it. The cause is not known yet: the package starts with a
+  reproduction in a real browser (a click on a closed row's header, a
+  click in an open row's text, a click in another open row) and fixes
+  what lets the cursor go undrawn, with that reproduction as its test.
 - **WP5.140 What a load may show while a sign-out is out (found by
   #407, 2026-12-01; on `main` before it).** `sealScreen` drops the
   reads out at that moment only. A `reload` asked while the

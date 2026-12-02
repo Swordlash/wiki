@@ -3385,6 +3385,24 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   name, its templates); the four cabal projects, CI's jobs, the wasm
   test runner, the formatter's and the linter's lists, the Dockerfile.
   It starts after #415 merges, which touches the budget's files.
+- **WP5.144 The detached preview shows a presentation as slides (the
+  owner, 2026-12-02: "Czy detached preview prezentacji nie powinno
+  pokazywać prezentacji? Tylko side by side pokazuje").** Left out by
+  WP5.97 and again by WP5.128: `Wiki.App.View.LivePreview` always gives
+  the editor's preview `slides = Nothing`, so a deck is laid out as a
+  document. The contract: the window shows a presentation as the
+  editor's own preview does. The editor's message on the channel
+  carries what its preview shows of the deck (the whole deck or the
+  cursor's slide, `Preview.Slides`, absent for a document), and the
+  window gives it to the same `Preview.component`; a message without
+  the field (an editor's tab loaded before the change) reads as before;
+  until the editor speaks, the page as saved is shown as the whole deck
+  when its kind is a presentation. The window follows the cursor to its
+  slide as it follows a line of a document. No "Contents" panel beside
+  a deck. Nothing else of the window changes (an encrypted space's
+  rule, the attachments, the width's switch). Accepted from the start:
+  no viewer's controls (keys, full screen) in the window; whether a
+  slide fits is measured by the editor's own preview only.
 - **WP5.140 What a load may show while a sign-out is out (found by
   #407, 2026-12-01; on `main` before it).** `sealScreen` drops the
   reads out at that moment only. A `reload` asked while the

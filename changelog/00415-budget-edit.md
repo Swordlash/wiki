@@ -34,22 +34,28 @@ title: Correct or delete an expense from a budget's sheet
   read again without it. A delete is not undone from the sheet; the
   page's history has the version before it.
 
-- Two equal rows stay two expenses: the one you click is the one changed.
-  If someone else changed or deleted it since you saw it, or one of its
-  equal rows, nothing is written, and the expense shows "Not changed:
-  This expense was changed or deleted since you saw it." The month's
-  page is read again; "Try again" is offered while the row is still
-  there, and "Discard" always. So two people who each delete the first
-  of two equal rows delete one row, not both. A form you have open
-  closes when the sheet reads the page again without that row, and says
-  the same.
+- A correction or a delete is made on the month's page as you saw it, or
+  not at all. If anything on that page changed in between (someone added
+  an expense there, or changed one), or the sheet's settings did,
+  nothing is written, and the expense shows "Not changed: This expense's
+  page changed since you saw it." with "Discard". The sheet reads the
+  page again; open the expense again to change it. So two equal rows
+  stay two expenses, and two people who each delete the first of them
+  delete one row, not both.
 
-- A month's page renamed while you correct one of its expenses refuses
-  the change: "This page was renamed, so nothing was written."
+- A form you have open closes when the sheet reads its page again and
+  finds it changed, and says why: "This expense was changed or deleted
+  since you saw it." when the row is gone, "This expense's page changed
+  since you saw it. Open the expense again to change it." when the row
+  is still there, and "This expense's page is no longer this month's
+  page." when the page was renamed or moved away. An expense you add
+  yourself to the same month changes its page too, so save an open
+  correction before you add.
 
-- While a correction or a delete of a month's page is under way, or was
-  refused and is still shown, the rows of that page have no "Edit" or
-  "Delete": each one waits for the page to be read again.
+- While an expense is being added to a month's page, or a correction or
+  a delete of it is under way, or was refused and is still shown, the
+  rows of that page have no "Edit" or "Delete": each one waits for the
+  page to be read again.
 
 - When the answer to a correction or a delete is lost on the way, it
   shows "It may have been changed" or "It may have been deleted", with a

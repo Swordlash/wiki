@@ -62,6 +62,13 @@ budget_of() {
     wiki-core-test) echo 400 ;;
     # wiki-api-test on wasm: 2 to 4 s in those runs. 1.5 x 4 = 6.
     wiki-api-test) echo 10 ;;
+    # wiki-plugin-budget-test on wasm, under Node (WP5.143): the budget's
+    # tests, which were in wiki-core-test until then. Set on 2026-12-02
+    # from one local run, not a hosted one: 134 s on 16 cores, with other
+    # builds running beside it (load average about 20). A hosted runner's
+    # four cores, with the browser suite beside it, are slower; twice that
+    # time, rounded up, until the hosted runs give a measure.
+    wiki-plugin-budget-test) echo 300 ;;
     # The browser suite, its two shards side by side: 277, 344, 363, 402
     # and 426 s in those runs. 1.5 x 426 = 639.
     wiki-app-browser-test) echo 650 ;;

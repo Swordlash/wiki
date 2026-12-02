@@ -14,6 +14,7 @@
 !toolchain/
 !web/
 !wiki-core/
+!wiki-plugin-budget/
 !wiki-api/
 !wiki-app/
 !wiki-server/

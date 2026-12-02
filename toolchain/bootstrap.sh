@@ -913,13 +913,17 @@ system_packages() {
       command -v "$cmd" >/dev/null 2>&1 || missing="$missing $cmd"
     done
     if [ -n "$missing" ]; then
-      stop "missing commands:$missing (and GHC needs GMP's development files); install them and run this again"
+      say "missing commands:$missing (and GHC needs GMP's development files); install them and run this again"
+      spoke=1
+      exit 1
     fi
     return 0
   fi
   [ -n "$missing" ] || return 0
   if ! as_root; then
-    stop "missing Debian packages:$missing; install them (sudo apt-get install$missing) and run this again"
+    say "missing Debian packages:$missing; install them (sudo apt-get install$missing) and run this again"
+    spoke=1
+    exit 1
   fi
   say "installing Debian packages:$missing"
   # A failing third-party source should not stop the Ubuntu archive's lists from
@@ -988,7 +992,9 @@ node_commands() {
     command -v "$cmd" >/dev/null 2>&1 || missing="$missing $cmd"
   done
   if [ -n "$missing" ]; then
-    stop "missing commands:$missing; install them and run this again (Node is downloaded with curl and unpacked with tar and xz)"
+    say "missing commands:$missing; install them and run this again (Node is downloaded with curl and unpacked with tar and xz)"
+    spoke=1
+    exit 1
   fi
 }
 
@@ -1118,7 +1124,9 @@ toolchain() {
   case "$(uname -s)/$(uname -m)" in
     Linux/x86_64) ;;
     *)
-      stop "only x86_64 Linux is supported (the pinned downloads are for it); see README.md"
+      say "only x86_64 Linux is supported (the pinned downloads are for it); see README.md"
+      spoke=1
+      exit 1
       ;;
   esac
   started=$(date +%s)

@@ -226,10 +226,10 @@ spec m = describe "spoilers and listings in a page" $ do
 
   -- The style sheet's rule for a list right after a paragraph (WP5.148).
   describe "a list right after a paragraph" $
-    it "sits closer under the paragraph than the next paragraph does, and as far below a heading as before" $
+    it "sits closer under the paragraph than the next paragraph does, and as far below a heading or a box's title as before" $
       runPage $ do
-        ui <- page m "Text before the list:\n- one\n- two\n\nAfter the list.\n\nAnother paragraph.\n\n## A heading\n\n- three\n\nBefore a loose list:\n\n- four\n\n- five\n"
-        _ <- find ui (inBody "ul:nth-of-type(3)")
+        ui <- page m "Text before the list:\n- one\n- two\n\nAfter the list.\n\nAnother paragraph.\n\n## A heading\n\n- three\n\nBefore a loose list:\n\n- four\n\n- five\n\n> [!NOTE]\n> - a list at the start of a box\n"
+        _ <- find ui (inBody ".alert > ul")
         aboveList <- gap (inBody "p:nth-of-type(1)") (inBody "ul:nth-of-type(1)")
         betweenParagraphs <- gap (inBody "p:nth-of-type(2)") (inBody "p:nth-of-type(3)")
         aboveList `shouldSatisfy` (> 0)
@@ -242,6 +242,11 @@ spec m = describe "spoilers and listings in a page" $ do
         -- the list as close under the paragraph before it.
         gap (inBody "p:nth-of-type(4)") (inBody "ul:nth-of-type(3)") `shouldReturn` aboveList
         gap (inBody "ul:nth-of-type(3) > li:first-child") (inBody "ul:nth-of-type(3) > li:nth-child(2)") `shouldReturn` betweenParagraphs
+        -- A box's title is a paragraph of its own class, and the list
+        -- after it starts the box: as far below the title as before, the
+        -- gap between two paragraphs.
+        afterTitle <- gap (inBody ".alert > .alert-title") (inBody ".alert > ul")
+        afterTitle `shouldSatisfy` (\g -> abs (g - betweenParagraphs) < 0.1)
 
 -- | The demo's Projects space with a page of this text, shown to an
 -- administrator.

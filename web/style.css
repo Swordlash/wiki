@@ -1458,12 +1458,15 @@ select {
    the editor's previews (.source-line, Wiki.Core.Markdown.Render's
    renderLines); the box a line of attributes before a list puts it in
    ({.incremental}, {.nonincremental}, {.sorted}); and the box of a
-   slide's step (.slide-step, Wiki.Core.Slides). A box's title is a
-   paragraph too (.alert-title), and a list after it is the list at the
-   start of the box. Rendered Markdown is in a .page-body everywhere (a
-   page, the previews, a slide, What's new, an html fence's frame) but in
-   a comment, whose text is in a .comment-body outside any .page-body. */
-:is(.page-body, .comment-body) p:not(.alert-title):has(
+   slide's step (.slide-step, Wiki.Core.Slides). The renderer writes the
+   text's paragraphs without a class. A paragraph with a class is a title
+   it draws (a box's, .alert-title; a table of contents', .toc-title) or
+   an error it shows, and a list after it is the list at the start of its
+   box, which keeps its spacing. Rendered Markdown is in a .page-body
+   everywhere (a page, the previews, a slide, What's new, an html fence's
+   frame) but in a comment, whose text is in a .comment-body outside any
+   .page-body. */
+:is(.page-body, .comment-body) p:not([class]):has(
     + :is(ul, ol),
     + .source-line + :is(ul, ol),
     + :is(.incremental, .nonincremental, .sorted, .slide-step) > :is(ul, ol):first-child,
@@ -1474,18 +1477,18 @@ select {
 }
 
 :is(.page-body, .comment-body) :is(
-    p:not(.alert-title) + :is(ul, ol),
-    p:not(.alert-title) + .source-line + :is(ul, ol),
-    p:not(.alert-title) + :is(.incremental, .nonincremental, .sorted, .slide-step) > :is(ul, ol):first-child,
-    p:not(.alert-title) + .source-line + :is(.incremental, .nonincremental, .sorted) > :is(ul, ol):first-child,
-    p:not(.alert-title) + .slide-step > :is(.incremental, .nonincremental, .sorted):first-child > :is(ul, ol):first-child
+    p:not([class]) + :is(ul, ol),
+    p:not([class]) + .source-line + :is(ul, ol),
+    p:not([class]) + :is(.incremental, .nonincremental, .sorted, .slide-step) > :is(ul, ol):first-child,
+    p:not([class]) + .source-line + :is(.incremental, .nonincremental, .sorted) > :is(ul, ol):first-child,
+    p:not([class]) + .slide-step > :is(.incremental, .nonincremental, .sorted):first-child > :is(ul, ol):first-child
   ),
 :is(.page-body, .comment-body) :is(
-    p:not(.alert-title) + :is(ul, ol),
-    p:not(.alert-title) + .source-line + :is(ul, ol),
-    p:not(.alert-title) + :is(.incremental, .nonincremental, .sorted, .slide-step) > :is(ul, ol):first-child,
-    p:not(.alert-title) + .source-line + :is(.incremental, .nonincremental, .sorted) > :is(ul, ol):first-child,
-    p:not(.alert-title) + .slide-step > :is(.incremental, .nonincremental, .sorted):first-child > :is(ul, ol):first-child
+    p:not([class]) + :is(ul, ol),
+    p:not([class]) + .source-line + :is(ul, ol),
+    p:not([class]) + :is(.incremental, .nonincremental, .sorted, .slide-step) > :is(ul, ol):first-child,
+    p:not([class]) + .source-line + :is(.incremental, .nonincremental, .sorted) > :is(ul, ol):first-child,
+    p:not([class]) + .slide-step > :is(.incremental, .nonincremental, .sorted):first-child > :is(ul, ol):first-child
   ) > li:first-child > p:first-child {
   margin-top: 0.35em;
 }

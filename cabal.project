@@ -60,7 +60,7 @@ package wiki-smoke
 source-repository-package
   type: git
   location: https://github.com/Swordlash/haskell-halogen
-  tag: dd28efadfd369d19a63c39e814ce5079dbeb327b
+  tag: 03c7c77d2c349160ef9158bbdb421eceda56c68e
   subdir:
     core
     jsbits

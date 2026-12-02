@@ -28,7 +28,7 @@
 -- write; and no form for a reader who may not edit.
 --
 -- The rules over every order of answers and changes are the machine's
--- properties ("Test.BudgetMachine").
+-- properties (wiki-plugin-budget's "Test.BudgetMachine").
 module Test.BudgetDom (spec) where
 
 import Data.Aeson (object)
@@ -56,15 +56,12 @@ import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Plugin (Child (..), KindInput (..), KindOutput (..), PageText (..), PageWrite (..), ReaderClock (..), WriteFailure (..), WritesState (..), linkTo, writesAtRest)
 import Wiki.App.Plugin.Budget (Typed (..), correctedExpense, expenseWrite, noteShown, openedWith, paidByDefault, payerKept, payerOfField, surface)
-import Wiki.App.Plugin.Budget.Machine qualified as M
 import Wiki.App.Plugin.Host (ownWrite)
 import Wiki.App.Plugin.Host.Ref (PageRef (..))
 import Wiki.App.Route (Route (..), pageRoute, route)
 import Wiki.App.View.Common (Context (..), pageRouteOf, spacePathOf)
 import Wiki.App.View.NewPage qualified as NewPage
 import Wiki.App.View.Page qualified as Page
-import Wiki.Core.Budget (Expense (..), writtenExpense)
-import Wiki.Core.Budget qualified as Budget
 import Wiki.Core.Id (PageId (..), UserId (..))
 import Wiki.Core.Markdown.Ast (Inline (..), MathKind (..), mentionsWhole)
 import Wiki.Core.Page (PageSummary (..))
@@ -73,6 +70,9 @@ import Wiki.Core.PageKind (budgetKind)
 import Wiki.Core.Slug (Slug, mkSlug)
 import Wiki.Core.Space (Space (..))
 import Wiki.Core.User qualified as User
+import Wiki.Plugin.Budget.Format (Expense (..), writtenExpense)
+import Wiki.Plugin.Budget.Format qualified as Budget
+import Wiki.Plugin.Budget.Machine qualified as M
 
 slugs :: [Text] -> [Slug]
 slugs = mapMaybe (rightToMaybe . mkSlug)

@@ -38,6 +38,10 @@ package wiki-core
   optimization: True
   ghc-options: -O2
 
+package wiki-plugin-budget
+  optimization: True
+  ghc-options: -O2
+
 package wiki-api
   optimization: True
   ghc-options: -O2

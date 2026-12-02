@@ -1,4 +1,4 @@
--- | A budget's written format ("Wiki.Core.Budget", "Wiki.Core.Budget.Amount"):
+-- | A budget's written format ("Wiki.Plugin.Budget.Format", "Wiki.Plugin.Budget.Amount"):
 -- the parser as the format relies on it, the two pages of the design,
 -- amounts, the settings, the month's reader and the append. The pages are
 -- parsed by the real parser. These run on both backends: the browser
@@ -15,9 +15,9 @@ import Test.Cases (coverage)
 import Test.Hspec
 import Test.Hspec.QuickCheck (prop)
 import Test.QuickCheck hiding (label)
-import Wiki.Core.Budget
-import Wiki.Core.Budget.Amount
 import Wiki.Core.Markdown.Ast
+import Wiki.Plugin.Budget.Amount
+import Wiki.Plugin.Budget.Format
 
 -- | The month of the examples.
 november :: YearMonth
@@ -681,7 +681,7 @@ insertion short long = do
 ----------------------------------------------------------------------
 
 spec :: Spec
-spec = describe "Wiki.Core.Budget" $ do
+spec = describe "Wiki.Plugin.Budget.Format" $ do
   describe "the parser, as the format relies on it" $ do
     it "drops a {.class} line before a table: the table starts after it and has no attributes" $
       spans "{.expenses}\n| Day | Amount |\n|---|---|\n| 1 | 2 |\n"
@@ -715,7 +715,7 @@ spec = describe "Wiki.Core.Budget" $ do
                      )
                    ]
 
-  describe "amounts (Wiki.Core.Budget.Amount)" $ do
+  describe "amounts (Wiki.Plugin.Budget.Amount)" $ do
     let readTwo = readAmount 2 pln
     it "reads the spellings people type" $
       map

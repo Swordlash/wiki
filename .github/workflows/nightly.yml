@@ -9,8 +9,9 @@ name: Nightly
 #
 #   - properties: the native properties of the views' machines (the
 #     describe blocks whose name ends in .Machine in wiki-app-test: the
-#     bell, the page's threads, the deck) with many more cases than the
-#     pull requests' 20,000. Decision 82: 2,000 cases let a real fault of
+#     bell, the page's threads, the deck; and in the plugin packages'
+#     machine suites: the budget's sheet, wiki-plugin-budget-machine-test)
+#     with many more cases than the pull requests' 20,000. Decision 82: 2,000 cases let a real fault of
 #     the bell through in 2 runs of 30.
 #   - browser: wiki-app-browser-test several times, each with a seed of its
 #     own, under load. The load the plan asks for first, the same every
@@ -159,27 +160,36 @@ jobs:
         key: ${{ env.compatibility }}-cabal-${{ env.CABAL_VERSION }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: ${{ env.compatibility }}-
 
-    - name: Build wiki-app's native tests
+    - name: Build the native tests of the machines
       run: |
         sh toolchain/changelog-stamp.sh
-        cabal build wiki-app:test:wiki-app-test --builddir=dist-newstyle/native
+        cabal build wiki-app:test:wiki-app-test wiki-plugin-budget:test:wiki-plugin-budget-machine-test --builddir=dist-newstyle/native
 
     # Every describe block whose name ends in .Machine, so that a machine
     # added later is searched too; the in-memory DOM's specs are named
-    # otherwise and are left out. The suite runs four examples at a time
-    # (Test.hs), which a hosted runner's four cores carry. A seed drawn
-    # here, so that the summary can name it; toolchain/ci-findings.sh
-    # fails the step if no example ran.
+    # otherwise and are left out. The machines are in wiki-app-test and in
+    # the plugin packages' machine suites (wiki-plugin-budget's), run one
+    # after the other, each from its package's directory as cabal runs it.
+    # Each suite runs four examples at a time (its Test.hs), which a hosted
+    # runner's four cores carry. A seed drawn here, so that the summary
+    # can name it; toolchain/ci-findings.sh fails a suite if no example
+    # ran. A suite that fails does not stop the next one: the step fails
+    # at its end, with the findings of both in the summary.
     - name: Run the machines' properties
       env:
         LANG: C.UTF-8
       run: |
-        bin=$(cabal list-bin -v0 --builddir=dist-newstyle/native wiki-app:test:wiki-app-test)
         seed=$(od -An -N4 -tu4 /dev/urandom | tr -d ' \n')
         echo "### The machines' properties, $CASES cases each, on $(nproc) cores" >> "$GITHUB_STEP_SUMMARY"
-        cd wiki-app
-        sh ../toolchain/ci-findings.sh "wiki-app-test --match .Machine/, $CASES cases, seed $seed" \
-          "$bin" --match '.Machine/' --qc-max-success "$CASES" --seed "$seed" --print-slow-items=10
+        status=0
+        for target in wiki-app:test:wiki-app-test wiki-plugin-budget:test:wiki-plugin-budget-machine-test; do
+          package=${target%%:*}
+          suite=${target##*:}
+          bin=$(cabal list-bin -v0 --builddir=dist-newstyle/native "$target")
+          (cd "$package" && sh ../toolchain/ci-findings.sh "$suite --match .Machine/, $CASES cases, seed $seed" \
+            "$bin" --match '.Machine/' --qc-max-success "$CASES" --seed "$seed" --print-slow-items=10) || status=$?
+        done
+        exit "$status"
 
   browser:
     name: the browser suite, under load

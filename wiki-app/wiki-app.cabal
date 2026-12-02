@@ -117,7 +117,6 @@ library
       Wiki.App.Plugin.Assistant.Panel
       Wiki.App.Plugin.Assistant.Settings
       Wiki.App.Plugin.Budget
-      Wiki.App.Plugin.Budget.Machine
       Wiki.App.Plugin.Calendar
       Wiki.App.Plugin.Calendar.Brief
       Wiki.App.Plugin.Calendar.Brief.Machine
@@ -276,7 +275,8 @@ library
       haskell-halogen-th,
       opaque-hs,
       wiki-api,
-      wiki-core
+      wiki-core,
+      wiki-plugin-budget
 
   -- The views are written as HTML through haskell-halogen-th's hh quoter.
   -- Natively its plugin expands each quote as the module is parsed, so that
@@ -396,8 +396,8 @@ test-suite wiki-app-test
         Test.Backend.Persist
         Test.Blog
         Test.BudgetDom
+        Test.Cabal
         Test.BudgetLeaveDom
-        Test.BudgetMachine
         Test.CalendarBriefDom
         Test.CalendarSettingsDom
         Test.CalendarSettingsMachine
@@ -462,6 +462,9 @@ test-suite wiki-app-test
         Test.Users
         Test.VaultServer
     build-depends:
+        -- Cabal's parser of .cabal files, for the checks of the packages
+        -- (Test.Cabal): a boot library of GHC, already in the build plan.
+        Cabal-syntax,
         HUnit,
         QuickCheck,
         SHA,
@@ -494,7 +497,8 @@ test-suite wiki-app-test
         wiki-api,
         wiki-app,
         wiki-app:contract,
-        wiki-core
+        wiki-core,
+        wiki-plugin-budget
 
 -- The islands in headless Chromium, with the page's islands.js and
 -- islands.css loaded (test/web/bundle.sh): the hspec-halogen executable, as
@@ -591,7 +595,8 @@ test-suite wiki-app-browser-test
       hspec-halogen,
       wiki-api,
       wiki-app,
-      wiki-core
+      wiki-core,
+      wiki-plugin-budget
 
   if arch(wasm32) && !flag(interactive)
     ghc-options:

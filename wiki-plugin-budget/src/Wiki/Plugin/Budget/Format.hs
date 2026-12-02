@@ -25,8 +25,8 @@
 -- 'deleteRow' takes a row out. A writer splices lines into the text, parses its result again
 -- and checks it, as "Wiki.Core.Markdown.Tasks"' 'Wiki.Core.Markdown.Tasks.applyTicks'
 -- does: a write that does not check is refused, and nothing is written.
--- Amounts are "Wiki.Core.Budget.Amount"'s.
-module Wiki.Core.Budget
+-- Amounts are "Wiki.Plugin.Budget.Amount"'s.
+module Wiki.Plugin.Budget.Format
   ( -- * Months
     YearMonth
   , monthName
@@ -77,9 +77,9 @@ import Data.Time (Day, defaultTimeLocale, formatTime, fromGregorianValid, toGreg
 import Data.Time.Calendar (DayPeriod (..))
 import Data.Time.Calendar.Month qualified as Time
 import Protolude
-import Wiki.Core.Budget.Amount (Currency, largestAmount, minorDigits, readAmount, readCurrency, writeAmount)
 import Wiki.Core.Markdown.Ast (Block (..), Inline (..), ListItem (..), allInlines, classes, mentionsWhole, parseMarkdown, parseWithSpans, plainText)
 import Wiki.Core.Markdown.Day (dayOfTitle)
+import Wiki.Plugin.Budget.Amount (Currency, largestAmount, minorDigits, readAmount, readCurrency, writeAmount)
 
 ----------------------------------------------------------------------
 -- Months
@@ -345,7 +345,7 @@ data Row = Row
 -- identical one, and the line and both counts match again; or someone
 -- swaps two headers, and the same line reads as other values. So the
 -- sheet makes an edit only on the very text the key was taken from
--- ("Wiki.App.Plugin.Budget.Machine"'s @rowChange@ refuses any other), and
+-- ("Wiki.Plugin.Budget.Machine"'s @rowChange@ refuses any other), and
 -- inside that text the key finds the line exactly. The count of equal rows
 -- in all also refuses an edit on a text with another number of rows of
 -- that text, for a caller that does not bind the edit so.
@@ -413,7 +413,7 @@ data Expense = Expense
   -- ^ The category's cell as plain text, trimmed, as written: matched
   -- against the sheet's categories by 'categoryOf'.
   , amount :: Integer
-  -- ^ In minor units ("Wiki.Core.Budget.Amount").
+  -- ^ In minor units ("Wiki.Plugin.Budget.Amount").
   , payer :: Payer
   , note :: Text
   -- ^ The note's source: its cell's text, trimmed, with each @\\|@ read
@@ -931,7 +931,7 @@ checkExpense m wanted = do
 -- month, the key ('RowKey'), the expense and the page's text. The sheet
 -- passes the text the key was read from, under the settings it was read
 -- under, and refuses the write when the page's text is another
--- ("Wiki.App.Plugin.Budget.Machine"'s @rowChange@): equal values are not
+-- ("Wiki.Plugin.Budget.Machine"'s @rowChange@): equal values are not
 -- identity.
 --
 -- The row is the key's: the row of the expenses table whose line is the

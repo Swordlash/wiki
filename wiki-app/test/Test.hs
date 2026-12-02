@@ -14,7 +14,6 @@ import Test.BellDom qualified as BellDom
 import Test.Blog qualified as Blog
 import Test.BudgetDom qualified as BudgetDom
 import Test.BudgetLeaveDom qualified as BudgetLeaveDom
-import Test.BudgetMachine qualified as BudgetMachine
 import Test.CalendarBriefDom qualified as CalendarBriefDom
 import Test.CalendarBriefMachine qualified as CalendarBriefMachine
 import Test.CalendarDom qualified as CalendarDom
@@ -107,7 +106,6 @@ main = do
       CommentsDom.spec
       BudgetDom.spec
       BudgetLeaveDom.spec
-      BudgetMachine.spec
       CalendarBriefDom.spec
       CalendarSettingsDom.spec
       CalendarSettingsMachine.spec

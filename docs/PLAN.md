@@ -3520,21 +3520,35 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   reproduction in a real browser (a click on a closed row's header, a
   click in an open row's text, a click in another open row) and fixes
   what lets the cursor go undrawn, with that reproduction as its test.
-- **WP5.146 A slide's footnote is shown with the text that refers to
-  it (the owner, 2026-12-02: a footnote on a slide that appears only
-  when its text does, with pauses).** A slide may hold footnotes
-  today: those it refers to are placed at its end (`withFootnotes` in
-  `Wiki.Core.Slides`), as one block, which `cutSteps` shows from the
-  step of the slide's last pause: later than a text shown from an
-  earlier step, and before a text in an incremental list's later item.
-  The Beamer PDF shows a footnote with the text it is in. The
-  contract: in the browser each footnote of a slide is shown from the
-  step its first reference on that slide is shown from, as in the PDF
-  (so that one page of the PDF is still one step of the browser); a
-  footnote no text of the slide refers to (placed on the last slide)
-  is shown from the slide's first step; the rule above the notes and
-  their numbers are as now. Pure, in `wiki-core`, with properties
-  beside the steps' own.
+- **WP5.147 The size of a presentation's text (the owner, 2026-12-02:
+  "wstępnie na całym ale dobrze by było granularne").** Today
+  `[[!style]]` takes `theme` and `aspect` only, and a slide that does
+  not fit is marked, not shrunk. First step, for the whole deck:
+  `[[!style]]{size=small}`, with `small`, `normal` (today's size, the
+  default) and `large`. In the browser the three are steps of the
+  slide's base size, so everything on a slide scales together and the
+  editor's measure of what fits follows by itself; in the Beamer PDF
+  they are the class's point sizes, chosen so that a deck that fits in
+  the browser at a size fits in the PDF at that size as nearly as the
+  two can agree (the builder measures and says). An unknown `size` is
+  a problem the editor shows, as an unknown theme is. The guide's part
+  on a deck's look gains it. Second step, not cut yet: a size for one
+  slide or for a piece of one (a box, as Beamer's `\small` is for a
+  piece of text); Beamer sets the base size for the whole document, so
+  a slide's own size is a scale there, to be looked at then.
+- **WP5.148 A list right after a paragraph sits closer to it (the
+  owner, 2026-12-02: between a text and the list after it "jest spory
+  odstęp, tak jakby był tam enter", space is wasted).** Nothing in
+  `web/style.css` sets the margins of a paragraph or a list in rendered
+  text, so the browser's own apply: a paragraph and the list that
+  follows it stand as far apart as two paragraphs, on pages and on
+  slides alike. The rule: a list that directly follows a paragraph has
+  about a third of that gap above it, everywhere rendered Markdown is
+  shown (the page, the previews, a slide, a comment), and nothing else
+  moves (a list after a heading, two lists, a paragraph after a list).
+  The PDF's spacing is LaTeX's own and is left. A check in a real
+  browser that the gap is smaller than between two paragraphs and not
+  zero.
 - **WP5.140 What a load may show while a sign-out is out (found by
   #407, 2026-12-01; on `main` before it).** `sealScreen` drops the
   reads out at that moment only. A `reload` asked while the
@@ -3823,6 +3837,16 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   is the heaviest the demo has (formulas, diagrams, a TikZ picture). Not
   read further: whether the 30 s is spent in the page's own start or
   waiting for a core.
+- **A slide's footnotes in steps (#417, WP5.146, merged 2026-12-02 on
+  the owner's word, three rounds, the last with one finding left).**
+  Each footnote of a slide is shown from the step its first drawn
+  reference is shown from; the count of steps is as it was. Left: a
+  footnote's return link points at its first reference in the render's
+  order, which can still be hidden when the footnote is shown; in the
+  Beamer PDF a note after an incremental list is an overlay late
+  inside the box, and takes a page of its own outside it (older than
+  the package); a slide that refers to footnotes 1 and 3 shows them
+  numbered 1 and 2.
 - **The shell's `arrive` waits between taking a route and showing it
   (found in #413's rounds 4 and 5, 2026-12-02; older than budgets).**
   `arrive` ends the preload and asks the gates, each in `H.async`,

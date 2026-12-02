@@ -414,7 +414,8 @@ surface =
           |]
 
         -- The writes asked, in the order asked: being added, changed or
-        -- deleted; refused with why, "Try again" and "Discard"; or, when
+        -- deleted; refused with why, "Discard", and "Try again" when it may
+        -- be sent again ('M.mayAddAgain'); or, when
         -- the write's answer did not arrive, said to be maybe added,
         -- changed or deleted, with what happened and a link to each page
         -- it may have written. An add has "Add again" and "Discard" then,
@@ -884,7 +885,10 @@ surface =
       AskDelete page key -> happen (M.DeleteAsked page key)
       CloseRow n -> happen (M.Closed n)
       ConfirmDelete n -> happen (M.Confirmed n)
-      EditedRow n -> modify (\st -> if fmap fst st.editProblem == Just n then st {editProblem = Nothing} else st)
+      -- Typing in the open row's form, as in the add form ('Edited'):
+      -- the state changes, and the sheet is drawn again, only when a
+      -- problem shown is cleared.
+      EditedRow n -> state (\st -> if fmap fst st.editProblem == Just n then ((), st {editProblem = Nothing}) else ((), st))
       -- The open row's form read, its fields from their elements, in
       -- place: what is wrong is said beside its field, and nothing is sent;
       -- or the correction is asked of the machine, which closes the row.

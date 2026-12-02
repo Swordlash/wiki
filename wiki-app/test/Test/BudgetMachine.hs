@@ -55,9 +55,10 @@
 -- a change of the reader or
 -- the sheet leaves no expense and sends no write; each change of the
 -- writes' state is told, and only a change; the host is asked to list the
--- pages again, last in the step, exactly when a write's answer names a
--- page the input does not list or lists at another address, or is
--- unconfirmed.
+-- pages again, last in the step, exactly when an add's answer names a
+-- page the input does not list, a write's answer a page it lists at
+-- another address, or an add's answer is lost; a refused correction or
+-- delete has the read kept of its page dropped, so that it is read again.
 -- Once the events stop and every write and read has answered, nothing is
 -- being added but what was refused or unconfirmed, and after the last
 -- list every page the input lists is read at the address it gives.

@@ -696,8 +696,9 @@ data WriteError
     -- this module, and the check keeps it from reaching a save.
     NotOnlyTheRow
   | -- | The page has no row of the key ('RowKey'): someone changed or
-    -- deleted the row since it was read, or took out an equal row before
-    -- it.
+    -- deleted the row since it was read, or added or took out a row equal
+    -- to it (its count of equal rows is not the key's), or took out an
+    -- equal row before it.
     RowGone
   | -- | The row of the key cannot be read now ('RowProblem'), under the
     -- settings of the write (a currency's code after its amount reads only

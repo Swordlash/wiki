@@ -129,8 +129,9 @@
 --   not made, for another reader or sheet, tells 'TellDropped' in its
 --   place. The host is asked
 --   to list the pages again ('ListAgain'), after every other effect of the
---   step, by a write made whose page the input does not list or lists at
---   another address than the answer's, and by every unconfirmed write.
+--   step, by an add made whose page the input does not list, by a write
+--   made whose page the input lists at another address than the
+--   answer's, and by every unconfirmed add.
 --   The list has no answer of its own: it comes back as a new input. A
 --   list that fails changes nothing, and the machine does not ask again.
 --
@@ -576,9 +577,10 @@ data Effect
     -- they were not saved, so a route held back for them is not followed
     -- as though they were.
     TellDropped
-  | -- | Ask the host to list the sheet's pages again: a write's answer
-    -- names a page the input does not list, or lists at another address,
-    -- or did not arrive. Its answer is a new input; a list that fails
+  | -- | Ask the host to list the sheet's pages again: an add's answer
+    -- names a page the input does not list, or a write's answer a page it
+    -- lists at another address, or an add's answer did not arrive. Its
+    -- answer is a new input; a list that fails
     -- has none.
     ListAgain
   deriving stock (Eq, Show)

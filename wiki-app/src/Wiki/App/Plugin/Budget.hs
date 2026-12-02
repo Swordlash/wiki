@@ -82,7 +82,7 @@
 -- while its title still names the row's month. When the page changed
 -- since, the write is refused with "This expense's page changed since you
 -- saw it.", and an open row whose page's read is no longer the one it was
--- opened on closes and says so. Edit and Delete
+-- opened on closes and says so, in the empty sheet too. Edit and Delete
 -- are not offered on a page while any write of it, an add included, is
 -- under way or refused (the machine's rule 2), and a row that cannot be
 -- read is corrected on its page. The corrections and the deletes go
@@ -321,6 +321,7 @@ surface =
         <section class="budget-sheet" aria-label="Expenses">
           {% if null (M.months model) %}
             {{ emptySheet }}
+            {{ noticeShown }}
             {{ addForm }}
             {{ pendingList }}
           {% else %}

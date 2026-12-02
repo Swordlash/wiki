@@ -1304,6 +1304,24 @@ spec = describe "a budget's sheet" $ do
         textOf view ".budget-notice" `shouldReturn` "This expense was changed or deleted since you saw it."
         column view "budget-amount" `shouldReturn` ["2100.00 PLN", "42.50 PLN", "10.00 PLN"]
 
+    it "says why the open row closed in the empty sheet, when its page leaves the list and the sheet has no other month" $ withWiki sheetText [("2026-12", december)] $ \w -> do
+      gate <- newGate
+      writes <- newGate
+      input <- writingInput w gate writes (Just (stopped noon)) editorReading
+      withView (run w.wiki) surface input $ \view -> do
+        let quiet = settleHolding view (holds gate <> holds writes)
+        quiet
+        answerHeld w gate
+        quiet
+        clickNth view ".budget-edit-button" 0
+        quiet
+        -- The list read again has no month: the page was deleted.
+        setInput view input {under = []}
+        quiet
+        isJust <$> find view ".budget-edit-form" `shouldReturn` False
+        isJust <$> find view ".budget-empty" `shouldReturn` True
+        textOf view ".budget-notice" `shouldReturn` "This expense was changed or deleted since you saw it."
+
     it "gives the sheet's administrator Paid by, filled with the row's payer, and a reader who may not edit no Edit or Delete" $ withWiki sheetText household $ \w -> do
       gate <- newGate
       writes <- newGate

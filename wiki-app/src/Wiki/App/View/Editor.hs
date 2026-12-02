@@ -1089,19 +1089,14 @@ deckBar st = case st.loaded of
 
 -- | What the preview shows of a presentation: the cursor's slide, slide
 -- by slide or when asked in the raw Markdown, or else the whole deck;
--- nothing of the kind for a document, which it shows as a page.
+-- nothing of the kind for a document, which it shows as a page. The
+-- preview is given the cursor's line and finds its slide in the text it
+-- draws.
 previewSlides :: State -> Work -> Maybe Preview.Slides
 previewSlides st work
   | work.page.kind /= Kind.Presentation = Nothing
-  | slidesShown st || st.oneSlide = Just (Preview.SlideAt (fromMaybe 0 (Slides.slideAtLine st.checked.slides st.cursorAt)))
+  | slidesShown st || st.oneSlide = Just Preview.CursorSlide
   | otherwise = Just Preview.WholeDeck
-
--- | The slide the cursor is in, for the preview, which keeps that slide in
--- sight: 'Nothing' for a document.
-cursorSlideOf :: State -> Work -> Maybe Preview.InSight
-cursorSlideOf st work
-  | work.page.kind /= Kind.Presentation = Nothing
-  | otherwise = Just (Preview.inSight st.checked.slides st.cursorAt)
 
 -- | The title a new slide gets, selected so that typing replaces it.
 newSlideTitle :: Text
@@ -1734,7 +1729,7 @@ component =
           Just
             [hh|
               <div class="editor-preview" aria-label="Preview">
-                {{ HH.slot "preview" () Preview.component Preview.Input {place = placeOf st.input work, title = work.shownTitle, body = work.shownBody, titled = True, slides = previewSlides st work, measureFits = True, cursorSlide = cursorSlideOf st work} FromPreview }}
+                {{ HH.slot "preview" () Preview.component Preview.Input {place = placeOf st.input work, title = work.shownTitle, body = work.shownBody, titled = True, slides = previewSlides st work, measureFits = True, cursorLine = st.cursorAt} FromPreview }}
               </div>
             |]
       | otherwise = Nothing

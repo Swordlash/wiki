@@ -60,8 +60,7 @@ $( browserJS
      , ("js_cm_drag", "wiki_test_cm_drag", Safe, [t|JSText -> Int -> Int -> Int -> IO JSText|])
      , ("js_cm_double_click", "wiki_test_cm_double_click", Safe, [t|JSText -> JSText -> IO Bool|])
      , ("js_preview_to_end", "wiki_test_preview_to_end", Safe, [t|IO Double|])
-     , ("js_preview_pane", "wiki_test_preview_pane", Safe, [t|Int -> IO JSText|])
-     , ("js_drop_filePromise", "wiki_test_drop_file", Safe, [t|JSText -> JSText -> JSText -> JSText -> IO (Promise ())|])
+     , ("js_preview_pane", "wiki_test_preview_pane", Safe, [t|Int -> IO JSText|])     , ("js_drop_filePromise", "wiki_test_drop_file", Safe, [t|JSText -> JSText -> JSText -> JSText -> IO (Promise ())|])
      , ("js_pastePromise", "wiki_test_paste", Safe, [t|JSText -> JSText -> JSText -> JSText -> JSText -> IO (Promise Bool)|])
      , ("js_row_text", "wiki_test_slide_row_text", Safe, [t|Int -> IO JSText|])
      , ("js_row_completion_ready", "wiki_test_slide_row_completion_ready", Safe, [t|Int -> IO Bool|])
@@ -1394,7 +1393,10 @@ spec m = readsOnce Idle $ do
     -- The room of the pane's scrollbar is kept, so that the cards' scale,
     -- which follows the width inside the pane, does not change as the
     -- scrollbar comes and goes: at the threshold where the cards' height
-    -- makes the pane scroll, it changed at every frame (WP5.145).
+    -- makes the pane scroll, it changed at every frame (WP5.145). This
+    -- reads the rule only. The suite's browser hides its scrollbars, which
+    -- then take no room, so the loop itself cannot happen here, and a
+    -- pane without the rule passes everything else this example checks.
     pane.gutter `shouldBe` "stable"
     -- The whole deck, in the raw Markdown: the cursor in the second
     -- slide, the pane scrolled to its end, then the cursor on the fourth
@@ -1403,11 +1405,44 @@ spec m = readsOnce Idle $ do
     waitQuiet
     selectText ui (lineAt "Body.") (lineAt "Body.")
     waitQuiet
-    (\p -> p.shown) <$> previewPane 2 `shouldReturn` [1, 2, 3, 4]
+    (\p -> p.shown) <$> previewPane 2 `shouldReturn` [1, 2, 3, 4, 5]
     unsafeIOToPageM js_preview_to_end >>= (`shouldSatisfy` (> 0))
     selectText ui (lineAt "## Four") (lineAt "## Four")
     waitQuiet
     (\p -> p.top) <$> previewPane 4 >>= (`shouldSatisfy` (\t -> t >= -1 && t <= 1))
+    -- The last slide is short: its card cannot come to the pane's top, and
+    -- no room is added under it. The pane goes as far as it can, which
+    -- shows the card. It is out of sight before, under the fourth slide's
+    -- notes.
+    before <- previewPane 5
+    before.top `shouldSatisfy` (> before.height)
+    selectText ui (lineAt "## Five") (lineAt "## Five")
+    waitQuiet
+    after <- previewPane 5
+    after.end `shouldSatisfy` (<= 1)
+    after.top `shouldSatisfy` (\t -> t >= 0 && t < after.height)
+
+  -- The preview beside the text is laid out off the screen while it is
+  -- not shown, where its cards are measured, and the cursor's slide cannot
+  -- be brought into sight there. The scroll is owed, and made when the pane
+  -- is shown: the cards' element changes width, and the measure that
+  -- follows, which scales the cards to the pane, makes it.
+  it "shows the cursor's slide from its top in the preview beside the text when it is opened after the cursor went to another slide" $ runPage $ do
+    let lineAt line = T.length (fst (T.breakOn line notesDeck))
+    (ui, _) <- openDeck notesDeck
+    modeButton ui "Raw" >>= click
+    waitQuiet
+    selectText ui (lineAt "## Three") (lineAt "## Three")
+    waitQuiet
+    -- The measures held while the pane opens, so that the one after it is
+    -- waited for: it comes in an animation frame, outside the program.
+    unsafeIOToPageM (js_fit_hold True)
+    find ui ".editor-side-by-side" >>= click
+    waitQuiet
+    fitRelease
+    pane <- previewPane 3
+    pane.shown `shouldBe` [1, 2, 3, 4, 5]
+    pane.top `shouldSatisfy` (\t -> t >= -1 && t <= 1)
 
   -- The editor's search over the whole text (WP5.103b), slide by slide.
   it "searches the whole presentation from a row with Ctrl+F: the closed rows' headers count their matches, Enter opens the closed row of the next with it selected and in sight, the rows open before stay open, and Escape gives the focus to the match, past an emoji" $ runPage $ do
@@ -2287,10 +2322,11 @@ deck :: Text
 deck = T.intercalate "\n" ["# Deck", "", "By me.", "", "## One", "", "First.", "", "## Two", "", "Second.", "", "## Three", "", "Third."]
 
 -- | A presentation whose second and fourth slides have notes longer than
--- the preview beside the rows is tall.
+-- the preview beside the rows is tall, and whose fifth and last slide is
+-- short, without notes.
 notesDeck :: Text
 notesDeck =
-  T.intercalate "\n" (["# Deck", "", "## Notes", "", "Body."] <> notes <> ["", "## Three", "", "Third."] <> ["", "## Four", "", "Fourth."] <> notes)
+  T.intercalate "\n" (["# Deck", "", "## Notes", "", "Body."] <> notes <> ["", "## Three", "", "Third."] <> ["", "## Four", "", "Fourth."] <> notes <> ["", "## Five", "", "Fifth."])
   where
     paragraph = "An Asian call option pays the average price of the underlying over the trade's life minus the strike, rather than the price at maturity minus the strike. Two paths that end at the same price can pay very different amounts, depending on where the price was along the way."
     notes = ["", "[[!notes]]", paragraph, "", paragraph, "", paragraph, "[[/notes]]"]
@@ -2597,13 +2633,14 @@ rowCaret i = do
 -- | 'Pane' is where the editor's preview pane is (test-slides.js's
 -- wiki_test_preview_pane): the cards shown in it, by their numbers from
 -- 1; where the top of the card asked about is below the pane's top, how
--- far the pane can be scrolled below its foot, and its bottom margin; and
--- the pane's scrollbar-gutter.
-data Pane = Pane {shown :: [Int], top :: Double, past :: Double, margin :: Double, gutter :: Text}
+-- far the pane can be scrolled below its foot, and its bottom margin; the
+-- pane's scrollbar-gutter; the height of what the pane shows, and how far
+-- down it can still be scrolled.
+data Pane = Pane {shown :: [Int], top :: Double, past :: Double, margin :: Double, gutter :: Text, height :: Double, end :: Double}
   deriving stock (Show)
 
 instance FromJSON Pane where
-  parseJSON = withObject "Pane" $ \o -> Pane <$> o .: "shown" <*> o .: "top" <*> o .: "past" <*> o .: "margin" <*> o .: "gutter"
+  parseJSON = withObject "Pane" $ \o -> Pane <$> o .: "shown" <*> o .: "top" <*> o .: "past" <*> o .: "margin" <*> o .: "gutter" <*> o .: "height" <*> o .: "end"
 
 previewPane :: Int -> PageM s Pane
 previewPane slide = do

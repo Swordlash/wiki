@@ -382,6 +382,33 @@ spec m = do
     eventually $ find deck ".live-preview .slides-preview" >>= (`getAttribute` "data-cursor-slide") >>= (`shouldBe` Just "3")
     settle
     unsafeIOToPageM (js_live_card_top 3) >>= (`shouldSatisfy` (\t -> t >= -1 && t < 360))
+    -- The caret in that slide's notes, the window scrolled down to them,
+    -- and the slide's title renamed: the same slide, so the window stays
+    -- where it is.
+    let lastLine = 1 + T.count "\n" notesDeck
+        renamed = T.replace "## Two" "## Two, renamed" notesDeck
+    unsafeIOToPageM (js_live_caret lastLine)
+    settle
+    unsafeIOToPageM js_live_to_end >>= (`shouldSatisfy` (> 0))
+    inNotes <- unsafeIOToPageM (js_live_card_top 3)
+    inNotes `shouldSatisfy` (< 0)
+    unsafeIOToPageM (js_live_send_slides (toJSText renamed) (toJSText "Deck") lastLine (toJSText "\"deck\""))
+    eventually $ find deck ".live-preview .slide-frame[data-slide='3'] .slide-title" >>= (`shouldHaveText` "Two, renamed")
+    settle
+    unsafeIOToPageM (js_live_card_top 3) >>= (`shouldSatisfy` (\t -> abs (t - inNotes) < 1))
+    -- The editor turns to one slide, the caret where it was: the slide's
+    -- number is the same, and its card is brought to the top.
+    unsafeIOToPageM (js_live_send_slides (toJSText renamed) (toJSText "Deck") lastLine (toJSText "\"slide\""))
+    eventually $ length <$> findAll deck ".live-preview .slide-offstage" `shouldReturn` 2
+    settle
+    unsafeIOToPageM (js_live_card_top 3) >>= (`shouldSatisfy` (\t -> t >= -1 && t < 360))
+    -- And back to the whole deck, scrolled down to the notes again.
+    unsafeIOToPageM js_live_to_end >>= (`shouldSatisfy` (> 0))
+    unsafeIOToPageM (js_live_card_top 3) >>= (`shouldSatisfy` (< 0))
+    unsafeIOToPageM (js_live_send_slides (toJSText renamed) (toJSText "Deck") lastLine (toJSText "\"deck\""))
+    eventually $ length <$> findAll deck ".live-preview .slide-offstage" `shouldReturn` 0
+    settle
+    unsafeIOToPageM (js_live_card_top 3) >>= (`shouldSatisfy` (\t -> t >= -1 && t < 360))
     unmount deck
     unsafeIOToPageM js_live_stop
   where

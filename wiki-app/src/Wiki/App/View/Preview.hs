@@ -26,8 +26,6 @@
 module Wiki.App.View.Preview
   ( Input (..)
   , Slides (..)
-  , InSight (..)
-  , inSight
   , Output (..)
   , component
 
@@ -35,6 +33,7 @@ module Wiki.App.View.Preview
   , Parsed (..)
   , parse
   , reparsed
+  , slideOfLine
   )
 where
 
@@ -56,10 +55,9 @@ import Wiki.App.View.Body (IslandSlots, Place (..))
 import Wiki.App.View.Body qualified as Body
 import Wiki.App.View.Common (Context (..))
 import Wiki.App.View.Slides (deckClasses, slideCard)
-import Wiki.Core.Markdown (parseMarkdown)
-import Wiki.Core.Markdown.Ast (mentions)
+import Wiki.Core.Markdown.Ast (mentions, parseWithLinesMarkersAndDeck)
 import Wiki.Core.Markdown.Render (IslandKey)
-import Wiki.Core.Slides (Deck (..), Fit (..), Slide (..), SlideSpan (..), deckOf, fitOf, showingStep, slideAtLine)
+import Wiki.Core.Slides (Deck (..), Fit (..), Slide (..), SlideSpan, deckOf, fitOf, showingStep, slideAtLine, slideSpansParsed)
 
 -- | The preview's input: the draft's title and Markdown, the place it is
 -- read in, and, for a presentation, which of its slides are shown.
@@ -81,34 +79,24 @@ data Input = Input
   -- window of its own does not: its cards are as wide as its column, sized
   -- by the stylesheet alone (@slides-fluid@), as a viewer's in a page is,
   -- and nothing measures them.
-  , cursorSlide :: Maybe InSight
-  -- ^ The slide the cursor is in, when it is known ('inSight'). When it
-  -- changes, or when its card comes into sight, the preview is scrolled to
-  -- that card's top (@jsbits/slide-fit.js@, which reads it from the cards'
-  -- element).
+  , cursorLine :: Int
+  -- ^ The line the cursor is on in 'body', from 1, as the editor counts
+  -- lines. The preview finds the slide of that line itself, in the parse
+  -- it draws the deck from ('Parsed'): the slide is then of the text
+  -- drawn, and nothing else parses the text for it. 'CursorSlide' shows
+  -- that slide, and the preview keeps it in sight: when the slide's number
+  -- changes, or what is shown changes between the whole deck and one
+  -- slide, what the cards scroll in goes to that slide's card
+  -- (@jsbits/slide-fit.js@). A move within the slide changes nothing
+  -- drawn, and the preview is not rendered again for it.
   }
-
--- | 'InSight' is the slide the preview keeps in sight, the cursor's: its
--- number, from 1, which finds its card, and what tells it from another
--- slide that comes to have that number (the next one, after this one is
--- deleted): the line it starts on and its title. A change of either brings
--- its card into view.
-data InSight = InSight {number :: Int, identity :: Text}
-  deriving stock (Eq, Show)
-
--- | The slide a line is in, among a text's slides ('Wiki.Core.Slides.slideSpans').
-inSight :: [SlideSpan] -> Int -> InSight
-inSight spans line =
-  let i = fromMaybe 0 (slideAtLine spans line)
-   in InSight {number = i + 1, identity = maybe "" (\sp -> show sp.from <> " " <> sp.title) (atMay spans i)}
 
 -- | Which slides of a presentation the preview shows (WP5.97 of
 -- docs/PLAN.md), each as a card of the slide's shape and look, with its
 -- notes under it and every step shown.
 data Slides
-  = -- | One slide, by its index in the deck ('Wiki.Core.Slides.slideSpans'
-    -- of the text the editor last checked): the cursor's.
-    SlideAt Int
+  = -- | One slide: the one of the cursor's line ('cursorLine').
+    CursorSlide
   | -- | Every slide, one under the other.
     WholeDeck
   deriving stock (Eq, Show)
@@ -126,31 +114,60 @@ data State = State
   , follow :: Maybe SlideFollow
   -- ^ The keeping in sight of the cursor's slide among a presentation's
   -- cards, once started, measured or not.
+  , cursorSlide :: Int
+  -- ^ The number, from 1, of the slide of the cursor's line in the deck
+  -- parsed ('slideOfLine'): the slide shown alone, and the one kept in
+  -- sight. Worked out when the input changes, not at each render.
   , measured :: Maybe (Text, [Fit])
   -- ^ Whether each slide fits, by its place in the deck, and the text it
   -- was measured for.
   }
 
 -- | 'Parsed' is the preview's draft parsed once: the text, the deck its
--- slides are cut from, and the logins it mentions. A render reads the deck
--- from here and the look-up of people reads the logins. The parse runs again
--- only when the text changes. Showing another slide, a measure taken or a
--- person found renders the preview again; none of them parses the text again.
--- On a deck of sixty slides of a hundred lines one parse holds the page for
--- about a second in the browser, and there were two for each move of the
--- cursor to another slide (WP5.105 of docs/PLAN.md).
+-- slides are cut from, the lines each slide takes in the text, and the
+-- logins it mentions. A render reads the deck from here, the slide of the
+-- cursor's line is found in the lines, and the look-up of people reads the
+-- logins. The parse runs again only when the text changes. Showing another
+-- slide, a measure taken or a person found renders the preview again; none
+-- of them parses the text again. On a deck of sixty slides of a hundred
+-- lines one parse holds the page for about a second in the browser, and
+-- there were two for each move of the cursor to another slide (WP5.105 of
+-- docs/PLAN.md).
 data Parsed = Parsed
   { text :: Text
   , deck :: Deck
+  , spans :: ~[SlideSpan]
+  -- ^ The slides' lines ('Wiki.Core.Slides.slideSpans'), from the same
+  -- parse as the deck. Worked out only when read: a document never needs
+  -- them.
   , mentioned :: Set Text
   }
 
 -- | The draft's Markdown parsed: a text that cannot be parsed has no slides
--- and mentions nobody.
+-- and mentions nobody. One parse gives both the blocks the deck is cut
+-- from and the blocks with their lines that the slides' lines are read
+-- from, as for the editor's check of its text.
 parse :: Text -> Parsed
 parse body =
-  let doc = parseMarkdown body
-   in Parsed {text = body, deck = either (const (deckOf [])) deckOf doc, mentioned = either (const mempty) mentions doc}
+  let doc = parseWithLinesMarkersAndDeck body
+      blocks = either (const []) (\(located, _, _, _) -> map snd located) doc
+   in Parsed
+        { text = body
+        , deck = deckOf blocks
+        , spans = either (const []) (\(_, _, flat, _) -> slideSpansParsed body flat) doc
+        , mentioned = mentions blocks
+        }
+
+-- | The number, from 1, of the slide a line is in, among the slides of a
+-- parsed text: the first for a line before every slide, and never past the
+-- deck's last slide, so that a card of that number is drawn.
+slideOfLine :: Parsed -> Int -> Int
+slideOfLine p line = max 1 (min (length p.deck.slides) (1 + fromMaybe 0 (slideAtLine p.spans line)))
+
+-- | The cursor's slide for an input, with its text parsed: 1 for a
+-- document, whose slides are not looked for.
+cursorSlideIn :: Parsed -> Input -> Int
+cursorSlideIn p input = maybe 1 (const (slideOfLine p input.cursorLine)) input.slides
 
 -- | The draft parsed for the text the preview is given now: the parse kept
 -- when the text is the one it was made for, as when only another slide is
@@ -178,7 +195,8 @@ component =
     H.ComponentSpec
       { initialState = \input -> do
           root <- H.newRefLabel "slides-preview"
-          pure State {input, parsed = parse input.body, known = Body.noPeople, root, watch = Nothing, follow = Nothing, measured = Nothing}
+          let parsed = parse input.body
+          pure State {input, parsed, known = Body.noPeople, root, watch = Nothing, follow = Nothing, cursorSlide = cursorSlideIn parsed input, measured = Nothing}
       , render
       , eval =
           H.mkEval
@@ -191,7 +209,7 @@ component =
       }
   where
     render :: State -> H.ComponentHTML Action IslandSlots m
-    render st@State {input = Input {place, title, body, titled, slides, measureFits, cursorSlide}, known} = case slides of
+    render st@State {input = Input {place, title, body, titled, slides, measureFits}, known} = case slides of
       Nothing ->
         [hh|
           <div class="preview">{% if titled %}{{ Body.heading title body }}{% end %}{{ Body.articleLines FollowLink FromIsland (Body.withPeople known.found place) body }}</div>
@@ -206,7 +224,12 @@ component =
             count = length d.slides
             picked n = case shown of
               WholeDeck -> True
-              SlideAt i -> n == max 1 (min (i + 1) count)
+              CursorSlide -> n == st.cursorSlide
+            -- What is shown, for the follow of the cursor's slide: a
+            -- change between the two scrolls to its card too.
+            showing = case shown of
+              WholeDeck -> "deck"
+              CursorSlide -> "slide" :: Text
             withPlace = Body.withPeople known.found place
             rendered = Body.slidesReporting FromIsland withPlace Deck {options = d.options, slides = [showingStep s.steps s | s <- d.slides]}
             fits = case st.measured of
@@ -214,7 +237,7 @@ component =
               _ -> []
             fitAt n = fromMaybe Unmeasured (atMay fits (n - 1))
          in [hh|
-              <div ref={{ st.root }} class="preview slides-preview {{ deckClasses d }}{% if not measureFits %} slides-fluid{% end %}" data-cursor-slide={{ maybe "" (\c -> show c.number) cursorSlide :: Text }} data-cursor-slide-is={{ maybe "" (\c -> c.identity) cursorSlide }} {{ Body.followingLinks FollowLink withPlace }}>
+              <div ref={{ st.root }} class="preview slides-preview {{ deckClasses d }}{% if not measureFits %} slides-fluid{% end %}" data-cursor-slide={{ show st.cursorSlide :: Text }} data-cursor-shows={{ showing }} {{ Body.followingLinks FollowLink withPlace }}>
                 {% for ((n, s), html) in zip (zip [1 ..] d.slides) rendered %}
                   {{ slideCard title count n (picked n) (fitAt n) s html }}
                 {% end %}
@@ -229,11 +252,15 @@ component =
         gets (\st -> st.follow) >>= traverse_ (H.sync . stopFollowing)
       -- Another slide shown is only another card in sight: the deck is
       -- not parsed again, and the cards, laid out the same, are not
-      -- measured again.
+      -- measured again. A cursor moved within its slide changes nothing
+      -- drawn: the state is left as it is, and nothing is rendered.
       Receive new -> do
-        old <- gets (\st -> st.input)
-        unless (same old new) $ do
-          modify (\st -> st {input = new, parsed = reparsed new.body st.parsed})
+        was <- get
+        let old = was.input
+            parsed = reparsed new.body was.parsed
+            cursorSlide = cursorSlideIn parsed new
+        unless (same old new && cursorSlide == was.cursorSlide) $ do
+          modify (\s -> s {input = new, parsed, cursorSlide})
           startWatch
           unless (sameDraft old new) $ do
             resolvePeople
@@ -292,10 +319,11 @@ component =
           Right found -> modify (\s -> s {known = Body.answered logins found s.known})
           Left _ -> pass
 
--- | Whether two inputs show the same thing: the same draft, and the same
--- slides of it, measured or not.
+-- | Whether two inputs show the same thing, the cursor's line aside: the
+-- same draft, shown the same way, measured or not. The cursor's line is
+-- compared by its slide ('cursorSlideIn').
 same :: Input -> Input -> Bool
-same a b = sameDraft a b && a.slides == b.slides && a.measureFits == b.measureFits && a.cursorSlide == b.cursorSlide
+same a b = sameDraft a b && a.slides == b.slides && a.measureFits == b.measureFits
 
 -- | Whether two inputs hold the same draft, read in the same place, at the
 -- same revision of the wiki, whichever slides they show. (The router, the

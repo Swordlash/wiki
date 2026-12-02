@@ -182,26 +182,28 @@ function wiki_test_preview_to_end() {
 }
 
 // Where the editor's preview pane is, as JSON {shown, top, past, margin,
-// gutter}: the numbers (from 1) of the cards shown in it; where the top of
-// the card numbered `slide` is below the pane's top (negative when it is
-// above, out of sight), how far the pane can be scrolled below that
-// card's foot, and the card's bottom margin, which the pane may scroll
-// past; and the pane's
-// scrollbar-gutter, which says whether the room of its scrollbar is kept
-// when it does not scroll. The browser the tests run in hides its
-// scrollbars, which then take no room: what that room does to the cards'
-// scale cannot be seen there.
+// gutter, height, end}: the numbers (from 1) of the cards shown in it;
+// where the top of the card numbered `slide` is below the pane's top
+// (negative when it is above, out of sight), how far the pane can be
+// scrolled below that card's foot, and the card's bottom margin, which the
+// pane may scroll past; the pane's scrollbar-gutter, which says whether
+// the room of its scrollbar is kept when it does not scroll; the height
+// the pane shows, and how far down it can still be scrolled. The browser
+// the tests run in hides its scrollbars, which then take no room: what
+// that room does to the cards' scale cannot be seen there.
 function wiki_test_preview_pane(slide) {
   const pane = document.querySelector(".editor-preview");
   const frames = [...(pane?.querySelectorAll(".slides-preview .slide-frame") ?? [])];
   const shown = frames.flatMap((frame, i) => (frame.classList.contains("slide-offstage") ? [] : [i + 1]));
   const card = pane?.querySelector(`.slides-preview .slide-frame[data-slide="${slide}"]`);
   const gutter = pane ? getComputedStyle(pane).scrollbarGutter : "";
-  if (!pane || !card) return JSON.stringify({ shown, top: 0, past: 0, margin: 0, gutter });
+  const height = pane ? pane.clientHeight : 0;
+  const end = pane ? pane.scrollHeight - pane.clientHeight - pane.scrollTop : 0;
+  if (!pane || !card) return JSON.stringify({ shown, top: 0, past: 0, margin: 0, gutter, height, end });
   const box = pane.getBoundingClientRect();
   const own = card.getBoundingClientRect();
   const foot = own.bottom - box.top + pane.scrollTop;
-  return JSON.stringify({ shown, top: own.top - box.top, past: pane.scrollHeight - foot, margin: parseFloat(getComputedStyle(card).marginBottom), gutter });
+  return JSON.stringify({ shown, top: own.top - box.top, past: pane.scrollHeight - foot, margin: parseFloat(getComputedStyle(card).marginBottom), gutter, height, end });
 }
 
 // Where in the row at an index a click on the middle of its text puts the

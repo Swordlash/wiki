@@ -88,6 +88,17 @@ parsing = describe "Wiki.App.View.Preview's parse of its draft" $ do
     fresh `shouldSatisfy` (> 100 * again)
     (forced (reparsed typed kept) > 0) `shouldBe` True
 
+  it "finds the slides' lines, which the cursor's slide is looked up in, in the parse the deck is cut from: no second parse" $ do
+    let kept = parse longDeck
+    _ <- evaluate (forced kept)
+    -- The lines read after the deck: what is left of the work, the parse
+    -- done. A parse of its own would cost as much as the parse forced
+    -- above, over 100 MB natively.
+    whole <- allocated (forced (parse (longDeck <> "\n")))
+    lines' <- allocated (length kept.spans)
+    length kept.spans `shouldBe` 61
+    lines' `shouldSatisfy` (< whole `div` 4)
+
 -- | The bytes allocated in forcing a value: what its work costs, counted
 -- rather than timed.
 allocated :: Int -> IO Int64

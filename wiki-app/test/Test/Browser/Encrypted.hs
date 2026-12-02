@@ -58,6 +58,7 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as T
 import Data.Time (fromGregorian)
+import Data.Time.Calendar.Month qualified as Time
 import Data.Time.Format.ISO8601 (iso8601Show)
 import GHC.Clock (getMonotonicTime)
 import GHC.Conc (ThreadStatus (..), threadStatus)
@@ -101,6 +102,7 @@ import Wiki.App.Route qualified as R
 import Wiki.Core.Access (Access (..))
 import Wiki.Core.Anchor (Anchor (..))
 import Wiki.Core.Attachment (Attachment (..), FileName (..), MimeType (..))
+import Wiki.Core.Budget qualified as Budget
 import Wiki.Core.Comment (Comment (..), Thread (..))
 import Wiki.Core.Encrypted (ChainProblem (..), Kept (..), Seen (..), encryptedPageTitle)
 import Wiki.Core.Export (readArchive)
@@ -313,6 +315,28 @@ spec m = readsOnce Quiet $ do
     (readBack.title, readBack.parent, readBack.body) `shouldBe` ("Rainy month", Just sheet.id, "| Bread at the market |\n| Milk from the farm |\n")
     stored <- unsafeIOToPageM (fromJSText <$> js_stored)
     filter (`T.isInfixOf` stored) ["Bread at the market", "Milk from the farm", "Rainy month", "Household costs"] `shouldBe` []
+
+  -- The host's write of exactly one page ('Exactly'), as a budget's
+  -- correction of a row writes it: the second of two equal rows written
+  -- again ("Wiki.Core.Budget"'s 'Budget.replaceRow'), the save sealed in
+  -- the browser.
+  it "corrects a row of a month's page under a budget's sheet in an encrypted space through the host, on exactly that page, sealed, and reads it back" $ runPage $ do
+    env <- encryptedSpace "user-admin"
+    void (ok =<< run env (encryptSpace secret.id))
+    sheet <- ok =<< run env (createPageOf Kind.budgetKind secret.id Nothing "Household costs" "Our household.\n")
+    let ref = PageRef {space = secret.id, path = [sheet.slug], page = sheet.id, route = R.Page [secretSlug] [sheet.slug]}
+        header = "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n"
+        bread = "| 3 | food | 4.00 |  | Bread at the market |"
+        november = Time.YearMonth 2026 11
+        milk = Budget.Expense (fromGregorian 2026 11 4) "food" 450 Budget.Unknown "Milk from the farm" []
+    month <- ok =<< run env (createPage secret.id (Just sheet.id) "2026-11" (header <> bread <> "\n" <> bread <> "\n"))
+    let correct = PageWrite {title = "2026-11", target = Exactly month.id, change = \_ text -> first (Budget.writeErrorText november) (maybe (Left Budget.RowGone) (Budget.replaceRow Budget.defaultSettings november (Budget.RowKey bread 1) milk) text)}
+    (saved, path) <- ok =<< run env (writeUnder Kind.budgetKind ref correct)
+    saved.id `shouldBe` month.id
+    readBack <- ok =<< run env (getPage secret.id path)
+    readBack.body `shouldBe` header <> bread <> "\n| 2026-11-04 | food | 4.50 |  | Milk from the farm |\n"
+    stored <- unsafeIOToPageM (fromJSText <$> js_stored)
+    filter (`T.isInfixOf` stored) ["Bread at the market", "Milk from the farm"] `shouldBe` []
 
   it "gives a second member the key through a pending grant, when a member opens the space" $ runPage $ do
     env <- encryptedSpace "user-admin"

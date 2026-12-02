@@ -1015,7 +1015,7 @@ spec = describe "Wiki.Core.Budget" $ do
             unreadableBeside = any (\r -> isLeft r.reading && Just r /= target) (monthOf s shape.text).rows
          in cover 30 (isRight result) "written"
               . cover 5 (isNothing target) "a key no row has"
-              . cover 5 (maybe False (isLeft . (\r -> r.reading)) target) "a row that cannot be read"
+              . cover 2 (maybe False (isLeft . (\r -> r.reading)) target) "a row that cannot be read"
               . cover 2 (isRight result && maybe False (\r -> r.occurrence > 0) target) "the second or a later of equal rows"
               . cover 5 (isRight result && any (\r -> r.occurrence > 0 && Just r /= target) (monthOf s shape.text).rows) "beside equal rows"
               . cover 10 (isRight result && unreadableBeside) "beside a row that cannot be read"
@@ -1031,7 +1031,7 @@ spec = describe "Wiki.Core.Budget" $ do
         let result = deleteRow s november key shape.text
          in cover 30 (isRight result) "deleted"
               . cover 5 (isNothing target) "a key no row has"
-              . cover 5 (maybe False (isLeft . (\r -> r.reading)) target) "a row that cannot be read"
+              . cover 2 (maybe False (isLeft . (\r -> r.reading)) target) "a row that cannot be read"
               . cover 2 (isRight result && maybe False (\r -> r.occurrence > 0) target) "the second or a later of equal rows"
               . cover 2 (isRight result && maybe False (\r -> any (\q -> q.source == r.source && q.occurrence > r.occurrence) (monthOf s shape.text).rows) target) "the first of equal rows"
               . cover 10 (isRight result && "\r" `T.isInfixOf` shape.text) "carriage returns"

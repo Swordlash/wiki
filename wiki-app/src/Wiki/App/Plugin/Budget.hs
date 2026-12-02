@@ -560,9 +560,11 @@ surface =
         -- in place of its buttons.
         expenseRow mayChange l r e = case model.open of
           Just o
-            | o.row.page == l.page && o.row.key == rowKey r -> case o.asking of
-                M.Editing -> editRow o
-                M.Deleting -> cellsOf e [deleteQuestion o]
+            | mayChange
+            , o.row.page == l.page && o.row.key == rowKey r ->
+                case o.asking of
+                  M.Editing -> editRow o
+                  M.Deleting -> cellsOf e [deleteQuestion o]
           _ -> cellsOf e [rowButtons l r | mayChange]
         cellsOf e actions =
           [hh|

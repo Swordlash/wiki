@@ -1,6 +1,6 @@
 ---
 pr: 424
-title: The cursor and the selection in a presentation's slides, and a preview that kept resizing
+title: The cursor and selection in a slide's text; a preview that kept resizing
 ---
 
 ## Bug fixes

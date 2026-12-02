@@ -2063,6 +2063,15 @@ const rowAtPosition = (state, at) => {
 
 // The master's transaction for a row's: the same changes, selection, user
 // event and history boundary, moved to where the row starts in the master.
+//
+// A click's selection ("select.pointer") goes to the master as a plain
+// "select". CodeMirror writes the page's selection into a view that is
+// told of a click's selection, even a view without the focus, since a
+// click means that view is where the caret goes. In the master, which is
+// hidden slide by slide, that took the page's selection away from the
+// row that was clicked: the row kept the focus, but no caret was drawn
+// in it, and a key typed went where the master had put the selection.
+// "select" is still a selection to the master's history.
 const forwarded = (key, offset, tr) => {
   const changes = [];
   tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
@@ -2070,7 +2079,7 @@ const forwarded = (key, offset, tr) => {
   });
   const annotations = [rowOf.of(key)];
   const userEvent = tr.annotation(Transaction.userEvent);
-  if (userEvent !== undefined) annotations.push(Transaction.userEvent.of(userEvent));
+  if (userEvent !== undefined) annotations.push(Transaction.userEvent.of(tr.isUserEvent("select.pointer") ? "select" : userEvent));
   const isolated = tr.annotation(isolateHistory);
   if (isolated !== undefined) annotations.push(isolateHistory.of(isolated));
   if (tr.annotation(Transaction.addToHistory) === false) annotations.push(Transaction.addToHistory.of(false));

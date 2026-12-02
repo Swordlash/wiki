@@ -127,6 +127,146 @@ function wiki_test_slide_row_cursor_seen(index) {
   return at.top >= 0 && at.bottom <= window.innerHeight;
 }
 
+// What a reader sees of the caret in the row at an index, as JSON {focus,
+// head, faults}: whether the row's text has the browser's focus, where the
+// row's selection ends (UTF-16 units: the tests click in ASCII), and what
+// keeps the caret from being drawn there, [] when nothing does. The rows'
+// editors have no drawSelection, so the caret is the browser's own: drawn
+// in the element with the focus, at the page's selection, which must be
+// one collapsed point at the editor's cursor, with a box of some height
+// inside the row's text and the window, in a colour that is not
+// transparent, in an element that is visible.
+function wiki_test_slide_row_caret(index) {
+  const view = wikiTestSlideRow(index)?.view;
+  if (!view) return JSON.stringify({ focus: false, head: -1, faults: ["no editor"] });
+  const faults = [];
+  const focus = document.activeElement === view.contentDOM;
+  if (!focus) faults.push("the text does not have the focus");
+  const head = view.state.selection.main.head;
+  const selection = getSelection();
+  if (selection.rangeCount === 0) faults.push("the page has no selection");
+  else {
+    if (!selection.isCollapsed) faults.push("the page's selection is not a point");
+    if (!view.contentDOM.contains(selection.focusNode)) faults.push("the page's selection is outside the text");
+    else {
+      const at = view.posAtDOM(selection.focusNode, selection.focusOffset);
+      if (at !== head) faults.push(`the page's selection is at ${at}, the editor's cursor at ${head}`);
+      const range = selection.getRangeAt(0);
+      // A point in an empty line is a place in an element, which has no
+      // box of its own: the caret is drawn where CodeMirror says the
+      // cursor is.
+      const box = [...range.getClientRects()][0] ?? view.coordsAtPos(head) ?? range.getBoundingClientRect();
+      const frame = view.scrollDOM.getBoundingClientRect();
+      if (!(box.height > 0)) faults.push(`the caret's box is ${box.width}x${box.height}`);
+      else if (box.top < frame.top - 1 || box.bottom > frame.bottom + 1 || box.left < frame.left - 1 || box.right > frame.right + 1) faults.push("the caret is outside the row's text");
+      else if (box.top < 0 || box.bottom > window.innerHeight) faults.push("the caret is outside the window");
+    }
+  }
+  const style = getComputedStyle(view.contentDOM);
+  if (style.caretColor === "transparent" || /rgba\(.*,\s*0\)$/.test(style.caretColor)) faults.push(`the caret's colour is ${style.caretColor}`);
+  if (style.visibility !== "visible") faults.push(`the text's visibility is ${style.visibility}`);
+  for (let element = view.contentDOM; element !== null; element = element.parentElement) {
+    const around = getComputedStyle(element);
+    if (around.display === "none" || Number(around.opacity) === 0) faults.push(`${element.className || element.tagName} is not shown`);
+  }
+  return JSON.stringify({ focus, head, faults });
+}
+
+// Where in the row at an index a click on the middle of its text puts the
+// cursor, as the row's CodeMirror reads that point (UTF-16 units: the
+// tests click in ASCII); -1 without the row.
+function wiki_test_slide_row_middle(index) {
+  const view = wikiTestSlideRow(index)?.view;
+  if (!view) return -1;
+  const box = view.contentDOM.getBoundingClientRect();
+  return view.posAtCoords({ x: box.left + box.width / 2, y: box.top + box.height / 2 }) ?? -1;
+}
+
+// The CodeMirror whose text a selector finds: a row's, or the editor's
+// own (the master).
+function wikiTestViewOf(selector) {
+  const content = document.querySelector(selector);
+  return content?.closest(".slide-row-body")?.wikiRow?.view ?? content?.closest(".editor-cm")?.wikiEditor?.view ?? null;
+}
+
+// A CodeMirror's selection and the page's selection in its text, which is
+// what the browser draws: [anchor, head], or null for the page's
+// selection when it is not in that text. UTF-16 units: the tests select
+// ASCII.
+function wikiTestSelectionIn(view) {
+  const { anchor, head } = view.state.selection.main;
+  const page = getSelection();
+  const inside = page.rangeCount > 0 && view.contentDOM.contains(page.anchorNode) && view.contentDOM.contains(page.focusNode);
+  const drawn = inside ? [view.posAtDOM(page.anchorNode, page.anchorOffset), view.posAtDOM(page.focusNode, page.focusOffset)] : null;
+  return { selection: [anchor, head], drawn };
+}
+
+// The selection of the CodeMirror a selector finds, as JSON {selection,
+// drawn}; {} without one.
+function wiki_test_cm_selection(selector) {
+  const view = wikiTestViewOf(selector);
+  return JSON.stringify(view ? wikiTestSelectionIn(view) : {});
+}
+
+// A drag of the mouse in the text of the CodeMirror a selector finds, from
+// past the end of the line `from` is at the end of to past the end of the
+// line `to` is at the end of, in `steps` moves: a press, the moves and the
+// release, each dispatched and its listeners run (CodeMirror's, and what
+// our code does in answer) before the next. After each, the selection and
+// what is drawn of it are kept, and given as JSON [{selection, drawn}];
+// [] when a place is not in sight. The test's driver drags from one
+// element to another, and CodeMirror draws its lines again as the press
+// selects, taking off the mark by which the driver finds the element it
+// drags to.
+function wiki_test_cm_drag(selector, from, to, steps) {
+  const view = wikiTestViewOf(selector);
+  const start = view?.coordsAtPos(from);
+  const end = view?.coordsAtPos(to);
+  if (!start || !end) return "[]";
+  const point = (box) => ({ x: box.right + 20, y: (box.top + box.bottom) / 2 });
+  const a = point(start);
+  const b = point(end);
+  const target = document.elementFromPoint(a.x, a.y);
+  if (!target || !view.contentDOM.contains(target)) return "[]";
+  const event = (type, at, buttons) =>
+    new MouseEvent(type, { bubbles: true, cancelable: true, composed: true, view: window, clientX: at.x, clientY: at.y, button: 0, buttons, detail: 1 });
+  const samples = [];
+  target.dispatchEvent(event("mousedown", a, 1));
+  samples.push(wikiTestSelectionIn(view));
+  for (let i = 1; i <= steps; i++) {
+    const at = { x: a.x + ((b.x - a.x) * i) / steps, y: a.y + ((b.y - a.y) * i) / steps };
+    (document.elementFromPoint(at.x, at.y) ?? document).dispatchEvent(event("mousemove", at, 1));
+    samples.push(wikiTestSelectionIn(view));
+  }
+  (document.elementFromPoint(b.x, b.y) ?? document).dispatchEvent(event("mouseup", b, 0));
+  samples.push(wikiTestSelectionIn(view));
+  return JSON.stringify(samples);
+}
+
+// A double click on the middle of the first `word` in the text of the
+// CodeMirror a selector finds: the mouse's events of two presses at one
+// place, the second with a detail of 2, which is what CodeMirror reads to
+// select a word. The test's driver has no double click. Whether the word
+// was there to click.
+function wiki_test_cm_double_click(selector, word) {
+  const view = wikiTestViewOf(selector);
+  const at = view?.state.doc.toString().indexOf(word) ?? -1;
+  const box = at < 0 ? null : view.coordsAtPos(at + Math.floor(word.length / 2));
+  if (!box) return false;
+  const x = box.left + 1;
+  const y = (box.top + box.bottom) / 2;
+  const target = document.elementFromPoint(x, y);
+  if (!target || !view.contentDOM.contains(target)) return false;
+  const init = (detail, buttons) => ({ bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, button: 0, buttons, detail });
+  for (const detail of [1, 2]) {
+    target.dispatchEvent(new MouseEvent("mousedown", init(detail, 1)));
+    target.dispatchEvent(new MouseEvent("mouseup", init(detail, 0)));
+    target.dispatchEvent(new MouseEvent("click", init(detail, 0)));
+  }
+  target.dispatchEvent(new MouseEvent("dblclick", init(2, 0)));
+  return true;
+}
+
 // What the slide mode must always hold, checked in the page once it is
 // quiet: "" when it holds, else what does not. The rows' ranges tile the
 // master's text with a line break between each two; every open row's

@@ -53,6 +53,11 @@ $( browserJS
      , ("js_master_problems", "wiki_test_master_problems", Safe, [t|IO ()|])
      , ("js_publications", "wiki_test_publications", Safe, [t|IO Int|])
      , ("js_row_cursor_seen", "wiki_test_slide_row_cursor_seen", Safe, [t|Int -> IO Bool|])
+     , ("js_row_caret", "wiki_test_slide_row_caret", Safe, [t|Int -> IO JSText|])
+     , ("js_row_middle", "wiki_test_slide_row_middle", Safe, [t|Int -> IO Int|])
+     , ("js_cm_selection", "wiki_test_cm_selection", Safe, [t|JSText -> IO JSText|])
+     , ("js_cm_drag", "wiki_test_cm_drag", Safe, [t|JSText -> Int -> Int -> Int -> IO JSText|])
+     , ("js_cm_double_click", "wiki_test_cm_double_click", Safe, [t|JSText -> JSText -> IO Bool|])
      , ("js_drop_filePromise", "wiki_test_drop_file", Safe, [t|JSText -> JSText -> JSText -> JSText -> IO (Promise ())|])
      , ("js_pastePromise", "wiki_test_paste", Safe, [t|JSText -> JSText -> JSText -> JSText -> JSText -> IO (Promise Bool)|])
      , ("js_row_text", "wiki_test_slide_row_text", Safe, [t|Int -> IO JSText|])
@@ -1293,6 +1298,68 @@ spec m = readsOnce Idle $ do
     waitQuiet
     markdown ui `shouldReturn` typed <> "g"
 
+  -- WP5.145: a click in a row's text left the row with the focus and no
+  -- caret drawn, until an arrow key moved it. The row sent the click's
+  -- selection on to the hidden editor marked as a click's, and CodeMirror
+  -- wrote the page's selection into that editor's own hidden text. A key
+  -- typed then went where that editor put it, and a click in a row without
+  -- the focus did not move the row's cursor. Each click is a real click of
+  -- the driver's pointer, on the middle of the row's text, which is where
+  -- the cursor must go: the driver marks the element it clicks with an
+  -- attribute, and CodeMirror takes such an attribute off a line it draws
+  -- again, as any change of the row's selection makes it, but not off the
+  -- text's own element.
+  it "draws the caret where a click puts it in a row's text: in a row a click on its header opened, again in that row, and in another open row" $ runPage $ do
+    (ui, _) <- openDeck deck
+    openTitles ui `shouldReturn` ["Deck"]
+    -- A closed row opened by its header, the way a reader opens it; its
+    -- CodeMirror comes once the program is quiet. The header keeps the
+    -- focus, so that the keys can open and close it; then a click in the
+    -- row's text.
+    rowHeader ui "Two" >>= click
+    waitQuiet
+    middle <- rowMiddle 2
+    middle `shouldSatisfy` (> 0)
+    rowContent ui "Two" >>= click
+    rowCaret 2 `shouldReturn` Caret {focus = True, head = middle, faults = []}
+    -- A click in the row that has the focus, the cursor moved away first.
+    press "Control+Home"
+    (\c -> c.head) <$> rowCaret 2 `shouldReturn` 0
+    rowContent ui "Two" >>= click
+    rowCaret 2 `shouldReturn` Caret {focus = True, head = middle, faults = []}
+    press "X"
+    let typed = insertAt (twoStart + middle) "X" deck
+    markdown ui `shouldReturn` typed
+    -- A click in another open row while this one has the focus.
+    deckMiddle <- rowMiddle 0
+    rowContent ui "Deck" >>= click
+    rowCaret 0 `shouldReturn` Caret {focus = True, head = deckMiddle, faults = []}
+    press "Y"
+    markdown ui `shouldReturn` insertAt deckMiddle "Y" typed
+
+  -- The same fault, seen with the pointer's other ways of selecting: a
+  -- double click's word was selected in the row but not drawn, and a drag
+  -- drew nothing while it lasted and ended with the cursor somewhere else.
+  -- The editor's own CodeMirror, of a document or of a presentation in the
+  -- raw Markdown, never had it; the two examples after this one say so.
+  it "selects a word on a double click and a range dragged with the pointer in a row, and draws them" $ runPage $ do
+    (ui, _) <- openDeck deck
+    rowHeader ui "Two" >>= click
+    waitQuiet
+    selectsByPointer ".editor-slides > li:nth-child(3) .cm-content" "Second" (8, 14) (T.length "## Two", T.length "## Two\n\nSecond.")
+
+  it "selects a word on a double click and a range dragged with the pointer in a document's editor, and draws them" $ runPage $ do
+    (ui, _) <- startWith m (Just "user-editor") helloEditor
+    waitQuiet
+    setMarkdown ui deck
+    selectsByPointer masterText "Second" (secondStart, secondStart + 6) (twoStart + T.length "## Two", secondStart + T.length "Second.")
+
+  it "selects a word on a double click and a range dragged with the pointer in a presentation's raw Markdown, and draws them" $ runPage $ do
+    (ui, _) <- openDeck deck
+    modeButton ui "Raw" >>= click
+    waitQuiet
+    selectsByPointer masterText "Second" (secondStart, secondStart + 6) (twoStart + T.length "## Two", secondStart + T.length "Second.")
+
   -- The editor's search over the whole text (WP5.103b), slide by slide.
   it "searches the whole presentation from a row with Ctrl+F: the closed rows' headers count their matches, Enter opens the closed row of the next with it selected and in sight, the rows open before stay open, and Escape gives the focus to the match, past an emoji" $ runPage $ do
     (ui, _) <- openDeck searchDeck
@@ -2130,6 +2197,16 @@ spec m = readsOnce Idle $ do
 deck :: Text
 deck = T.intercalate "\n" ["# Deck", "", "By me.", "", "## One", "", "First.", "", "## Two", "", "Second.", "", "## Three", "", "Third."]
 
+-- | Where the line "## Two" and the line "Second." start in 'deck'.
+twoStart, secondStart :: Int
+twoStart = T.length (fst (T.breakOn "## Two" deck))
+secondStart = T.length (fst (T.breakOn "Second." deck))
+
+-- | The text of the editor's own CodeMirror, the master, which is the
+-- text a document or the raw Markdown shows.
+masterText :: Text
+masterText = ".editor-cm:not(.slide-row-body) .cm-content"
+
 -- | A presentation of twelve short slides of eight lines, each its
 -- heading, a paragraph of five lines and a blank line: each fits.
 shortDeck :: Text
@@ -2366,6 +2443,74 @@ rowHeader ui title = do
   rows <- findAll ui ".editor-slides .slide-row"
   named <- filterM (\r -> (== title) <$> (findIn r ".slide-row-title" >>= textContent)) rows
   maybe (expectationFailure ("no row " <> title)) (`findIn` ".slide-row-toggle") (head named)
+
+-- | Where in the row at an index a click on the middle of its text puts
+-- the cursor, as the row's CodeMirror reads that point
+-- (test-slides.js's wiki_test_slide_row_middle); -1 without the row.
+rowMiddle :: Int -> PageM s Int
+rowMiddle i = unsafeIOToPageM (js_row_middle i)
+
+-- | 'Caret' is what a reader sees of the caret in a row
+-- (test-slides.js's wiki_test_slide_row_caret): whether the row's text
+-- has the focus, where its cursor is, and what keeps the caret from being
+-- drawn there.
+data Caret = Caret {focus :: Bool, head :: Int, faults :: [Text]}
+  deriving stock (Eq, Show)
+
+instance FromJSON Caret where
+  parseJSON = withObject "Caret" $ \o -> Caret <$> o .: "focus" <*> o .: "head" <*> o .: "faults"
+
+rowCaret :: Int -> PageM s Caret
+rowCaret i = do
+  json <- unsafeIOToPageM (fromJSText <$> js_row_caret i)
+  maybe (expectationFailure ("no caret read: " <> toS json)) pure (decodeStrict (encodeUtf8 json))
+
+-- | 'Shown' is a CodeMirror's selection, anchor and head, and the page's
+-- selection in its text, which is what the browser draws: nothing when
+-- the page's selection is elsewhere.
+data Shown = Shown {selection :: (Int, Int), drawn :: Maybe (Int, Int)}
+  deriving stock (Eq, Show)
+
+instance FromJSON Shown where
+  parseJSON = withObject "Shown" $ \o -> do
+    selection <- pair =<< o .: "selection"
+    drawn <- traverse pair =<< o .:? "drawn"
+    pure Shown {selection, drawn}
+    where
+      pair :: [Int] -> Parser (Int, Int)
+      pair = \case
+        [a, b] -> pure (a, b)
+        _ -> empty
+
+-- | What is selected and drawn in the CodeMirror whose text a selector
+-- finds.
+shownIn :: Text -> PageM s Shown
+shownIn content = do
+  json <- unsafeIOToPageM (fromJSText <$> js_cm_selection (toJSText content))
+  maybe (expectationFailure ("no CodeMirror at " <> toS content <> ": " <> toS json)) pure (decodeStrict (encodeUtf8 json))
+
+-- | A double click on a word in the CodeMirror whose text a selector finds
+-- selects that word, and the browser draws it; and a drag of the mouse
+-- from past the end of one line to past the end of a line below
+-- (test-slides.js's wiki_test_cm_drag) selects from the one line's end to
+-- the other's, drawn too. After the press and after every move and the
+-- release, the selection was anchored where the press was, was drawn as
+-- it was, and its head never went back. The word's range and the drag's
+-- are given in the CodeMirror's own positions, the drag's from line end
+-- to line end.
+selectsByPointer :: Text -> Text -> (Int, Int) -> (Int, Int) -> PageM s ()
+selectsByPointer content word wordRange dragged = do
+  perform (js_cm_double_click (toJSText content) (toJSText word)) `shouldReturn` True
+  shownIn content `shouldReturn` Shown {selection = wordRange, drawn = Just wordRange}
+  json <- perform (fromJSText <$> js_cm_drag (toJSText content) (fst dragged) (snd dragged) 8)
+  samples :: [Shown] <- maybe (expectationFailure ("no samples: " <> toS json)) pure (decodeStrict (encodeUtf8 json))
+  -- The press, the eight moves and the release.
+  length samples `shouldBe` 10
+  [s | s <- samples, fst s.selection /= fst dragged || s.drawn /= Just s.selection] `shouldBe` []
+  let heads = [snd s.selection | s <- samples]
+  and (zipWith (<=) heads (drop 1 heads)) `shouldBe` True
+  -- And once the program has answered the drag.
+  shownIn content `shouldReturn` Shown {selection = dragged, drawn = Just dragged}
 
 -- | What one types into in the open row with this title. A row opened
 -- gets its CodeMirror once the program is quiet ('openRowContent'): read

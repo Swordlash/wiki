@@ -96,6 +96,7 @@ import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Encrypted (keepSeen, seenOf)
 import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Plugin (PageText (..), PageWrite (..), Target (..))
+import Wiki.App.Plugin.Budget.Machine qualified as M
 import Wiki.App.Plugin.Host (ownSetTasks, writeUnder)
 import Wiki.App.Plugin.Host.Ref (PageRef (..))
 import Wiki.App.Route qualified as R
@@ -318,8 +319,9 @@ spec m = readsOnce Quiet $ do
 
   -- The host's write of exactly one page ('Exactly'), as a budget's
   -- correction of a row writes it: the second of two equal rows written
-  -- again ("Wiki.Core.Budget"'s 'Budget.replaceRow'), the save sealed in
-  -- the browser.
+  -- again, bound to the text read through the sealed route
+  -- ("Wiki.App.Plugin.Budget.Machine"'s 'M.rowChange'), the save sealed
+  -- in the browser.
   it "corrects a row of a month's page under a budget's sheet in an encrypted space through the host, on exactly that page, sealed, and reads it back" $ runPage $ do
     env <- encryptedSpace "user-admin"
     void (ok =<< run env (encryptSpace secret.id))
@@ -330,7 +332,9 @@ spec m = readsOnce Quiet $ do
         november = Time.YearMonth 2026 11
         milk = Budget.Expense (fromGregorian 2026 11 4) "food" 450 Budget.Unknown "Milk from the farm" []
     month <- ok =<< run env (createPage secret.id (Just sheet.id) "2026-11" (header <> bread <> "\n" <> bread <> "\n"))
-    let correct = PageWrite {title = "2026-11", target = Exactly month.id, change = \_ text -> first (Budget.writeErrorText november) (maybe (Left Budget.RowGone) (Budget.replaceRow Budget.defaultSettings november (Budget.RowKey bread 1 2) milk) text)}
+    seen <- ok =<< run env (getPage secret.id [sheet.slug, month.slug])
+    let row = M.RowRef {page = month.id, month = november, key = Budget.RowKey bread 1 2, text = seen.body, settings = Budget.defaultSettings}
+        correct = PageWrite {title = "2026-11", target = Exactly month.id, change = \sheetText text -> M.rowChange row (Just milk) (Budget.readSettings sheetText) text}
     (saved, path) <- ok =<< run env (writeUnder Kind.budgetKind ref correct)
     saved.id `shouldBe` month.id
     readBack <- ok =<< run env (getPage secret.id path)

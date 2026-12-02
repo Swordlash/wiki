@@ -537,7 +537,7 @@ data Model c = Model
   -- ^ The page of the write out for a reader or a sheet before
   -- ('writeAway'), when that write is a correction or a delete: its rows
   -- are not offered until it answers, and the page is read again then,
-  -- since the write may move the keys of its rows (rule 2).
+  -- since the write may have changed its text (rule 2).
   , open :: Maybe Open
   -- ^ The row the reader opened to correct or delete, if any.
   , nextOpen :: Int
@@ -721,16 +721,16 @@ stepOnly event model = case event of
   Submitted expense -> queued expense Append model
   Wrote ticket answer
     -- The write out for a reader or a sheet before: the turn is free. A
-    -- correction or a delete may have moved the keys of its page's rows:
-    -- the page is read again, the reads before dropped, still in flight.
+    -- correction or a delete may have changed its page's text: the page
+    -- is read again, the reads before dropped, still in flight.
     | model.writeAway == Just ticket ->
         fill (readAgain (maybe Set.empty Set.singleton model.awayPage) model {writeAway = Nothing, awayPage = Nothing})
     | otherwise -> case find (\a -> a.ticket == ticket && a.state == Sending) model.adding of
         Nothing -> (model, [])
         Just a -> case answer of
           -- An add refused changed no page. A correction or a delete refused
-          -- may have been refused because its row changed: its page is
-          -- read again (rule 3).
+          -- may have been refused because its page changed since its read:
+          -- its page is read again (rule 3).
           Left why@(Refused _) -> case rowOf a.change of
             Nothing -> fill (setState ticket (NotAdded why) model)
             Just r -> fill (readAgain (Set.singleton r.page) (setState ticket (NotAdded why) model))

@@ -1239,8 +1239,8 @@ spec = describe "a budget's sheet" $ do
         heldOf w gate `shouldReturn` ["2026-12"]
         answerHeld w gate
         quiet
-        -- Read again, the page's rows are offered: their keys are of a read
-        -- asked after the write. The lost one stays until discarded.
+        -- Read again, the page's rows are offered: a correction is bound to
+        -- a read asked after the write. The lost one stays until discarded.
         length <$> findAll view ".budget-edit-button" `shouldReturn` 3
         isJust <$> find view ".budget-unconfirmed" `shouldReturn` True
         map (\h -> h.asked) <$> held writes `shouldReturn` []

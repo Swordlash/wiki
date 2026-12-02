@@ -59,6 +59,8 @@
 -- page the input does not list, a write's answer a page it lists at
 -- another address, or an add's answer is lost; a refused correction or
 -- delete has the read kept of its page dropped, so that it is read again.
+-- A correction or a delete is bound to the text its row was read from,
+-- and the second property checks it against the server.
 -- Once the events stop and every write and read has answered, nothing is
 -- being added but what was refused or unconfirmed, and after the last
 -- list every page the input lists is read at the address it gives.
@@ -121,14 +123,21 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
 
   -- The corrections and the deletes, on pages with equal rows, against the
   -- same model of the server, in which someone else may correct or delete
-  -- the row the reader has open or asked to change. Every check of the
-  -- property above holds here too; and the rules of rows (the machine's
-  -- header): a correction or a delete changes the key's row or is refused,
-  -- never another line; its key comes from a read after which no write of
-  -- the reader's moved it; a row opens only from a read held, on a page
-  -- whose rows are offered; an open row closes, saying why, when its page
-  -- no longer holds it; the rows shown never come from the writes asked;
-  -- a lost correction or delete is never sent again.
+  -- the row the reader has open or asked to change, delete it and add an
+  -- identical line, or swap two headers, and the sheet's settings may
+  -- change. Every check of the property above holds here too; and the
+  -- rules of rows (the machine's header): every correction or delete the
+  -- server applies is applied to the text its row was read from, under
+  -- the settings of that read, by the test's own record of the reads, and
+  -- changes the key's row and no other line; on that text it is never
+  -- refused as a changed page; a row opens only from a read held, on a
+  -- page whose rows are offered, bound to that read; no write of the
+  -- reader's to a page, an add included, is unsettled while its rows are
+  -- offered; a refused one offers Try again exactly while the read held
+  -- of its page is the one it is bound to; an open row closes, saying
+  -- why, when the read held of its page is not its read; the rows shown
+  -- never come from the writes asked; a lost correction or delete is
+  -- never sent again.
   modifyMaxSuccess (const 200) . prop "corrects or deletes the row the reader opened, or refuses, over any order of clicks, answers and changes by others" $
     forAll (scale (* 2) (listOf genEditMove)) $ \moves ->
       let played = foldl' play (startWith (serverOf editPages startSettings)) moves
@@ -884,7 +893,8 @@ genMove =
 -- reader's clicks on rows, saves, confirmations and cancels, answers of
 -- reads and writes (made, refused, or lost after or before the write ran),
 -- someone else correcting or deleting the row the reader has open or asked
--- to change, and the list read again; and, more rarely, the moves of the
+-- to change, deleting it and adding an identical line, or swapping two
+-- headers on its page, and the list read again; and, more rarely, the moves of the
 -- first property that change the input, the view or the pages.
 genEditMove :: Gen Move
 genEditMove =

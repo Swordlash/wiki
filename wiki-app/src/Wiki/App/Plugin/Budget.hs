@@ -425,8 +425,8 @@ surface =
         -- it may have written. An add has "Add again" and "Discard" then,
         -- and while the sheet lists no page for its month, says so (the
         -- write may have made one, and the pages are listed again). A
-        -- correction or a delete has "Discard" only: sent again, with two
-        -- equal rows on the page, it would change the other one. Its place
+        -- correction or a delete has "Discard" only: the page, read again,
+        -- shows whether it was made (the machine's rule 5). Its place
         -- is there with no write too, so that the list coming or going
         -- moves none of the sheet's elements after it: a form open in the
         -- list of expenses keeps what was typed in it.

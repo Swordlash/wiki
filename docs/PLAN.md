@@ -3869,6 +3869,15 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   inside the box, and takes a page of its own outside it (older than
   the package); a slide that refers to footnotes 1 and 3 shows them
   numbered 1 and 2.
+- **The budget machine's property failed once in CI (2026-12-02, run
+  46942093069, seed 960305402, on #416's branch).** "Corrects or
+  deletes the row the reader opened, or refuses": the check that the
+  host is asked to list the pages again exactly when the rule says
+  found 0 where it expected 1 after a `Wrote`. The machine or the
+  property's model is wrong for a case the moves added on 2026-12-02
+  now reach; a builder is finding which (branch
+  `budget-machine-list-again`). Until it is fixed, a red `native (unit)`
+  with that property's name is this, and is not re-run to green.
 - **The shell's `arrive` waits between taking a route and showing it
   (found in #413's rounds 4 and 5, 2026-12-02; older than budgets).**
   `arrive` ends the preload and asks the gates, each in `H.async`,

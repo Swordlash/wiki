@@ -3480,9 +3480,12 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   window gives it to the same `Preview.component`; a message without
   the field (an editor's tab loaded before the change) reads as before;
   until the editor speaks, the page as saved is shown as the whole deck
-  when its kind is a presentation. The window follows the cursor to its
-  slide as it follows a line of a document. No "Contents" panel beside
-  a deck. Nothing else of the window changes (an encrypted space's
+  when its kind is a presentation. With one slide shown, the slide is
+  the cursor's, worked out by the window from the text and the cursor's
+  line of the message it draws. With the whole deck shown, nothing
+  scrolls to the cursor's slide yet, in the window or in the editor's
+  own pane (a deck's cards carry no line marks for `followLine`): that
+  follow, for both, is WP5.145's. No "Contents" panel beside a deck. Nothing else of the window changes (an encrypted space's
   rule, the attachments, the width's switch). Accepted from the start:
   no viewer's controls (keys, full screen) in the window; whether a
   slide fits is measured by the editor's own preview only.

@@ -28,6 +28,7 @@ passed=0
 
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 assert_contains() { grep -F -- "$2" "$1" >/dev/null || fail "$1 lacks: $2"; }
+assert_lacks() { if grep -F -- "$2" "$1" >/dev/null; then fail "$1 has: $2"; fi; }
 pass() { passed=$((passed + 1)); printf 'ok %s - %s\n' "$passed" "$*"; }
 # The line number of the first line containing a string, for order checks.
 line_of() { grep -n -F -- "$2" "$1" | head -n 1 | cut -d: -f1; }
@@ -73,17 +74,39 @@ case $name in
   cabal)
     case $1 in
       --numeric-version) printf '%s\n' "${CABAL_REPORT:-3.16.1.0}" ;;
-      path) printf '%s/index\n' "$HOME" ;;
+      path)
+        # As cabal path below a cabal.project whose git packages a proxy
+        # refuses to clone.
+        # Without -z (--ignore-project) it would read a project above
+        # the toolchain's directory, so the bootstrap must give it.
+        case " $* " in
+          *' -z '*) ;;
+          *) printf 'unexpected cabal %s (without -z)\n' "$*" >>"$EVENTS"; exit 91 ;;
+        esac
+        if [ -n "${FAKE_CABAL_PATH_FAIL:-}" ]; then
+          printf "fatal: unable to access 'https://github.com/example/package/': CONNECT tunnel failed, response 403\n" >&2
+          exit 128
+        fi
+        printf '%s/index\n' "$HOME" ;;
+      list-bin) printf '%s/maker-not-built/maker\n' "$HOME" ;;
       user-config)
         # As cabal user-config init writes its default configuration.
         printf 'cabal %s CABAL_DIR=%s\n' "$*" "${CABAL_DIR:-}" >>"$EVENTS"
         mkdir -p "$CABAL_DIR"
         printf -- '-- This is the configuration file for the cabal command line tool.\nrepository hackage.haskell.org\n  url: http://hackage.haskell.org/\n  -- secure: True\n  -- root-keys:\n\n-- ignore-expiry: False\njobs: $ncpus\n' >"$CABAL_DIR/config" ;;
-      build | test) printf 'cabal'; printf ' <%s>' "$@"; printf '\n' ;;
+      build | test)
+        printf 'cabal'; printf ' <%s>' "$@"; printf '\n'
+        if [ -n "${FAKE_CABAL_BUILD_FAIL:-}" ]; then
+          printf "Error: cabal: '/usr/bin/curl' exited with an error:\ncurl: (56) CONNECT tunnel failed, response 403\n" >&2
+          exit 1
+        fi ;;
       update)
         printf 'cabal %s\n' "$*" >>"$EVENTS"
         printf 'Downloading the package index (the fake cabal)\n'
-        [ -z "${FAKE_CABAL_FAIL:-}" ] || exit 1
+        if [ -n "${FAKE_CABAL_FAIL:-}" ]; then
+          printf "Error: cabal: '/usr/bin/curl' exited with an error:\ncurl: (56) CONNECT tunnel failed, response 403\n" >&2
+          exit 1
+        fi
         touch "$HOME/index/hackage.haskell.org/01-index.tar" ;;
       *) printf 'unexpected cabal %s\n' "$*" >>"$EVENTS"; exit 91 ;;
     esac ;;
@@ -94,7 +117,14 @@ case $name in
     printf 'unexpected npm %s\n' "$*" >>"$EVENTS"; exit 91 ;;
   fourmolu) printf 'fourmolu 0.21.0.0\n' ;;
   dpkg-query) printf 'install ok installed\n' ;;
-  curl|apt-get|sudo) printf 'unexpected %s %s\n' "$name" "$*" >>"$EVENTS"; exit 91 ;;
+  curl)
+    # As curl behind a proxy that refuses the host (FAKE_PROXY_REFUSES).
+    if [ -n "${FAKE_PROXY_REFUSES:-}" ]; then
+      printf 'curl: (56) CONNECT tunnel failed, response 403\n' >&2
+      exit 56
+    fi
+    printf 'unexpected %s %s\n' "$name" "$*" >>"$EVENTS"; exit 91 ;;
+  apt-get|sudo) printf 'unexpected %s %s\n' "$name" "$*" >>"$EVENTS"; exit 91 ;;
   git)
     # The GitHub mirror of ghc-wasm-meta: a checkout of the pinned commit
     # holds ghcup's metadata and a setup.sh that writes a sysroot like
@@ -879,6 +909,111 @@ GHC_REPORT=9.10.3 bootstrap maker --system-tools >"$case_dir/maker-system" 2>&1 
 assert_contains "$case_dir/maker-system" 'GHC and cabal are ready, and the maker is built'
 [ ! -s "$EVENTS" ] || fail "maker --system-tools installed something: $(cat "$EVENTS")"
 pass 'maker installs GHC and cabal and builds the maker, with no Node, wasm toolchain, Chromium or fourmolu; with --system-tools it takes the machine'"'"'s own'
+
+# A run that fails says why. Each kind of step that downloads, failing as
+# behind a proxy that refuses the host, stops the run with status 1 and a
+# message that names the step and the log, the addresses the step reaches,
+# and the proxy variables. NET is the EXIT trap's phrase, for a failure
+# nothing else explained; it stays out of these.
+NET='without saying why'
+# $1: the output, $2: the step, $3: what the advice names as reached.
+assert_download_failure() {
+  [ "$status" = 1 ] || fail "$2 exited $status, not 1: $(cat "$1")"
+  assert_contains "$1" "bootstrap: $2 failed; the end of $HOME/.wiki-toolchain/bootstrap.log:"
+  assert_contains "$1" 'CONNECT tunnel failed, response 403'
+  assert_contains "$1" "bootstrap: this step downloads from $3"
+  assert_contains "$1" 'https_proxy or HTTPS_PROXY for https:// addresses, http_proxy (in small letters only) for http:// ones, and ALL_PROXY for both'
+  assert_lacks "$1" "$NET"
+}
+fixture download-fails
+status=0
+GHC_REPORT=9.10.3 FAKE_PROXY_REFUSES=1 bootstrap maker >"$case_dir/ghcup" 2>&1 || status=$?
+assert_download_failure "$case_dir/ghcup" 'downloading ghcup' 'https://downloads.haskell.org/~ghcup/'
+# A ghcup that is there, whose install of GHC fails as ghcup's does when
+# GitHub, which serves its list of versions, is refused.
+mkdir -p "$HOME/.ghcup/bin"
+cat >"$HOME/.ghcup/bin/ghcup" <<'EOF'
+#!/bin/sh
+case $1 in
+  --version) printf 'The GHCup Haskell installer, version v0.2.6.2\n' ;;
+  whereis) exit 30 ;;
+  install) printf 'curl: (56) CONNECT tunnel failed, response 403\n[ Error ] JSON decoding failed\n' >&2; exit 2 ;;
+  *) exit 91 ;;
+esac
+EOF
+chmod +x "$HOME/.ghcup/bin/ghcup"
+status=0
+GHC_REPORT=9.10.3 bootstrap maker >"$case_dir/ghc" 2>&1 || status=$?
+assert_download_failure "$case_dir/ghc" 'installing ghc 9.14.1' "raw.githubusercontent.com (ghcup's list of versions) and downloads.haskell.org"
+rm "$HOME/index/hackage.haskell.org/01-index.tar"
+status=0
+FAKE_CABAL_FAIL=1 bootstrap maker >"$case_dir/index" 2>&1 || status=$?
+assert_download_failure "$case_dir/index" "updating cabal's package index" 'hackage.haskell.org and the mirrors it names'
+assert_contains "$case_dir/index" '--hackage-mirror=URL'
+# No project above the toolchain's directory is read: cabal update -z.
+assert_contains "$EVENTS" 'cabal update -z'
+touch "$HOME/index/hackage.haskell.org/01-index.tar"
+# The maker built here, as the deploy has it built: no WIKI_MAKER.
+mkdir -p "$case_dir/repo/maker"
+status=0
+env -u WIKI_MAKER FAKE_CABAL_BUILD_FAIL=1 sh "$case_dir/repo/toolchain/bootstrap.sh" maker >"$case_dir/build-maker" 2>&1 || status=$?
+assert_download_failure "$case_dir/build-maker" 'building the maker (cd maker && cabal build exe:maker)' 'hackage.haskell.org and the mirrors it names'
+pass 'a download that fails (ghcup, GHC through ghcup, the package index, the maker'"'"'s packages) stops the run naming the step, the log, the addresses and the proxy variables'
+
+# cabal path, which once failed with its message in the log alone, now
+# speaks through fail; the net does not speak a second time. A failure
+# that nothing wraps (here mv, which writes the environment file) is
+# caught by the net, once, through the subshell that holds the lock,
+# naming the step, the status and the log; the net's phrase is the one the
+# checks below find absent, so they can fail.
+fixture net
+status=0
+FAKE_CABAL_PATH_FAIL=1 bootstrap maker >"$case_dir/path" 2>&1 || status=$?
+[ "$status" = 1 ] || fail "a failing cabal path exited $status, not 1: $(cat "$case_dir/path")"
+assert_contains "$case_dir/path" "bootstrap: asking cabal where its package index is (cabal path -z --remote-repo-cache) failed; the end of $HOME/.wiki-toolchain/bootstrap.log:"
+assert_contains "$case_dir/path" "fatal: unable to access 'https://github.com/example/package/'"
+assert_lacks "$case_dir/path" "$NET"
+printf '#!/bin/sh\nexit 1\n' >"$case_dir/bin/mv"
+chmod +x "$case_dir/bin/mv"
+status=0
+bootstrap maker >"$case_dir/bare" 2>&1 || status=$?
+[ "$status" = 1 ] || fail "a failing mv exited $status, not 1: $(cat "$case_dir/bare")"
+assert_contains "$case_dir/bare" "bootstrap: stopped while writing the environment file $HOME/.wiki-toolchain/env (status 1) without saying why; the end of $HOME/.wiki-toolchain/bootstrap.log may say more:"
+assert_contains "$case_dir/bare" '=== '
+[ "$(grep -c -F "$NET" "$case_dir/bare")" = 1 ] || fail "the net did not speak once: $(cat "$case_dir/bare")"
+rm "$case_dir/bin/mv"
+# Silent on success, on the read-only modes' answers and on usage errors.
+bootstrap maker >"$case_dir/ok" 2>&1 || fail "maker failed: $(cat "$case_dir/ok")"
+assert_lacks "$case_dir/ok" "$NET"
+status=0
+GHC_REPORT=9.10.3 bootstrap ready build-native >"$case_dir/not-ready" 2>&1 || status=$?
+[ "$status" = 1 ] || fail "ready with an old GHC exited $status, not 1"
+assert_contains "$case_dir/not-ready" 'bootstrap: not ready: ghc 9.14.1 is required on PATH'
+assert_lacks "$case_dir/not-ready" "$NET"
+mkdir -p "$HOME/.ghc-wasm"
+printf 'keep me\n' >"$HOME/.ghc-wasm/custom"
+status=0
+bootstrap check >"$case_dir/blocked" 2>&1 || status=$?
+[ "$status" = 1 ] || fail "check with an unknown sysroot exited $status, not 1"
+assert_contains "$case_dir/blocked" 'BLOCKED'
+assert_lacks "$case_dir/blocked" "$NET"
+for refused in 'system-tools native' 'maker --system-tools'; do
+  status=0
+  # shellcheck disable=SC2086 # the mode and its option, as two words.
+  GHC_REPORT=9.8.4 bootstrap $refused >"$case_dir/old" 2>&1 || status=$?
+  [ "$status" = 1 ] || fail "$refused with GHC 9.8.4 exited $status, not 1"
+  assert_contains "$case_dir/old" 'is too old'
+  assert_lacks "$case_dir/old" "$NET"
+done
+for usage in 'bogus' 'maker --bogus'; do
+  status=0
+  # shellcheck disable=SC2086 # the mode and its option, as two words.
+  bootstrap $usage >"$case_dir/usage" 2>&1 || status=$?
+  [ "$status" = 2 ] || fail "$usage exited $status, not 2"
+  assert_contains "$case_dir/usage" 'usage: '
+  assert_lacks "$case_dir/usage" "$NET"
+done
+pass 'a failure nothing explained ends with one line naming the step, the status and the log; nothing more after fail, on success, on not ready, on a blocked check, on old system tools or on a usage error'
 
 # A long step in toolchain mode, which the SessionStart hooks use: here cabal
 # updating a missing package index. Its output is kept in the log alone, and

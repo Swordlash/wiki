@@ -4054,6 +4054,20 @@ skips the store. `sh toolchain/bootstrap.sh build` installs what a build needs a
 leaves out Chromium and fourmolu, which only the tests and the formatter use; the
 Dockerfile's builder runs it.
 
+A bootstrap or a deploy that stops always says why. A step that fails is named,
+with the end of `bootstrap.log` (under the toolchain's directory: `~/.wiki-toolchain`,
+or `<prefix>/toolchain/.wiki-toolchain` for a deploy under `--prefix`); a failure no
+step expected ends with one line, `stopped while <step> (status N) without saying
+why`, and the same end of the log; and `toolchain/deploy-local.sh` adds a last line
+with the bootstrap's command, its status and its log. When a download fails, the
+message names the address and the proxy variables: behind a proxy or a firewall,
+export `https_proxy` and `http_proxy` (or `ALL_PROXY`) with the proxy's address
+before running the script again. curl, through which ghcup and cabal download, and
+git read `https_proxy` or `HTTPS_PROXY` for `https://` addresses and `http_proxy`
+for `http://` ones, in small letters only; none of them reads `HTTP_PROXY`. Where
+Hackage itself is refused but a mirror of it is reachable, `--hackage-mirror URL`
+(above) takes cabal's index and packages from the mirror.
+
 The discovery and reuse regression tests run with fake tools and isolated temporary
 homes, without downloads or changes to your installations:
 

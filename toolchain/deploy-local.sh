@@ -531,6 +531,24 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=toolchain/deploy-lib.sh
 . "$ROOT/toolchain/deploy-lib.sh"
 
+# The net under every failure, as in toolchain/bootstrap.sh. This script
+# stops through die, which prints why and sets spoke. A command that fails
+# where nothing wraps it would end the run under set -e with nothing
+# printed. net is the EXIT trap that catches that: it names the step the
+# run was in (deploy_step) and the status. The maker that this script
+# hands over to with exec reports its own failures.
+spoke=
+deploy_step="reading the options"
+net() {
+  status=$?
+  if [ "$status" != 0 ] && [ -z "$spoke" ]; then
+    printf '%s: stopped while %s (status %s) without saying why; the lines above, if any, are the last it printed\n' \
+      "$PROG" "$deploy_step" "$status" >&2
+  fi
+  exit "$status"
+}
+trap net EXIT
+
 usage() {
   sed -n '2,/^set -eu/{/^set -eu/d;s/^# \{0,1\}//;p;}' "$0"
 }
@@ -763,6 +781,7 @@ done
 if [ -n "$opt_libsodium_source" ] && { [ ! -f "$opt_libsodium_source" ] || [ ! -r "$opt_libsodium_source" ]; }; then
   die "--libsodium-source $opt_libsodium_source: no such file here (or it cannot be read); give libsodium's release tarball, libsodium-<version>.tar.gz"
 fi
+deploy_step="reading the deployment's state"
 check_name "$name"
 resolve_prefix
 layout
@@ -1307,6 +1326,7 @@ fi
 # WIKI_MAKER, as in the tests, or the one built with its own cabal project.
 # On a machine that has no cabal yet, toolchain/bootstrap.sh maker first
 # installs GHC and cabal under the toolchain's directory and builds it.
+deploy_step="loading the toolchain's environment"
 if [ -z "${WIKI_MAKER:-}" ]; then
   case $opt_system_tools in
     yes) system_tools=yes ;;
@@ -1361,11 +1381,26 @@ if [ -z "${WIKI_MAKER:-}" ]; then
   fi
   if { [ -n "$build" ] && [ "$action" = deploy ]; } || [ "$action" = move ]; then
     say "installing or checking GHC and cabal, which build the deploy's maker (toolchain/bootstrap.sh maker)${toolchain_home:+, under $toolchain_home}"
-    sh "$ROOT/toolchain/bootstrap.sh" maker ${system_tools:+--system-tools} ${hackage_mirror:+"--hackage-mirror=$hackage_mirror"}
+    deploy_step="installing or checking GHC and cabal (toolchain/bootstrap.sh maker)"
+    # The bootstrap says why it failed. The deploy says too, in its own
+    # words, so that its last line names the command and the log even when
+    # the bootstrap's message scrolled away above a tool's output.
+    bootstrap_status=0
+    sh "$ROOT/toolchain/bootstrap.sh" maker ${system_tools:+--system-tools} ${hackage_mirror:+"--hackage-mirror=$hackage_mirror"} ||
+      bootstrap_status=$?
+    if [ "$bootstrap_status" != 0 ]; then
+      printf '%s: installing GHC and cabal failed: %ssh toolchain/bootstrap.sh maker%s%s ended with status %s; the lines above say why, and its log is %s\n' \
+        "$PROG" "${toolchain_home:+WIKI_TOOLCHAIN_HOME=$toolchain_home }" "${system_tools:+ --system-tools}" \
+        "${hackage_mirror:+ --hackage-mirror=$hackage_mirror}" "$bootstrap_status" "$toolchain_base/.wiki-toolchain/bootstrap.log" >&2
+      spoke=1
+      exit "$bootstrap_status"
+    fi
     load_toolchain_env
   fi
 fi
+deploy_step="building the maker"
 find_maker
+deploy_step="starting the maker ($maker)"
 WIKI_DEPLOY_ROOT=$ROOT
 export WIKI_DEPLOY_ROOT
 eval "set -- $deploy_args"

@@ -77,8 +77,12 @@ pending=
 
 say() { printf '%s: %s\n' "$PROG" "$*"; }
 warn() { printf '%s: warning: %s\n' "$PROG" "$*" >&2; }
+# spoke tells toolchain/deploy-local.sh's EXIT trap that the failure was
+# explained.
 die() {
   printf '%s: %s\n' "$PROG" "$*" >&2
+  # shellcheck disable=SC2034 # read by the trap in toolchain/deploy-local.sh
+  spoke=1
   exit 1
 }
 

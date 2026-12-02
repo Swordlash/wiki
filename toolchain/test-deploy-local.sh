@@ -416,10 +416,17 @@ EOF
   # WIKI_TOOLCHAIN_HOME. Its native mode ends, as the real one's does, with
   # toolchain/check-native.sh, given the options after the mode, and stops
   # when something is missing.
+  # FAKE_BOOTSTRAP_ENV_STATUS makes its env mode fail without a word, and
+  # FAKE_BOOTSTRAP_MAKER_STATUS its maker mode fail with a message, as a
+  # download refused by a proxy does.
   cat >"$case_dir/repo/toolchain/bootstrap.sh" <<'EOF'
 #!/bin/sh
-[ "${1:-}" = env ] && exit 0
+[ "${1:-}" != env ] || exit "${FAKE_BOOTSTRAP_ENV_STATUS:-0}"
 printf 'bootstrap %s WIKI_TOOLCHAIN_HOME=%s\n' "$*" "${WIKI_TOOLCHAIN_HOME:-}" >>"$EVENTS"
+if [ "${1:-}" = maker ] && [ -n "${FAKE_BOOTSTRAP_MAKER_STATUS:-}" ]; then
+  printf 'bootstrap: downloading ghcup failed (the fake)\n' >&2
+  exit "$FAKE_BOOTSTRAP_MAKER_STATUS"
+fi
 # The check of the machine's own tools (--system-tools) is the real
 # bootstrap's, a copy beside this one, which changes nothing; with
 # --system-tools no managed Node is installed, and the options are not the
@@ -1866,11 +1873,37 @@ for other in "$case_dir/unrelated" "$case_dir/empty"; do
     fail "a move under $other went on"
   fi
   assert_contains "$out" "there is no wiki's server deployed under the name other under $other to move"
+  # die said why: the EXIT trap adds nothing.
+  assert_lacks "$out" 'without saying why'
   [ "$(dir_listing "$other")" = "$listing" ] || fail "the refused move changed $other"
   assert_lacks "$EVENTS" 'bootstrap'
   assert_lacks "$EVENTS" 'cabal'
 done
 pass 'a move is refused before the service stops: with other options, for no such deployment, without Docker, at another commit or one not known, and into a PostgreSQL that holds a wiki (the container, volume and files the move made for the question removed again)'
+
+# Without WIKI_MAKER, a bootstrap that fails (a proxy that refuses its
+# downloads) stops the deploy with the bootstrap's status, and the deploy
+# says so in its own words last: the command, the status and the log. A
+# failure nothing wraps (here the bootstrap's env mode, which fails
+# without a word) still ends with one line that names the step: the EXIT
+# trap's, whose words the first run shows absent after a message.
+out=$case_dir/bootstrap-fails
+: >"$EVENTS"
+status=0
+env -u WIKI_MAKER FAKE_BOOTSTRAP_MAKER_STATUS=3 sh "$case_dir/repo/toolchain/deploy-local.sh" --prefix "$case_dir/why" --name why >"$out" 2>&1 || status=$?
+[ "$status" = 3 ] || fail "a deploy whose bootstrap failed with status 3 exited $status: $(cat "$out")"
+assert_contains "$out" 'bootstrap: downloading ghcup failed (the fake)'
+assert_contains "$out" "deploy-local: installing GHC and cabal failed: WIKI_TOOLCHAIN_HOME=$case_dir/why/toolchain sh toolchain/bootstrap.sh maker ended with status 3; the lines above say why, and its log is $case_dir/why/toolchain/.wiki-toolchain/bootstrap.log"
+[ "$(tail -n 1 "$out" | cut -c1-36)" = 'deploy-local: installing GHC and cab' ] || fail "the deploy's own message is not its last line: $(cat "$out")"
+assert_lacks "$out" 'without saying why'
+assert_contains "$EVENTS" "bootstrap maker WIKI_TOOLCHAIN_HOME=$case_dir/why/toolchain"
+assert_lacks "$EVENTS" 'cabal'
+status=0
+env -u WIKI_MAKER FAKE_BOOTSTRAP_ENV_STATUS=4 sh "$case_dir/repo/toolchain/deploy-local.sh" --prefix "$case_dir/why" --name why >"$out" 2>&1 || status=$?
+[ "$status" = 4 ] || fail "a deploy whose bootstrap env failed with status 4 exited $status: $(cat "$out")"
+assert_contains "$out" "deploy-local: stopped while loading the toolchain's environment (status 4) without saying why"
+[ "$(grep -c 'without saying why' "$out")" = 1 ] || fail "the EXIT trap did not speak once: $(cat "$out")"
+pass 'a bootstrap that fails stops the deploy with its status, and the deploy names the command and the log; a failure nothing wraps ends with one line naming the step'
 
 # A failure before the switch starts the service again on SQLite, and
 # empties PostgreSQL's database when the copy had filled it.

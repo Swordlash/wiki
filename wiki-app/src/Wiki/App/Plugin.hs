@@ -55,6 +55,9 @@ module Wiki.App.Plugin
     -- * A kind of page
   , KindView (..)
   , KindInput (..)
+  , KindOutput (..)
+  , WritesState (..)
+  , writesAtRest
   , OptionsChange (..)
   , Child (..)
   , PageText (..)
@@ -133,7 +136,7 @@ import Wiki.App.Editor.Browser (clearField, focusElement)
 import Wiki.App.Plugin.Capability.Assistant (AssistantCapabilities)
 import Wiki.App.Plugin.Host.Ref (PageRef)
 import Wiki.App.Route (Route)
-import Wiki.App.View.Common (attr)
+import Wiki.App.View.Common (WritesState (..), attr, writesAtRest)
 import Wiki.Core.Assistant.Edit (Change, Decision, Edit, Refusal, Replacement)
 import Wiki.Core.Assistant.Prompt (Span)
 import Wiki.Core.Id (PageId, SpaceId, UserId)
@@ -324,15 +327,45 @@ data Face = Logo Text (Maybe Text) | ChatGlyph | Letter Text
 -- is empty in it. It is not shown on an old version of the page: what the
 -- input holds is of the page as it is now.
 --
--- The surface changes the plugin's options for the reader by telling the
--- host ('OptionsChange'), as an agent does ('SetOptions'): the calendar's
--- "Subscribe".
+-- The surface tells the host what it needs of it ('KindOutput'): an edit
+-- of the plugin's options for the reader, as an agent does ('SetOptions'),
+-- the calendar's "Subscribe"; and the state of the writes it asked of the
+-- host ('KindInput''s @write@), the budget's expenses being added.
 data KindView m = KindView
   { kind :: PageKind
   , label :: Text
   , hint :: Text
-  , surface :: H.Component (Const Void) (KindInput m) OptionsChange m
+  , surface :: H.Component (Const Void) (KindInput m) KindOutput m
   }
+
+-- | 'KindOutput' is what a kind's surface tells the page view.
+--
+-- 'OptionsEdit' is an edit of the plugin's options for the reader
+-- ('OptionsChange').
+--
+-- 'Writes' is the state of the writes the surface asked of the host
+-- through its input's @write@, told each time it changes ('WritesState':
+-- counts of those out, waiting and refused). The page view keeps the last
+-- state told while the surface stays mounted. While writes are only out
+-- or waiting, a route followed away from the page waits for them, and the
+-- browser asks before the tab is closed. While one refused is shown, or
+-- anything else not saved is beside them, a route followed away asks
+-- whether to leave and lose them, and the browser asks too.
+--
+-- 'WritesDropped' says that writes not made were forgotten (another
+-- reader signed in): nothing is pending now, but they were not saved.
+--
+-- 'ListAgain' asks for the space's pages to be listed again: a write may
+-- have made a page under the surface's page that the input's @under@ does
+-- not hold, or the page written may be listed at an old address. The
+-- shell reads the list of the space's pages again, and nothing else, and
+-- the surface gets it in its next input. A list that fails changes
+-- nothing.
+data KindOutput
+  = OptionsEdit OptionsChange
+  | Writes WritesState
+  | WritesDropped
+  | ListAgain
 
 -- | 'OptionsChange' is what a kind's surface tells the host: an edit of
 -- the plugin's options for the reader. The edit is a function from the
@@ -356,7 +389,10 @@ newtype OptionsChange = ChangeOptions (Maybe Value -> Either Text (Maybe Value))
 -- and why their last write was refused ('AgentInput''s @options@ and
 -- @refused@), whether a write of those options is out or waits its turn,
 -- whether those options are the ones the server keeps for the reader
--- (@settingsRead@), whether the reader may edit the page's space, the reader's
+-- (@settingsRead@), whether the reader may edit through the page (they may
+-- edit its space, and the page view does not show the page read only, as
+-- it does when the versions the server sent of a page of an encrypted
+-- space were found wrong), the reader's
 -- session (the shell's number of it: the same user signed out and in again
 -- is another session), and the reader's clock ("Wiki.App.Browser"'s
 -- 'ReaderClock': the present time in the reader's time zone, and how long
@@ -374,8 +410,11 @@ data KindInput m = KindInput
   -- ^ The host's write of a page directly under this page ('PageWrite').
   -- The answer is the page written, made or saved, as a 'Child': its
   -- summary at the new version, its link and its read. 'under' does not
-  -- hold a page just made until the page view reads the space's pages
-  -- again, so the surface reads the page through this answer. Or the
+  -- hold a page just made until the shell lists the space's pages again
+  -- ('ListAgain'), so the surface reads such a page through this answer.
+  -- A page 'under' holds is read as 'under' gives it: the answer's link
+  -- is where the page was when it was written, and it may have moved
+  -- since. Or the
   -- answer is why the write has no page to give ('WriteFailure'): nothing
   -- was written, or the server's answer to the create or the save did not
   -- arrive. It waits: call it in 'H.async'.

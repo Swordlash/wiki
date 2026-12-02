@@ -396,6 +396,7 @@ test-suite wiki-app-test
         Test.Backend.Persist
         Test.Blog
         Test.BudgetDom
+        Test.BudgetLeaveDom
         Test.BudgetMachine
         Test.CalendarBriefDom
         Test.CalendarSettingsDom

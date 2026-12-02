@@ -897,6 +897,14 @@ select {
   margin: 0;
 }
 
+/* A route followed while a change is being saved waits for it: the
+   notice's dots in the accent colour, bold enough to be seen as moving. */
+.leave-waiting .busy-dots {
+  margin-right: 0.3rem;
+  color: var(--accent);
+  font-weight: 700;
+}
+
 .field {
   display: flex;
   flex: 1 1 14rem;
@@ -2487,6 +2495,109 @@ pre.numbered > code {
 
 .budget-settings dd {
   margin: 0;
+}
+
+/* The form to add an expense: its fields side by side where they fit, the
+   note taking what is left, one under another on a phone. A field that
+   cannot be read has the danger colour's border and its message under it. */
+.budget-add {
+  margin: 0.75rem 0 1rem;
+  padding: 0.6rem 0.8rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.budget-add h4 {
+  margin: 0 0 0.4rem;
+}
+
+.budget-add-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 0.6rem;
+}
+
+.budget-add .field {
+  flex: 0 1 auto;
+}
+
+.budget-add-day input {
+  min-width: 9.5rem;
+}
+
+.budget-add-amount input {
+  width: 8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.budget-add-payer input {
+  width: 9rem;
+}
+
+.budget-add .budget-add-note {
+  flex: 1 1 12rem;
+}
+
+.budget-add input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.budget-add-problem {
+  max-width: 16rem;
+  color: var(--danger);
+  font-size: 0.85rem;
+}
+
+@media (max-width: 30rem) {
+  .budget-add .field,
+  .budget-add .budget-add-note {
+    flex: 1 1 100%;
+  }
+
+  .budget-add-fields input,
+  .budget-add-fields select {
+    width: 100%;
+    box-sizing: border-box;
+  }
+}
+
+/* The expenses being added, under the form: muted while their write is
+   under way, in the danger colour with "Try again" and "Discard" when it
+   was refused. */
+.budget-pending {
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.budget-pending-expense {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+  padding: 0.35rem 0;
+  border-bottom: 1px dashed var(--border);
+}
+
+.budget-pending-what {
+  overflow-wrap: anywhere;
+}
+
+.budget-pending-state {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.budget-refused .budget-pending-state {
+  color: var(--danger);
+  font-style: normal;
+}
+
+.budget-pending-actions {
+  display: inline-flex;
+  gap: 0.4rem;
 }
 
 /* The start page's "Today" (Wiki.App.Plugin.Calendar.Brief), above the
@@ -8926,9 +9037,12 @@ a.mention {
   overflow-wrap: anywhere;
 }
 
-/* The three dots after "Thinking" and "Editing the page": still, unless
-   motion is welcome, when they blink in turn. */
-.assistant-dots span {
+/* The three dots after "Thinking" and "Editing the page", and before a
+   change being saved while a route waits for it (.busy-dots, the shell's
+   .leave-waiting): still, unless motion is welcome, when they blink in
+   turn. */
+.assistant-dots span,
+.busy-dots span {
   display: inline-block;
 }
 
@@ -8944,15 +9058,18 @@ a.mention {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .assistant-dots span {
+  .assistant-dots span,
+  .busy-dots span {
     animation: assistant-dot 1.2s infinite ease-in-out both;
   }
 
-  .assistant-dots span:nth-child(2) {
+  .assistant-dots span:nth-child(2),
+  .busy-dots span:nth-child(2) {
     animation-delay: 0.2s;
   }
 
-  .assistant-dots span:nth-child(3) {
+  .assistant-dots span:nth-child(3),
+  .busy-dots span:nth-child(3) {
     animation-delay: 0.4s;
   }
 

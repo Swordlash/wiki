@@ -13,6 +13,7 @@ import Test.Bell qualified as Bell
 import Test.BellDom qualified as BellDom
 import Test.Blog qualified as Blog
 import Test.BudgetDom qualified as BudgetDom
+import Test.BudgetLeaveDom qualified as BudgetLeaveDom
 import Test.BudgetMachine qualified as BudgetMachine
 import Test.CalendarBriefDom qualified as CalendarBriefDom
 import Test.CalendarBriefMachine qualified as CalendarBriefMachine
@@ -105,6 +106,7 @@ main = do
       BellDom.spec
       CommentsDom.spec
       BudgetDom.spec
+      BudgetLeaveDom.spec
       BudgetMachine.spec
       CalendarBriefDom.spec
       CalendarSettingsDom.spec

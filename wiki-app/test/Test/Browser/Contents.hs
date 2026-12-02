@@ -36,7 +36,7 @@ import Wiki.App.Backend.Mem (newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Islands (MonadIslands)
-import Wiki.App.Plugin (Child (..), KindInput (..), KindView (..), OptionsChange, PageText (..), Plugin (..))
+import Wiki.App.Plugin (Child (..), KindInput (..), KindOutput, KindView (..), PageText (..), Plugin (..))
 import Wiki.App.Plugin qualified as Plugin
 import Wiki.App.Plugin.Calendar (calendar)
 import Wiki.App.Route (Route (..))
@@ -870,7 +870,7 @@ computed selector property = fromJSText <$> unsafeIOToPageM (js_computed_style (
 -- ('calendarSurface'): its input from now on.
 data SurfaceQuery m a = SetInput (KindInput m) a
 
-type SurfaceSlots = ("surface" .== H.Slot (Const Void) OptionsChange ())
+type SurfaceSlots = ("surface" .== H.Slot (Const Void) KindOutput ())
 
 -- | The calendar's surface on its own, with an input the test changes
 -- ('SetInput'): a change of the pages under the calendar without the page

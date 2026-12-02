@@ -38,6 +38,8 @@ module Wiki.App.View.Common
   , PageWidth (..)
   , ViewOutput (..)
   , ViewQuery (..)
+  , WritesState (..)
+  , writesAtRest
 
     -- * Permissions, as the client hides what they forbid
   , principalOf
@@ -203,6 +205,19 @@ data ViewOutput
     -- options ("Wiki.App.Plugin"'s @OptionsChange@): the shell applies it
     -- to the options it reads from the server, and writes the result.
     PluginOptionsEdit PluginId (Maybe Value -> Either Text (Maybe Value))
+  | -- | The state of the writes the plugin's surface in the page view asked
+    -- for changed: the shell goes on to a route it holds back while they
+    -- were under way, once they are made, and stays when one is refused.
+    KindWrites WritesState
+  | -- | The writes of the plugin's surface in the page view that were not
+    -- made are gone without being saved: the surface forgot them (another
+    -- reader), or went from the screen while the page stayed. The shell
+    -- stays where it is, as after a refusal.
+    KindWritesDropped
+  | -- | A plugin's surface in the page view asked for the space's pages to
+    -- be listed again (a write of its own may have made one): the shell
+    -- reads the list again, and changes nothing else.
+    ListPagesAgain
 
 -- | What the shell asks a view. A view that does not answer is taken to
 -- have nothing to say.
@@ -211,6 +226,33 @@ data ViewQuery a
     -- saved, which the shell then asks about before it follows a route
     -- away: the page view's unsaved ticks ("Wiki.App.View.Page").
     HasUnsaved (Bool -> a)
+  | -- | The state of the writes that a plugin's surface in the view asked
+    -- for ("Wiki.App.View.Page", "Wiki.App.Plugin"'s @KindOutput@);
+    -- 'writesAtRest' when there are none. Out or waiting alone, a route
+    -- followed away waits for them; anything waiting, refused or
+    -- unconfirmed, beside anything else not saved, the shell asks before
+    -- the route is followed, naming each.
+    KindWritesNow (WritesState -> a)
+
+-- | 'WritesState' is the state of the writes a plugin's surface asked of
+-- the host ("Wiki.App.Plugin"'s @KindInput@'s @write@), as counts, each a
+-- fact of its own: the requests out ('out'), which may still be made; the
+-- writes waiting their turn, not sent ('waiting'), lost if the surface
+-- goes; and the writes refused, or whose answer did not arrive
+-- ('refused'), which the surface shows with why and which leaving loses.
+-- All 0 ('writesAtRest') when every write was made, or none was asked.
+-- The page view tells the shell each change ('KindWrites').
+data WritesState = WritesState
+  { out :: Int
+  , waiting :: Int
+  , refused :: Int
+  }
+  deriving stock (Eq, Show)
+
+-- | No write out, none waiting, none refused: the state of a surface with
+-- no write.
+writesAtRest :: WritesState
+writesAtRest = WritesState {out = 0, waiting = 0, refused = 0}
 
 -- | The wiki's built-in math macros as the administration keeps them, as
 -- the first block of a formula's macros, marked so that the islands read

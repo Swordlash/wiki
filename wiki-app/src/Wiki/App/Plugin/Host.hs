@@ -314,6 +314,13 @@ ownSetTasks kind r base clicks = do
 -- the reader, and unmounts that surface when the plugin goes off. So the
 -- host does not check here that the plugin is on. A write already out
 -- when the plugin goes off is not stopped by the host.
+--
+-- Nor does the host check again the chain of versions of a page of an
+-- encrypted space ("Wiki.App.Backend.Encrypted"'s @chainProblem@) after
+-- its own read of the page: the page view gives the surface no right to
+-- edit while the page shown has such a problem ('KindInput''s @mayEdit@),
+-- and a problem found only between that check and this write is left
+-- out.
 ownWrite :: (MonadLoad m) => Context -> PageKind -> PageRef -> PageWrite -> m (Either WriteFailure (Child m))
 ownWrite context kind at w = writeUnder kind at w <&> fmap childOf
   where

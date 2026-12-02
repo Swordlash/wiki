@@ -117,11 +117,13 @@ spec = describe "Wiki.Core.Budget.Sums" $ do
       monthOfTitle "2026-11" `shouldBe` Just (Time.YearMonth 2026 11)
       monthOfTitle " 2026-01 " `shouldBe` Just (Time.YearMonth 2026 1)
       monthTitle (Time.YearMonth 2026 1) `shouldBe` "2026-01"
+      -- A year below 1000 has its four digits too.
+      monthTitle (Time.YearMonth 999 12) `shouldBe` "0999-12"
     it "names no month with anything else in it" $
       for_ ["2026-13", "2026-00", "2026-1", "2026-11-01", "November 2026", "2026/11", "26-11", "2026-11 rent", ""] $ \t ->
         (t, monthOfTitle t) `shouldBe` (t, Nothing)
     prop "reads back the title written" $
-      forAll ((,) <$> choose (1000, 9999) <*> choose (1, 12)) $ \(y, m) ->
+      forAll ((,) <$> oneof [choose (0, 999), choose (1000, 9999)] <*> choose (1, 12)) $ \(y, m) ->
         monthOfTitle (monthTitle (Time.YearMonth y m)) === Just (Time.YearMonth y m)
 
   describe "stretches" $ do

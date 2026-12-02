@@ -37,13 +37,18 @@
 --   ('held'); a page listed at another address, at another version, under
 --   another title, or under changed settings is read again, and until its
 --   answer it is being read.
--- * What is kept is of what the input lists now. In the step that takes
---   an input, a read kept of a page the input lists otherwise (at another
---   address, month or version, or under other settings), or not at all,
---   is forgotten, whatever its answer. So a page listed again as it was
---   before is read again, and no answer from an earlier listing is shown.
---   The price is one more read when a page leaves the list and comes
---   back.
+-- * What is kept is of what is listed now: the input's list, in which
+--   the version of a page a write made is the write's until the input
+--   says something new of the page, and a page a write made that the
+--   input does not list yet is listed as the write's answer gave it (the
+--   writes' rules, below). In the step that takes an
+--   input, a read kept of a page listed otherwise (at another address,
+--   month or version, or under other settings), or not at all, is
+--   forgotten, whatever its answer. So a page listed again as it was
+--   before is read again, and no answer from an earlier listing is shown;
+--   and a page just made, which the input does not list yet, keeps its
+--   read. The price is one more read when a page leaves the list and
+--   comes back.
 -- * At most 'outAtOnce' reads are out, and never two of one page: a page
 --   whose address or version changes while its read is out is read again
 --   once that read answers.
@@ -69,6 +74,65 @@
 --   and their pages are not read again ('dropped').
 -- * Versions are compared for equality only, never by their order in
 --   time.
+--
+-- The machine also runs the expenses the reader adds ('Submitted'). Each
+-- is written by the host, which appends it to the first page of its
+-- month under the sheet, or makes that page ("Wiki.App.Plugin"'s
+-- @PageWrite@). The rules of the writes:
+--
+-- * The expenses are kept in the order asked, each with a 'WriteTicket':
+--   waiting for its turn, out, made, or refused with why ('Adding').
+-- * One write is out at a time, whatever page it writes, and the next is
+--   sent when the one out answers, whatever its answer. So two writes of
+--   one month's page are never out together. A write out for a reader or
+--   a sheet before still holds the turn until it answers ('writeAway').
+-- * A write made answers the page written, its address, its new version,
+--   and what the surface reads it through (@c@). A write never moves a
+--   page, so the answer tells of the page's version, and of the page
+--   itself while the input does not list it. Where the input lists the
+--   page, its address and its month are the input's, always: the page may
+--   have moved between the write and its answer. Its version is the
+--   write's ('made') until the input says something new of the page. A
+--   page the input does not list is listed as the answer gave it until
+--   the input lists it. The read kept of the page is dropped, and a read
+--   of it out is moved among the dropped reads, so that the page is read
+--   again, once, after the write ('Added'). A page made that is deleted
+--   before any input lists it stays so: an input without it says nothing
+--   new of it. Its read is shown until a later read of it fails.
+-- * An expense made stays among those being added until a read of its
+--   page asked after the write is kept, or until the period shown does
+--   not cover its page's month (no read of it would come). The rows shown
+--   then come from the page.
+-- * A refused expense stays, with why, until the reader tries it again
+--   (the same expense, under a new ticket, at the end of the queue) or
+--   discards it.
+-- * An expense whose write's answer did not arrive ('Unconfirmed') may be
+--   on its page. It stays, with what happened, until the reader adds it
+--   again or discards it, as a refused one does; the machine never sends
+--   it again by itself. The pages listed for its month are read again, as
+--   after a write made: the read kept of each is dropped, and a read of it
+--   out is moved among the dropped reads. The write may have made a page
+--   that is not listed: none may be listed for the month, or the page
+--   listed may have been deleted before the write made another. So the
+--   host is asked to list the pages again ('ListAgain'), whatever is
+--   listed. A read of the page never takes the expense out: a row equal
+--   to it may be another expense, since two equal expenses are allowed.
+--   For the state told, it counts with the refused ones ('WritesNow''s
+--   @notAdded@).
+-- * A change of the reader or of the sheet forgets every expense, the
+--   waiting ones unsent, in the step that takes it. The answer of a write
+--   out for the reader before changes nothing but the turn: the write
+--   cannot be recalled.
+-- * Each change of 'writesNow' is told ('TellWrites'): the counts of the
+--   write out, of those waiting unsent, and of those refused or
+--   unconfirmed, each a fact of its own. The step that forgets expenses
+--   not made, for another reader or sheet, tells 'TellDropped' in its
+--   place. The host is asked
+--   to list the pages again ('ListAgain'), after every other effect of the
+--   step, by a write made whose page the input does not list or lists at
+--   another address than the answer's, and by every unconfirmed write.
+--   The list has no answer of its own: it comes back as a new input. A
+--   list that fails changes nothing, and the machine does not ask again.
 module Wiki.App.Plugin.Budget.Machine
   ( -- * The model
     Model (..)
@@ -80,6 +144,13 @@ module Wiki.App.Plugin.Budget.Machine
   , Asked (..)
   , Ticket (..)
   , Summary (..)
+  , WriteTicket (..)
+  , Adding (..)
+  , AddState (..)
+  , Failure (..)
+  , Made (..)
+  , WritesNow (..)
+  , atRest
   , initial
   , outAtOnce
 
@@ -90,7 +161,9 @@ module Wiki.App.Plugin.Budget.Machine
 
     -- * What is shown
   , period
+  , months
   , listedIn
+  , writesNow
   , MonthState (..)
   , stateOf
   , Shown (..)
@@ -101,9 +174,11 @@ module Wiki.App.Plugin.Budget.Machine
   )
 where
 
+import Data.List (partition)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Time (Day, UTCTime)
+import Data.Time.Calendar (DayPeriod (..))
 import Protolude hiding (Read)
 import Wiki.Core.Budget (Expense (..), Month (..), Row (..), Settings (..), YearMonth, monthName, readMonth)
 import Wiki.Core.Budget.Sums (Period, SortBy (..), Sums, View (..), inPeriod, monthOfTitle, monthsOf, periodOf, sortedBy, sums)
@@ -180,13 +255,75 @@ data Asked = Asked
 data Summary = PerCategory | PerStretch
   deriving stock (Eq, Show, Enum, Bounded)
 
+-- | 'WriteTicket' is the number of one write of an expense: its answer
+-- comes back with it. No two writes of one surface get the same ticket.
+newtype WriteTicket = WriteTicket Int
+  deriving stock (Eq, Ord, Show)
+
+-- | 'Adding' is an expense the reader asked to add, with its write's
+-- ticket and where its write is.
+data Adding = Adding
+  { ticket :: WriteTicket
+  , expense :: Expense
+  , state :: AddState
+  }
+  deriving stock (Eq, Show)
+
+-- | 'AddState' is where an expense's write is: waiting for its turn
+-- ('Waiting'), out ('Sending'), made on the page with this id and waiting
+-- for a read of it ('Added'), or answered with no page ('NotAdded'): why,
+-- in the reader's words.
+data AddState = Waiting | Sending | Added PageId | NotAdded Failure
+  deriving stock (Eq, Show)
+
+-- | 'Failure' is why a write answered no page, in the reader's words:
+-- nothing was written, for certain ('Refused'); or the write was sent and
+-- its answer did not arrive, so the page may hold the expense
+-- ('Unconfirmed'). The host's @WriteFailure@ ("Wiki.App.Plugin") as the
+-- machine keeps it.
+data Failure = Refused Text | Unconfirmed Text
+  deriving stock (Eq, Show)
+
+-- | 'Made' is a month's page as a write's answer gives it: listed at the
+-- version the write made, and what the surface reads it through, since
+-- the input may not list it yet.
+data Made c = Made
+  { listed :: Listed
+  , child :: c
+  }
+  deriving stock (Eq, Show)
+
+-- | 'WritesNow' is the state of the writes as the surface tells it, as
+-- counts: the write out ('sending', 0 or 1); the expenses waiting their
+-- turn, not sent ('waiting'); and those refused or unconfirmed
+-- ('notAdded'). Each count is a fact the host needs apart: a write out
+-- may still be made, one waiting is lost if the sheet goes, one refused
+-- is lost and shown. All three are 0 when every expense asked was made,
+-- or none was asked ('atRest').
+data WritesNow = WritesNow
+  { sending :: Int
+  , waiting :: Int
+  , notAdded :: Int
+  }
+  deriving stock (Eq, Show)
+
+-- | No write out, none waiting, none refused.
+atRest :: WritesNow
+atRest = WritesNow {sending = 0, waiting = 0, notAdded = 0}
+
 -- | 'Model' is what the machine knows: the input; today, as last read
 -- from the reader's clock ('Nothing' before the first read, and always
 -- where there is no clock); the view, the order and the summary the
 -- reader chose; what was read, by page; the reads out, by ticket; the
--- reads dropped and still out ('dropped'); and the next
+-- reads dropped and still out ('dropped'); and the next ticket. And the
+-- writes: the expenses being added, in the order asked; the pages writes
+-- made, as their answers gave them ('made'); the write out for a reader or
+-- a sheet before ('writeAway'); and the next write's
 -- ticket.
-data Model = Model
+--
+-- @c@ is what the surface reads a page through: the host's @Child@ in the
+-- surface, a plain value in the tests.
+data Model c = Model
   { input :: Input
   , today :: Maybe Day
   , view :: View
@@ -201,13 +338,35 @@ data Model = Model
   -- they count among the 'outAtOnce' reads out, and a page of theirs is
   -- not read again until it answers; their answers are dropped.
   , next :: Ticket
+  , adding :: [Adding]
+  , made :: Map PageId (Made c)
+  -- ^ The pages writes made, by id, as their answers gave them, until the
+  -- input says something new of the page: the page's version in the
+  -- listing ('months'), and the page itself while the input does not
+  -- list it.
+  --
+  -- A known gap: a page written that someone else deletes, or moves out
+  -- from under the sheet, before the write's answer comes, and that an
+  -- input stopped listing before the answer, is put back by the answer
+  -- among the pages made. An input that lists it no more again says
+  -- nothing new of it, so it stays, until its read fails.
+  --
+  -- A known gap of the same kind: a page a write made, and read since,
+  -- that someone else deletes or moves out from under the sheet before
+  -- the list is read again, keeps its read: it stays among the pages made,
+  -- with its rows, until the sheet is opened again.
+  , writeAway :: Maybe WriteTicket
+  -- ^ A write asked for a reader or a sheet before this one, still out:
+  -- no write is sent until it answers, and its answer changes nothing
+  -- else.
+  , nextWrite :: WriteTicket
   }
   deriving stock (Eq, Show)
 
 -- | The model of a surface that has read nothing and knows no day yet: the
--- month, listed by date, summed per category.
-initial :: Input -> Model
-initial input = Model {input, today = Nothing, view = MonthView, sortBy = ByDate, summary = PerCategory, reads = mempty, out = mempty, dropped = mempty, next = Ticket 0}
+-- month, listed by date, summed per category; nothing being added.
+initial :: Input -> Model c
+initial input = Model {input, today = Nothing, view = MonthView, sortBy = ByDate, summary = PerCategory, reads = mempty, out = mempty, dropped = mempty, next = Ticket 0, adding = [], made = mempty, writeAway = Nothing, nextWrite = WriteTicket 0}
 
 -- | How many reads are out at most. A year reads up to twelve months, more
 -- where a month has two pages; four overlap the waits for the network, as
@@ -215,7 +374,7 @@ initial input = Model {input, today = Nothing, view = MonthView, sortBy = ByDate
 outAtOnce :: Int
 outAtOnce = 4
 
-data Event
+data Event c
   = -- | The surface's input, as it is now, and today, read from the
     -- reader's clock just before ('Nothing' where there is no clock). Told
     -- at every change of the input; one equal to the input before, on the
@@ -235,6 +394,16 @@ data Event
     Answered Ticket (Either Text Month)
   | -- | The reader asked to try the failed reads again.
     Retry
+  | -- | The reader asked to add this expense.
+    Submitted Expense
+  | -- | The answer of the write with this ticket: the page written, its
+    -- address, its new version, and what the surface reads it through; or why it
+    -- answered no page ('Failure').
+    Wrote WriteTicket (Either Failure (PageId, Address, Version, c))
+  | -- | The reader asked to add a refused or unconfirmed expense again.
+    AddAgain WriteTicket
+  | -- | The reader discarded a refused or unconfirmed expense.
+    Discarded WriteTicket
   deriving stock (Eq, Show)
 
 data Effect
@@ -242,27 +411,76 @@ data Effect
     -- month, and parse it under these settings ('monthOfPage'): its answer
     -- is 'Answered'.
     ReadMonth Ticket PageId YearMonth Settings
+  | -- | Ask the host to add this expense to its month's page, under this
+    -- ticket: its answer is 'Wrote'.
+    WriteExpense WriteTicket Expense
+  | -- | Tell the page view the state of the writes, which changed.
+    TellWrites WritesNow
+  | -- | Tell the page view that expenses not made were forgotten, for
+    -- another reader or sheet: nothing is pending now ('atRest'), but
+    -- they were not saved, so a route held back for them is not followed
+    -- as though they were.
+    TellDropped
+  | -- | Ask the host to list the sheet's pages again: a write's answer
+    -- names a page the input does not list, or lists at another address,
+    -- or did not arrive. Its answer is a new input; a list that fails
+    -- has none.
+    ListAgain
   deriving stock (Eq, Show)
 
-step :: Event -> Model -> (Model, [Effect])
-step event model = case event of
+-- | The step: an event's own rule ('stepOnly'), then the expenses made
+-- whose page was read since taken out ('settle'), the state of the writes
+-- told when it changed ('TellDropped' when expenses not made were forgotten),
+-- and last the ask to list the pages again, if the step asks it.
+step :: Event c -> Model c -> (Model c, [Effect])
+step event model =
+  let (stepped, effects) = stepOnly event model
+      after = settle stepped
+      (lists, others) = partition (== ListAgain) effects
+      another = after.input.reader /= model.input.reader || after.input.sheet /= model.input.sheet
+      dropped = another && any (\a -> not (isAdded a.state)) model.adding
+      told
+        | dropped = [TellDropped]
+        | otherwise = [TellWrites (writesNow after) | writesNow after /= writesNow model]
+   in (after, others <> told <> take 1 lists)
+  where
+    isAdded = \case
+      Added _ -> True
+      _ -> False
+
+stepOnly :: Event c -> Model c -> (Model c, [Effect])
+stepOnly event model = case event of
   Inputs input day
     | input == model.input && dated.today == model.today -> (model, [])
     -- Another reader, or another sheet: nothing read or asked before is
-    -- theirs. The reads out are dropped, but still in flight.
+    -- theirs. The reads out are dropped, but still in flight. The expenses
+    -- being added are forgotten, the waiting ones unsent; a write out
+    -- holds the turn until it answers.
     | input.reader /= model.input.reader || input.sheet /= model.input.sheet ->
-        fill dated {input, reads = mempty, out = mempty, dropped = model.dropped <> map (\a -> a.page) model.out}
+        fill
+          dated
+            { input
+            , reads = mempty
+            , out = mempty
+            , dropped = model.dropped <> map (\a -> a.page) model.out
+            , adding = []
+            , made = mempty
+            , writeAway = model.writeAway <|> head [a.ticket | a <- model.adding, a.state == Sending]
+            }
     -- A read, kept or out, is of the page as it was listed when it was
-    -- asked. One whose page the new input lists otherwise, or not at all,
+    -- asked. One whose page the model lists otherwise now, or not at all,
     -- is of another listing: a read kept is forgotten, and a read out is
     -- dropped. Either may tell of the page as it was listed before, even
-    -- if a later input lists the page as asked again.
+    -- if a later input lists the page as asked again. The model's listing
+    -- is the input's with the pages writes made ('months'): a page a
+    -- write made stands for itself until the input says something new of
+    -- it, so an input that does not list it yet forgets none of its reads.
     | otherwise ->
-        let (still, obsolete) = Map.partition (asListed input) model.out
+        let listed = dated {input, made = Map.filterWithKey (\p _ -> listingOf p model.input == listingOf p input) model.made}
+            (still, obsolete) = Map.partition (asListed listed) model.out
          in fill
-              dated
-                { input
-                , reads = Map.filterWithKey (readListed input) model.reads
+              listed
+                { reads = Map.filterWithKey (readListed listed) model.reads
                 , out = still
                 , dropped = model.dropped <> map (\a -> a.page) obsolete
                 }
@@ -279,45 +497,145 @@ step event model = case event of
   Sorted by -> (model {sortBy = by}, [])
   Summed summary -> (model {summary}, [])
   Answered ticket answer -> case Map.lookup ticket model.out of
-    -- A read of a reader or a sheet before: its turn is free again.
+    -- A read of a reader or a sheet before, or of a page written since it
+    -- was asked: its turn is free again.
     Nothing
       | Map.member ticket model.dropped -> fill model {dropped = Map.delete ticket model.dropped}
       | otherwise -> (model, [])
     Just asked ->
       let freed = model {out = Map.delete ticket model.out}
        in fill $
-            if asListed freed.input asked
+            if asListed freed asked
               then freed {reads = Map.insert asked.page Read {address = asked.address, month = asked.month, version = asked.version, settings = asked.settings, answer} freed.reads}
               else freed
   Retry ->
     let failed = Set.fromList [l.page | (l, Failed _) <- map (\l -> (l, stateOf model l)) (listedIn model)]
      in fill model {reads = Map.withoutKeys model.reads failed}
+  Submitted expense ->
+    let WriteTicket n = model.nextWrite
+     in fill model {adding = model.adding <> [Adding {ticket = model.nextWrite, expense, state = Waiting}], nextWrite = WriteTicket (n + 1)}
+  Wrote ticket answer
+    -- The write out for a reader or a sheet before: the turn is free.
+    | model.writeAway == Just ticket -> fill model {writeAway = Nothing}
+    | otherwise -> case find (\a -> a.ticket == ticket && a.state == Sending) model.adding of
+        Nothing -> (model, [])
+        Just a -> case answer of
+          Left why@(Refused _) -> fill (setState ticket (NotAdded why) model)
+          -- The page may hold the expense: the pages listed for its month
+          -- are read again, the reads before dropped, still in flight.
+          -- The write may have made a page, though one is listed (the
+          -- page listed may have been deleted since): the pages are listed
+          -- again.
+          Left why@(Unconfirmed _) ->
+            let month = dayPeriod a.expense.day
+                pages = Set.fromList [l.page | l <- months model, l.month == month]
+                outOfPages = Map.filter (\x -> Set.member x.page pages) model.out
+                (filled, effects) =
+                  fill
+                    (setState ticket (NotAdded why) model)
+                      { reads = Map.withoutKeys model.reads pages
+                      , out = Map.difference model.out outOfPages
+                      , dropped = model.dropped <> map (\x -> x.page) outOfPages
+                      }
+             in (filled, effects <> [ListAgain])
+          Right (page, address, version, c) ->
+            let listed = Listed {page, address, month = dayPeriod a.expense.day, version}
+                -- The reads of the page out now may be older than the
+                -- write: dropped, still in flight, so that the page is
+                -- read once more after them.
+                outOfPage = Map.filter (\x -> x.page == page) model.out
+                written =
+                  (setState ticket (Added page) model)
+                    { made = Map.insert page Made {listed, child = c} model.made
+                    , reads = Map.delete page model.reads
+                    , out = Map.difference model.out outOfPage
+                    , dropped = model.dropped <> map (\x -> x.page) outOfPage
+                    }
+                (filled, effects) = fill written
+                -- The input does not list the page, or lists it elsewhere:
+                -- the page was made, or moved since the write.
+                listedAt = [l.address | l <- model.input.months, l.page == page]
+             in (filled, effects <> [ListAgain | listedAt /= [address]])
+  AddAgain ticket -> case find (\a -> a.ticket == ticket && refused a) model.adding of
+    Just a ->
+      let WriteTicket n = model.nextWrite
+       in fill model {adding = filter (\x -> x.ticket /= ticket) model.adding <> [a {ticket = model.nextWrite, state = Waiting}], nextWrite = WriteTicket (n + 1)}
+    Nothing -> (model, [])
+  Discarded ticket -> (model {adding = filter (\a -> a.ticket /= ticket || not (refused a)) model.adding}, [])
+  where
+    setState ticket new m = m {adding = [if a.ticket == ticket then a {state = new} else a | a <- m.adding]}
+    refused a = case a.state of
+      NotAdded _ -> True
+      _ -> False
 
--- | Whether an input lists a page as a read kept of it was made for: at
--- the same address, month and version, under the same settings.
-readListed :: Input -> PageId -> Read -> Bool
-readListed input page r =
-  r.settings == input.settings
-    && any (\l -> l.page == page && l.address == r.address && l.month == r.month && l.version == r.version) input.months
+-- | The listing of a page in an input, if it lists it: its address, month
+-- and version.
+listingOf :: PageId -> Input -> Maybe (Address, YearMonth, Version)
+listingOf p input = head [(l.address, l.month, l.version) | l <- input.months, l.page == p]
 
--- | Whether an input lists a read's page as the read was asked for: at
--- the same address, month and version, under the same settings.
-asListed :: Input -> Asked -> Bool
-asListed input asked =
-  asked.settings == input.settings
-    && any (\l -> l.page == asked.page && l.address == asked.address && l.month == asked.month && l.version == asked.version) input.months
+-- | The expenses made whose page was read since their write, or whose
+-- page's month the period does not cover, taken out: the rows shown come
+-- from the page. A read kept of a page made was asked after its write,
+-- since the write's answer dropped the reads before it.
+settle :: Model c -> Model c
+settle model = model {adding = filter (not . done) model.adding}
+  where
+    shownPages = Set.fromList (map (\l -> l.page) (listedIn model))
+    done a = case a.state of
+      Added p -> Map.member p model.reads || not (Set.member p shownPages)
+      _ -> False
+
+-- | The state of the writes, as the surface tells it: the counts of the
+-- expenses out, waiting and not added. A write out for a reader or sheet
+-- before ('writeAway') is not counted: nothing of it is shown.
+writesNow :: Model c -> WritesNow
+writesNow model =
+  WritesNow
+    { sending = count (== Sending)
+    , waiting = count (== Waiting)
+    , notAdded = count (\case NotAdded _ -> True; _ -> False)
+    }
+  where
+    count p = length (filter (p . (\a -> a.state)) model.adding)
+
+-- | Whether the model lists a page as a read kept of it was made for
+-- ('months': as the input lists it, or as a write made it): at the same
+-- address, month and version, under the same settings.
+readListed :: Model c -> PageId -> Read -> Bool
+readListed model page r =
+  r.settings == model.input.settings
+    && any (\l -> l.page == page && l.address == r.address && l.month == r.month && l.version == r.version) (months model)
+
+-- | Whether the model lists a read's page as the read was asked for
+-- ('months': as the input lists it, or as a write made it): at the same
+-- address, month and version, under the same settings.
+asListed :: Model c -> Asked -> Bool
+asListed model asked =
+  asked.settings == model.input.settings
+    && any (\l -> l.page == asked.page && l.address == asked.address && l.month == asked.month && l.version == asked.version) (months model)
 
 -- | The model on the day read with an event, if one was read: without a
 -- clock, today stays unknown.
-onDay :: Maybe Day -> Model -> Model
+onDay :: Maybe Day -> Model c -> Model c
 onDay day model = model {today = day <|> model.today}
+
+-- | Send the write whose turn it is, and the reads wanted ('fillReads').
+-- A write is sent when none is out, of this reader and sheet or of one
+-- before: the first waiting.
+fill :: Model c -> (Model c, [Effect])
+fill model =
+  let (m, writes) = case (model.writeAway, any (\a -> a.state == Sending) model.adding, find (\a -> a.state == Waiting) model.adding) of
+        (Nothing, False, Just a) -> (model {adding = [if x.ticket == a.ticket then x {state = Sending} else x | x <- model.adding]}, [WriteExpense a.ticket a.expense])
+        _ -> (model, [])
+      (m', reads') = fillReads m
+   in (m', writes <> reads')
 
 -- | Send the reads wanted, in the order of the months and of the space's
 -- list, while fewer than 'outAtOnce' are in flight (out, or dropped and not
 -- answered yet): of each page of a month the period covers that is not in
 -- flight and not held ('held').
-fill :: Model -> (Model, [Effect])
-fill model =
+fillReads :: Model c -> (Model c, [Effect])
+fillReads model =
   let busy = Set.fromList (map (\a -> a.page) (Map.elems model.out) <> Map.elems model.dropped)
       wanted = [l | l <- listedIn model, not (Set.member l.page busy), isNothing (held model l)]
    in foldl' send (model, []) (take (outAtOnce - Map.size model.out - Map.size model.dropped) wanted)
@@ -328,20 +646,31 @@ fill model =
        in (m {next = Ticket (n + 1), out = Map.insert m.next asked m.out}, effects <> [ReadMonth m.next l.page l.month m.input.settings])
 
 -- | The period shown: the view's around today, once today is known.
-period :: Model -> Maybe Period
+period :: Model c -> Maybe Period
 period model = periodOf model.view <$> model.today
+
+-- | The sheet's months' pages: as the input lists them, at the version a
+-- write gave a page since ('made'), and after them the pages writes made
+-- that the input does not list yet, as the writes' answers gave them.
+-- The address and the month of a page the input lists are the input's: a
+-- write moves no page, and its answer's address may be older than the
+-- input's.
+months :: Model c -> [Listed]
+months model =
+  [maybe l (\w -> Listed {page = l.page, address = l.address, month = l.month, version = w.listed.version}) (Map.lookup l.page model.made) | l <- model.input.months]
+    <> [w.listed | w <- Map.elems model.made, not (any (\l -> l.page == w.listed.page) model.input.months)]
 
 -- | The pages of the months the period covers, in the order of the
 -- months, and of the space's list within a month. None before today is
 -- known.
-listedIn :: Model -> [Listed]
+listedIn :: Model c -> [Listed]
 listedIn model = case period model of
   Nothing -> []
-  Just p -> [l | m <- monthsOf p, l <- model.input.months, l.month == m]
+  Just p -> let ls = months model in [l | m <- monthsOf p, l <- ls, l.month == m]
 
 -- | The read kept of a listed page, when it is of the address, the
 -- version and the month listed, under the sheet's settings of now.
-held :: Model -> Listed -> Maybe Read
+held :: Model c -> Listed -> Maybe Read
 held model l = case Map.lookup l.page model.reads of
   Just r | r.address == l.address, r.version == l.version, r.month == l.month, r.settings == model.input.settings -> Just r
   _ -> Nothing
@@ -354,7 +683,7 @@ data MonthState = Got Month | Failed Text | Reading
 
 -- | What the sheet shows of a listed page: what is held of it, else that
 -- it is being read. A read of another version is never shown.
-stateOf :: Model -> Listed -> MonthState
+stateOf :: Model c -> Listed -> MonthState
 stateOf model l = case (\r -> r.answer) <$> held model l of
   Just (Right m) -> Got m
   Just (Left why) -> Failed why
@@ -383,7 +712,7 @@ data Shown = Shown
   deriving stock (Eq, Show)
 
 -- | What the sheet shows, once today is known.
-shown :: Model -> Maybe Shown
+shown :: Model c -> Maybe Shown
 shown model = do
   p <- period model
   let pages = [(l, stateOf model l) | l <- listedIn model]
@@ -399,7 +728,7 @@ shown model = do
       , noTable = [l | (l, m) <- got, isNothing m.table]
       , sums = if any (\(_, s) -> s == Reading) pages then Nothing else Just (sums settings p [r.reading | (_, r) <- listedRows])
       , failed = [(l, why) | (l, Failed why) <- pages]
-      , doubled = [(m, ls) | m <- monthsOf p, let ls = [l | l <- model.input.months, l.month == m], length ls > 1]
+      , doubled = [(m, ls) | m <- monthsOf p, let ls = [l | l <- months model, l.month == m], length ls > 1]
       }
 
 -- | A month's page read for a month, from its title and text: none, and

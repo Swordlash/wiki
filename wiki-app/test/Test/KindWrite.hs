@@ -553,13 +553,13 @@ spec = describe "the host's write of a page under a page of a plugin's kind" $ d
   describe "the page view's input for a kind's surface" $ do
     let inputFor w who s ps path = Page.Input {context = viewContextAs w.router who w.spaces 0, space = s, pages = ps, path, version = Nothing, feed = Nothing, clock = Nothing}
         reader' (i :: KindInput (MemWiki IO)) = (i.user, i.login, i.displayName, i.mayEdit, i.mayAdminister)
-    it "names the reader by id, login and name, and says whether they edit and administer the space" $ withWiki $ \w -> do
+    it "names the reader by id, login and name, and says whether they edit through the page and administer the space" $ withWiki $ \w -> do
       ps <- runMemWiki w.wiki (orPanic <$> listPages w.team.id)
       sheetPath <- pathIn w w.team w.sheet.id
-      let admin = Page.kindInputOf (inputFor w w.admin w.team ps sheetPath) (PluginId "budget") budgetKind w.sheet
+      let admin = Page.kindInputOf (inputFor w w.admin w.team ps sheetPath) False (PluginId "budget") budgetKind w.sheet
       reader' admin `shouldBe` (Just (UserId "user-admin"), Just (Login "admin"), Just "Ada Admin", True, True)
       -- The server's operator has no account.
-      let operator = Page.kindInputOf (inputFor w w.admin {standing = Operator} w.team ps sheetPath) (PluginId "budget") budgetKind w.sheet
+      let operator = Page.kindInputOf (inputFor w w.admin {standing = Operator} w.team ps sheetPath) False (PluginId "budget") budgetKind w.sheet
       reader' operator `shouldBe` (Nothing, Nothing, Nothing, True, True)
       -- An editor of the blog, who does not administer it.
       blog <- runMemWiki w.wiki (orPanic <$> getSpace (slugs ["blog"]))
@@ -567,15 +567,27 @@ spec = describe "the host's write of a page under a page of a plugin's kind" $ d
       editor <- runMemWiki w.wiki (switchUser (Just (UserId "user-editor")) >> session)
       blogPages <- runMemWiki w.wiki (orPanic <$> listPages blog.id)
       costsPath <- pathIn w blog costs.id
-      let editing = Page.kindInputOf (inputFor w editor blog blogPages costsPath) (PluginId "budget") budgetKind costs
+      let editing = Page.kindInputOf (inputFor w editor blog blogPages costsPath) False (PluginId "budget") budgetKind costs
       reader' editing `shouldBe` (Just (UserId "user-editor"), Just (Login "editor"), Just "Edgar Editor", True, False)
       -- Inputs are compared by the new fields too.
       (admin == operator) `shouldBe` False
+      -- A page shown read only (its versions came wrong from the server)
+      -- gives no right to edit through its surface, as it offers no Edit.
+      let readOnly = Page.kindInputOf (inputFor w w.admin w.team ps sheetPath) True (PluginId "budget") budgetKind w.sheet
+      reader' readOnly `shouldBe` (Just (UserId "user-admin"), Just (Login "admin"), Just "Ada Admin", False, True)
+
+    it "refuses a write on a page shown read only, and reads and sends nothing" $ withWiki $ \w -> do
+      ps <- runMemWiki w.wiki (orPanic <$> listPages w.team.id)
+      sheetPath <- pathIn w w.team w.sheet.id
+      let input = Page.kindInputOf (inputFor w w.admin w.team ps sheetPath) True (PluginId "budget") budgetKind w.sheet :: KindInput Raced
+      (answer, calls) <- raced w [] (input.write (addTo "2026-12" "rent"))
+      ((\c -> c.page.id) <$> answer) `shouldBe` Left (Refused "This page is shown read-only, so nothing was written.")
+      calls `shouldBe` []
 
     it "writes a page directly under the page shown" $ withWiki $ \w -> do
       ps <- runMemWiki w.wiki (orPanic <$> listPages w.team.id)
       sheetPath <- pathIn w w.team w.sheet.id
-      let input = Page.kindInputOf (inputFor w w.admin w.team ps sheetPath) (PluginId "budget") budgetKind w.sheet :: KindInput (MemWiki IO)
+      let input = Page.kindInputOf (inputFor w w.admin w.team ps sheetPath) False (PluginId "budget") budgetKind w.sheet :: KindInput (MemWiki IO)
       answer <- runMemWiki w.wiki (input.write (addTo "2026-12" "rent"))
       made <- childrenOf w w.sheet.id <&> filter (\p -> p.title == "2026-12")
       ((\c -> c.page.id) <$> answer) `shouldBe` Right (fromMaybe (panic "not made") (head (map (\p -> p.id) made)))

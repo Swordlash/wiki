@@ -2870,6 +2870,43 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   is not compared when the page view decides whether a surface's input
   changed; on the sealed route a conflict with its retry and `Exactly`
   are not tested.
+  **(4) merged, #413 (2026-12-02; five rounds, the last not clean,
+  merged on the owner's word).** The form that adds an expense, and the
+  page's wait for a write before it is left. As built: the form's fields
+  are uncontrolled and read from the DOM at the submit, the category's
+  list too; an expense is `Waiting`, `Sending`, `Added` or `NotAdded`
+  with `Refused` or `Unconfirmed`; for a page the input lists, the
+  address and the month are the input's and a write's answer gives the
+  version only; the surface asks the shell to list the space's pages
+  again (`ListAgain`, list only, under a ticket of the space's reads)
+  when the answer's page is not listed or is listed elsewhere, and at
+  every unconfirmed answer; a load of the space that starts while a list
+  is out is followed by one more list; the writes are told to the shell
+  as counts (out, waiting, refused), and the question before a route
+  names every kind of unsaved change at once; a reload that fails keeps
+  the content while anything is unsaved; a page shown read-only refuses
+  the write in the host; an expense made with a payer is refused when
+  settlement was turned off before the write runs (`payerKept`); the
+  default of "Paid by" is `@login` only for a login a mention names
+  whole. Left: expenses waiting or refused are lost when the sheet
+  leaves the screen other than by a followed route or a closed tab (the
+  page moved by its own form, deleted, made another kind, an old
+  version shown); a written page deleted or moved out by someone else
+  around the write stays among the made ones until the sheet is opened
+  again; a list read again that fails is not asked a second time;
+  "Leave without waiting" does not stop the write out; an unconfirmed
+  expense is not matched against the month's rows; a year above 9999;
+  an expense submitted in the moment the page is already leaving by
+  itself after the last write goes with the sheet, unasked; in an
+  encrypted space an expense can be added in the moment between the
+  sheet being shown and its version chain being checked (the host's
+  write checks the month's page's chain, not the sheet's; about ten
+  lines and `MonadEncryption` on `writeUnder` would close it); a sheet
+  deleted by someone else stays shown, with its form, after the last
+  refused expense is discarded. Two findings of the last round are
+  fixed in (5): a list of the pages is dropped when the reader changed
+  since it was asked, and typing in the form renders nothing unless it
+  clears a problem shown.
   **(5), correcting and deleting an expense: the contract (2026-12-02,
   before it is built).** Edit and Delete on a readable row of the list,
   for everyone who may edit the page; a reader who is not an
@@ -3597,6 +3634,21 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   is the heaviest the demo has (formulas, diagrams, a TikZ picture). Not
   read further: whether the 30 s is spent in the page's own start or
   waiting for a core.
+- **The shell's `arrive` waits between taking a route and showing it
+  (found in #413's rounds 4 and 5, 2026-12-02; older than budgets).**
+  `arrive` ends the preload and asks the gates, each in `H.async`,
+  before it writes the route. In that moment the view left still works
+  and the router still answers: Back pressed then, after Leave or after
+  the wait for a write ended, is taken as the route shown (`Arrived`
+  with the same route) and the suspended `arrive` then shows the route
+  left, so the address and the view differ; a change made in the view
+  then (an expense submitted, a key typed in the editor) goes with it
+  unasked. The same holds for a load of the space asked under a former
+  reader that answers before the new reader's load (`loadHere` keeps no
+  session number; `listPagesAgain` does since #415). A fix is the
+  shell's own package: an arrival ticket taken before the waits and
+  checked in the step that writes the route, with the unsaved changes
+  asked again there.
 - **Seen in the calendar while the budget was built (2026-12-01), and
   left.** The calendar's surface on a page tells its machine the time
   and then the input as two steps, so one render falls between them with

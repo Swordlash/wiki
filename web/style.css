@@ -9773,12 +9773,17 @@ a.mention {
 }
 
 /* Where each block of a preview starts in the source: nothing to see, but a
-   place to scroll to. */
+   place to scroll to (followLine in web/src/editor.js, wiki_live_follow in
+   wiki-app/jsbits/editor.js). An empty block of no height, with no
+   border, padding or overflow of its own, so that the margins on its two
+   sides collapse through it as they do between the same blocks on the
+   page: the preview spaces the blocks as the page does. Its top is the
+   next block's top, or a few pixels above it where the next block's own
+   top margin is larger than the bottom margin of the block before. */
 .source-line {
   display: block;
   height: 0;
   margin: 0;
-  overflow: hidden;
 }
 
 /* In the preview's own window the page scrolls, under the sticky header and

@@ -3,6 +3,13 @@ pr: 0
 title: A list right after a paragraph sits closer to it
 ---
 
+## Bug fixes
+
+- The preview beside the editor, and the preview in a window of its
+  own, now space a text's blocks as the page does. Before, every gap
+  between two paragraphs, lists, headings or boxes there was twice the
+  page's.
+
 ## Other changes
 
 - A list that comes right after a paragraph now sits close under it,

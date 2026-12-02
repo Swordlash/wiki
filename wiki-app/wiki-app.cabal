@@ -396,6 +396,7 @@ test-suite wiki-app-test
         Test.Backend.Persist
         Test.Blog
         Test.BudgetDom
+        Test.Cabal
         Test.BudgetLeaveDom
         Test.CalendarBriefDom
         Test.CalendarSettingsDom
@@ -461,6 +462,9 @@ test-suite wiki-app-test
         Test.Users
         Test.VaultServer
     build-depends:
+        -- Cabal's parser of .cabal files, for the checks of the packages
+        -- (Test.Cabal): a boot library of GHC, already in the build plan.
+        Cabal-syntax,
         HUnit,
         QuickCheck,
         SHA,

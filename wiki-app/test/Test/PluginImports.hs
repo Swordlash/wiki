@@ -21,27 +21,28 @@
 -- repository's own packages, wiki-core alone ('localDepends'). Cabal makes
 -- the package unable to import the application; the check of its
 -- @build-depends@ keeps it from depending on wiki-api or on another
--- plugin's package, which cabal would allow.
+-- plugin's package, which cabal would allow. Every module of a plugin
+-- package's library, those its @.cabal@ file lists and those in its source
+-- directories, is @Wiki.Plugin.\<Name\>@ or under it, with the name the
+-- package's own name gives ('pluginName'), so that the rule for a plugin
+-- package's modules applies to each.
 --
--- The rule reads the sources' import lines, as fourmolu writes them: one
--- import a line, starting with @import@.
+-- The @.cabal@ files are read with Cabal's parser ("Test.Cabal"). The rule
+-- reads the sources' import lines, as fourmolu writes them: one import a
+-- line, starting with @import@.
 module Test.PluginImports (spec) where
 
 import Data.ByteString qualified as BS
-import Data.List (span)
 import Data.Text qualified as T
 import Protolude
-import System.Directory (doesDirectoryExist, doesFileExist, listDirectory)
+import System.Directory (doesDirectoryExist, listDirectory)
+import Test.Cabal (cabalPackages, dependsOf, libraryDirs, libraryModules, parsePackage, readPackage, root)
 import Test.Hspec
 
 -- | The application's sources, from the package's directory, where the
 -- suite runs.
 sources :: FilePath
 sources = "src"
-
--- | The repository's root, from the package's directory.
-root :: FilePath
-root = ".."
 
 -- | The modules under @Wiki.App.Plugin@ that are the host's, not a
 -- plugin's.
@@ -101,8 +102,8 @@ importsOf source =
   ]
 
 -- | Every Haskell source under a directory of sources (@src@), given by
--- the module names it holds (@["Wiki"]@), with its module's name and its
--- path.
+-- the module names it holds (@["Wiki"]@, or @[]@ for all of it), with its
+-- module's name and its path.
 modulesUnder :: FilePath -> [Text] -> IO [(Text, FilePath)]
 modulesUnder dir0 parts = do
   let dir = toS (T.intercalate "/" (toS dir0 : parts))
@@ -115,48 +116,34 @@ modulesUnder dir0 parts = do
       Just name -> pure [(T.intercalate "." (parts <> [name]), path)]
       Nothing -> pure []
 
--- | The repository's packages: the directories at its root that hold a
--- @.cabal@ file of the same name.
-localPackages :: IO [Text]
-localPackages = do
-  entries <- sort <$> listDirectory root
-  map toS <$> filterM (\d -> doesFileExist (root <> "/" <> d <> "/" <> d <> ".cabal")) entries
-
 -- | The plugin packages: the repository's packages named
 -- @wiki-plugin-\<name\>@.
 pluginPackages :: IO [Text]
-pluginPackages = filter ("wiki-plugin-" `T.isPrefixOf`) <$> localPackages
+pluginPackages = filter ("wiki-plugin-" `T.isPrefixOf`) <$> cabalPackages
 
--- | The packages a @.cabal@ file depends on, in every stanza, as their
--- names (@wiki-app@ for @wiki-app:contract@), without versions. A
--- @build-depends@ field runs on over the lines indented deeper than its
--- own; comments are left out.
-cabalDepends :: Text -> [Text]
-cabalDepends = go . T.lines
+-- | The plugin a plugin package holds, as its modules name it: @Budget@
+-- for @wiki-plugin-budget@. A name of several words, joined by hyphens,
+-- gives each word with a capital, joined: @DayList@ for
+-- @wiki-plugin-day-list@.
+pluginName :: Text -> Maybe Text
+pluginName package = case T.stripPrefix "wiki-plugin-" package of
+  Just rest | not (T.null rest) -> Just (T.concat (map capital (T.splitOn "-" rest)))
+  _ -> Nothing
   where
-    go [] = []
-    go (line : rest) = case T.stripPrefix "build-depends:" (T.stripStart line) of
-      Just onLine ->
-        let depth = indent line
-            (more, rest') = span (\l -> T.null (T.strip l) || indent l > depth) rest
-         in concatMap names (onLine : more) <> go rest'
-      Nothing -> go rest
-    indent = T.length . T.takeWhile (== ' ')
-    names l
-      | "--" `T.isPrefixOf` T.stripStart l = []
-      | otherwise =
-          [ T.takeWhile (/= ':') package
-          | item <- T.splitOn "," l
-          , package : _ <- [T.words item]
-          ]
+    capital w = T.toUpper (T.take 1 w) <> T.drop 1 w
+
+-- | The modules of a plugin package that are not its plugin's:
+-- neither @Wiki.Plugin.\<Name\>@ nor under it.
+outsideNamespace :: Text -> [Text] -> [Text]
+outsideNamespace plugin = filter (not . ofPluginPackage plugin)
 
 -- | The repository's packages, other than wiki-core and the package
--- itself (its suites depend on its library), that a plugin package's
--- @.cabal@ file depends on. A plugin package may depend on wiki-core
--- alone of them.
-localDepends :: [Text] -> Text -> Text -> [Text]
-localDepends locals package cabal =
-  ordNub [d | d <- cabalDepends cabal, d `elem` locals, d `notElem` ["wiki-core", package]]
+-- itself (its suites depend on its library), among the packages a plugin
+-- package depends on. A plugin package may depend on wiki-core alone of
+-- them.
+localDepends :: [Text] -> Text -> [Text] -> [Text]
+localDepends locals package depends =
+  [d | d <- depends, d `elem` locals, d `notElem` ["wiki-core", package]]
 
 spec :: Spec
 spec = describe "the plugins' imports" $ do
@@ -188,11 +175,18 @@ spec = describe "the plugins' imports" $ do
     importsOf "module A where\n\nimport Data.Text qualified as T\nimport qualified Data.Map as M\nimport Protolude hiding (State)\n-- import Not.This\n"
       `shouldBe` ["Data.Text", "Data.Map", "Protolude"]
 
-  it "read a package's dependencies from its .cabal file, in every stanza" $ do
+  it "read a package's dependencies from its .cabal file, with versions, sub-libraries, conditions and common stanzas" $ do
     let cabal =
-          "name: wiki-plugin-x\nbuild-depends: base\nlibrary\n  build-depends:\n      base,\n      -- wiki-api, said in a comment\n      text >= 2,\n      wiki-core\n  exposed-modules: X\n\ntest-suite t\n  build-depends: hspec, wiki-plugin-x,\n                 wiki-app:contract\n  if arch(wasm32)\n    build-depends:   wiki-api\n"
-    cabalDepends cabal `shouldBe` ["base", "base", "text", "wiki-core", "hspec", "wiki-plugin-x", "wiki-app", "wiki-api"]
-    localDepends ["wiki-api", "wiki-app", "wiki-core", "wiki-plugin-x"] "wiki-plugin-x" cabal `shouldBe` ["wiki-app", "wiki-api"]
+          "cabal-version: 3.0\nname: wiki-plugin-x\nversion: 0.1\n\ncommon shared\n  build-depends: wiki-api ^>=0.1\n\nlibrary\n  import: shared\n  exposed-modules: Wiki.Plugin.X\n  build-depends:\n      base,\n      -- wiki-smoke, said in a comment\n      text >= 2,\n      wiki-core,\n      wiki-server>=0.1\n\ntest-suite t\n  type: exitcode-stdio-1.0\n  main-is: T.hs\n  build-depends: hspec, wiki-plugin-x, wiki-app:contract\n  if !arch(wasm32)\n    build-depends: wiki-plugin-y\n"
+    depends <- either (\e -> panic e) (pure . dependsOf) (parsePackage cabal)
+    sort depends `shouldBe` sort ["base", "text", "wiki-core", "wiki-api", "wiki-server", "hspec", "wiki-plugin-x", "wiki-app", "wiki-plugin-y"]
+    sort (localDepends ["wiki-api", "wiki-app", "wiki-core", "wiki-server", "wiki-smoke", "wiki-plugin-x", "wiki-plugin-y"] "wiki-plugin-x" depends)
+      `shouldBe` ["wiki-api", "wiki-app", "wiki-plugin-y", "wiki-server"]
+
+  it "name a plugin package's plugin from the package's name, and find the modules outside it" $ do
+    map pluginName ["wiki-plugin-budget", "wiki-plugin-day-list", "wiki-plugin-", "wiki-core"] `shouldBe` [Just "Budget", Just "DayList", Nothing, Nothing]
+    outsideNamespace "Budget" ["Wiki.Plugin.Budget", "Wiki.Plugin.Budget.Format", "Helper", "Wiki.Plugin.BudgetX", "Wiki.Plugin.Calendar.X", "Wiki.Core.Budget"]
+      `shouldBe` ["Helper", "Wiki.Plugin.BudgetX", "Wiki.Plugin.Calendar.X", "Wiki.Core.Budget"]
 
   it "hold for every module of the application and of the plugin packages" $ do
     app <- modulesUnder sources ["Wiki"]
@@ -201,11 +195,14 @@ spec = describe "the plugins' imports" $ do
     -- checked too; the budget's guards against a look that finds nothing.
     plugins `shouldSatisfy` elem "wiki-plugin-budget"
     packaged <- for plugins $ \package -> do
-      modules <- modulesUnder (root <> "/" <> toS package <> "/src") ["Wiki"]
-      -- Every module of a plugin package is of one plugin, so that the
-      -- rule for a plugin package's modules applies to each.
-      (package, ordNub (map (packagePluginOf . fst) modules)) `shouldSatisfy` (\(_, ps) -> length ps == 1 && all isJust ps)
-      pure modules
+      description <- readPackage package
+      plugin <- maybe (panic ("no plugin's name in " <> package)) pure (pluginName package)
+      -- Every module of the library, listed or only present in a source
+      -- directory, is its plugin's, so that the rule for a plugin
+      -- package's modules applies to each.
+      files <- concat <$> for (libraryDirs description) (\dir -> modulesUnder (root <> "/" <> toS package <> "/" <> dir) [])
+      (package, outsideNamespace plugin (ordNub (libraryModules description <> map fst files))) `shouldBe` (package, [])
+      pure files
     let modules = app <> concat packaged
     -- The scan reads the plugins themselves, not an empty directory.
     let expected = ["Wiki.App.Plugin", "Wiki.App.Plugin.Assistant", "Wiki.App.Plugin.Assistant.Agent", "Wiki.App.Plugin.Assistant.Icons", "Wiki.App.Plugin.Assistant.Options", "Wiki.App.Plugin.Assistant.Panel", "Wiki.App.Plugin.Budget", "Wiki.App.Plugin.Calendar", "Wiki.App.Plugin.Calendar.Brief", "Wiki.App.Plugin.Calendar.Brief.Machine", "Wiki.App.Plugin.Calendar.Options", "Wiki.App.Plugin.Capability.Assistant", "Wiki.App.Plugin.Errors", "Wiki.App.Plugin.Host", "Wiki.App.Plugin.Registry", "Wiki.Plugin.Budget.Amount", "Wiki.Plugin.Budget.Format", "Wiki.Plugin.Budget.Machine", "Wiki.Plugin.Budget.Sums"]
@@ -216,10 +213,10 @@ spec = describe "the plugins' imports" $ do
     concat broken `shouldBe` []
 
   it "hold for every plugin package's dependencies" $ do
-    locals <- localPackages
+    locals <- cabalPackages
     plugins <- pluginPackages
     plugins `shouldSatisfy` elem "wiki-plugin-budget"
     for_ plugins $ \package -> do
-      cabal <- decodeUtf8 <$> BS.readFile (root <> "/" <> toS package <> "/" <> toS package <> ".cabal")
-      (package, cabalDepends cabal) `shouldSatisfy` (elem "wiki-core" . snd)
-      (package, localDepends locals package cabal) `shouldBe` (package, [])
+      depends <- dependsOf <$> readPackage package
+      (package, depends) `shouldSatisfy` (elem "wiki-core" . snd)
+      (package, localDepends locals package depends) `shouldBe` (package, [])

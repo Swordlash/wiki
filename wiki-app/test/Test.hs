@@ -48,6 +48,7 @@ import Test.Link qualified as Link
 import Test.Live qualified as Live
 import Test.LivePreviewDom qualified as LivePreviewDom
 import Test.Manifest qualified as Manifest
+import Test.NameFieldsDom qualified as NameFieldsDom
 import Test.Passwords qualified as Passwords
 import Test.PluginImports qualified as PluginImports
 import Test.PluginSecrets qualified as PluginSecrets
@@ -125,6 +126,7 @@ main = do
       Latest.spec
       Shell.spec
       Server.spec
+      NameFieldsDom.spec
       Passwords.spec
       Blog.spec
       Hydrate.spec

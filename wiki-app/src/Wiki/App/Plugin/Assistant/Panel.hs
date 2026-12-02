@@ -177,7 +177,7 @@ import Wiki.Core.Assistant.Prompt
   , userTurn
   )
 import Wiki.Core.Assistant.Prompt qualified as Prompt
-import Wiki.Plugin (Document (..), Link, LinkClick, attr, focusElement, followLink, linkProps)
+import Wiki.Plugin (Document (..), Link, LinkClick, attr, focusElement, followLink, linkProps, putBackField)
 import Wiki.Plugin.Capability.Assistant (Heard (..), Models (..), Opening (..), Talk)
 
 -- The time of day as the browser's language writes a short time: the one
@@ -313,6 +313,16 @@ data Note = Made Text | NotMade Text Text
 working :: Stage -> Bool
 working = (`elem` [Waiting, Writing, Editing])
 
+-- | The text of the field of another model's id: the model chosen, or
+-- nothing while the model chosen is one of the list's.
+otherModelText :: Settings -> Text
+otherModelText s = if listed then "" else chosen.text
+  where
+    ps = settingsOf s.provider s
+    choices = modelChoices s.provider ps
+    chosen = chosenModel s.provider ps
+    listed = chosen `elem` map (\m -> m.id) (choices.recommended <> choices.others)
+
 -- | How long a wait goes before the "Thinking" line counts its seconds:
 -- long enough that a quick answer shows none, short enough that a slow
 -- one shows that the panel has not hung.
@@ -370,6 +380,9 @@ data State m = State
   -- 'finish' fills. A fork waits on it ('countTurn'), so that the turn
   -- counts as the program's work for as long as the model works.
   , field :: H.RefLabel
+  , modelField :: H.RefLabel
+  -- ^ The field of another model's id, which 'TypedModel' writes when it
+  -- turns a model down.
   }
 
 data Action m
@@ -399,6 +412,7 @@ component =
     H.ComponentSpec
       { initialState = \input -> do
           field <- H.newRefLabel "assistant-message"
+          modelField <- H.newRefLabel "assistant-model-other"
           pure
             State
               { input
@@ -421,6 +435,7 @@ component =
               , ticker = Nothing
               , ended = Nothing
               , field
+              , modelField
               }
       , render
       , eval =
@@ -561,7 +576,7 @@ component =
                     </select>
                   </label>
                   {% if other %}
-                    <input type="text" class="assistant-model-other" spellcheck="false" aria-label="The model's id" placeholder="A model's id" value={{ if listed then "" else chosen.text }} disabled={{ st.talking }} onValueChange={{ TypedModel }}>
+                    <input type="text" class="assistant-model-other" spellcheck="false" aria-label="The model's id" placeholder="A model's id" value={{ otherModelText s }} disabled={{ st.talking }} onValueChange={{ TypedModel }} ref={{ st.modelField }}>
                   {% end %}
                   <label class="assistant-choice">
                     <span>Effort</span>
@@ -795,7 +810,20 @@ component =
       ChooseModel m -> do
         modify (\st -> st {otherModel = False})
         changeSettings (\s -> withModel s.provider m s)
-      TypedModel m -> unless (T.null (T.strip m)) $ changeSettings (\s -> withModel s.provider m s)
+      -- A model left blank keeps the model chosen, and so does one typed
+      -- as the model chosen with spaces around it. Neither changes the
+      -- settings, so the field's value is the one rendered last, and the
+      -- render does not write the field: the field is given the model kept
+      -- here. Another model comes back with the settings, and its render
+      -- writes it.
+      TypedModel m -> do
+        st <- get
+        case st.input.settings of
+          Just (Right s)
+            | T.null (T.strip m) || T.strip m == (chosenModel s.provider (settingsOf s.provider s)).text ->
+                H.getRef st.modelField >>= traverse_ (H.liftEffect . putBackField m (otherModelText s))
+          _ -> pass
+        unless (T.null (T.strip m)) $ changeSettings (\s -> withModel s.provider m s)
       ChooseEffort e -> modify (\st -> st {effortChoice = Just e})
       TryAgain p -> H.raise (Retry p)
       NewConversation -> do

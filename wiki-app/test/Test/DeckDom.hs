@@ -39,7 +39,7 @@ import Wiki.App.View.Common (Context (..))
 import Wiki.App.View.DeckViewer qualified as DeckViewer
 import Wiki.Core.Access (Access (Open))
 import Wiki.Core.Id (UserId (..))
-import Wiki.Core.Page (Page (..))
+import Wiki.Core.Page qualified as Core
 import Wiki.Core.Slug (Slug, mkSlug)
 import Wiki.Core.Space (Space (..))
 

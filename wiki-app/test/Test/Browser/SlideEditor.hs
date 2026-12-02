@@ -14,7 +14,8 @@
 -- the cursor's slide, or the whole deck, and a text with carriage returns'
 -- fits; and the editor's search over the whole text slide by slide (WP5.103b):
 -- the closed rows' counts, a step that opens a closed row and closes none,
--- the marks in an open row, Replace and Replace all.
+-- the marks in an open row, Replace and Replace all. The preview draws
+-- a slide's text at the size the deck's look gives (WP5.147).
 module Test.Browser.SlideEditor (spec) where
 
 import Control.Monad.UUID (MonadUUID)
@@ -75,6 +76,7 @@ $( browserJS
      , ("js_search_focus", "wiki_test_search_focus", Safe, [t|IO JSText|])
      , ("js_search_marks", "wiki_test_search_marks", Safe, [t|IO JSText|])
      , ("js_search_panel_seen", "wiki_test_search_panel_seen", Safe, [t|IO Bool|])
+     , ("js_card_sizes", "wiki_test_card_sizes", Safe, [t|Int -> IO JSText|])
      ]
  )
 
@@ -1714,6 +1716,35 @@ spec m = readsOnce Idle $ do
     _ <- find ui ".editor-preview .slides-theme-dark"
     pure ()
 
+  it "draws a slide's text smaller or larger by the look's size, the slide's box the same, and marks its fit again" $ runPage $ do
+    -- A line of code and eight paragraphs of one line on a slide: cut at
+    -- the normal size and the large one, held at the small one (WP5.147).
+    let sized size = T.intercalate "\n\n" (["# Deck", "[[!style]]{size=" <> size <> "}", "## Long", "Some `code` here."] <> replicate 8 "A paragraph of its own, one line long.")
+    (ui, _) <- openDeck (sized "normal")
+    normal <- cardSizes 2
+    -- The normal size is the one every deck had: the body's text is 2.4
+    -- hundredths of the slide's 1024 pixels.
+    normal.body `shouldBe` 24.576
+    editorFits `shouldReturn` ["fits", "overflowing"]
+    let sizedTo size = do
+          markdown ui >>= setMarkdown ui . T.replace "size=normal" ("size=" <> size)
+          -- The preview's pause, the cards drawn again and measured.
+          waitQuiet
+          (,) <$> cardSizes 2 <*> editorFits
+    (small, smallFits) <- sizedTo "small"
+    smallFits `shouldBe` ["fits", "fits"]
+    markdown ui >>= setMarkdown ui . T.replace "size=small" "size=normal"
+    waitQuiet
+    editorFits `shouldReturn` ["fits", "overflowing"]
+    (large, largeFits) <- sizedTo "large"
+    largeFits `shouldBe` ["fits", "overflowing"]
+    for_ [("small" :: Text, small, 9 / 11), ("large", large, 12 / 11)] $ \(name, at, factor) -> do
+      -- Every text of the slide by the same factor, and the slide's box
+      -- as it was.
+      let ratios = [at.title / normal.title, at.body / normal.body, at.footer / normal.footer, at.code / normal.code]
+      (name, all (\r -> abs (r - factor) < 0.005) ratios) `shouldBe` (name, True)
+      (name, at.width, at.height) `shouldBe` (name, normal.width, normal.height)
+
   it "never shows a slide as fitting that the slides view cuts at 1024, 1280 or 1920 pixels wide, a measure taken before a diagram draws followed by the right one" $ runPage $ do
     for_ [("beamer", "16:9"), ("light", "4:3"), ("dark", "16:9"), ("beamer", "4:3"), ("light", "16:9"), ("dark", "4:3")] $ \(theme, aspect) -> do
       unsafeIOToPageM js_fit_log_start
@@ -2293,6 +2324,22 @@ previewFits :: Mounted s q o m -> PageM s [Text]
 previewFits ui = do
   frames <- findAll ui ".editor-preview .slides-preview .slide-frame"
   traverse (fmap (fromMaybe "" . head . mapMaybe (T.stripPrefix "slide-fit-")) . classes) frames
+
+-- | 'CardSizes' is how a card of the editor's preview is laid out
+-- (test-slides.js's wiki_test_card_sizes): the font sizes of the slide's
+-- title, body, footer and first inline code, and the slide's own box, in
+-- CSS pixels of the card's 1024-pixel layout.
+data CardSizes = CardSizes {title :: Double, body :: Double, footer :: Double, code :: Double, width :: Double, height :: Double}
+
+instance FromJSON CardSizes where
+  parseJSON = withObject "CardSizes" $ \o -> CardSizes <$> o .: "title" <*> o .: "body" <*> o .: "footer" <*> o .: "code" <*> o .: "width" <*> o .: "height"
+
+-- | How the card of the slide of this number is laid out; the test fails
+-- when there is no such card.
+cardSizes :: Int -> PageM s CardSizes
+cardSizes n = do
+  json <- unsafeIOToPageM (fromJSText <$> js_card_sizes n)
+  maybe (expectationFailure ("no card of slide " <> show n <> ": " <> toS json) >> pure (CardSizes 0 0 0 0 0 0)) pure (decodeStrict (encodeUtf8 json))
 
 -- | A measure of the preview's cards, as the log keeps it.
 data Measure = Measure {diagrams :: Int, drawn :: Int}

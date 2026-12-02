@@ -52,7 +52,7 @@ import Wiki.Core.Slides (Aspect (..), Deck (..), DeckOptions (..), Slide (..), T
 import Wiki.Core.Slug (Slug, mkSlug)
 import Wiki.Core.Space (Space (..), rootPage)
 import Wiki.Core.Url (Url (..))
-import Wiki.Server.Export (engineReport, newExports, oneAtATime, probeOutputLimit, probeTexEngine, probeTexEngineWithin, probeTimeout, restrictTeX, texEngine, texLimits, writeDocument, beamerLook)
+import Wiki.Server.Export (beamerLook, engineReport, newExports, oneAtATime, probeOutputLimit, probeTexEngine, probeTexEngineWithin, probeTimeout, restrictTeX, texEngine, texLimits, writeDocument)
 import Wiki.Server.Export.Document
 import Wiki.Server.Options (ServeOptions (..))
 

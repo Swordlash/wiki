@@ -475,3 +475,22 @@ function wiki_test_fit_watches() {
 function wiki_test_deck_watches() {
   return globalThis.wikiDeckWatching?.() ?? 0;
 }
+
+// How a card of the editor's preview is laid out, by the slide's number:
+// the font sizes of its title, its body, its footer and the first inline
+// code in its body, and the slide's own box, in CSS pixels of the card's
+// 1024-pixel layout, which the card's scale to the pane does not change.
+// "null" when there is no such card.
+function wiki_test_card_sizes(n) {
+  const slide = document.querySelector(`.editor-preview .slide-frame[data-slide="${n}"] .slide`);
+  if (!slide) return "null";
+  const font = (selector) => parseFloat(getComputedStyle(slide.querySelector(selector)).fontSize);
+  return JSON.stringify({
+    title: font(".slide-title"),
+    body: font(".slide-body"),
+    footer: font(".slide-footer"),
+    code: font(".slide-body code"),
+    width: slide.offsetWidth,
+    height: slide.offsetHeight,
+  });
+}

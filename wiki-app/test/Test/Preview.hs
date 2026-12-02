@@ -34,6 +34,7 @@ import Wiki.App.View.Preview (Parsed (..), parse, reparsed)
 import Wiki.App.View.Preview qualified as Preview
 import Wiki.Core.Slides (Deck (..))
 import Wiki.Core.Slug (mkSlug)
+import Wiki.Core.Space (Space (..))
 
 spec :: Spec
 spec = do
@@ -53,8 +54,8 @@ mounted = describe "Wiki.App.View.Preview, mounted on the in-memory DOM" $
       docs <- orPanic <$> getSpace (slugs ["docs"])
       ps <- orPanic <$> listPages docs.id
       pure (docs, ps)
-    let context = viewContext router 0
-        place = Place {context, space = docs, pages = ps, path = slugs ["deck"], attachments = [], urls = mempty, downloads = mempty, frames = mempty, people = mempty}
+    let readerContext = viewContext router 0
+        place = Place {context = readerContext, space = docs, pages = ps, path = slugs ["deck"], attachments = [], urls = mempty, downloads = mempty, frames = mempty, people = mempty}
         inputOf shown body = Preview.Input {place, title = "Deck", body, titled = False, slides = Just shown}
         deckIn size = "[[!style]]{theme=dark" <> size <> "}\n\n## One\n\nText.\n\n## Two\n"
         -- The classes of the element around the cards.

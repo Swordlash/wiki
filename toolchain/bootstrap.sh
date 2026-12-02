@@ -337,6 +337,14 @@ net() {
 }
 trap net EXIT
 
+# A URL as the messages print it: a mirror's URL may carry a user and a
+# password (https://user:password@host/), which a message shown to others
+# must not. The userinfo becomes ***; cabal's configuration keeps the URL
+# as given. toolchain/deploy-local.sh has the same function.
+redact_url() {
+  printf '%s' "$1" | sed 's|^\([A-Za-z][A-Za-z0-9+.-]*://\)[^/?#]*@|\1***@|'
+}
+
 # Stop the run with a message on stderr, kept in the log too once the
 # log's directory exists.
 stop() {
@@ -820,8 +828,10 @@ fail() {
 network_advice() {
   printf 'bootstrap: this step downloads from %s. If the lines above show a connection refused or failed (a proxy'"'"'s 403 or 407, "CONNECT tunnel failed", "Could not resolve host", "Failed to connect", a timeout), a proxy or a firewall is in the way of this machine.\n' "$reaches" >&2
   printf 'bootstrap: behind a proxy, export its address and run this again, as https_proxy=http://proxy.example:3128 and http_proxy=http://proxy.example:3128: curl (which ghcup and cabal download with) and git read https_proxy or HTTPS_PROXY for https:// addresses, http_proxy (in small letters only) for http:// ones, and ALL_PROXY for both; git also reads its http.proxy setting.\n' >&2
-  case $reaches in
-    *hackage*)
+  # The mirror option is worth naming for a step that reaches Hackage, or
+  # whatever cabal's configuration names for it, unless a mirror was given.
+  case $hackage_mirror:$reaches in
+    :*hackage* | :*Hackage*)
       printf 'bootstrap: where Hackage cannot be reached but a mirror of it can, --hackage-mirror=URL takes cabal'"'"'s index and packages from the mirror (toolchain/deploy-local.sh takes the same option).\n' >&2
       ;;
   esac
@@ -873,8 +883,12 @@ run_long() {
   current_step=$outer_step
 }
 
+# Download the URL $1 into the file $2; the arguments after them are
+# curl's own (--write-out, for the probe of a mirror).
 fetch() {
-  curl --fail --location --retry 5 --silent --show-error --output "$2" "$1"
+  fetch_url=$1 fetch_file=$2
+  shift 2
+  curl --fail --location --retry 5 --silent --show-error "$@" --output "$fetch_file" "$fetch_url"
 }
 
 check_sha256() {
@@ -1071,13 +1085,35 @@ hackage_config() {
   if [ "$(hackage_url "$config")" = "$url" ] && grep -qF -- "$HACKAGE_MARK" "$config" 2>/dev/null; then
     return 0
   fi
+  shown=$(redact_url "$url")
   if [ -n "$hackage_mirror" ]; then
-    printf '+ fetch %sroot.json\n' "$url" >>"$LOG"
-    if ! fetch "${url}root.json" "$STATE/hackage-root.json" >>"$LOG" 2>&1; then
-      rm -f "$STATE/hackage-root.json"
-      stop "the Hackage mirror $url does not serve root.json (the end of $LOG says why): cabal checks Hackage's index against Hackage's own keys, so the mirror must serve Hackage's signed metadata (root.json, timestamp.json, snapshot.json, mirrors.json) as a full mirror does; nothing was changed"
+    probe_url=${url}root.json
+    printf '+ fetch %sroot.json\n' "$shown" >>"$LOG"
+    # curl's HTTP status tells a mirror that answered without the file
+    # (404) from a fetch that reached no server: 000 for a connection
+    # refused, a host not resolved, or a proxy that refused the tunnel
+    # (curl exits 22 for that as for a 404, so its status does not tell).
+    probe_status=0
+    probe_code=$(fetch "$probe_url" "$STATE/hackage-root.json" --write-out '%{http_code}' 2>"$STATE/hackage-root.err") ||
+      probe_status=$?
+    probe_said=$(tail -n 1 "$STATE/hackage-root.err")
+    cat "$STATE/hackage-root.err" >>"$LOG"
+    rm -f "$STATE/hackage-root.json" "$STATE/hackage-root.err"
+    if [ "$probe_status" != 0 ]; then
+      case $probe_code in
+        404 | 410)
+          stop "the Hackage mirror $shown has no root.json (it answered HTTP $probe_code; $probe_said): cabal checks Hackage's index against Hackage's own keys, so the mirror must serve Hackage's signed metadata (root.json, timestamp.json, snapshot.json, mirrors.json) as a full mirror does; nothing was changed in cabal's configuration"
+          ;;
+        000 | '')
+          # No server answered: the network, as for any download.
+          reaches=${shown}root.json
+          fail "fetching ${shown}root.json from the Hackage mirror (nothing was changed in cabal's configuration)"
+          ;;
+        *)
+          stop "fetching ${shown}root.json from the Hackage mirror failed: it answered HTTP $probe_code ($probe_said); nothing was changed in cabal's configuration"
+          ;;
+      esac
     fi
-    rm -f "$STATE/hackage-root.json"
   fi
   if [ ! -f "$config" ]; then
     run "writing cabal's configuration" sh -c "cd '$STATE' && cabal user-config init"
@@ -1098,7 +1134,7 @@ hackage_config() {
   ' "$config" >"$config.tmp" || fail "writing the Hackage url into $config"
   mv "$config.tmp" "$config"
   if [ -n "$hackage_mirror" ]; then
-    say "cabal's index and packages come from the Hackage mirror $url: written into $config"
+    say "cabal's index and packages come from the Hackage mirror $shown: written into $config"
   else
     say "cabal's index and packages come from Hackage again: its url written back into $config"
   fi
@@ -1121,13 +1157,37 @@ update_cabal_index() {
   fi
 }
 
-# Where cabal downloads the index and the packages from, for fail's advice.
+# Where cabal downloads the index and the packages from, for fail's
+# advice: the url its configuration gives the repository
+# hackage.haskell.org. That is the toolchain's own configuration under a
+# named WIKI_TOOLCHAIN_HOME (hackage_config wrote the mirror there), and
+# otherwise the user's, which may name a mirror of its own; cabal path
+# says where that one is. Without a url there, cabal's configuration may
+# name other repositories, so none is named.
 hackage_reach() {
-  if [ -n "$hackage_mirror" ]; then
-    printf 'the Hackage mirror %s' "$hackage_mirror"
+  if [ -n "$NAMED_BASE" ]; then
+    reach_config=$CABAL_DIR/config
   else
-    printf 'hackage.haskell.org and the mirrors it names (hackage-mirror.haskell.foundation and others)'
+    reach_config=$(cd "$STATE" && cabal path -z -v0 --config-file 2>/dev/null) || reach_config=
   fi
+  reach_url=
+  if [ -n "$reach_config" ] && [ ! -e "$reach_config" ]; then
+    # cabal writes its default configuration, which names Hackage.
+    reach_url=$HACKAGE_URL
+  elif [ -n "$reach_config" ]; then
+    reach_url=$(hackage_url "$reach_config") || reach_url=
+  fi
+  case $reach_url in
+    '')
+      printf "the repositories cabal's configuration names (Hackage unless it says otherwise)"
+      ;;
+    http://hackage.haskell.org/ | https://hackage.haskell.org/ | http://hackage.haskell.org | https://hackage.haskell.org)
+      printf 'hackage.haskell.org and the mirrors it names (hackage-mirror.haskell.foundation and others)'
+      ;;
+    *)
+      printf "%s (the url cabal's configuration gives Hackage's repository)" "$(redact_url "$reach_url")"
+      ;;
+  esac
 }
 
 write_env() {

@@ -15,8 +15,13 @@ technical: true
 
 ## Other changes
 
-- When a download fails, the message names the address and what to set
-  behind a proxy or a firewall, for example:
+- When a download of the bootstrap's first stage fails (ghcup, GHC and
+  cabal, cabal's package index, the probe of a Hackage mirror, the maker's
+  build, Node in the `node` mode), the message names the address and what
+  to set behind a proxy or a firewall. The later downloads, the maker's
+  (the wasm sysroot, Chromium, fourmolu, libsodium, Node in the other
+  modes), name the step and show the end of the log, where curl's own
+  error is. A mirror's user and password are never printed. For example:
 
   ```text
   bootstrap: updating cabal's package index failed; the end of /home/me/.wiki-toolchain/bootstrap.log:

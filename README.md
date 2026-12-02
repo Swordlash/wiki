@@ -4059,14 +4059,20 @@ with the end of `bootstrap.log` (under the toolchain's directory: `~/.wiki-toolc
 or `<prefix>/toolchain/.wiki-toolchain` for a deploy under `--prefix`); a failure no
 step expected ends with one line, `stopped while <step> (status N) without saying
 why`, and the same end of the log; and `toolchain/deploy-local.sh` adds a last line
-with the bootstrap's command, its status and its log. When a download fails, the
-message names the address and the proxy variables: behind a proxy or a firewall,
-export `https_proxy` and `http_proxy` (or `ALL_PROXY`) with the proxy's address
-before running the script again. curl, through which ghcup and cabal download, and
-git read `https_proxy` or `HTTPS_PROXY` for `https://` addresses and `http_proxy`
-for `http://` ones, in small letters only; none of them reads `HTTP_PROXY`. Where
-Hackage itself is refused but a mirror of it is reachable, `--hackage-mirror URL`
-(above) takes cabal's index and packages from the mirror.
+with the bootstrap's command, its status and its log. The shell's stage names the
+address and the proxy variables when one of its downloads fails: ghcup, GHC and
+cabal through ghcup, cabal's package index, the probe of a `--hackage-mirror`, the
+maker's own build, and Node in the `node` mode. The downloads after it, the maker's
+(Node in the other modes, the wasm sysroot, Chromium, fourmolu, libsodium), name the
+step and show the end of the log, where curl's or git's own error says what was
+refused. Behind a proxy or a firewall, export `https_proxy` and `http_proxy` (or
+`ALL_PROXY`) with the proxy's address before running the script again. curl,
+through which ghcup and cabal download, and git read `https_proxy` or
+`HTTPS_PROXY` for `https://` addresses and `http_proxy` for `http://` ones, in
+small letters only; none of them reads `HTTP_PROXY`. Where Hackage itself is
+refused but a mirror of it is reachable, `--hackage-mirror URL` (above) takes
+cabal's index and packages from the mirror. A mirror's URL may carry a user and
+a password: the messages print it as `https://***@host/…`.
 
 The discovery and reuse regression tests run with fake tools and isolated temporary
 homes, without downloads or changes to your installations:

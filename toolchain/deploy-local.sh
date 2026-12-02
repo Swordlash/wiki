@@ -549,6 +549,13 @@ net() {
 }
 trap net EXIT
 
+# A URL as the messages print it, its user and password (the userinfo of
+# https://user:password@host/) replaced by ***: a mirror's URL may carry
+# them. The same function as toolchain/bootstrap.sh's.
+redact_url() {
+  printf '%s' "$1" | sed 's|^\([A-Za-z][A-Za-z0-9+.-]*://\)[^/?#]*@|\1***@|'
+}
+
 usage() {
   sed -n '2,/^set -eu/{/^set -eu/d;s/^# \{0,1\}//;p;}' "$0"
 }
@@ -1391,7 +1398,7 @@ if [ -z "${WIKI_MAKER:-}" ]; then
     if [ "$bootstrap_status" != 0 ]; then
       printf '%s: installing GHC and cabal failed: %ssh toolchain/bootstrap.sh maker%s%s ended with status %s; the lines above say why, and its log is %s\n' \
         "$PROG" "${toolchain_home:+WIKI_TOOLCHAIN_HOME=$toolchain_home }" "${system_tools:+ --system-tools}" \
-        "${hackage_mirror:+ --hackage-mirror=$hackage_mirror}" "$bootstrap_status" "$toolchain_base/.wiki-toolchain/bootstrap.log" >&2
+        "${hackage_mirror:+ --hackage-mirror=$(redact_url "$hackage_mirror")}" "$bootstrap_status" "$toolchain_base/.wiki-toolchain/bootstrap.log" >&2
       spoke=1
       exit "$bootstrap_status"
     fi

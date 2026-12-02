@@ -1319,7 +1319,16 @@ confirms it against reality and the plan is amended if it does not hold.
     a little through these plugins").** A built-in plugin imports the
     plugins' interface and nothing of the application's inside, kept by a
     test of the imports at first (`Wiki.App.Plugin.*`) and by packages of
-    their own once the interface has settled. After the assistant and the
+    their own once the interface has settled. **The packages are due now
+    (the owner, 2026-12-02: "ma być to podzielone, nie wrzucajmy nowych
+    rzeczy do core/app. W core ma być core funkcjonalność, reszta leci
+    przez pluginy bo już mamy 160 modułów w app").** Nothing new goes
+    into `wiki-core` or `wiki-app`: `wiki-core` holds what every part of
+    the wiki needs, and every other feature is a plugin in a package of
+    its own, its pure part and its surface together. The budget's format,
+    amounts and sums were put into `wiki-core` (`Wiki.Core.Budget*`,
+    #410, #411) by the session's own design, without the choice being put
+    to the owner; they move out first (WP5.143). After the assistant and the
     errors, the features that go behind it, one a package and none
     changing what it does: the emoji picker, the islands (Mermaid, TikZ,
     the `html` frame), presentations, table views (#190); the calendar of
@@ -3360,6 +3369,22 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   kept copy (a read made to confirm a write, a read of a version a
   list named), and whether the backend says so in the request or
   reads the header.
+- **WP5.143 Plugins in packages of their own (decision 69; the owner,
+  2026-12-02).** The budget first, then the calendar, the assistant and
+  the errors, none changing what it does. Not cut yet: the cut is
+  written here before the first brief, after a survey of what the
+  plugins' modules and their interface import today. What the cut has
+  to settle: the package that holds the plugins' interface
+  (`Wiki.App.Plugin`, the capabilities, `KindInput`), which a plugin's
+  package depends on and `wiki-app` too, so that the registry in
+  `wiki-app` can name the plugins without a cycle; what of `wiki-app`
+  the plugins' surfaces use today beside the interface (the test of
+  imports lists it) and where each piece goes; the budget's package
+  with `Wiki.Core.Budget*` and `Wiki.App.Plugin.Budget*` in it, its
+  properties still run on wasm; what stays in `wiki-core` for a kind (its
+  name, its templates); the four cabal projects, CI's jobs, the wasm
+  test runner, the formatter's and the linter's lists, the Dockerfile.
+  It starts after #415 merges, which touches the budget's files.
 - **WP5.140 What a load may show while a sign-out is out (found by
   #407, 2026-12-01; on `main` before it).** `sealScreen` drops the
   reads out at that moment only. A `reload` asked while the

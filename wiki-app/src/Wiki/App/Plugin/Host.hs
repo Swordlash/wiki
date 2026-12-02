@@ -167,7 +167,7 @@ ownPages context kind =
     { list = \wanted -> maybe (pure (Map.fromList [(p, Left Gone) | (p, _) <- wanted])) (\k -> ownList context k wanted) kind
     , readPage = \r -> childRead r.space r.path r.page
     , setTasks = \r base clicks -> maybe (pure (Left (NotSaved "This plugin brings no kind of page."))) (\k -> ownSetTasks k r base clicks) kind
-    , link = \r -> linkTo context.router r.route
+    , link = \r -> linkTo context.router (pageRoute r.spacePath r.path)
     , permanent = \p -> linkTo context.router (PermanentLink p Nothing)
     }
 
@@ -218,7 +218,7 @@ ownPageIn context kind space spacePath ps p = case find (\x -> x.id == p) ps of
         let index = Map.fromList [(x.id, x) | x <- ps]
             refOf pid =
               let path = fromMaybe [] (pagePath space (`Map.lookup` index) pid)
-               in PageRef {space = space.id, path, page = pid, route = pageRoute spacePath path}
+               in PageRef {space = space.id, spacePath, path, page = pid}
          in Right OwnPage {page, ref = refOf page.id, mayEdit = mayEdit context space.id, under = [(c, refOf c.id) | c <- ps, c.parent == Just page.id]}
   Nothing -> Left Gone
 

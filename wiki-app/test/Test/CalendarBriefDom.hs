@@ -164,7 +164,7 @@ spec = describe "the start page's Today" $ do
         Just (Right o) -> do
           let (_, todayRef) = fromMaybe (panic "no day") (head [x | x@(c, _) <- o.under, c.title == "2026-11-27"])
           ((\p -> p.title) <$>) <$> runMemDOM (run w.wiki (own.readPage todayRef)) `shouldReturn` Right "2026-11-27"
-          runMemDOM (run w.wiki (own.readPage PageRef {space = todayRef.space, path = todayRef.path, page = w.notes.id, route = todayRef.route})) >>= (`shouldSatisfy` isLeft)
+          runMemDOM (run w.wiki (own.readPage PageRef {space = todayRef.space, spacePath = todayRef.spacePath, path = todayRef.path, page = w.notes.id})) >>= (`shouldSatisfy` isLeft)
         _ -> expectationFailure "not listed"
 
     describe "setting the boxes of a day's tasks" $ do
@@ -207,8 +207,8 @@ spec = describe "the start page's Today" $ do
         under <- maybe (panic "no page under the day") pure (head [x | x <- teamPages, x.parent == Just w.today.id])
         _ <- runMemDOM (run w.wiki (orPanic <$> savePage under.id under.updatedAt under.title "{.day}\n- [ ] Under a day\n"))
         underNow <- runMemDOM (run w.wiki (orPanic <$> getPage w.team.id (todayRef.path <> [under.slug])))
-        underAnswer <- setIn w PageRef {space = w.team.id, path = todayRef.path <> [under.slug], page = under.id, route = todayRef.route} underNow.updatedAt [(0, True)]
-        notesAnswer <- setIn w PageRef {space = w.team.id, path = [w.notes.slug], page = w.notes.id, route = todayRef.route} w.notes.updatedAt [(0, True)]
+        underAnswer <- setIn w PageRef {space = w.team.id, spacePath = todayRef.spacePath, path = todayRef.path <> [under.slug], page = under.id} underNow.updatedAt [(0, True)]
+        notesAnswer <- setIn w PageRef {space = w.team.id, spacePath = todayRef.spacePath, path = [w.notes.slug], page = w.notes.id} w.notes.updatedAt [(0, True)]
         calendarAnswer <- setIn w o.ref o.page.updatedAt [(0, True)]
         for_ [underAnswer, notesAnswer, calendarAnswer] (`shouldBe` Left (NotSaved notUnderKind))
         bodyOf w under.id `shouldReturn` Just "{.day}\n- [ ] Under a day\n"

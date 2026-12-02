@@ -10,17 +10,20 @@ module Wiki.App.Plugin.Host.Ref
 where
 
 import Protolude
-import Wiki.App.Route (Route)
 import Wiki.Core.Id (PageId, SpaceId)
 import Wiki.Core.Slug (Slug)
 
--- | 'PageRef' is a page by its space, its path in the space, its id, and
--- the route that shows it. A read of it ('Wiki.App.Plugin.Host.childRead')
--- asks for the page at the path, and refuses another page found there.
+-- | 'PageRef' is a page by its space, the space's path, its path in the
+-- space, and its id. A read of it ('Wiki.App.Plugin.Host.childRead') asks
+-- for the page at the path, and refuses another page found there. The
+-- host makes the link to the page from the two paths
+-- ("Wiki.App.Route"'s @pageRoute@), where it holds the router. The
+-- space's path is kept, not looked up again: the host may have found the
+-- page in a space this tab does not list, at the path the server gave.
 data PageRef = PageRef
   { space :: SpaceId
+  , spacePath :: [Slug]
   , path :: [Slug]
   , page :: PageId
-  , route :: Route
   }
   deriving stock (Eq, Show)

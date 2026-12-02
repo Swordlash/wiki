@@ -291,7 +291,7 @@ spec m = readsOnce Quiet $ do
     void (ok =<< run env (encryptSpace secret.id))
     days <- ok =<< run env (createPageOf Kind.calendarKind secret.id Nothing "Launch days" "")
     day <- ok =<< run env (createPage secret.id (Just days.id) "2026-11-27" "{.day}\n- [ ] Ship the release\n- Lunch\n")
-    let ref = PageRef {space = secret.id, path = [days.slug, day.slug], page = day.id, route = R.Page [secretSlug] [days.slug, day.slug]}
+    let ref = PageRef {space = secret.id, spacePath = [secretSlug], path = [days.slug, day.slug], page = day.id}
     saved <- run env (ownSetTasks Kind.calendarKind ref day.updatedAt [(0, True)])
     (\p -> p.body) <$> saved `shouldBe` Right "{.day}\n- [x] Ship the release\n- Lunch\n"
     readBack <- ok =<< run env (getPage secret.id [days.slug, day.slug])
@@ -306,7 +306,7 @@ spec m = readsOnce Quiet $ do
     env <- encryptedSpace "user-admin"
     void (ok =<< run env (encryptSpace secret.id))
     sheet <- ok =<< run env (createPageOf Kind.budgetKind secret.id Nothing "Household costs" "Our household.\n")
-    let ref = PageRef {space = secret.id, path = [sheet.slug], page = sheet.id, route = R.Page [secretSlug] [sheet.slug]}
+    let ref = PageRef {space = secret.id, spacePath = [secretSlug], path = [sheet.slug], page = sheet.id}
         add row = PageWrite {title = "Rainy month", target = FirstTitled, change = \_ month -> Right (fromMaybe "" month <> row)}
     (made, path) <- ok =<< run env (writeUnder Kind.budgetKind ref (add "| Bread at the market |\n"))
     made.parent `shouldBe` Just sheet.id
@@ -326,7 +326,7 @@ spec m = readsOnce Quiet $ do
     env <- encryptedSpace "user-admin"
     void (ok =<< run env (encryptSpace secret.id))
     sheet <- ok =<< run env (createPageOf Kind.budgetKind secret.id Nothing "Household costs" "Our household.\n")
-    let ref = PageRef {space = secret.id, path = [sheet.slug], page = sheet.id, route = R.Page [secretSlug] [sheet.slug]}
+    let ref = PageRef {space = secret.id, spacePath = [secretSlug], path = [sheet.slug], page = sheet.id}
         header = "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n"
         bread = "| 3 | food | 4.00 |  | Bread at the market |"
         november = Time.YearMonth 2026 11

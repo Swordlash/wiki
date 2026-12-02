@@ -1876,7 +1876,7 @@ kindInputOf input readOnly owner kind page =
     , write =
         if readOnly
           then const (pure (Left (Refused "This page is shown read-only, so nothing was written.")))
-          else ownWrite input.context kind PageRef {space = input.space.id, path = input.path, page = page.id, route = pageRoute spacePath input.path}
+          else ownWrite input.context kind PageRef {space = input.space.id, spacePath, path = input.path, page = page.id}
     , user = (\u -> u.id) <$> signedIn
     , login = (\u -> u.login) <$> signedIn
     , displayName = (\u -> u.displayName) <$> signedIn

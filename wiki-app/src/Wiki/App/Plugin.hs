@@ -135,7 +135,6 @@ import Wiki.App.Browser (ReaderClock (..))
 import Wiki.App.Editor.Browser (clearField, focusElement)
 import Wiki.App.Plugin.Capability.Assistant (AssistantCapabilities)
 import Wiki.App.Plugin.Host.Ref (PageRef)
-import Wiki.App.Route (Route)
 import Wiki.App.View.Common (WritesState (..), attr, writesAtRest)
 import Wiki.Core.Assistant.Edit (Change, Decision, Edit, Refusal, Replacement)
 import Wiki.Core.Assistant.Prompt (Span)
@@ -946,26 +945,33 @@ data Local m = Local
 -- ('linkProps', 'followLink', 'openLink', 'linkAddress'). A plugin cannot name the wiki's routes:
 -- the host makes each link, and the plugin draws it and follows its
 -- clicks.
-data Link = Link (Router Route) Route
+--
+-- A link holds the application's router and a route of it. The type of the
+-- routes is hidden: the interface does not know the application's routes,
+-- so that it can live in a package the application depends on. 'Typeable'
+-- lets two links be compared, and 'Eq' compares their routes.
+data Link = forall route. (Eq route, Typeable route) => Link (Router route) route
 
 -- | Two links are the same when they lead to the same route: the
 -- application has one router. A surface given an input equal to the one
--- it has draws nothing again.
+-- it has draws nothing again. Links whose routes are of different types
+-- are never the same; the application makes none.
 instance Eq Link where
-  Link _ a == Link _ b = a == b
+  Link _ a == Link _ b = Just a == cast b
 
 -- | The link to a route of this router: for the host, which makes the
 -- capabilities and the inputs.
-linkTo :: Router Route -> Route -> Link
+linkTo :: (Eq route, Typeable route) => Router route -> route -> Link
 linkTo = Link
 
--- | 'LinkClick' is a plain click on a 'Link', to follow.
-newtype LinkClick = LinkClick (Follow Route)
+-- | 'LinkClick' is a plain click on a 'Link', to follow. It keeps the
+-- router of the link it was made on, since the route's type is hidden.
+data LinkClick = forall route. (Typeable route) => LinkClick (Router route) (Follow route)
 
 -- | The properties of an @\<a>@ that is a 'Link': its address, and its
 -- plain click, handed to the component as an action.
 linkProps :: Link -> (LinkClick -> action) -> [HP.IProp I.HTMLa action]
-linkProps (Link router route) onFollow = Router.linkProps router (onFollow . LinkClick) route
+linkProps (Link router route) onFollow = Router.linkProps router (onFollow . LinkClick router) route
 
 -- | The address a 'Link' points at, as 'linkProps' puts it in the
 -- @href@: for a link that a library draws, in an element the surface holds
@@ -974,9 +980,11 @@ linkProps (Link router route) onFollow = Router.linkProps router (onFollow . Lin
 linkAddress :: Link -> Text
 linkAddress (Link router route) = Router.href router route
 
--- | Follow a plain click on a 'Link'.
+-- | Follow a plain click on a 'Link', through the link's router. The
+-- click's own router is used when the two routers' routes are of
+-- different types, which the application, with one router, never makes.
 followLink :: (MonadIO m) => Link -> LinkClick -> H.HalogenM st act slots output m ()
-followLink (Link router _) (LinkClick f) = Router.follow router f
+followLink (Link router _) (LinkClick own f) = Router.follow (fromMaybe own (cast router)) f
 
 -- | Go to the place of a 'Link', as following a click on it does, for a
 -- click that was not on an @\<a>@: one inside an element a library draws,

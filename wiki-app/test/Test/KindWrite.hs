@@ -209,7 +209,7 @@ pathIn w s pid = do
 refOf :: Wiki -> Space -> P.Page -> IO PageRef
 refOf w s p = do
   path <- pathIn w s p.id
-  pure PageRef {space = s.id, path, page = p.id, route = pageRoute (spacePathOf w.spaces s.id) path}
+  pure PageRef {space = s.id, spacePath = spacePathOf w.spaces s.id, path, page = p.id}
 
 -- | The write, by the host, under the sheet of the wiki, with what happens
 -- at its writes.
@@ -370,9 +370,9 @@ spec = describe "the host's write of a page under a page of a plugin's kind" $ d
       -- The sheet's path, with the id of another sheet: what the page view
       -- holds after the sheet was moved and another took its address.
       other <- runMemWiki w.wiki (orPanic <$> createPageOf budgetKind w.team.id Nothing "Other sheet" sheetText)
-      (another, calls) <- raced w [] (ownWrite (contextOf w) budgetKind PageRef {space = ref.space, path = ref.path, page = other.id, route = ref.route} (addTo "2026-11" "milk"))
+      (another, calls) <- raced w [] (ownWrite (contextOf w) budgetKind PageRef {space = ref.space, spacePath = ref.spacePath, path = ref.path, page = other.id} (addTo "2026-11" "milk"))
       (const () <$> another) `shouldBe` moved
-      (gone, calls') <- raced w [] (ownWrite (contextOf w) budgetKind PageRef {space = ref.space, path = slugs ["no-such-sheet"], page = ref.page, route = ref.route} (addTo "2026-11" "milk"))
+      (gone, calls') <- raced w [] (ownWrite (contextOf w) budgetKind PageRef {space = ref.space, spacePath = ref.spacePath, path = slugs ["no-such-sheet"], page = ref.page} (addTo "2026-11" "milk"))
       (const () <$> gone) `shouldBe` moved
       (count "save" (calls <> calls'), count "create" (calls <> calls'), count "list" (calls <> calls')) `shouldBe` (0, 0, 0)
       bodyOf w w.november.id `shouldReturn` Just novemberText

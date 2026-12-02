@@ -13,7 +13,7 @@
 -- maintained package on Hackage gives a currency's minor digits and builds
 -- on the wasm backend, and the wiki writes no table of its own. A currency
 -- is a code the sheet names, read and kept ('Currency').
-module Wiki.Core.Budget.Amount
+module Wiki.Plugin.Budget.Amount
   ( -- * Currencies
     Currency
   , currencyCode

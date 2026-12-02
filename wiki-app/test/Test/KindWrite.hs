@@ -35,13 +35,11 @@ import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki, switchUser)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Plugin (Child (..), KindInput (..), PageText (..), PageWrite (..), Target (..), WriteFailure (..), linkTo)
-import Wiki.App.Plugin.Budget.Machine qualified as M
 import Wiki.App.Plugin.Host (ownWrite, writeTries)
 import Wiki.App.Plugin.Host.Ref (PageRef (..))
 import Wiki.App.Route (Route (..), pageRoute, route)
 import Wiki.App.View.Common (Context, errorMessage, spacePathOf)
 import Wiki.App.View.Page qualified as Page
-import Wiki.Core.Budget qualified as Budget
 import Wiki.Core.Draft (Draft (..))
 import Wiki.Core.Id (PageId, UserId (..))
 import Wiki.Core.Page (PageSummary (..))
@@ -50,6 +48,8 @@ import Wiki.Core.PageKind (PageKind (..), budgetKind)
 import Wiki.Core.Slug (Slug, mkSlug)
 import Wiki.Core.Space (Space (..), pagePath)
 import Wiki.Core.User (Login (..), Standing (..))
+import Wiki.Plugin.Budget.Format qualified as Budget
+import Wiki.Plugin.Budget.Machine qualified as M
 
 slugs :: [Text] -> [Slug]
 slugs = mapMaybe (rightToMaybe . mkSlug)
@@ -170,7 +170,7 @@ sheetText = "Our household.\n"
 
 -- | A budget's correction of November's row, as the sheet writes it: to
 -- exactly November's page at this version, bound to the text and the
--- settings read ("Wiki.App.Plugin.Budget.Machine"'s 'M.rowChange').
+-- settings read ("Wiki.Plugin.Budget.Machine"'s 'M.rowChange').
 correctAt :: Wiki -> UTCTime -> PageWrite
 correctAt w version =
   let bread = "| 2026-11-03 | food | 12.30 |  | Bread |"

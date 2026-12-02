@@ -37,7 +37,7 @@
 -- The page view's own rule, that
 -- only the surface mounted now counts, and the machine's, that the state
 -- is told at each change, are tested with them ("Test.BudgetDom",
--- "Test.BudgetMachine").
+-- wiki-plugin-budget's "Test.BudgetMachine").
 module Test.BudgetLeaveDom (spec) where
 
 import Control.Monad.IO.Unlift (MonadUnliftIO, withRunInIO)

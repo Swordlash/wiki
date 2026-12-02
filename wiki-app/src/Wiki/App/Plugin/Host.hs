@@ -361,7 +361,7 @@ ownWrite context kind at w = writeUnder kind at w <&> fmap childOf
 -- month. The host compares a page's title trimmed with the write's title
 -- trimmed. A page's stored title can have blanks around it: an import
 -- stores an archive's titles as they are. The sheet's list reads such a
--- title as a month ('Wiki.Core.Budget.Sums.monthOfTitle' trims it), so the
+-- title as a month ('Wiki.Plugin.Budget.Sums.monthOfTitle' trims it), so the
 -- host takes the page as the month's page too, and makes no second one.
 --
 -- One try goes as follows. The backend's preload is ended first, as for

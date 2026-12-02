@@ -5,8 +5,8 @@
 -- ("Test.BudgetMachine").
 --
 -- A sheet's months are the pages directly under it titled with a month
--- ("Wiki.Core.Budget.Sums"'s 'monthOfTitle'), each holding a table of
--- expenses ("Wiki.Core.Budget"). Two pages of one title are both a month's
+-- ("Wiki.Plugin.Budget.Sums"'s 'monthOfTitle'), each holding a table of
+-- expenses ("Wiki.Plugin.Budget.Format"). Two pages of one title are both a month's
 -- (two readers made the month's first page at once), and both are read.
 -- The surface reads a month's page through the host, which gives the
 -- page's text as the page view gets it, decrypted in an encrypted space,
@@ -16,7 +16,7 @@
 -- The rules:
 --
 -- * The sheet shows one period: the week, the month or the year of today
---   ('View', 'Wiki.Core.Budget.Sums.periodOf'). Today is the day last read
+--   ('View', 'Wiki.Plugin.Budget.Sums.periodOf'). Today is the day last read
 --   from the reader's clock: when the surface starts ('Clock'), and with
 --   each change of its input or of the view, in the event that tells the
 --   change ('Inputs', 'Viewed'). So the step that takes a new input or
@@ -25,7 +25,7 @@
 --   is read, there is no period and nothing is read: the page the server
 --   renders ahead of the program has no clock.
 -- * A month's page is read only while its month is one the period covers
---   ('Wiki.Core.Budget.Sums.monthsOf'), so a change of view asks only the
+--   ('Wiki.Plugin.Budget.Sums.monthsOf'), so a change of view asks only the
 --   months it covers that are not read yet.
 -- * What was read is kept by page, with the address the page was read
 --   at, the version of the page, the month and the sheet's settings it was
@@ -148,7 +148,7 @@
 --    ('RowRef') keeps the read it came from: the page's id, the month,
 --    the page's text and the version the read gave with it, the sheet's
 --    settings the text was read under, and the row's key
---    ("Wiki.Core.Budget"'s @RowKey@: its exact line, the number of equal
+--    ("Wiki.Plugin.Budget.Format"'s @RowKey@: its exact line, the number of equal
 --    rows before it, the number of equal rows in the table). A correction
 --    or a delete is made on that version of the page, whose text is that
 --    text, under those settings, or not at all (the host's @ExactlyAt@,
@@ -219,7 +219,7 @@
 -- not guarded when the page is left, only writes are; moving an expense
 -- to another month is a delete and an add; a row that cannot be read is
 -- corrected on its page; a delete is not undone from the sheet.
-module Wiki.App.Plugin.Budget.Machine
+module Wiki.Plugin.Budget.Machine
   ( -- * The model
     Model (..)
   , Input (..)
@@ -284,9 +284,9 @@ import Data.Set qualified as Set
 import Data.Time (Day, UTCTime)
 import Data.Time.Calendar (DayPeriod (..))
 import Protolude hiding (Read)
-import Wiki.Core.Budget (Expense (..), Month (..), Row (..), RowKey (..), Settings (..), YearMonth, deleteRow, monthName, readMonth, replaceRow, rowKey, writeErrorText)
-import Wiki.Core.Budget.Sums (Period, SortBy (..), Sums, View (..), inPeriod, monthOfTitle, monthsOf, periodOf, sortedBy, sums)
 import Wiki.Core.Id (PageId)
+import Wiki.Plugin.Budget.Format (Expense (..), Month (..), Row (..), RowKey (..), Settings (..), YearMonth, deleteRow, monthName, readMonth, replaceRow, rowKey, writeErrorText)
+import Wiki.Plugin.Budget.Sums (Period, SortBy (..), Sums, View (..), inPeriod, monthOfTitle, monthsOf, periodOf, sortedBy, sums)
 
 -- | 'Version' is the version of a page: the time of the page's latest
 -- version, as the list of the space's pages gives it (a read is asked for
@@ -415,7 +415,7 @@ data Change = Append | Replace RowRef | Remove RowRef
 -- step. It gives the month's page by id, the month that page was listed
 -- for, the page's text, the version the read gave with that text, the
 -- sheet's settings the text was read under, and the row's key
--- ("Wiki.Core.Budget"'s 'RowKey').
+-- ("Wiki.Plugin.Budget.Format"'s 'RowKey').
 --
 -- The write is bound to that read: it is made on that version of the
 -- page, under those settings, or refused. The host refuses another
@@ -435,7 +435,7 @@ data RowRef = RowRef
   , key :: RowKey
   , text :: Text
   -- ^ The month's page's text, as the read gave it. A month's page is at
-  -- most "Wiki.Core.Budget"'s @longestMonth@ long, and the text is shared
+  -- most "Wiki.Plugin.Budget.Format"'s @longestMonth@ long, and the text is shared
   -- with the read kept.
   , version :: Version
   -- ^ The page's version, as the read gave it with the text: the version
@@ -772,7 +772,7 @@ stepOnly event model = case event of
                 (filled, effects) = fill (readAgain pages (setState ticket (NotAdded why) model))
              in (filled, effects <> [ListAgain | a.change == Append])
           -- A correction answered at the version it was bound to wrote
-          -- nothing: every field was kept ("Wiki.Core.Budget"'s
+          -- nothing: every field was kept ("Wiki.Plugin.Budget.Format"'s
           -- @replaceRow@ gives the text back), and the host saved
           -- nothing. The read kept is still the page: the write leaves at
           -- once, and nothing is read again.
@@ -1128,7 +1128,7 @@ stateOf model l = maybe Reading (\r -> answerState r.answer) (held model l)
 -- chosen, each with its page (the readable rows dated in the period, and
 -- every row that cannot be read of the pages read, last); the lines
 -- outside each page's table that look like rows; the pages read that hold
--- no table of expenses ('Wiki.Core.Budget.Month''s @table@ is 'Nothing':
+-- no table of expenses ('Wiki.Plugin.Budget.Format.Month''s @table@ is 'Nothing':
 -- no table, or one whose header misses a column's name), whose rows, if
 -- any, are not counted; the sums, once no page is being read ('Nothing'
 -- while one is); the pages that could not be read, whose expenses the sums
@@ -1169,7 +1169,7 @@ shown model = do
 -- with the reason, when its title names that month no more (the page was
 -- renamed since the sheet's list of pages was read); 'Unreadable' when
 -- its text cannot be read as a month; else the text and its table, read under
--- the sheet's settings ("Wiki.Core.Budget"'s 'readMonth').
+-- the sheet's settings ("Wiki.Plugin.Budget.Format"'s 'readMonth').
 monthOfPage :: Settings -> YearMonth -> Text -> Text -> Version -> Answer
 monthOfPage settings m title body version
   | monthOfTitle title /= Just m = Renamed (monthName m <> "'s page has another title now.")
@@ -1186,7 +1186,7 @@ monthOfPage settings m title body version
 -- the page's text is not that read's text, or the settings are not those
 -- the read was made under, the write is refused with 'pageChanged', and
 -- nothing is written. Otherwise the key finds the row inside that very
--- text ("Wiki.Core.Budget"'s 'replaceRow', 'deleteRow'). A page with no
+-- text ("Wiki.Plugin.Budget.Format"'s 'replaceRow', 'deleteRow'). A page with no
 -- text (none found) is refused so too.
 rowChange :: RowRef -> Maybe Expense -> Settings -> Maybe Text -> Either Text Text
 rowChange r new settings monthText

@@ -1,4 +1,4 @@
--- | What a budget's sheet shows of its months ("Wiki.Core.Budget.Sums"):
+-- | What a budget's sheet shows of its months ("Wiki.Plugin.Budget.Sums"):
 -- the period of a view and the months it covers, the stretches the
 -- summary sums apart, the sums themselves (the design's property 9: the
 -- total is the sum of the per-category sums, of the per-stretch sums and
@@ -16,8 +16,8 @@ import Test.Cases (coverage)
 import Test.Hspec
 import Test.Hspec.QuickCheck (prop)
 import Test.QuickCheck hiding (label)
-import Wiki.Core.Budget (Category (..), Expense (..), Payer (..), RowProblem (..), Settings (..), YearMonth, categoryOf, defaultSettings)
-import Wiki.Core.Budget.Sums
+import Wiki.Plugin.Budget.Format (Category (..), Expense (..), Payer (..), RowProblem (..), Settings (..), YearMonth, categoryOf, defaultSettings)
+import Wiki.Plugin.Budget.Sums
 
 -- | The categories a generated sheet takes some of: names, and former
 -- names, one of them the name of another category's past.
@@ -89,7 +89,7 @@ inThe :: Case -> [Expense]
 inThe c = [e | Right e <- c.readings, inPeriod c.period e.day]
 
 spec :: Spec
-spec = describe "Wiki.Core.Budget.Sums" $ do
+spec = describe "Wiki.Plugin.Budget.Sums" $ do
   describe "periods" $ do
     it "are the week from Monday to Sunday, the whole month and the whole year of a day" $ do
       let d = fromGregorian 2026 12 1

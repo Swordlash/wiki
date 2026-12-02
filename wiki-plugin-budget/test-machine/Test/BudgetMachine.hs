@@ -1,5 +1,5 @@
 -- | The rules of a budget sheet's reads of its months' pages
--- ("Wiki.App.Plugin.Budget.Machine"), over generated orders of views,
+-- ("Wiki.Plugin.Budget.Machine"), over generated orders of views,
 -- answers of the reads (in any order, failed or not), and changes on the
 -- server and in the input, against a model of the server: two sheets with
 -- pages under them, each page with a title, a text, a version that every
@@ -77,14 +77,14 @@ import Protolude hiding (Read)
 import Test.Hspec
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
-import Wiki.App.Plugin.Budget.Machine
-import Wiki.Core.Budget (Expense (..), Month (..), Payer (..), Row (..), RowKey (..), Settings (..), TablePlace (..), WriteError (..), YearMonth, appendExpense, defaultSettings, deleteRow, readMonth, replaceRow, rowKey, writeErrorText)
-import Wiki.Core.Budget.Amount (readCurrency)
-import Wiki.Core.Budget.Sums (Period (..), Sums (..), View (..), inPeriod, monthOfTitle, monthTitle, monthsOf, periodOf)
 import Wiki.Core.Id (PageId (..))
+import Wiki.Plugin.Budget.Amount (readCurrency)
+import Wiki.Plugin.Budget.Format (Expense (..), Month (..), Payer (..), Row (..), RowKey (..), Settings (..), TablePlace (..), WriteError (..), YearMonth, appendExpense, defaultSettings, deleteRow, readMonth, replaceRow, rowKey, writeErrorText)
+import Wiki.Plugin.Budget.Machine
+import Wiki.Plugin.Budget.Sums (Period (..), Sums (..), View (..), inPeriod, monthOfTitle, monthTitle, monthsOf, periodOf)
 
 spec :: Spec
-spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
+spec = describe "Wiki.Plugin.Budget.Machine" $ do
   modifyMaxSuccess (const 300) . prop "keeps its rules over any order of views, answers, edits and changes of input" $
     forAll (scale (* 3) (listOf genMove)) $ \moves ->
       let played = foldl' play start moves

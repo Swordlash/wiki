@@ -74,7 +74,7 @@ calendarKind = OtherKind "calendar"
 
 -- | The kind of a budget's sheet, which the built-in plugin "budget"
 -- shows with the expenses of the months under it: the pages titled with a
--- month, each holding a table of expenses ("Wiki.Core.Budget").
+-- month, each holding a table of expenses ("Wiki.Plugin.Budget.Format").
 budgetKind :: PageKind
 budgetKind = OtherKind "budget"
 

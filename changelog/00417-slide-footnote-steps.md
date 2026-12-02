@@ -30,6 +30,7 @@ title: A slide's footnote appears with the text that refers to it
   footnote referred to in an incremental list's item appears with that
   item, and one referred to twice on a slide appears with the earlier of
   the two. The footnotes keep their numbers and their place at the
-  slide's end. A footnote never adds a step of its own: a pause at the
-  end of a slide, with nothing after it but footnotes, no longer makes a
-  last step that shows only them.
+  slide's end. A footnote referred to from another footnote's text
+  appears with that footnote, if not sooner. A slide has as many steps
+  as before: a pause at the end of a slide, with nothing after it but
+  footnotes, still makes a last step, in which nothing new appears.

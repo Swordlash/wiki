@@ -61,6 +61,7 @@ module Wiki.App.Editor.Browser
   , previewShown
   , textShown
   , clearField
+  , putBackField
   , clickElement
   , EditorKey (..)
   , editorKey
@@ -719,6 +720,22 @@ textShown host = liftIO $ codeMirror host >>= traverse_ (.textShown)
 -- once it has been sent: what was typed in it would otherwise stay there.
 clearField :: (MonadIO m) => Element -> m ()
 clearField element = liftIO $ for_ (HTMLInputElement.fromElement element) (\input -> input.value_set "")
+
+-- | Put back a text field's text after the view turned an edit down.
+-- Halogen writes a field's value only when the value rendered differs
+-- from the value rendered last. A view that turns an edit down and keeps
+-- the value it rendered before (a capital letter typed over the same
+-- small letter in a field that keeps small letters, a model id left
+-- blank) renders that same value, so the render writes nothing, and the
+-- field would keep the edit. The view calls this in the step that turns
+-- the edit down, with the text the edit carried and the text the view
+-- keeps. The field is written only while it still holds the edit's text:
+-- a later key's action puts its own text in order. Run it in
+-- 'Halogen.liftEffect'.
+putBackField :: (MonadIO m) => Text -> Text -> Element -> m ()
+putBackField typed kept element = liftIO $ for_ (HTMLInputElement.fromElement element) $ \input -> do
+  held <- input.value
+  when (held == typed && held /= kept) (input.value_set kept)
 
 -- | Click an element, as the user would.
 clickElement :: (MonadIO m) => Element -> m ()

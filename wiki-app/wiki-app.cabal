@@ -453,6 +453,7 @@ test-suite wiki-app-test
         Test.Scripted
         Test.SecretField
         Test.SecretFieldDom
+        Test.NameFieldsDom
         Test.SecretsPlugin
         Test.Server
         Test.Shell

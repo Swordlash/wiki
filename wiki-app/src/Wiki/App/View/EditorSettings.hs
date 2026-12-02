@@ -123,7 +123,7 @@ data Action
   | SaveMacrosAnyway
   | ShippedMacros
 
-component :: forall query m. (MonadAdmin m, MonadLoad m, MonadIslands m, MonadUUID m) => H.Component query Input ViewOutput m
+component :: forall query m. (MonadAdmin m, MonadLoad m, MonadIslands m, MonadUUID m, MonadIO m) => H.Component query Input ViewOutput m
 component =
   H.mkComponent
     H.ComponentSpec

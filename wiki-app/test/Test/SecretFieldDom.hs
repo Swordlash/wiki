@@ -23,19 +23,26 @@
 -- name: the settings and the editor's panel say for which address it was
 -- kept, and the providers, which record what they are asked, are asked
 -- nothing with it there.
+--
+-- The field of another model's id, in the settings and in the editor's
+-- panel, shows the model kept after an id is left blank or typed with
+-- spaces around the model chosen. Neither changes the model, so the
+-- field's value is the one rendered last, and Halogen does not write the
+-- field: the view writes it. Without that write, the field stays as typed.
 module Test.SecretFieldDom (spec) where
 
 import Control.Monad.IO.Unlift (MonadUnliftIO)
 import Control.Monad.Primitive (PrimMonad)
 import Control.Monad.Trans.Class (MonadTrans (..))
 import Control.Monad.UUID (MonadUUID (..))
-import Data.Aeson (Value)
+import Data.Aeson (Value, object)
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as T
 import Halogen.Router qualified as Router
 import Halogen.VDom.DOM.Monad (MemDOM, runMemDOM)
 import Halogen.VDom.DOM.Monad.Class (MonadAttributes, MonadBrowserDOM, MonadDOM)
+import Halogen.VDom.DOM.Monad.Native qualified as N
 import Protolude hiding (find)
 import Test.FakeVault
 import Test.Harness.MemDom
@@ -57,7 +64,7 @@ import Wiki.App.Route (Route (..), route)
 import Wiki.App.Vault (vaultSlot)
 import Wiki.App.View.Plugins.Machine qualified as PluginsMachine
 import Wiki.Core.Access (Access (..))
-import Wiki.Core.Assistant (ApiKey (..), Provider (..), Ready (..), defaultSettings, withBaseUrl)
+import Wiki.Core.Assistant (ApiKey (..), Provider (..), Ready (..), defaultSettings, withBaseUrl, withModel)
 import Wiki.Core.Assistant.Split (keptValue, optionsValue, secretOf, serviceFor)
 import Wiki.Core.Id (UserId (..))
 import Wiki.Core.Url (Url (..))
@@ -276,9 +283,46 @@ spec = describe "Wiki.App.View.SecretField" $ do
         gatewayAsks <- asked
         gatewayAsks `shouldSatisfy` any (\r -> r.baseUrl == Just gateway)
         filter (\r -> r.key == officialKey) gatewayAsks `shouldBe` []
+
+  describe "the field of another model's id" $ do
+    it "shows the model kept in the assistant's settings after a blank id, or the same id with spaces" $
+      withAssistant $ \run can -> do
+        let field = "[data-provider=anthropic] .assistant-model-name"
+        withView run AssistantOptions.component OptionsInput {user = Just alice, options = Just ownModel, refused = Nothing, adopted = True, can, reader = 0, writingOptions = False, settingsRead = True, pageSettled = True, own = Nothing, personal = Left can.optionsLink} $ \view -> do
+          settle view
+          fieldText view field `shouldReturn` Just (ScalarText "my-model")
+          committedShows view field "" "my-model"
+          committedShows view field "  my-model " "my-model"
+          -- Another model is kept, and shown.
+          committedShows view field "another-model" "another-model"
+
+    it "shows the model kept in the editor's panel after a blank id, or the same id with spaces" $
+      withAssistant $ \run can -> do
+        let editing = Editing {title = "A page", body = "Some text.", selection = Nothing, pending = 0, decisions = mempty, encrypted = False, document = Nothing}
+            field = ".assistant-model-other"
+        withView run AssistantAgent.component AgentInput {user = Just alice, options = Just ownModel, refused = Nothing, editing = Just editing, can} $ \view -> do
+          settle view
+          tell view (Press "anthropic" True)
+          settle view
+          fieldText view field `shouldReturn` Just (ScalarText "my-model")
+          committedShows view field "" "my-model"
+          committedShows view field "  my-model " "my-model"
   where
     token selector = "[data-secret=token] " <> selector
     endpoint selector = "[data-secret=endpoint] " <> selector
+    -- Options whose Anthropic model is one no list offers, so that the
+    -- field of another model's id shows it.
+    ownModel = optionsValue (withModel Anthropic "my-model" defaultSettings)
+    fieldText :: View q i o -> Text -> IO (Maybe PropScalar)
+    fieldText view field = element view field >>= property "value"
+    -- Type a text into a field and commit it, as leaving the field does,
+    -- and check the text the field holds once the view is done.
+    committedShows :: View q i o -> Text -> Text -> Text -> Expectation
+    committedShows view field typed expected = do
+      typeInto view field typed
+      element view field >>= N.dispatch "change" (object [])
+      settle view
+      fieldText view field `shouldReturn` Just (ScalarText expected)
 
 -- | The gateway the options of 'withKeptElsewhere' name for Anthropic.
 gateway :: Url

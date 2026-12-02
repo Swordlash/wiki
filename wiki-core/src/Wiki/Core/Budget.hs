@@ -340,14 +340,15 @@ data Row = Row
 -- the key: a row of another text added or taken out above it moves it, and
 -- the key still names it.
 --
--- The key is taken from a page as read, and the edit looks for it in the
--- page as it is when the write runs. The count of equal rows in all is
--- there for two readers who each delete the first of two equal rows: the
--- second delete would find the row left at the same place among equal
--- rows, and delete it too. With the count, a page that now holds another
--- number of rows of that text refuses the edit. That also refuses an edit
--- after an equal row was added, which could have been made safely; such an
--- edit is made again from a new read.
+-- The key is a locator, not an identity. A key made of values can match
+-- another row after the page changed: someone deletes the row and adds an
+-- identical one, and the line and both counts match again; or someone
+-- swaps two headers, and the same line reads as other values. So the
+-- sheet makes an edit only on the very text the key was taken from
+-- ("Wiki.App.Plugin.Budget.Machine"'s @rowChange@ refuses any other), and
+-- inside that text the key finds the line exactly. The count of equal rows
+-- in all also refuses an edit on a text with another number of rows of
+-- that text, for a caller that does not bind the edit so.
 data RowKey = RowKey
   { source :: Text
   , occurrence :: Int
@@ -695,10 +696,11 @@ data WriteError
     -- replaced or taken out, as its reading shows. This is a mistake of
     -- this module, and the check keeps it from reaching a save.
     NotOnlyTheRow
-  | -- | The page has no row of the key ('RowKey'): someone changed or
-    -- deleted the row since it was read, or added or took out a row equal
-    -- to it (its count of equal rows is not the key's), or took out an
-    -- equal row before it.
+  | -- | The page has no row of the key ('RowKey'): the row was changed or
+    -- deleted since it was read, or a row equal to it was added or taken
+    -- out (its count of equal rows is not the key's), or an equal row
+    -- before it was taken out. On the text the key was read from, this
+    -- cannot happen.
     RowGone
   | -- | The row of the key cannot be read now ('RowProblem'), under the
     -- settings of the write (a currency's code after its amount reads only
@@ -926,8 +928,11 @@ checkExpense m wanted = do
 
 -- | A month's page with the row the key names written again as this
 -- expense: the text to save. The arguments are the sheet's settings, the
--- month, the key ('RowKey'), the expense and the page's text as it is
--- when the write runs.
+-- month, the key ('RowKey'), the expense and the page's text. The sheet
+-- passes the text the key was read from, under the settings it was read
+-- under, and refuses the write when the page's text is another
+-- ("Wiki.App.Plugin.Budget.Machine"'s @rowChange@): equal values are not
+-- identity.
 --
 -- The row is the key's: the row of the expenses table whose line is the
 -- key's, that has as many equal rows before it as the key says, in a
@@ -1022,9 +1027,9 @@ replaceRow settings m key expense text = do
 
 -- | A month's page with the row the key names taken out, its line and its
 -- line ending with it: the text to save. The arguments are the sheet's
--- settings, the month, the key ('RowKey') and the page's text as it is
--- when the write runs. The row is found as 'replaceRow' finds it, and
--- refused as it refuses one. No other byte of the page changes. The
+-- settings, the month, the key ('RowKey') and the page's text, the text
+-- the key was read from ('replaceRow'). The row is found as 'replaceRow'
+-- finds it, and refused as it refuses one. No other byte of the page changes. The
 -- result is read again and checked: the table where it was, one line
 -- shorter; every other row with its text and its reading, those after it
 -- one line up; the same lines outside the table, those after it one line

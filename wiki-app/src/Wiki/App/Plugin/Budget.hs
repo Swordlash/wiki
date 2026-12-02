@@ -75,21 +75,24 @@
 -- payer stays as it was. A field left as the form showed it gives the
 -- row's own value, and the cell stays as written ('correctedExpense').
 -- "Delete" asks in the row: "Delete this expense?". One row is open at a
--- time. The row is named by its page, its line and its counts of equal
--- rows, and the host writes exactly that page, while its title still
--- names the row's month ('replaceRow', 'deleteRow'); a row changed or
--- deleted by someone else since is refused, and an open row whose page no
--- longer holds it closes and says so. Edit and Delete are not offered on a
--- page while a correction or a delete of it is under way or refused (the
--- machine's rule 2), and a row that cannot be read is corrected on its
--- page. The corrections and the deletes go through the same queue as the
--- expenses added, and the list of writes shows them: "Changing…",
--- "Deleting…", refused with why and "Discard", and "Try again" once a
--- read of the page made since still holds the row (the machine's rule
--- 3); or, when the answer did not arrive, "It may have been changed" or
--- "It may have been deleted", with the page's link and "Discard" only.
--- Such a write is never sent again: with two equal rows, a second one
--- would change the other. The list shows a row's note as the row shows
+-- time. The write is made on the month's text the row was read from,
+-- under the settings that read was made under, or not at all
+-- ('M.rowChange'): the row's key (its line and its counts of equal rows)
+-- finds the line inside that text, and the host writes exactly that page,
+-- while its title still names the row's month. When the page changed
+-- since, the write is refused with "This expense's page changed since you
+-- saw it.", and an open row whose page's read is no longer the one it was
+-- opened on closes and says so. Edit and Delete
+-- are not offered on a page while any write of it, an add included, is
+-- under way or refused (the machine's rule 2), and a row that cannot be
+-- read is corrected on its page. The corrections and the deletes go
+-- through the same queue as the expenses added, and the list of writes
+-- shows them: "Changing…", "Deleting…", refused with why and "Discard",
+-- and "Try again" while the read of the page kept is still the one the
+-- write was bound to (the machine's rule 3); or, when the answer did not
+-- arrive, "It may have been changed" or "It may have been deleted", with
+-- the page's link and "Discard" only. Such a write is never sent again:
+-- the page shows whether it was made. The list shows a row's note as the row shows
 -- it ('noteShown').
 --
 -- Accepted from the start: text typed into an open edit form is not
@@ -143,7 +146,7 @@ import Web.HTML.HTMLElement qualified as HTMLElement
 import Web.HTML.HTMLInputElement qualified as HTMLInputElement
 import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindOutput (..), KindView (..), Link, LinkClick, Manifest (..), PageText (..), PageWrite (..), Plugin (..), PluginId, ReaderClock (..), Target (..), WriteFailure (..), WritesState (..), attr, builtin, followLink, kindData, linkAddress, linkProps)
 import Wiki.App.Plugin.Budget.Machine qualified as M
-import Wiki.Core.Budget (Category (..), Expense (..), Month (..), Payer (..), Row (..), RowKey (..), Settings (..), WriteError (..), YearMonth, appendExpense, categoryOf, deleteRow, monthName, readSettings, replaceRow, rowKey, rowProblemText, writeErrorText)
+import Wiki.Core.Budget (Category (..), Expense (..), Payer (..), Row (..), RowKey (..), Settings (..), YearMonth, appendExpense, categoryOf, monthName, readSettings, rowKey, rowProblemText, writeErrorText)
 import Wiki.Core.Budget.Amount (currencyCode, minorDigits, readAmount, writeAmount)
 import Wiki.Core.Budget.Sums (CategorySum (..), Period (..), SortBy (..), Stretch (..), Sums (..), View (..), monthOfTitle, monthTitle, sortedBy)
 import Wiki.Core.Id (PageId (..))
@@ -931,7 +934,7 @@ surface =
           (Machine.run . readMonthOf settings month)
           ( \case
               Right answer -> M.Answered ticket answer
-              Left _ -> M.Answered ticket (Left (monthName month <> "'s page could not be read."))
+              Left _ -> M.Answered ticket (M.NotRead (monthName month <> "'s page could not be read."))
           )
       M.WriteExpense ticket expense -> pageWrite ticket "The expense's write stopped before its answer. Look at the month's page before adding it again." (expenseWrite expense)
       M.WriteChange ticket row expense -> pageWrite ticket "The expense's write stopped before its answer. Look at the month's page: it may have been changed." (changeWrite row (Just expense))
@@ -985,22 +988,17 @@ expenseWrite expense =
 -- | The write of a correction ('Just' the row's new values) or of a delete
 -- ('Nothing'): to exactly the row's page, and no other. The settings are
 -- read from the sheet's text the host gives when the write runs, as for
--- an add; the row is looked for by its key in the page's text the host
--- gives ('replaceRow', 'deleteRow'). A page the host finds no more, or
--- finds under another title (renamed to another month, whose days a row's
--- day number would then name), is refused by the host; one that has no
--- text cannot hold the row.
+-- an add. The write is bound to the read the row was taken from: unless
+-- the page's text the host gives is that read's text, and the settings
+-- those it was read under, it is refused ('M.rowChange'). A page the host
+-- finds no more, or finds under another title (renamed to another month,
+-- whose days a row's day number would then name), is refused by the host.
 changeWrite :: M.RowRef -> Maybe Expense -> PageWrite
 changeWrite row new =
   PageWrite
     { title = monthTitle row.month
     , target = Exactly row.page
-    , change = \sheetText monthText ->
-        first (writeErrorText row.month) $ case monthText of
-          Nothing -> Left RowGone
-          Just text -> case new of
-            Just e -> replaceRow (readSettings sheetText) row.month row.key e text
-            Nothing -> deleteRow (readSettings sheetText) row.month row.key text
+    , change = \sheetText monthText -> M.rowChange row new (readSettings sheetText) monthText
     }
 
 -- | The key of a row of the list, among the rows of every page: its page,
@@ -1244,14 +1242,14 @@ unconfirmedOf = \case
   _ -> Nothing
 
 -- | A month's page, read for a month and parsed under the sheet's
--- settings ('M.monthOfPage': nothing when the page's title names that
--- month no more), and evaluated before it is given back, so that the
+-- settings ('M.monthOfPage': 'M.Unreadable' when the page's title names
+-- that month no more; a read that failed is 'M.NotRead'), and evaluated before it is given back, so that the
 -- parse is done in the read's fork, not in the step that takes the answer
 -- or in a render.
-readMonthOf :: (MonadIO m) => Settings -> YearMonth -> Maybe (Child m) -> m (Either Text Month)
+readMonthOf :: (MonadIO m) => Settings -> YearMonth -> Maybe (Child m) -> m M.Answer
 readMonthOf settings month = \case
-  Nothing -> pure (Left (monthName month <> "'s page is no longer under the sheet."))
-  Just c -> c.readText >>= \answer -> liftIO (evaluate (forced (answer >>= \p -> M.monthOfPage settings month p.title p.body)))
+  Nothing -> pure (M.NotRead (monthName month <> "'s page is no longer under the sheet."))
+  Just c -> c.readText >>= \answer -> liftIO (evaluate (forced (either M.NotRead (\p -> M.monthOfPage settings month p.title p.body) answer)))
   where
     -- The rows' inlines are not strict: the answer's text, shown, is
     -- evaluated whole.

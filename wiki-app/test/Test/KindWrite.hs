@@ -20,6 +20,8 @@ import Control.Monad.Trans.Class (MonadTrans (..))
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as T
+import Data.Time (fromGregorian)
+import Data.Time.Calendar.Month qualified as Time
 import Halogen.Router (Router)
 import Halogen.Router qualified as Router
 import Halogen.VDom.DOM.Monad (runMemDOM)
@@ -33,11 +35,13 @@ import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki, switchUser)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Plugin (Child (..), KindInput (..), PageText (..), PageWrite (..), Target (..), WriteFailure (..), linkTo)
+import Wiki.App.Plugin.Budget.Machine qualified as M
 import Wiki.App.Plugin.Host (ownWrite, writeTries)
 import Wiki.App.Plugin.Host.Ref (PageRef (..))
 import Wiki.App.Route (Route (..), pageRoute, route)
 import Wiki.App.View.Common (Context, errorMessage, spacePathOf)
 import Wiki.App.View.Page qualified as Page
+import Wiki.Core.Budget qualified as Budget
 import Wiki.Core.Draft (Draft (..))
 import Wiki.Core.Id (PageId, UserId (..))
 import Wiki.Core.Page (PageSummary (..))
@@ -417,6 +421,17 @@ spec = describe "the host's write of a page under a page of a plugin's kind" $ d
       (const () <$> answer) `shouldBe` Left (Refused "The page “2026-11” kept changing while this was written, so nothing was written.")
       count "save" calls `shouldBe` writeTries
       bodyOf w w.november.id `shouldReturn` Just (novemberText <> mconcat ["| other " <> show n <> " |\n" | n <- [1 .. writeTries :: Int]])
+
+    it "refuses a budget's correction bound to the text read, when the try after the conflict reads another text, and writes nothing of it" $ withWiki $ \w -> do
+      let bread = "| 2026-11-03 | food | 12.30 |  | Bread |"
+          row = M.RowRef {page = w.november.id, month = Time.YearMonth 2026 11, key = Budget.RowKey bread 0 1, text = novemberText, settings = Budget.defaultSettings}
+          milk = Budget.Expense {day = fromGregorian 2026 11 3, category = "food", amount = 450, payer = Budget.Unknown, note = "Milk", noteInlines = []}
+          correct = PageWrite {title = "2026-11", target = Exactly w.november.id, change = \sheet m -> M.rowChange row (Just milk) (Budget.readSettings sheet) m}
+          other = "| 2026-11-04 | food | 1.00 |  | Other tab |\n"
+      (answer, calls) <- writeUnderSheet w [Meanwhile (savedByOther w w.november.id other)] correct
+      (const () <$> answer) `shouldBe` Left (Refused M.pageChanged)
+      count "save" calls `shouldBe` 1
+      bodyOf w w.november.id `shouldReturn` Just (novemberText <> other)
 
     it "is refused at once, with the conflict's words, when the page's version did not change, and a stale answer is never sent again" $ withWiki $ \w -> do
       (conflict, calls) <- writeUnderSheet w [Answer (Conflict "This page has no key.")] (addTo "2026-11" "milk")

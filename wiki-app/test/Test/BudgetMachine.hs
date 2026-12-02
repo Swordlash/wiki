@@ -76,7 +76,7 @@ import Test.Hspec
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
 import Wiki.App.Plugin.Budget.Machine
-import Wiki.Core.Budget (Expense (..), Month (..), Payer (..), Row (..), RowKey (..), Settings (..), WriteError (..), YearMonth, appendExpense, defaultSettings, deleteRow, readMonth, replaceRow, rowKey, writeErrorText)
+import Wiki.Core.Budget (Expense (..), Month (..), Payer (..), Row (..), RowKey (..), Settings (..), TablePlace (..), WriteError (..), YearMonth, appendExpense, defaultSettings, deleteRow, readMonth, replaceRow, rowKey, writeErrorText)
 import Wiki.Core.Budget.Amount (readCurrency)
 import Wiki.Core.Budget.Sums (Period (..), Sums (..), View (..), inPeriod, monthOfTitle, monthTitle, monthsOf, periodOf)
 import Wiki.Core.Id (PageId (..))
@@ -134,9 +134,14 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
       let played = foldl' play (startWith (serverOf editPages startSettings)) moves
           (sim, checks) = drain played
        in checkCoverage
-            . cover 10 (sim.changesMade > 0) "a correction made"
-            . cover 10 (sim.deletesMade > 0) "a delete made"
-            . cover 5 (sim.rowGone > 0) "a correction or a delete refused: its row changed or deleted by someone else"
+            . cover 5 (sim.changesMade > 0) "a correction made"
+            . cover 5 (sim.deletesMade > 0) "a delete made"
+            . cover 5 (sim.rowGone > 0) "a correction or a delete refused: its page changed by someone else"
+            . cover 1 (sim.recreatedRefused > 0) "a correction or a delete refused: its page's row deleted and added again by someone else"
+            . cover 1 (sim.swappedRefused > 0) "a correction or a delete refused: its page's headers swapped by someone else"
+            . cover 1 (sim.settingsRefused > 0) "a correction or a delete refused: the sheet's settings changed"
+            . cover 1 (sim.addHeldClick > 0) "a click on a row whose page only an add holds, ignored"
+            . cover 1 (sim.savedHeld > 0) "a row saved while another write of the reader's holds its page"
             . cover 10 (sim.openedTwin > 0) "a row opened with an equal row before it"
             . cover 5 (sim.clickBusy > 0) "a click on a row whose page's rows are not offered, ignored"
             . cover 5 (sim.clickStale > 0) "a click on a row no longer shown, ignored"
@@ -144,8 +149,8 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
             . cover 5 (sim.changeLost > 0) "a correction or a delete whose answer was lost"
             . cover 3 (sim.changeRetried > 0) "a refused correction or delete tried again"
             . cover 5 (sim.openWhileReading > 0) "a row open while its page is read again"
-            . cover 1 (sim.retriedHeld > 0) "a refused correction or delete tried again, its row held by a read since"
-            . cover 1 (sim.retriedGone > 0) "a refused correction or delete whose row a read since does not hold, not tried again"
+            . cover 1 (sim.retriedHeld > 0) "a refused correction or delete tried again, the read held of its page its own"
+            . cover 1 (sim.retriedGone > 0) "a refused correction or delete whose page was read since as another text, not tried again"
             . cover 1 (sim.answeredUnlisted > 0) "a correction or a delete made, its page no longer listed at its answer"
             $ conjoin (reverse checks)
 
@@ -166,7 +171,7 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
         (m1, e1) = step (Clock (fromGregorian 2026 12 1)) (initial input {months = [l | l <- input.months, l.month == ym 2026 12 || l.month == ym 2026 11]})
     -- The month of December: its one page.
     [m | ReadMonth _ _ m _ <- e1] `shouldBe` [ym 2026 12]
-    let (m2, _) = step (Answered (Ticket 0) (Right emptyMonth)) m1
+    let (m2, _) = step (Answered (Ticket 0) (Table "" emptyMonth)) m1
         -- The week of Monday 30 November: November too, not December again.
         (_, e3) = step (Viewed WeekView Nothing) m2
     [m | ReadMonth _ _ m _ <- e3] `shouldBe` [ym 2026 11, ym 2026 11]
@@ -174,7 +179,7 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
   it "keeps a failed read until the reader tries again, and says the sums leave it out" $ do
     let input = (inputOf (serverOf startPages startSettings) 0 SheetA) {months = [Listed (PageId "p") (Address "p") (ym 2026 12) (versionOf 1)]}
         (m1, _) = step (Clock (fromGregorian 2026 12 3)) (initial input)
-        (m2, e2) = step (Answered (Ticket 0) (Left "unreachable")) m1
+        (m2, e2) = step (Answered (Ticket 0) (NotRead "unreachable")) m1
     e2 `shouldBe` []
     ((\s -> (s.failed, isJust s.sums)) <$> shown m2) `shouldBe` Just ([(Listed (PageId "p") (Address "p") (ym 2026 12) (versionOf 1), "unreachable")], True)
     snd (step (Viewed WeekView Nothing) m2) `shouldBe` []
@@ -183,14 +188,14 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
   it "drops what was read when the reader changes, and keeps the reads out for the reader before in flight until they answer" $ do
     let input = inputOf (serverOf startPages startSettings) 0 SheetB
         (m1, e1) = step (Clock (fromGregorian 2026 11 20)) (fst (step (Viewed YearView Nothing) (initial input)))
-        (m2, _) = step (Answered (Ticket 0) (Right emptyMonth)) m1
+        (m2, _) = step (Answered (Ticket 0) (Table "" emptyMonth)) m1
     length [() | ReadMonth {} <- e1] `shouldBe` 3
     Map.size m2.reads `shouldBe` 1
     let (m3, e3) = step (Inputs input {reader = 1} Nothing) m2
     (m3.reads, Map.keys m3.out, Map.keys m3.dropped) `shouldBe` (mempty, [Ticket 3], [Ticket 1, Ticket 2])
     length e3 `shouldBe` 1
     -- A dropped read answers: nothing of it is kept.
-    let (m4, _) = step (Answered (Ticket 1) (Right emptyMonth)) m3
+    let (m4, _) = step (Answered (Ticket 1) (Table "" emptyMonth)) m3
     m4.reads `shouldBe` mempty
 
   it "reads a page again at its new address when its read made at the old one fails, and keeps nothing of that read" $ do
@@ -201,14 +206,14 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
         -- The page moved, at the same version, while its read is out: not
         -- read again until that read answers.
         (m2, e2) = step (Inputs input {months = [atB]} Nothing) m1
-        (m3, e3) = step (Answered (Ticket 0) (Left "Another page is at this page's address now.")) m2
+        (m3, e3) = step (Answered (Ticket 0) (NotRead "Another page is at this page's address now.")) m2
     e1 `shouldBe` [ReadMonth (Ticket 0) (PageId "p") (ym 2026 12) input.settings]
     e2 `shouldBe` []
     e3 `shouldBe` [ReadMonth (Ticket 1) (PageId "p") (ym 2026 12) input.settings]
     m3.reads `shouldBe` mempty
     (map snd . (\s -> s.pages) <$> shown m3) `shouldBe` Just [Reading]
     -- Its answer at the new address is kept, and shown.
-    let (m4, _) = step (Answered (Ticket 1) (Right emptyMonth)) m3
+    let (m4, _) = step (Answered (Ticket 1) (Table "" emptyMonth)) m3
     (map snd . (\s -> s.pages) <$> shown m4) `shouldBe` Just [Got emptyMonth]
     -- The page moves back: the read at the other address is not shown.
     (map snd . (\s -> s.pages) <$> shown (fst (step (Inputs input Nothing) m4))) `shouldBe` Just [Reading]
@@ -219,11 +224,11 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
         input = (inputOf (serverOf startPages startSettings) 0 SheetA) {months = [atA]}
         (m1, _) = step (Clock (fromGregorian 2026 12 3)) (initial input)
         -- The read at A fails: the page had moved to B.
-        (m2, _) = step (Answered (Ticket 0) (Left "not found")) m1
+        (m2, _) = step (Answered (Ticket 0) (NotRead "not found")) m1
         -- Told B, then A again, while the read at B is out.
         (m3, e3) = step (Inputs input {months = [atB]} Nothing) m2
         (m4, e4) = step (Inputs input Nothing) m3
-        (m5, e5) = step (Answered (Ticket 1) (Right emptyMonth)) m4
+        (m5, e5) = step (Answered (Ticket 1) (Table "" emptyMonth)) m4
     (map snd . (\s -> s.pages) <$> shown m2) `shouldBe` Just [Failed "not found"]
     (m3.reads, e3) `shouldBe` (mempty, [ReadMonth (Ticket 1) (PageId "p") (ym 2026 12) input.settings])
     (m4.reads, e4, map snd . (\s -> s.pages) <$> shown m4) `shouldBe` (mempty, [], Just [Reading])
@@ -242,7 +247,7 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
         (m2, e2) = step (Inputs input {months = [atB]} Nothing) m1
         (m3, e3) = step (Inputs input Nothing) m2
         -- The failure the server gave while the page was at B.
-        (m4, e4) = step (Answered (Ticket 0) (Left "not found")) m3
+        (m4, e4) = step (Answered (Ticket 0) (NotRead "not found")) m3
     (Map.keys m2.out, Map.keys m2.dropped, e2, e3) `shouldBe` ([], [Ticket 0], [], [])
     e4 `shouldBe` [ReadMonth (Ticket 1) (PageId "p") (ym 2026 12) input.settings]
     m4.reads `shouldBe` mempty
@@ -253,14 +258,14 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
         atB = Listed (PageId "p") (Address "b") (ym 2026 12) (versionOf 1)
         input = (inputOf (serverOf startPages startSettings) 0 SheetA) {months = [atA]}
         (m1, _) = step (Clock (fromGregorian 2026 12 3)) (initial input)
-        (m2, _) = step (Answered (Ticket 0) (Right emptyMonth)) m1
+        (m2, _) = step (Answered (Ticket 0) (Table "" emptyMonth)) m1
         -- Moved away: read at the new address.
         (m3, e3) = step (Inputs input {months = [atB]} Nothing) m2
         -- Moved back before that read answers: the read kept at the
         -- address listed again was forgotten at the move, and the page is
         -- not read twice at once.
         (m4, e4) = step (Inputs input Nothing) m3
-        (m5, e5) = step (Answered (Ticket 1) (Left "not found")) m4
+        (m5, e5) = step (Answered (Ticket 1) (NotRead "not found")) m4
     e3 `shouldBe` [ReadMonth (Ticket 1) (PageId "p") (ym 2026 12) input.settings]
     (e4, map snd . (\s -> s.pages) <$> shown m4) `shouldBe` ([], Just [Reading])
     (e5, map snd . (\s -> s.pages) <$> shown m5) `shouldBe` ([ReadMonth (Ticket 2) (PageId "p") (ym 2026 12) input.settings], Just [Reading])
@@ -268,7 +273,7 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
   it "reads a page again under the sheet's new settings, and shows nothing of the old read meanwhile" $ do
     let input = (inputOf (serverOf startPages startSettings) 0 SheetA) {months = [Listed (PageId "p") (Address "p") (ym 2026 12) (versionOf 1)]}
         (m1, _) = step (Clock (fromGregorian 2026 12 3)) (initial input)
-        (m2, _) = step (Answered (Ticket 0) (Right emptyMonth)) m1
+        (m2, _) = step (Answered (Ticket 0) (Table "" emptyMonth)) m1
         withPln = Input {reader = input.reader, sheet = input.sheet, months = input.months, settings = pln}
         (m3, e3) = step (Inputs withPln Nothing) m2
     e3 `shouldBe` [ReadMonth (Ticket 1) (PageId "p") (ym 2026 12) pln]
@@ -279,7 +284,7 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
         (m1, e1) = step (Clock (fromGregorian 2026 11 30)) (initial input)
         withPln = Input {reader = input.reader, sheet = input.sheet, months = input.months, settings = pln}
     e1 `shouldBe` [ReadMonth (Ticket 0) (PageId "n") (ym 2026 11) defaultSettings]
-    let (m2, _) = step (Answered (Ticket 0) (Right emptyMonth)) m1
+    let (m2, _) = step (Answered (Ticket 0) (Table "" emptyMonth)) m1
         (_, e3) = step (Inputs withPln (Just (fromGregorian 2026 12 1))) m2
     -- December, under the new settings: no read of it under the old ones.
     e3 `shouldBe` [ReadMonth (Ticket 1) (PageId "d") (ym 2026 12) pln]
@@ -314,10 +319,10 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
     e3 `shouldBe` [TellWrites atRest]
     (Map.keys m3.out, Map.keys m3.dropped) `shouldBe` ([], [Ticket 0])
     map (\a -> a.state) m3.adding `shouldBe` [Added (PageId "d")]
-    let (m4, e4) = step (Answered (Ticket 0) (Right emptyMonth)) m3
+    let (m4, e4) = step (Answered (Ticket 0) (Table "" emptyMonth)) m3
     e4 `shouldBe` [ReadMonth (Ticket 1) (PageId "d") (ym 2026 12) input.settings]
     map (\a -> a.state) m4.adding `shouldBe` [Added (PageId "d")]
-    let (m5, e5) = step (Answered (Ticket 1) (Right emptyMonth)) m4
+    let (m5, e5) = step (Answered (Ticket 1) (Table "" emptyMonth)) m4
     e5 `shouldBe` []
     m5.adding `shouldBe` []
 
@@ -336,7 +341,7 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
         movedWritten = Listed (PageId "d") (Address "b") (ym 2026 12) (versionOf 7)
         input = (inputOf (serverOf startPages startSettings) 0 SheetA) {months = [atA]}
         (m1, _) = step (Clock (fromGregorian 2026 12 3)) (initial input)
-        (m2, _) = step (Answered (Ticket 0) (Right emptyMonth)) m1
+        (m2, _) = step (Answered (Ticket 0) (Table "" emptyMonth)) m1
         (m3, _) = step (Submitted (expenseOf 2 0 1)) m2
         -- The write is made at A, at version 7; someone moves the page to
         -- B; the list is read then; and only then the write's answer comes.
@@ -367,22 +372,24 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
     let (_, e5) = step (Wrote (WriteTicket 0) (Right (PageId "x", Address "x", versionOf 3, PageId "x"))) m4
     e5 `shouldBe` [WriteExpense (WriteTicket 2) (expenseOf 2 0 3), TellWrites WritesNow {sending = 1, waiting = 0, notAdded = 0}]
 
-  it "opens a row only from a read held, sends its correction with the row's key, offers no row of the page meanwhile, and never sends a lost one again" $ do
+  it "opens a row only from a read held, sends its correction bound to that read, offers no row of the page meanwhile, and never sends a lost one again" $ do
     let p = PageId "p"
         input = (inputOf (serverOf startPages startSettings) 0 SheetA) {months = [Listed p (Address "p") (ym 2026 12) (versionOf 1)]}
         bread = "| 3 | food | 4.00 |  | Bread |"
-        twins = either (panic . show) identity (monthOfPage defaultSettings (ym 2026 12) "2026-12" ("| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n" <> bread <> "\n" <> bread <> "\n"))
+        twinsText = "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n" <> bread <> "\n" <> bread <> "\n"
+        twins = monthOfPage defaultSettings (ym 2026 12) "2026-12" twinsText
         twin = RowKey bread 1 2
         new = (expenseOf 2 0 1) {day = fromGregorian 2026 12 5}
         (m1, _) = step (Clock (fromGregorian 2026 12 3)) (initial input :: Model PageId)
     -- Before the page is read, a click changes nothing.
     fst (step (EditOpened p twin) m1) `shouldBe` m1
-    let (m2, _) = step (Answered (Ticket 0) (Right twins)) m1
+    let (m2, _) = step (Answered (Ticket 0) twins) m1
         (m3, e3) = step (EditOpened p twin) m2
+        row = RowRef p (ym 2026 12) twin twinsText defaultSettings
     e3 `shouldBe` []
-    fmap (\o -> (o.row, o.asking)) m3.open `shouldBe` Just (RowRef p (ym 2026 12) twin, Editing)
+    fmap (\o -> (o.row, o.asking)) m3.open `shouldBe` Just (row, Editing)
     let (m4, e4) = step (Saved 0 new) m3
-    e4 `shouldBe` [WriteChange (WriteTicket 0) (RowRef p (ym 2026 12) twin) new, TellWrites WritesNow {sending = 1, waiting = 0, notAdded = 0}]
+    e4 `shouldBe` [WriteChange (WriteTicket 0) row new, TellWrites WritesNow {sending = 1, waiting = 0, notAdded = 0}]
     (m4.open, editable m4 p) `shouldBe` (Nothing, False)
     fst (step (DeleteAsked p (RowKey bread 0 2)) m4) `shouldBe` m4
     -- Its answer lost: kept, its page read again, not listed again, and
@@ -392,24 +399,23 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
     step (AddAgain (WriteTicket 0)) m5 `shouldBe` (m5, [])
     -- Its rows are offered again once the read asked after it is kept.
     editable m5 p `shouldBe` False
-    let (m6, _) = step (Answered (Ticket 1) (Right twins)) m5
+    let (m6, _) = step (Answered (Ticket 1) twins) m5
     editable m6 p `shouldBe` True
 
-  it "reads the page again after a refused correction, offers Try again only while the read holds the row's key, and Edit only once it is read" $ do
+  it "reads the page again after a refused correction, offers Try again only while the read kept is the one the write is bound to, and Edit only once it is read" $ do
     let p = PageId "p"
         input = (inputOf (serverOf startPages startSettings) 0 SheetA) {months = [Listed p (Address "p") (ym 2026 12) (versionOf 1)]}
         header = "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n"
         bread = "| 3 | food | 4.00 |  | Bread |"
         rent = "| 5 | home | 10.00 |  | Rent |"
-        page t = either (panic . show) identity (monthOfPage defaultSettings (ym 2026 12) "2026-12" (header <> t))
+        page t = monthOfPage defaultSettings (ym 2026 12) "2026-12" (header <> t)
         key = RowKey bread 0 1
         new = (expenseOf 2 0 1) {day = fromGregorian 2026 12 5}
         (m1, _) = step (Clock (fromGregorian 2026 12 3)) (initial input :: Model PageId)
-        (m2, _) = step (Answered (Ticket 0) (Right (page (bread <> "\n" <> rent <> "\n")))) m1
+        (m2, _) = step (Answered (Ticket 0) (page (bread <> "\n" <> rent <> "\n"))) m1
         (m3, _) = step (EditOpened p key) m2
         (m4, _) = step (Saved 0 new) m3
-        refused = Left (Refused "This expense was changed or deleted since you saw it.")
-        (m5, e5) = step (Wrote (WriteTicket 0) refused) m4
+        (m5, e5) = step (Wrote (WriteTicket 0) (Left (Refused pageChanged))) m4
         ofTicket m = find (\a -> a.ticket == WriteTicket 0) m.adding
     -- The read of the page dropped, and asked again; nothing offered
     -- meanwhile.
@@ -417,25 +423,81 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
     Map.member p m5.reads `shouldBe` False
     (editable m5 p, fmap (mayAddAgain m5) (ofTicket m5)) `shouldBe` (False, Just False)
     step (AddAgain (WriteTicket 0)) m5 `shouldBe` (m5, [])
-    -- The read after it no longer holds the row: only "Discard".
-    let (gone, _) = step (Answered (Ticket 1) (Right (page (rent <> "\n")))) m5
+    -- The read after it is of another text: only "Discard", though the
+    -- row of the key is still there, unchanged, under a paragraph added.
+    let (gone, _) = step (Answered (Ticket 1) (page (bread <> "\n" <> rent <> "\n\nA paragraph.\n"))) m5
     (editable gone p, fmap (mayAddAgain gone) (ofTicket gone)) `shouldBe` (False, Just False)
     step (AddAgain (WriteTicket 0)) gone `shouldBe` (gone, [])
     editable (fst (step (Discarded (WriteTicket 0)) gone)) p `shouldBe` True
-    -- The read after it still holds the row (another refusal): "Try
-    -- again" sends it with its key.
-    let (still, _) = step (Answered (Ticket 1) (Right (page (bread <> "\n" <> rent <> "\n")))) m5
+    -- The read after it is of the same text (another refusal): "Try
+    -- again" sends it, bound to the same read.
+    let (still, _) = step (Answered (Ticket 1) (page (bread <> "\n" <> rent <> "\n"))) m5
     fmap (mayAddAgain still) (ofTicket still) `shouldBe` Just True
-    snd (step (AddAgain (WriteTicket 0)) still) `shouldBe` [WriteChange (WriteTicket 1) (RowRef p (ym 2026 12) key) new, TellWrites WritesNow {sending = 1, waiting = 0, notAdded = 0}]
+    snd (step (AddAgain (WriteTicket 0)) still) `shouldBe` [WriteChange (WriteTicket 1) (RowRef p (ym 2026 12) key (header <> bread <> "\n" <> rent <> "\n") defaultSettings) new, TellWrites WritesNow {sending = 1, waiting = 0, notAdded = 0}]
+    -- The same text under other settings: only "Discard".
+    let (settled, _) = step (Inputs (underSettings pln input) Nothing) still
+        (reread, _) = step (Answered (Ticket 2) (monthOfPage pln (ym 2026 12) "2026-12" (header <> bread <> "\n" <> rent <> "\n"))) settled
+    fmap (mayAddAgain reread) (ofTicket reread) `shouldBe` Just False
+
+  it "closes the open row, saying why, when the read kept of its page is not the read it was opened on, though the row of its key is still there" $ do
+    let p = PageId "p"
+        input = (inputOf (serverOf startPages startSettings) 0 SheetA) {months = [Listed p (Address "p") (ym 2026 12) (versionOf 1)]}
+        header = "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n"
+        bread = "| 3 | food | 4.00 |  | Bread |"
+        text = header <> bread <> "\n"
+        (m1, _) = step (Clock (fromGregorian 2026 12 3)) (initial input :: Model PageId)
+        (m2, _) = step (Answered (Ticket 0) (monthOfPage defaultSettings (ym 2026 12) "2026-12" text)) m1
+        (m3, _) = step (EditOpened p (RowKey bread 0 1)) m2
+        -- The list gives a new version: the page is read again.
+        (m4, _) = step (Inputs input {months = [Listed p (Address "p") (ym 2026 12) (versionOf 2)]} Nothing) m3
+        notice = Just "This expense was changed or deleted since you saw it."
+        answered answer = let (m, _) = step (Answered (Ticket 1) answer) m4 in (isJust m.open, m.notice)
+    -- While the page is read again, the form stays.
+    (isJust m4.open, m4.notice) `shouldBe` (True, Nothing)
+    -- The same text again: it stays.
+    answered (monthOfPage defaultSettings (ym 2026 12) "2026-12" text) `shouldBe` (True, Nothing)
+    -- A read that failed says nothing of the text: it stays.
+    answered (NotRead "The connection dropped.") `shouldBe` (True, Nothing)
+    -- Another text with the same row: it closes.
+    answered (monthOfPage defaultSettings (ym 2026 12) "2026-12" (text <> "\nA paragraph.\n")) `shouldBe` (False, notice)
+    -- Two headers swapped, the row's line unchanged: it closes.
+    answered (monthOfPage defaultSettings (ym 2026 12) "2026-12" (T.replace "| Category | Amount | Paid by | Note |" "| Note | Amount | Paid by | Category |" text)) `shouldBe` (False, notice)
+    -- The page read and renamed since the list: it closes.
+    answered (monthOfPage defaultSettings (ym 2026 12) "2027-01" text) `shouldBe` (False, notice)
+    -- The sheet's settings changed: it closes in the step that takes them.
+    let (m5, _) = step (Inputs (underSettings pln input) Nothing) m3
+    (isJust m5.open, m5.notice) `shouldBe` (False, notice)
+
+  it "offers no row of a page while an add to its month waits, is out, is refused, or is made and its page not read again, and holds no page for a month that has none" $ do
+    let p = PageId "p"
+        input = (inputOf (serverOf startPages startSettings) 0 SheetA) {months = [Listed p (Address "p") (ym 2026 12) (versionOf 1)]}
+        text = "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n| 3 | food | 4.00 |  | Bread |\n"
+        (m1, _) = step (Clock (fromGregorian 2026 12 3)) (initial input :: Model PageId)
+        (m2, _) = step (Answered (Ticket 0) (monthOfPage defaultSettings (ym 2026 12) "2026-12" text)) m1
+        december = (expenseOf 2 0 1) {day = fromGregorian 2026 12 5}
+        january = (expenseOf 5 0 1) {day = fromGregorian 2027 1 2}
+    editable m2 p `shouldBe` True
+    -- An add to a month with no page holds no page.
+    editable (fst (step (Submitted january) m2)) p `shouldBe` True
+    -- An add to December, out, then refused and shown, then discarded.
+    let (m3, _) = step (Submitted december) m2
+        (refused, _) = step (Wrote (WriteTicket 0) (Left (Refused "The server could not be reached."))) m3
+    (editable m3 p, editable refused p) `shouldBe` (False, False)
+    fst (step (EditOpened p (RowKey "| 3 | food | 4.00 |  | Bread |" 0 1)) m3) `shouldBe` m3
+    editable (fst (step (Discarded (WriteTicket 0)) refused)) p `shouldBe` True
+    -- Made: held until the page is read again.
+    let (m4, _) = step (Wrote (WriteTicket 0) (Right (p, Address "p", versionOf 2, p))) m3
+        (m5, _) = step (Answered (Ticket 1) (monthOfPage defaultSettings (ym 2026 12) "2026-12" (text <> "| 2026-12-05 | food | 25.00 |  | n1 |\n"))) m4
+    (editable m4 p, editable m5 p) `shouldBe` (False, True)
 
   it "keeps out of the pages made a page a correction wrote that the input stopped listing before the answer" $ do
     let p = PageId "p"
         listed = Listed p (Address "p") (ym 2026 12) (versionOf 1)
         input = (inputOf (serverOf startPages startSettings) 0 SheetA) {months = [listed]}
         bread = "| 3 | food | 4.00 |  | Bread |"
-        oneRow = either (panic . show) identity (monthOfPage defaultSettings (ym 2026 12) "2026-12" ("| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n" <> bread <> "\n"))
+        oneRow = monthOfPage defaultSettings (ym 2026 12) "2026-12" ("| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n" <> bread <> "\n")
         (m1, _) = step (Clock (fromGregorian 2026 12 3)) (initial input :: Model PageId)
-        (m2, _) = step (Answered (Ticket 0) (Right oneRow)) m1
+        (m2, _) = step (Answered (Ticket 0) oneRow) m1
         (m3, _) = step (DeleteAsked p (RowKey bread 0 1)) m2
         (m4, _) = step (Confirmed 0) m3
         -- Someone deletes the page; the list read again leaves it out;
@@ -449,8 +511,35 @@ spec = describe "Wiki.App.Plugin.Budget.Machine" $ do
     months m5' `shouldBe` [Listed p (Address "p") (ym 2026 12) (versionOf 2)]
 
   it "takes a month's page only while its title names the month it was read for" $ do
-    monthOfPage defaultSettings (ym 2026 11) "2026-11" firstText `shouldSatisfy` isRight
-    monthOfPage defaultSettings (ym 2026 11) "2026-12" firstText `shouldBe` Left "November 2026's page has another title now."
+    monthOfPage defaultSettings (ym 2026 11) "2026-11" firstText `shouldSatisfy` isTable
+    monthOfPage defaultSettings (ym 2026 11) "2026-12" firstText `shouldBe` Unreadable "November 2026's page has another title now."
+
+  describe "a correction's or a delete's write (rowChange)" $ do
+    let header = "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n"
+        bread = "| 3 | food | 4.00 |  | Bread |"
+        rent = "| 5 | home | 10.00 |  | Rent |"
+        december = ym 2026 12
+        -- Two equal rows with another between them, as the reader read
+        -- the page, and the first of them opened.
+        read' = header <> bread <> "\n" <> rent <> "\n" <> bread <> "\n"
+        first' = RowRef (PageId "p") december (RowKey bread 0 2) read' defaultSettings
+        amountOnly = Expense {day = fromGregorian 2026 12 3, category = "food", amount = 500, payer = Unknown, note = "Bread", noteInlines = []}
+    it "writes on the text read, under the settings read" $ do
+      rowChange first' Nothing defaultSettings (Just read') `shouldBe` Right (header <> rent <> "\n" <> bread <> "\n")
+      rowChange first' (Just amountOnly) defaultSettings (Just read') `shouldBe` Right (header <> "| 3 | food | 5.00 |  | Bread |\n" <> rent <> "\n" <> bread <> "\n")
+    it "refuses, writing nothing, once someone deleted the row and added an identical one, though the key matches again" $ do
+      -- The first Bread deleted, an identical one added at the table's end:
+      -- the same line, the same count before it and in all as the key's.
+      let readded = header <> rent <> "\n" <> bread <> "\n" <> bread <> "\n"
+      rowChange first' Nothing defaultSettings (Just readded) `shouldBe` Left pageChanged
+      rowChange first' (Just amountOnly) defaultSettings (Just readded) `shouldBe` Left pageChanged
+    it "refuses, writing nothing, once someone swapped two headers, though the row's line did not change" $ do
+      let swapped = T.replace "| Category | Amount | Paid by | Note |" "| Note | Amount | Paid by | Category |" read'
+      rowChange first' (Just amountOnly) defaultSettings (Just swapped) `shouldBe` Left pageChanged
+      rowChange first' Nothing defaultSettings (Just swapped) `shouldBe` Left pageChanged
+    it "refuses, writing nothing, under other settings, or with no page's text" $ do
+      rowChange first' (Just amountOnly) pln (Just read') `shouldBe` Left pageChanged
+      rowChange first' Nothing defaultSettings Nothing `shouldBe` Left pageChanged
 
 ----------------------------------------------------------------------
 -- The model of the server
@@ -546,16 +635,16 @@ expenseOf d c a =
 -- written.
 --
 -- A correction or a delete writes exactly its row's page, as the host's
--- @Exactly@ does: a page no longer under the sheet refuses it; the row is
--- looked for by its key in the page's text now ('replaceRow',
--- 'deleteRow'), under the month the row's page was listed for; a page
--- whose title, trimmed, is no longer that month's refuses it. A text equal
--- to the page's saves nothing, and the answer is the page as it is.
+-- @Exactly@ does: a page no longer under the sheet refuses it; a page
+-- whose title, trimmed, is no longer its month's refuses it; and the
+-- surface's own change of the text ('rowChange') is applied to the
+-- page's text and the sheet's settings now. A text equal to the page's
+-- saves nothing, and the answer is the page as it is.
 hostWrite :: Server -> Int -> Sheet -> Change -> Expense -> (Server, Either Text (PageId, Address, Version, PageId))
 hostWrite server who s change e
   | who == 1 && s == SheetA = (server, Left "You may not write here.")
-  | Replace r <- change = exactly r (replaceRow settings r.month r.key e)
-  | Remove r <- change = exactly r (deleteRow settings r.month r.key)
+  | Replace r <- change = exactly r (rowChange r (Just e) settings . Just)
+  | Remove r <- change = exactly r (rowChange r Nothing settings . Just)
   | otherwise = case [(pid, p) | (pid, p) <- Map.toAscList server.onServer, p.sheet == s, p.title == monthTitle month] of
       (pid, p) : _ -> case appendExpense settings month e (Just p.body) of
         Left why -> (server, Left (writeErrorText month why))
@@ -572,7 +661,7 @@ hostWrite server who s change e
     exactly r rewrite = case Map.lookup r.page server.onServer of
       Just p | p.sheet == s, T.strip p.title /= monthTitle r.month -> (server, Left "This page was renamed, so nothing was written.")
       Just p | p.sheet == s -> case rewrite p.body of
-        Left why -> (server, Left (writeErrorText r.month why))
+        Left why -> (server, Left why)
         Right text
           | text == p.body -> (server, Right (r.page, addressOf r.page p.place, versionOf p.revision, r.page))
           | otherwise -> saved r.page p {body = text}
@@ -613,12 +702,12 @@ versionOf n = Version (addUTCTime (fromIntegral n) (UTCTime (fromGregorian 2026 
 -- table read under the settings asked for, or a refusal for a page
 -- deleted, or moved away from the address, or under the first sheet for
 -- the second reader, who may not view it.
-answerOf :: Server -> Int -> PageId -> Address -> YearMonth -> Settings -> Either Text Month
+answerOf :: Server -> Int -> PageId -> Address -> YearMonth -> Settings -> Answer
 answerOf server who page address month settings = case Map.lookup page server.onServer of
-  Nothing -> Left "not found"
+  Nothing -> NotRead "not found"
   Just p
-    | who == 1 && p.sheet == SheetA -> Left "not found"
-    | addressOf page p.place /= address -> Left "not found"
+    | who == 1 && p.sheet == SheetA -> NotRead "not found"
+    | addressOf page p.place /= address -> NotRead "not found"
     | otherwise -> monthOfPage settings month p.title p.body
 
 -- | The machine's input as the list of the server's pages gives it to a
@@ -643,6 +732,16 @@ firstText = textAt 0
 
 emptyMonth :: Month
 emptyMonth = Month {table = Nothing, rows = [], outside = []}
+
+-- | An input under other settings.
+underSettings :: Settings -> Input -> Input
+underSettings settings i = Input {reader = i.reader, sheet = i.sheet, months = i.months, settings}
+
+-- | Whether a read answered a page's text and table.
+isTable :: Answer -> Bool
+isTable = \case
+  Table _ _ -> True
+  _ -> False
 
 ----------------------------------------------------------------------
 -- The moves
@@ -731,6 +830,14 @@ data Move
     -- else on the page at this place; the row of that key when asked, if
     -- the page has it, else the row at this place.
     OtherRow Bool Bool Int
+  | -- | Someone else deletes a row and adds an identical line as the
+    -- table's last row, on the page chosen as for 'OtherRow': the key
+    -- (line, count before, count in all) of the row may match again.
+    Recreate Bool Int
+  | -- | Someone else swaps the headers of the columns Category and Note on
+    -- the page chosen as for 'OtherRow': no row's line changes, and the
+    -- rows read otherwise.
+    Swap Int
   deriving stock (Show)
 
 -- | 'HostAnswer' is how the write out answers: made, refused with nothing
@@ -789,6 +896,8 @@ genEditMove =
     , (4, pure ConfirmOpen)
     , (1, pure CancelOpen)
     , (2, OtherRow <$> arbitrary <*> frequency [(3, pure True), (1, pure False)] <*> choose (0, 9))
+    , (1, Recreate <$> frequency [(3, pure True), (1, pure False)] <*> choose (0, 9))
+    , (1, Swap <$> choose (0, 9))
     , (6, WriteAnswer <$> frequency [(6, pure Written), (1, pure Turned), (1, pure LostAfter), (1, pure LostBefore)])
     , (1, pure Commit)
     , (1, pure Unlist)
@@ -868,7 +977,7 @@ data Sim = Sim
   , era :: Int
   , pending :: [(Ticket, Sent)]
   , sentLog :: Map Ticket Sent
-  , answers :: Map Ticket (Either Text Month)
+  , answers :: Map Ticket Answer
   , origin :: Map PageId Ticket
   , obsolete :: Set Ticket
   , listedSince :: Map PageId Ticket
@@ -959,6 +1068,24 @@ data Sim = Sim
   -- ^ For each correction or delete asked, the read its row's key was
   -- taken from.
   , othersChanged :: Set PageId
+  , recreatedPages :: Set PageId
+  -- ^ The pages on which someone else deleted a row and added it again.
+  , swappedPages :: Set PageId
+  -- ^ The pages on which someone else swapped two headers.
+  , recreatedRefused :: Int
+  -- ^ Corrections and deletes refused for a changed page, on a page whose
+  -- row someone deleted and added again.
+  , swappedRefused :: Int
+  -- ^ Corrections and deletes refused for a changed page, on a page whose
+  -- headers someone swapped.
+  , settingsRefused :: Int
+  -- ^ Corrections and deletes refused under other settings than their
+  -- read's.
+  , addHeldClick :: Int
+  -- ^ Clicks on a row shown of a page only an add of the reader's holds.
+  , savedHeld :: Int
+  -- ^ Corrections and deletes saved from an open row while another write
+  -- of the reader's held its page.
   -- ^ The pages on which someone else corrected or deleted a row.
   , seen :: [(PageId, RowKey)]
   -- ^ The rows as the reader last looked at them ('Look'): a click may
@@ -1074,6 +1201,13 @@ startWith server0 =
       , openFrom = Nothing
       , keyFrom = mempty
       , othersChanged = mempty
+      , recreatedPages = mempty
+      , swappedPages = mempty
+      , recreatedRefused = 0
+      , swappedRefused = 0
+      , settingsRefused = 0
+      , addHeldClick = 0
+      , savedHeld = 0
       , seen = []
       , changesMade = 0
       , deletesMade = 0
@@ -1144,7 +1278,7 @@ playMove (sim, checks) = \case
   Show view -> timed sim {viewChanges = sim.viewChanges + (if view /= sim.model.view then 1 else 0)} checks (Viewed view)
   Answer n ok -> case splitAt (n `mod` max 1 (length sim.pending)) sim.pending of
     (earlier, (ticket, sent) : later) ->
-      let answer = if ok then answerOf sim.server sent.sentBy sent.page sent.address sent.month sent.settings else Left "unreachable"
+      let answer = if ok then answerOf sim.server sent.sentBy sent.page sent.address sent.month sent.settings else NotRead "unreachable"
           listed = [(l.month, l.version) | l <- months sim.model, l.page == sent.page]
           listedAt = [l.address | l <- months sim.model, l.page == sent.page]
           counted =
@@ -1154,7 +1288,7 @@ playMove (sim, checks) = \case
               , staleEpoch = sim.staleEpoch + (if sent.sentEra /= sim.era then 1 else 0)
               , oldVersion = sim.oldVersion + (if sent.sentEra == sim.era && listed /= [(sent.month, sent.version)] then 1 else 0)
               , movedAway = sim.movedAway + (if sent.sentEra == sim.era && listed == [(sent.month, sent.version)] && listedAt /= [sent.address] then 1 else 0)
-              , renamedRefused = sim.renamedRefused + (if ok && sent.sentEra == sim.era && either ("another title" `T.isInfixOf`) (const False) answer then 1 else 0)
+              , renamedRefused = sim.renamedRefused + (if ok && sent.sentEra == sim.era && (case answer of Unreadable why -> "another title" `T.isInfixOf` why; _ -> False) then 1 else 0)
               , deletedRead = sim.deletedRead + (if ok && sent.sentEra == sim.era && Map.notMember sent.page sim.server.onServer then 1 else 0)
               , answerClock = Map.insert ticket sim.clock sim.answerClock
               , answerBody = Map.insert ticket ((\p -> p.body) <$> Map.lookup sent.page sim.server.onServer) sim.answerBody
@@ -1261,8 +1395,7 @@ playMove (sim, checks) = \case
     _ -> (sim, checks)
   CancelOpen -> maybe (sim, checks) (\o -> stepped sim checks (Closed o.number)) sim.model.open
   OtherRow deleting keyed n ->
-    let asked = [(r.page, r.key) | a <- sim.model.adding, Just r <- [rowOf a.change]]
-        target = ((\o -> (o.row.page, o.row.key)) <$> sim.model.open) <|> head asked
+    let target = targetOf sim
         pid = (fst <$> target) <|> pageAt sim n
      in case pid >>= \p -> (p,) <$> Map.lookup p sim.server.onServer of
           Just (p, sp)
@@ -1273,6 +1406,30 @@ playMove (sim, checks) = \case
             , Just row <- (if keyed then find (\r -> Just (rowKey r) == (snd <$> target)) readable else Nothing) <|> atMay readable (n `mod` max 1 (length readable))
             , Right text <- (if deleting then deleteRow settings month (rowKey row) sp.body else replaceRow settings month (rowKey row) (otherExpense month n) sp.body) ->
                 ((changed sim p (\q -> q {body = text})) {othersChanged = Set.insert p sim.othersChanged}, checks)
+          _ -> (sim, checks)
+  Recreate keyed n ->
+    let target = targetOf sim
+        pid = (fst <$> target) <|> pageAt sim n
+     in case pid >>= \p -> (p,) <$> Map.lookup p sim.server.onServer of
+          Just (p, sp)
+            | Just month <- monthOfTitle sp.title
+            , settings <- Map.findWithDefault defaultSettings sp.sheet sim.server.sheetSettings
+            , Right m <- readMonth settings month sp.body
+            , Just place <- m.table
+            , Just row <- (if keyed then find (\r -> Just (rowKey r) == (snd <$> target)) m.rows else Nothing) <|> atMay m.rows (n `mod` max 1 (length m.rows)) ->
+                let without = [l | (i, l) <- zip [1 :: Int ..] (T.splitOn "\n" sp.body), i /= row.line]
+                    text = T.intercalate "\n" (take (place.lastLine - 1) without <> [row.source] <> drop (place.lastLine - 1) without)
+                 in ((changed sim p (\q -> q {body = text})) {othersChanged = Set.insert p sim.othersChanged, recreatedPages = Set.insert p sim.recreatedPages}, checks)
+          _ -> (sim, checks)
+  Swap n ->
+    let pid = (fst <$> targetOf sim) <|> pageAt sim n
+        headers = "| Day | Category | Amount | Paid by | Note |"
+        swapped = "| Day | Note | Amount | Paid by | Category |"
+        swapped' t
+          | headers `T.isInfixOf` t = T.replace headers swapped t
+          | otherwise = T.replace swapped headers t
+     in case pid >>= \p -> (p,) <$> Map.lookup p sim.server.onServer of
+          Just (p, sp) | swapped' sp.body /= sp.body -> ((changed sim p (\q -> q {body = swapped' q.body})) {othersChanged = Set.insert p sim.othersChanged, swappedPages = Set.insert p sim.swappedPages}, checks)
           _ -> (sim, checks)
   Rename n target -> (maybe sim (\pid -> changed sim pid (\p -> p {title = maybe "Notes" (monthTitle . monthAt) target})) (pageAt sim n), checks)
   -- A move: the page's address changes, its version does not.
@@ -1314,15 +1471,24 @@ playMove (sim, checks) = \case
               else s
        in timed s' cs (Inputs (given s'))
 
+-- | The row someone else changes ('OtherRow', 'Recreate', 'Swap'): the
+-- open row's, else the first correction's or delete's asked, by page and
+-- key.
+targetOf :: Sim -> Maybe (PageId, RowKey)
+targetOf sim = ((\o -> (o.row.page, o.row.key)) <$> sim.model.open) <|> head [(r.page, r.key) | a <- sim.model.adding, Just r <- [rowOf a.change]]
+
 -- | Run a write out on the server, as the host does: what it did, and
 -- whether it made the page. The page it wrote is one nobody else replaces
 -- the text of from then on.
 --
--- A correction or a delete is checked as it runs: its row's key was taken
+-- A correction or a delete is checked as it runs. Its row's key was taken
 -- from a read after which no correction or delete of the reader's changed
--- the page (rule 2: the reader's own writes never make a key stale); on a
--- page whose text is the text of that read, the row is found; and when it
--- is written, the key's row is the only line changed, or taken out.
+-- the page (rule 2). It is applied only to the text its row came from,
+-- under the settings of that read: the test's own record of that read's
+-- answer, not the text the write carries. On that text and under those
+-- settings it is never refused as a changed page, and its row is found.
+-- When it is written, the key's row is the only line changed, or taken
+-- out.
 commit :: Sim -> WriteTicket -> WriteSent -> (Sim, (Either Text (PageId, Address, Version, PageId), Bool))
 commit sim ticket sent =
   let (server', written) = hostWrite sim.server sent.sentBy sent.sentSheet sent.change sent.expense
@@ -1337,18 +1503,22 @@ commit sim ticket sent =
         let keyRead = Map.lookup ticket sim.keyFrom
             readAt = keyRead >>= (`Map.lookup` sim.answerClock)
             bodyRead = join (keyRead >>= (`Map.lookup` sim.answerBody))
+            settingsRead = (\x -> x.settings) <$> (keyRead >>= (`Map.lookup` sim.sentLog))
             ownSince = [c | (p, c) <- sim.ownChanges, p == r.page, maybe True (c >) readAt]
             bodyBefore = bodyOf sim.server r.page
+            sameRead = isJust bodyRead && bodyBefore == bodyRead && settingsRead == Just settingsNow
             gone = written == Left (writeErrorText r.month RowGone)
+            changedPage' = written == Left pageChanged
          in (
               [ counterexample ("a correction or a delete sent with a key from a read, after which no correction or delete of the reader's changed its page: " <> show (ticket, r, keyRead, ownSince)) (isJust readAt && null ownSince)
-              , counterexample ("a correction or a delete of a page whose text is its key's read finds its row: " <> show (r, written)) (isNothing bodyBefore || bodyBefore /= bodyRead || not gone)
+              , counterexample ("every correction or delete the server applied was applied to the text its row came from, under the settings of that read: " <> show (r.page, written, bodyBefore, bodyRead, settingsRead, settingsNow)) (isLeft written || sameRead)
+              , counterexample ("a correction or a delete on the text and the settings of its read is not refused as a changed page, and finds its row: " <> show (r, written)) (not sameRead || not (gone || changedPage'))
               , counterexample ("a correction or a delete changes the key's row and no other line: " <> show (r, written)) (onlyKeyed settingsNow r removing bodyBefore (bodyOf server') written)
               ]
-            , gone
+            , (gone || changedPage', changedPage' && settingsRead /= Just settingsNow, changedPage' && Set.member r.page sim.recreatedPages, changedPage' && Set.member r.page sim.swappedPages)
             )
-      (checks, gone') = case sent.change of
-        Append -> ([], False)
+      (checks, (gone', bySettings, byRecreate, bySwap)) = case sent.change of
+        Append -> ([], (False, False, False, False))
         Replace r -> keyed r False
         Remove r -> keyed r True
       clock' = sim.clock + (if isJust changedPage then 1 else 0)
@@ -1362,6 +1532,9 @@ commit sim ticket sent =
           , changesMade = sim.changesMade + (case sent.change of Replace _ | isJust changedPage -> 1; _ -> 0)
           , deletesMade = sim.deletesMade + (case sent.change of Remove _ | isJust changedPage -> 1; _ -> 0)
           , rowGone = sim.rowGone + (if gone' then 1 else 0)
+          , settingsRefused = sim.settingsRefused + (if bySettings then 1 else 0)
+          , recreatedRefused = sim.recreatedRefused + (if byRecreate then 1 else 0)
+          , swappedRefused = sim.swappedRefused + (if bySwap then 1 else 0)
           }
       , (written, madeNew)
       )
@@ -1445,32 +1618,49 @@ readableShown :: Model c -> [(Listed, Row, Expense)]
 readableShown model = [(l, r, e) | Just s <- [shown model], (l, r) <- s.rows, Right e <- [r.reading]]
 
 -- | Rule 2, stated apart from the machine: the rows of a page are offered
--- while no correction or delete of the page waits, is out, is made and
--- its page not read since, or is refused, and none of the page is still
--- out for a reader or a sheet before. One whose answer did not arrive
--- holds the page until a read of it is kept.
+-- while no write of the page, an add included, waits, is out, is made and
+-- its page not read since, or is refused, and no correction or delete of
+-- the page is still out for a reader or a sheet before. An add is of the
+-- page its answer named once made, and before that of every page listed
+-- for its month. One whose answer did not arrive holds the page until a
+-- read of it is kept.
 offeredOn :: Model c -> PageId -> Bool
-offeredOn model p = model.awayPage /= Just p && null [() | a <- model.adding, onPage a.change, holding a.state]
+offeredOn model p = model.awayPage /= Just p && null [() | a <- model.adding, onPage a, holding a.state]
   where
-    onPage = \case
-      Replace r -> r.page == p
-      Remove r -> r.page == p
-      Append -> False
+    onPage a = case (a.state, a.change) of
+      (Added q, _) -> q == p
+      (_, Replace r) -> r.page == p
+      (_, Remove r) -> r.page == p
+      (_, Append) -> any (\l -> l.page == p && l.month == dayPeriod a.expense.day) (months model)
     holding = \case
       NotAdded (Unconfirmed _) -> not (any (\l -> l.page == p && heldIn model l) (months model))
       _ -> True
 
--- | Rule 3, stated apart from the machine: whether a read held of a row's
--- page, listed for the row's month, has a readable row of its key.
-keyHeldIn :: Model c -> RowRef -> Bool
-keyHeldIn model r =
-  or
-    [ any (\x -> rowKey x == r.key && isRight x.reading) m.rows
-    | l <- months model
-    , l.page == r.page
-    , l.month == r.month
-    , Got m <- [stateOf model l]
-    ]
+-- | Whether the rows of a page are held only by adds: offered if the
+-- reader's adds are left out.
+addHeld :: Model c -> PageId -> Bool
+addHeld model p = not (offeredOn model p) && offeredOn model {adding = [a | a <- model.adding, a.change /= Append]} p
+
+-- | Rule 3, stated apart from the machine: whether the read held of a
+-- refused write's page is the read its row was taken from, by the test's
+-- own record of the reads: the same text on the server when each was
+-- answered, a table, under the same settings, which are the sheet's now.
+boundIn :: Sim -> Map PageId Ticket -> Model c -> WriteTicket -> RowRef -> Bool
+boundIn sim origins model t r = fromMaybe False $ do
+  k <- Map.lookup t sim.keyFrom
+  o <- Map.lookup r.page origins
+  kSent <- Map.lookup k sim.sentLog
+  answer <- Map.lookup o sim.answers
+  pure
+    ( isTable answer
+        && Map.lookup o sim.answerBody == Map.lookup k sim.answerBody
+        && kSent.settings == model.input.settings
+        && any (\l -> l.page == r.page && l.month == r.month && heldIn model l) (months model)
+    )
+
+-- | The answer of the read held of a listed page, as 'shown' takes it.
+heldAnswer :: Model c -> Listed -> Maybe Answer
+heldAnswer model l = if heldIn model l then (\r -> r.answer) <$> Map.lookup l.page model.reads else Nothing
 
 -- | Another reader's expense, for a month: on its first day.
 otherExpense :: YearMonth -> Int -> Expense
@@ -1540,7 +1730,7 @@ stepped sim checks event =
                   Reading -> property True
                   _ -> case Map.lookup l.page origin' >>= \t -> (,,) t <$> Map.lookup t sim.sentLog <*> Map.lookup t sim'.answers of
                     Just (t, sent, answer) ->
-                      (sent.sentEra, sent.address, sent.month, sent.version, sent.settings, either Failed Got answer, t >= Map.findWithDefault (Ticket 0) l.page listedSince')
+                      (sent.sentEra, sent.address, sent.month, sent.version, sent.settings, answerState answer, t >= Map.findWithDefault (Ticket 0) l.page listedSince')
                         === (sim'.era, l.address, l.month, l.version, model.input.settings, st, True)
                     Nothing -> counterexample "no answer" False
               | Just s <- [shown model]
@@ -1640,36 +1830,38 @@ stepped sim checks event =
               EditOpened p k -> openedAs Editing p k
               DeleteAsked p k -> openedAs Deleting p k
               _ -> property True
-        , counterexample ("rule 1: an open row is listed for its month, in the period, and held by its page's read, or its page is being read again, " <> when') $
+        , counterexample ("rule 1: an open row is listed for its month, in the period, under the settings of its read, and the read held of its page is its read, or its page is being read again, or a read of it failed, " <> when') $
             case model.open of
               Nothing -> property True
               Just o ->
                 counterexample (show o) $
                   any (\l -> l.page == o.row.page && l.month == o.row.month) (months model)
                     && maybe False (\per -> inPeriod per o.was.day) (period model)
-                    && case [stateOf model l | l <- listedIn model, l.page == o.row.page] of
-                      Got m : _ -> any (\r -> rowKey r == o.row.key && isRight r.reading) m.rows
-                      _ -> True
-        , counterexample ("rule 1: an open row closed by the machine says why exactly when its page no longer holds it, " <> when') $
+                    && not (otherRead o)
+        , counterexample ("rule 1: an open row closed by the machine says why exactly when its page is no longer listed for its month, or, its day still shown, the read held of its page is not its read, " <> when') $
             case (prior.open, model.open) of
               (Just o, Nothing)
                 | not epochChanged
                 , not (answersOpen o.number) ->
                     let listed = any (\l -> l.page == o.row.page && l.month == o.row.month) (months model)
-                        without = case [stateOf model l | l <- listedIn model, l.page == o.row.page] of
-                          Got m : _ -> not (any (\r -> rowKey r == o.row.key && isRight r.reading) m.rows)
-                          _ -> False
-                     in model.notice === if not listed || without then Just "This expense was changed or deleted since you saw it." else Nothing
+                        shownNow' = maybe False (\per -> inPeriod per o.was.day) (period model)
+                     in model.notice === if not listed || (shownNow' && otherRead o) then Just "This expense was changed or deleted since you saw it." else Nothing
               _ -> property True
-        , counterexample ("rule 2: the rows of a page offered exactly while no correction or delete of it waits, is out, is made and not read since, or is refused, " <> when') $
+        , counterexample ("rule 2: the rows of a page offered exactly while no write of it, an add included, waits, is out, is made and not read since, or is refused, " <> when') $
             conjoin [counterexample (show l.page) (editable model l.page === offeredOn model l.page) | rowsKinds, l <- months model]
-        , counterexample ("rule 3: a refused correction or delete sent again exactly when a read of its page, kept since it was refused, holds a readable row of its key; any other ask to try it again changes nothing, " <> when') $
+        , counterexample ("rule 3: a refused correction or delete offers Try again exactly while the read held of its page is the read it is bound to, " <> when') $
+            conjoin
+              [ counterexample (show a) (mayAddAgain model a === boundIn sim' origin' model a.ticket r)
+              | a@Adding {state = NotAdded (Refused _)} <- model.adding
+              , Just r <- [rowOf a.change]
+              ]
+        , counterexample ("rule 3: a refused correction or delete sent again exactly when the read held of its page is the read it is bound to; any other ask to try it again changes nothing, " <> when') $
             case event of
               AddAgain t
                 | Just a <- find (\a -> a.ticket == t) prior.adding
                 , Just r <- rowOf a.change
                 , NotAdded (Refused _) <- a.state ->
-                    if keyHeldIn prior r
+                    if boundIn sim sim.origin prior t r
                       then counterexample "sent again" (length model.adding == length prior.adding && map (\b -> b.ticket) model.adding /= map (\b -> b.ticket) prior.adding)
                       else (model, effects) === (prior, [])
               _ -> property True
@@ -1695,12 +1887,26 @@ stepped sim checks event =
         DeleteAsked _ _ -> True
         _ -> False
       -- A click on a row: opened when the row is shown from a read held,
-      -- readable, on a page whose rows are offered; else nothing changes.
+      -- readable, on a page whose rows are offered, bound to that read as
+      -- the test recorded it (the server's text when it answered, the
+      -- settings asked); else nothing changes.
       openedAs asking p k = case [(l, e) | (l, r, e) <- readableShown prior, l.page == p, rowKey r == k] of
         (l, e) : _
-          | offeredOn prior p ->
-              model.open === Just Open {number = prior.nextOpen, row = RowRef {page = p, month = l.month, key = k}, was = e, asking}
+          | offeredOn prior p
+          , Just t <- Map.lookup p sim.origin
+          , Just (Just text) <- Map.lookup t sim.answerBody
+          , Just sent <- Map.lookup t sim.sentLog ->
+              model.open === Just Open {number = prior.nextOpen, row = RowRef {page = p, month = l.month, key = k, text, settings = sent.settings}, was = e, asking}
         _ -> (model, effects) === (prior, [])
+      -- Whether the read held of an open row's page is not the read it was
+      -- opened on: the sheet's settings changed, or the page was read as
+      -- another text, or as no month's page.
+      otherRead o =
+        o.row.settings /= model.input.settings
+          || case [a | l <- listedIn model, l.page == o.row.page, Just a <- [heldAnswer model l]] of
+            Table t _ : _ -> t /= o.row.text
+            Unreadable _ : _ -> True
+            _ -> False
       -- A read kept in the place of another of the page, of another
       -- address, version or settings, lets the page be read once more at
       -- those, should the list or the settings come back to them.
@@ -1841,7 +2047,7 @@ stepped sim checks event =
           , leftAfterRead = sim'.leftAfterRead + length [() | (_, Just p) <- gone, Map.member p model.reads]
           , madeReadKept = sim'.madeReadKept + length (filter (`Map.member` model.reads) madeUnlisted)
           , atBound = sim'.atBound + (if Map.size model.out == outAtOnce then 1 else 0)
-          , failedKept = sim'.failedKept + length [() | (_, Read {answer = Left _}) <- changedReads]
+          , failedKept = sim'.failedKept + length [() | (_, Read {answer}) <- changedReads, not (isTable answer)]
           , settingsReread = sim'.settingsReread + (if model.input.settings /= prior.input.settings && not epochChanged && not (null reads') then 1 else 0)
           , bothPagesShown = sim'.bothPagesShown + length [() | Just s <- [shownNow], (m, ls) <- s.doubled, let got = [l | (l, Got _) <- s.pages, l.month == m], length got >= 2, length got == length ls]
           , twoMonthWeeks = sim'.twoMonthWeeks + (case shownNow of Just s | s.period.view == WeekView, length (ordNub [l.month | (l, Got _) <- s.pages]) == 2 -> 1; _ -> 0)
@@ -1858,8 +2064,10 @@ stepped sim checks event =
           , clickStale = sim'.clickStale + length [() | Just (p, k) <- [clicked], not (any (\(l, r, _) -> l.page == p && rowKey r == k) (readableShown prior))]
           , closedNotice = sim'.closedNotice + (if isJust model.notice && isNothing prior.notice then 1 else 0)
           , openWhileReading = sim'.openWhileReading + (case model.open of Just o | any (\l -> l.page == o.row.page && stateOf model l == Reading) (listedIn model) -> 1; _ -> 0)
-          , retriedHeld = sim'.retriedHeld + length [() | AddAgain t <- [event], Just a <- [find (\a -> a.ticket == t) prior.adding], Just r <- [rowOf a.change], NotAdded (Refused _) <- [a.state], keyHeldIn prior r]
-          , retriedGone = sim'.retriedGone + length [() | AddAgain t <- [event], Just a <- [find (\a -> a.ticket == t) prior.adding], Just r <- [rowOf a.change], NotAdded (Refused _) <- [a.state], not (keyHeldIn prior r), any (\l -> l.page == r.page && stateOf prior l /= Reading) (months prior)]
+          , retriedHeld = sim'.retriedHeld + length [() | AddAgain t <- [event], Just a <- [find (\a -> a.ticket == t) prior.adding], Just r <- [rowOf a.change], NotAdded (Refused _) <- [a.state], boundIn sim sim.origin prior t r]
+          , retriedGone = sim'.retriedGone + length [() | AddAgain t <- [event], Just a <- [find (\a -> a.ticket == t) prior.adding], Just r <- [rowOf a.change], NotAdded (Refused _) <- [a.state], not (boundIn sim sim.origin prior t r), any (\l -> l.page == r.page && stateOf prior l /= Reading) (months prior)]
+          , addHeldClick = sim'.addHeldClick + length [() | Just (p, k) <- [clicked], any (\(l, r, _) -> l.page == p && rowKey r == k) (readableShown prior), addHeld prior p]
+          , savedHeld = sim'.savedHeld + length [() | Just o <- [prior.open], answersOpen o.number, isNothing (clicked), length model.adding > length prior.adding, not (offeredOn prior o.row.page)]
           , answeredUnlisted = sim'.answeredUnlisted + length [() | Wrote t (Right (p, _, _, _)) <- [event], any (\a -> a.ticket == t && a.state == Sending && a.change /= Append) prior.adding, not (any (\l -> l.page == p) prior.input.months)]
           }
       , newChecks <> checks
@@ -1888,7 +2096,7 @@ heldIn model l = case Map.lookup l.page model.reads of
 -- | Whether the model held a failed read of a listed page, as "Try
 -- again" reads again.
 failedIn :: Model c -> Listed -> Bool
-failedIn model l = heldIn model l && maybe False (isLeft . (\r -> r.answer)) (Map.lookup l.page model.reads)
+failedIn model l = heldIn model l && maybe False (not . isTable . (\r -> r.answer)) (Map.lookup l.page model.reads)
 
 -- | Carry out an effect on the test's side: a read sent under the reader
 -- and sheet of the moment, at the address the input of the moment lists
@@ -1934,7 +2142,7 @@ drain played0 =
       readsAfter p = sum [n | ((e, q, _, _, _), n) <- Map.toList sim.readCounts, e == sim.era, q == p] - sum [n | ((e, q, _, _, _), n) <- Map.toList countsBefore, e == sim.era, q == p]
       expected = case shown sim.model of
         Nothing -> []
-        Just s -> [(l, if unlisted l then st else either Failed Got (answerOf sim.server sim.signedIn l.page l.address l.month sim.model.input.settings)) | (l, st) <- s.pages]
+        Just s -> [(l, if unlisted l then st else answerState (answerOf sim.server sim.signedIn l.page l.address l.month sim.model.input.settings)) | (l, st) <- s.pages]
       -- A page a write made, which no list the input gave has held: it
       -- stays as its write's answer gave it, with the read made after the
       -- write, until a list holds it. Deleted before any list did, it is

@@ -23,7 +23,9 @@
 -- shows the expense as being added, then its row and the sums once the
 -- write and the read have answered; a refusal, tried again and
 -- discarded; who paid, for a reader, for an administrator and for the
--- sheet's author; and no form for a reader who may not edit.
+-- sheet's author, the default of "Paid by" for any valid login, and an
+-- expense with who paid refused when settlement was turned off before its
+-- write; and no form for a reader who may not edit.
 --
 -- The rules over every order of answers and changes are the machine's
 -- properties ("Test.BudgetMachine").
@@ -44,13 +46,15 @@ import Halogen.VDom.DOM.Monad.Native qualified as N
 import Protolude hiding (find)
 import Test.Harness.MemDom
 import Test.Hspec hiding (pending)
+import Test.Hspec.QuickCheck (prop)
+import Test.QuickCheck (Gen, classify, counterexample, elements, forAll, listOf1, oneof, resize, suchThatMap)
 import Wiki.Api.Plugins (PluginChoice (..), PluginId (..), PluginState (..), Plugins (..), noPlugins)
 import Wiki.App.Backend (MonadWiki (..), Session, session)
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Plugin (Child (..), KindInput (..), KindOutput (..), PageText (..), PageWrite (..), ReaderClock (..), WriteFailure (..), WritesState (..), linkTo, writesAtRest)
-import Wiki.App.Plugin.Budget (Typed (..), correctedExpense, noteShown, openedWith, payerOfField, surface)
+import Wiki.App.Plugin.Budget (Typed (..), correctedExpense, expenseWrite, noteShown, openedWith, paidByDefault, payerKept, payerOfField, surface)
 import Wiki.App.Plugin.Budget.Machine qualified as M
 import Wiki.App.Plugin.Host (ownWrite)
 import Wiki.App.Plugin.Host.Ref (PageRef (..))
@@ -58,9 +62,10 @@ import Wiki.App.Route (Route (..), pageRoute, route)
 import Wiki.App.View.Common (Context (..), pageRouteOf, spacePathOf)
 import Wiki.App.View.NewPage qualified as NewPage
 import Wiki.App.View.Page qualified as Page
+import Wiki.Core.Budget (Expense (..), writtenExpense)
 import Wiki.Core.Budget qualified as Budget
 import Wiki.Core.Id (PageId (..), UserId (..))
-import Wiki.Core.Markdown.Ast (Inline (..), MathKind (..))
+import Wiki.Core.Markdown.Ast (Inline (..), MathKind (..), mentionsWhole)
 import Wiki.Core.Page (PageSummary (..))
 import Wiki.Core.Page qualified as P
 import Wiki.Core.PageKind (budgetKind)
@@ -350,6 +355,23 @@ press' view label = do
   buttons <- findAll view ".budget-switch button"
   named <- filterM (fmap ((== label) . T.strip) . N.textContent) buttons
   maybe (expectationFailure ("no button " <> toS label)) clickNode (head named)
+
+-- | An expense of 7.00 in "home" on 2 December 2026, paid by this payer.
+sevenOn :: Budget.Payer -> Expense
+sevenOn payer = Expense {day = fromGregorian 2026 12 2, category = "home", amount = 700, payer, note = "", noteInlines = []}
+
+-- | A valid login ('User.parseLogin'), short, of ASCII letters, digits
+-- and punctuation, often with punctuation first, last or inside, where a
+-- mention ends early or Markdown reads something else.
+genLogin :: Gen Text
+genLogin = oneof [word, mixed, (<>) <$> marks <*> word, (<>) <$> word <*> marks, (\a m b -> a <> m <> b) <$> word <*> marks <*> word, (\m a n -> m <> a <> n) <$> marks <*> word <*> marks] `suchThatMap` valid
+  where
+    alnum = ['a' .. 'z'] <> ['A' .. 'C'] <> ['0' .. '9']
+    punct = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~" :: [Char]
+    word = T.pack <$> resize 5 (listOf1 (elements alnum))
+    marks = T.pack <$> resize 2 (listOf1 (elements punct))
+    mixed = T.pack <$> resize 8 (listOf1 (elements (alnum <> punct)))
+    valid = rightToMaybe . fmap (\l -> l.text) . User.parseLogin
 
 spec :: Spec
 spec = describe "a budget's sheet" $ do
@@ -919,6 +941,45 @@ spec = describe "a budget's sheet" $ do
     it "reads who paid from the field: @ and a login is that user, other text a name, nothing unknown" $
       map payerOfField ["@ania", " @ania ", "Mama", "", "  ", "@", "@x y", "ania"]
         `shouldBe` [Budget.Login "ania", Budget.Login "ania", Budget.Named "Mama", Budget.Unknown, Budget.Unknown, Budget.Named "@", Budget.Named "@x y", Budget.Named "ania"]
+
+    -- The write reads the sheet's settings when it runs: settlement may
+    -- have been turned off since the expense was made with a payer.
+    it "refuses an expense with who paid when settlement is off at its write, and writes one without, or with settlement on" $ do
+      let off = T.replace "Settlement: on" "Settlement: off" sheetText
+          changeOf payer = (expenseWrite (sevenOn payer)).change
+          refusal = "Settlement was turned off on this sheet, so who paid cannot be saved. Discard this expense and add it again."
+      changeOf (Budget.Login "admin") off Nothing `shouldBe` Left refusal
+      changeOf (Budget.Login "admin") off (Just december) `shouldBe` Left refusal
+      changeOf (Budget.Named "Mama") off (Just december) `shouldBe` Left refusal
+      payerKept (Budget.readSettings off) (sevenOn (Budget.Named "Mama")) `shouldBe` Left refusal
+      changeOf Budget.Unknown off (Just december) `shouldBe` Right (december <> "| 2026-12-02 | home | 7.00 |  |  |\n")
+      changeOf (Budget.Login "admin") sheetText (Just december) `shouldBe` Right (december <> "| 2026-12-02 | home | 7.00 | @admin |  |\n")
+      changeOf (Budget.Named "Mama") sheetText (Just december) `shouldBe` Right (december <> "| 2026-12-02 | home | 7.00 | Mama |  |\n")
+
+    -- A login that a mention cannot name whole (@ada.@, @_ann_@) is
+    -- written bare, as a person named by it. A login that holds an @\@@
+    -- may be refused: its cell may hold a mention of someone else
+    -- (@x\@ada@ mentions @ada@), which the writer refuses whatever the
+    -- field holds. A login that starts with @\@@ is left out: its default
+    -- @\@\@ada@ is written as a person named so, and bare it would name
+    -- another user; the next property checks it names no one else.
+    prop "fills Paid by with the reader's own login, which the expense is written with" $
+      forAll (genLogin `suchThatMap` (\l -> l <$ guard (not ("@" `T.isPrefixOf` l)))) $ \l ->
+        let payer = payerOfField (paidByDefault l)
+            expected = if mentionsWhole l then Budget.Login l else Budget.Named l
+            written = (expenseWrite (sevenOn payer)).change sheetText Nothing
+         in classify (mentionsWhole l) "a mention names it"
+              . classify (T.any (== '@') l) "holds an @"
+              . counterexample (toS (paidByDefault l) <> " reads as " <> show payer <> ", written: " <> show written)
+              $ if isRight written then (writtenExpense (Budget.readSettings sheetText) (sevenOn payer)).payer == expected else T.any (== '@') l
+
+    -- Bare, @\@ada@ would be read as the user @ada@.
+    prop "never fills Paid by with text that names another user" $
+      forAll (oneof [genLogin, ("@" <>) <$> genLogin] `suchThatMap` (rightToMaybe . fmap (\l -> l.text) . User.parseLogin)) $ \l ->
+        let payer = payerOfField (paidByDefault l)
+         in counterexample (toS (paidByDefault l) <> " reads as " <> show payer) $ case payer of
+              Budget.Login other -> other == l
+              _ -> True
 
   describe "the form to correct a row (correctedExpense)" $ do
     let settings = Budget.readSettings sheetText

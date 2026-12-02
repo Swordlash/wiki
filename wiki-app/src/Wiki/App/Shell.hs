@@ -539,8 +539,10 @@ data State m = State
   -- is out.
   , listWanted :: Bool
   -- ^ Whether a list of the space's pages was asked for while a load of
-  -- the space or another list was out: it is asked once none is
-  -- ('listWhenFree'), so that one read of the space is out at a time.
+  -- the space or another list was out, or a load of the space started
+  -- while a list was out: it is asked once none is ('listWhenFree'). So
+  -- the read of the space answered last was asked after every other one
+  -- had answered.
   , backlinkAsks :: Asks
   -- ^ The reads of who is asking and the spaces ('loadWorld'), of the
   -- space the route is in ('loadHere'), and of the page's backlinks
@@ -2514,7 +2516,13 @@ component =
               -- meanwhile.
               unless (hereIs path st.here) $ modify (\s -> s {here = LoadingSpace path})
               ticket <- Latest.asking hereAsksOf setHereAsks
-              modify (\s -> s {spaceLoads = s.spaceLoads + 1})
+              -- A list of the pages out now may answer before or after
+              -- this load, and the server may have read either first:
+              -- neither answer says the other is older. So one more list
+              -- is wanted, asked once both have answered ('listWhenFree').
+              -- The load's fetch does not wait for the list: it follows
+              -- the route.
+              modify (\s -> s {spaceLoads = s.spaceLoads + 1, listWanted = s.listWanted || s.listOut})
               result <- fetchHere path
               modify (\s -> s {spaceLoads = s.spaceLoads - 1})
               -- Unless the route has moved to another space meanwhile, or
@@ -2548,12 +2556,14 @@ component =
     -- The pages of the space shown read again, as a plugin's surface in
     -- the page view asks ('ListPagesAgain'): a write of its own may have
     -- made a page the list does not hold. Only the list: no load of the
-    -- world, no new generation, no fetch of the page. One read of the
-    -- space is out at a time: while a load of the space ('loadHere') or
-    -- another list is out, the list is only marked wanted, and asked when
-    -- that one answers, failed or not ('listWhenFree'). So a list never
-    -- answers over a load asked before it, whose record of the space it
-    -- would drop. The answer takes a ticket among the reads of the space
+    -- world, no new generation, no fetch of the page. A list waits for
+    -- every read of the space out: while a load of the space ('loadHere')
+    -- or another list is out, the list is only marked wanted, and asked
+    -- when that one answers, failed or not ('listWhenFree'). So a list
+    -- never answers over a load asked before it, whose record of the space
+    -- it would drop. A load does not wait for a list out, since it follows
+    -- the route: it marks one more list wanted instead, asked once both
+    -- have answered. The answer takes a ticket among the reads of the space
     -- ('hereAsks'), so that a load asked after it wins over it. It
     -- replaces the pages only while the route is still in that space and
     -- the space is shown; the record of the space shown then stays. A

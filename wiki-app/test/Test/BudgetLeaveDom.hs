@@ -29,9 +29,11 @@
 -- added), and closes at any change of them (one of two refused
 -- discarded), or when the reader goes back to the sheet; expenses dropped
 -- unsaved (another reader, or the sheet gone from the screen) close the
--- wait, and the reader stays. Underneath: one read of the space at a time,
--- a load that fails and keeps the content taking no ticket from a list
--- out, and a failed fetch letting go of its own addresses only.
+-- wait, and the reader stays. Underneath: a list of the pages waits for a
+-- load of the space out, and a load started while a list is out is
+-- followed by one more list; a load that fails and keeps the content
+-- takes no ticket from a list out; and a failed fetch lets go of its own
+-- addresses only.
 -- The page view's own rule, that
 -- only the surface mounted now counts, and the machine's, that the state
 -- is told at each change, are tested with them ("Test.BudgetDom",
@@ -633,6 +635,74 @@ spec = describe "a route followed away from a budget's sheet while an expense is
       orPanic <$> createPage team.id (Just sheet.id) "2026-11" "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n"
     held h.gate >>= traverse_ (\x -> answer h.gate x (Right ()))
     quiet
+    monthsListed view `shouldReturn` ["December 2026", "November 2026"]
+
+  it "lists the pages once more when a load of the space started while a list was out" $ withSheetHolding $ \view _ wiki h quiet -> do
+    addExpense view "4"
+    quiet
+    writeIORef h.holdLists True
+    -- The save's answer is lost: the pages are listed again, held.
+    held h.gate >>= traverse_ (\x -> answer h.gate x (Left (Unreachable "the network")))
+    quiet
+    firstList <- held h.gate
+    map (\x -> x.asked) firstList `shouldBe` ["list"]
+    -- A reload, the ticks saved, while the list is out: its load of the
+    -- space is held at its own list of the pages.
+    click view "input[data-task=\"0\"]"
+    quiet
+    click view ".page-ticks-save"
+    quiet
+    loads <- filter (\x -> x.number `notElem` map (\y -> y.number) firstList) <$> held h.gate
+    map (\x -> x.asked) loads `shouldBe` ["list"]
+    -- The load is read first, before November is made, and answers first.
+    traverse_ (\x -> answer h.gate x (Right ())) loads
+    quiet
+    monthsListed view `shouldReturn` ["December 2026"]
+    -- Someone makes November; the first list is read after it, and
+    -- answers last. Its answer is older than the load's by its ask, so it
+    -- is not taken; and neither answer says which the server read first.
+    _ <- runMemDOM . runMemWiki wiki $ do
+      team <- orPanic <$> getSpace (slugs ["team"])
+      sheet <- orPanic <$> getPage team.id (slugs ["household"])
+      orPanic <$> createPage team.id (Just sheet.id) "2026-11" "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n"
+    traverse_ (\x -> answer h.gate x (Right ())) firstList
+    quiet
+    -- One more list, asked once both have answered, is what is shown.
+    map (\x -> x.asked) <$> held h.gate `shouldReturn` ["list"]
+    held h.gate >>= traverse_ (\x -> answer h.gate x (Right ()))
+    quiet
+    held h.gate >>= (`shouldBe` []) . map (\x -> x.asked)
+    monthsListed view `shouldReturn` ["December 2026", "November 2026"]
+
+  -- The other order: the list answers first, the load last. A server
+  -- that read the load first would make the load's answer the older one,
+  -- so one more list follows here too.
+  it "lists the pages once more when the list out answers before the load started after it" $ withSheetHolding $ \view _ wiki h quiet -> do
+    addExpense view "4"
+    quiet
+    writeIORef h.holdLists True
+    held h.gate >>= traverse_ (\x -> answer h.gate x (Left (Unreachable "the network")))
+    quiet
+    firstList <- held h.gate
+    map (\x -> x.asked) firstList `shouldBe` ["list"]
+    click view "input[data-task=\"0\"]"
+    quiet
+    click view ".page-ticks-save"
+    quiet
+    loads <- filter (\x -> x.number `notElem` map (\y -> y.number) firstList) <$> held h.gate
+    map (\x -> x.asked) loads `shouldBe` ["list"]
+    traverse_ (\x -> answer h.gate x (Right ())) firstList
+    quiet
+    _ <- runMemDOM . runMemWiki wiki $ do
+      team <- orPanic <$> getSpace (slugs ["team"])
+      sheet <- orPanic <$> getPage team.id (slugs ["household"])
+      orPanic <$> createPage team.id (Just sheet.id) "2026-11" "| Day | Category | Amount | Paid by | Note |\n|---|---|--:|---|---|\n"
+    traverse_ (\x -> answer h.gate x (Right ())) loads
+    quiet
+    map (\x -> x.asked) <$> held h.gate `shouldReturn` ["list"]
+    held h.gate >>= traverse_ (\x -> answer h.gate x (Right ()))
+    quiet
+    held h.gate >>= (`shouldBe` []) . map (\x -> x.asked)
     monthsListed view `shouldReturn` ["December 2026", "November 2026"]
 
   it "follows a link at once once the refused expense is discarded" $ withSheet $ \view _ _ gate quiet -> do

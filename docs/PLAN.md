@@ -3370,21 +3370,81 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   list named), and whether the backend says so in the request or
   reads the header.
 - **WP5.143 Plugins in packages of their own (decision 69; the owner,
-  2026-12-02).** The budget first, then the calendar, the assistant and
-  the errors, none changing what it does. Not cut yet: the cut is
-  written here before the first brief, after a survey of what the
-  plugins' modules and their interface import today. What the cut has
-  to settle: the package that holds the plugins' interface
-  (`Wiki.App.Plugin`, the capabilities, `KindInput`), which a plugin's
-  package depends on and `wiki-app` too, so that the registry in
-  `wiki-app` can name the plugins without a cycle; what of `wiki-app`
-  the plugins' surfaces use today beside the interface (the test of
-  imports lists it) and where each piece goes; the budget's package
-  with `Wiki.Core.Budget*` and `Wiki.App.Plugin.Budget*` in it, its
-  properties still run on wasm; what stays in `wiki-core` for a kind (its
-  name, its templates); the four cabal projects, CI's jobs, the wasm
-  test runner, the formatter's and the linter's lists, the Dockerfile.
-  It starts after #415 merges, which touches the budget's files.
+  2026-12-02).** The budget first, then the calendar, the errors and the
+  assistant, none changing what it does; each pull request's changelog
+  entry is `technical: true`. **What a survey of the imports found
+  (2026-12-02, `main` at 1e6cf954):** the four built-in plugins import
+  nothing of `wiki-app` beside the interface and nothing of `wiki-api`
+  (`Test.PluginImports` holds, replayed over all 158 modules); only
+  `Wiki.App.Plugin.Registry` imports a plugin's module; the server, the
+  smoke suites and `wiki-api` import none, and no library module of
+  `wiki-core` imports `Wiki.Core.Budget*`. What stands in the way of a
+  package for the interface is the interface itself: `Wiki.App.Plugin`
+  imports `Wiki.App.Route` (`Link` holds a router and a route,
+  `PageRef` a route), `Wiki.App.Browser` (for `ReaderClock`),
+  `Wiki.App.Editor.Browser` (`focusElement`, `clearField`),
+  `Wiki.App.View.Common` (`WritesState`, `writesAtRest`, `attr`) and,
+  through the assistant's capability, `Wiki.App.Assistant` (`Heard`
+  with its `FromJSON`, `Opening`, `Talk`): about 110 lines of
+  definitions it uses, behind 7,565 lines of modules. **The graph:**
+  `wiki-core` ← `wiki-api` ← `wiki-plugin-api` ← `wiki-plugin-<name>`
+  ← `wiki-app` ← `wiki-server`; the registry, the host
+  (`Plugin.Host*`), and the external plugins' code stay in `wiki-app`.
+  Separate packages, not sub-libraries of `wiki-app`. A plugin's
+  package cannot test against `wiki-app`, which depends on it: its own
+  suite holds the pure tests and the machine's properties, and the
+  tests that mount the host (`BudgetDom`, `BudgetLeaveDom`, the
+  calendar's four, `KindWrite`) stay in `wiki-app-test`. **Names:** a
+  directory `wiki-plugin-<name>` holding `wiki-plugin-<name>.cabal`
+  (`Test.Licence` and the cache key in `server-page.yml` want both),
+  modules `Wiki.Plugin.<Name>.*`, and the interface becomes
+  `Wiki.Plugin` when it moves (47 import lines). **What stays in
+  `wiki-core`:** a kind's name (`calendarKind`, `budgetKind`,
+  `knownKinds`: the server checks a kind without knowing the plugins),
+  `Wiki.Core.Markdown.Day` (the renderer uses it), `Wiki.Core.Assistant*`
+  (the interface and the host name them), and for now the budget's two
+  templates (moving them needs a contribution of templates in the
+  interface and a change of "New page": a later step, noted here). The
+  plugins' CSS stays in `web/style.css`, one file served whole.
+  `Test.PluginImports` stays in `wiki-app-test`, scans the plugins'
+  packages too and reads their `build-depends`: packages keep a plugin
+  from importing the application, not from depending on `wiki-api` or
+  on another plugin, nor anything but the registry from importing a
+  plugin. **The cut, each leaving `main` whole:** (1)
+  `wiki-plugin-budget` with the pure part and the machine:
+  `Wiki.Core.Budget` → `Wiki.Plugin.Budget.Format`, `.Amount`, `.Sums`,
+  `Wiki.App.Plugin.Budget.Machine` → `Wiki.Plugin.Budget.Machine`;
+  `Test.Budget`, `Test.BudgetSums` and the six lines of
+  `Test.Template` that read the templates' settings into a suite that
+  also runs on wasm as `wiki-core`'s does (its own copy of
+  `Test.Cases`); `Test.BudgetMachine` into a second, native suite,
+  which the nightly's search of machines must then run too; the
+  package depends on `wiki-core` only. About 6,500 lines moved, 300
+  written. (2) `wiki-plugin-api`: `Plugin.hs`, the assistant's
+  capability, `Host.Ref` and the 110 lines of definitions, re-exported
+  from where they were so that no importer in the application changes;
+  `Route` leaves the interface: `PageRef` keeps the space's path and
+  the page's, the host makes the route where it holds the router
+  (twelve sites), and `Link`/`LinkClick` hide the route's type. This is
+  the only pull request that writes code, and whether that `Link`
+  compiles as sketched is to be shown first. (3) The budget's surface
+  into its package. (4) The calendar, with `jsbits/calendar.js` (the
+  FullCalendar bundle stays in `web/`). (5) The errors. (6) The
+  assistant's six surface modules. **The lists a new package is named
+  in:** a miss fails the build in `cabal.project`'s `packages:`, the
+  dependants' `.cabal` (`-Wunused-packages` with `-Werror` both ways)
+  and `Test.Licence` (an identical `LICENSE`); a miss fails nothing,
+  so each is checked by hand, in `cabal.project`'s and
+  `cabal-wasm.project`'s and `cabal-native-opt.project`'s optimisation
+  stanzas, `run_fourmolu.sh`'s list of directories (an unlisted one is
+  never checked), the `Dockerfile` and `.dockerignore`,
+  `nightly.yml`'s machine search, `ci-suite-time.sh`'s budgets and the
+  README's layout table. **Not established without a build:** the wasm
+  build's time with one more package that has quotes (GHC runs with
+  `-j` there, and the project's own comment says local packages
+  building together overlap); a pure suite run under Node linking a
+  library with a `jsFields` or `browserJS` splice (steps 3 and 4). (1)
+  starts after #415 merges, which touches the budget's files.
 - **WP5.144 The detached preview shows a presentation as slides (the
   owner, 2026-12-02: "Czy detached preview prezentacji nie powinno
   pokazywać prezentacji? Tylko side by side pokazuje").** Left out by

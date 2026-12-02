@@ -10,9 +10,10 @@ live preview rendered in the browser, users and groups with permissions on space
 with persistence behind a backend interface the browser application is written against. The
 plan of work, with the decisions taken and the work packages, is `docs/PLAN.md`; read it
 before anything else. The repository layout, once it exists, is the one the plan describes:
-`wiki-core` (domain, Markdown rendering, permission rules), `wiki-api` (shared request and
-response types), `wiki-app` (the Halogen application), `wiki-server` (servant, SQLite), `web/`
-(page, bundle script, CSS) and `toolchain/` (build and test scripts).
+`wiki-core` (domain, Markdown rendering, permission rules), `wiki-plugin-<name>` (a
+plugin's code: `wiki-plugin-budget`), `wiki-api` (shared request and response types),
+`wiki-app` (the Halogen application), `wiki-server` (servant, SQLite), `web/` (page, bundle
+script, CSS) and `toolchain/` (build and test scripts).
 
 ## How work is organised
 
@@ -240,6 +241,11 @@ Those of haskell-halogen's `AGENTS.md` apply unchanged, in short:
   restate the code, but a comment that explains why in riddles explains nothing. Commit
   subjects are short imperative sentences, optionally prefixed with the package
   (`wiki-core: …`); bodies say why, in the same plain English.
+- A plugin's code lives in a package `wiki-plugin-<name>`, in modules `Wiki.Plugin.<Name>.*`,
+  which depends of this repository's packages on `wiki-core` alone (decision 69 and WP5.143
+  in `docs/PLAN.md`; `Test.PluginImports` checks it): its pure part and its machine now, its
+  surface once the plugins' interface has a package of its own. Nothing a plugin can hold is
+  added to `wiki-core` or `wiki-app`.
 - Libraries over hand-rolled code (decision in `docs/PLAN.md`, 2026-10-29): where a
   maintained package covers a need (a protocol, a format, a browser capability), use it;
   write by hand only what is this wiki's own and the glue a library needs. Nothing is

@@ -1984,7 +1984,7 @@ sh toolchain/deploy-local.sh --server --port 8080
 
 It builds the application as above and `wiki-server` natively with this
 repository's packages at `-O2` (`cabal-native-opt.project`, into
-`dist-newstyle/native-opt`; the first time compiles only those four packages, the
+`dist-newstyle/native-opt`; the first time compiles only those five packages, the
 dependencies come from the cabal store), and installs into the deployment's
 directory. Before the build, `toolchain/check-semaphore.sh` checks that GHC can
 open a build semaphore made the way cabal makes one (on some machines it cannot),
@@ -4093,7 +4093,7 @@ They were set from the hosted runs of 2026-11-14, about one and a half times the
 longest time seen, and they warn only: the script's one switch, `budgets_fail`,
 makes a suite over its budget fail its job, and turning it on is the owner's to
 say. On the owner's machine the times are reported only. `wiki-core-test` runs a quarter of its
-properties' cases on wasm (`wiki-core/test/Test/Cases.hs`): the native jobs search
+properties' cases on wasm (`wiki-core/test/Test/Cases.hs`, and `wiki-plugin-budget-test` its copy): the native jobs search
 the inputs at the full count, and the wasm run checks that the wasm build agrees.
 
 `native` runs as four jobs side by side. `unit`, `sqlite` and `postgres` run the
@@ -4139,7 +4139,7 @@ request's head), for the version the page "What's new?" shows.
 `.github/workflows/nightly.yml` looks for races on purpose, once a night on
 `main` and by hand, never for a pull request. Its job `properties` runs the
 views' machines' properties (every describe block named `….Machine` in
-`wiki-app-test`) with many more cases than a pull request's run, and its job
+`wiki-app-test` and in `wiki-plugin-budget-machine-test`) with many more cases than a pull request's run, and its job
 `browser` runs `wiki-app-browser-test` several times with twice as many pages
 side by side as the runner has cores (`toolchain/nightly-browser-runs.sh`), each
 run with a seed of its own. A nightly failure is a finding, not a flake to
@@ -4415,6 +4415,7 @@ To run CI on a machine of your own (x86_64 Linux, Debian or Ubuntu):
 | Directory | Package | What it is |
 | --- | --- | --- |
 | [wiki-core/](wiki-core/) | `wiki-core` | The domain: types, Markdown rendering, permission rules. Native and wasm. |
+| [wiki-plugin-budget/](wiki-plugin-budget/) | `wiki-plugin-budget` | The plugin "budget" without its surface: a budget's written format, its amounts and sums, and the machine of a sheet's reads and writes, over `wiki-core` alone. `wiki-plugin-budget-test` runs natively and on wasm, `wiki-plugin-budget-machine-test` (the machine's properties) natively. The sheet's surface is still in `wiki-app`. |
 | [wiki-api/](wiki-api/) | `wiki-api` | Request and response types (aeson), shared by the client and the server. |
 | [wiki-app/](wiki-app/) | `wiki-app` | The Halogen application: `wiki-app` (the wasm program) and `wiki-app-prerender` (native: writes the page with the application already rendered into it). |
 | [wiki-server/](wiki-server/) | `wiki-server` | The server, native only: servant over PostgreSQL or SQLite (Beam), rendering each page per request, with pandoc for the exports. |

@@ -605,10 +605,15 @@ beamerLook o =
 -- option pandoc's template writes as @\\documentclass[…]{beamer}@. None
 -- for the normal size: the class's own default, 11pt, which every deck
 -- had before the size existed, so that its LaTeX is the same as then.
--- Beamer offers 8, 9, 10, 11, 12, 14, 17 and 20pt; the two chosen are the
--- browser's factors of the normal size (@web/style.css@,
--- @--slide-text-factor@), which are 9/11 and 12/11 for that reason
--- (WP5.147 of docs/PLAN.md).
+-- Beamer offers 8, 9, 10, 11, 12, 14, 17 and 20pt. The browser's factors
+-- of the normal size (@web/style.css@, @--slide-text-factor@) are 9/11
+-- and 12/11 to match these two. Measured on a 16:9 slide of filler text,
+-- 9pt holds 1.63 times what 11pt holds and the browser's small 1.55
+-- times its normal; 12pt holds 0.88 times and the browser's large 0.77
+-- times. So a slide that fits in the browser at a size fits in the PDF at
+-- that size too. 10pt (1.35 times) would have cut in the PDF what the
+-- browser's small showed whole (WP5.147 of docs/PLAN.md). PowerPoint
+-- keeps the option only as a property of its file.
 beamerPoints :: TextSize -> Maybe Text
 beamerPoints = \case
   SmallText -> Just "9pt"

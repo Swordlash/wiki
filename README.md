@@ -4058,7 +4058,7 @@ A bootstrap or a deploy that stops always says why. A step that fails is named,
 with the end of `bootstrap.log` (under the toolchain's directory: `~/.wiki-toolchain`,
 or `<prefix>/toolchain/.wiki-toolchain` for a deploy under `--prefix`); a failure no
 step expected ends with one line, `stopped while <step> (status N) without saying
-why`, and the same end of the log; and `toolchain/deploy-local.sh` adds a last line
+why`, with the log's path; and `toolchain/deploy-local.sh` adds a last line
 with the bootstrap's command, its status and its log. The shell's stage names the
 address and the proxy variables when one of its downloads fails: ghcup, GHC and
 cabal through ghcup, cabal's package index, the probe of a `--hackage-mirror`, the
@@ -4077,9 +4077,7 @@ message says they come from the repository cabal's configuration names
 the failing address to cabal's and curl's lines above it: no URL is read from
 cabal's configuration to be printed. A mirror given with `--hackage-mirror` is
 named by its scheme and host alone (`https://mirror.example.org`), and a proxy
-that answers its probe with 407 is said to want a user and a password. A URL's
-user and password are masked (`https://***@host/…`) in every line of the log the
-scripts show, old lines included; the log itself is left as it is.
+that answers its probe with 407 is said to want a user and a password.
 
 The discovery and reuse regression tests run with fake tools and isolated temporary
 homes, without downloads or changes to your installations:

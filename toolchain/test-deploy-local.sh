@@ -1898,8 +1898,7 @@ assert_contains "$out" "deploy-local: installing GHC and cabal failed: WIKI_TOOL
 assert_lacks "$out" 'without saying why'
 assert_contains "$EVENTS" "bootstrap maker WIKI_TOOLCHAIN_HOME=$case_dir/why/toolchain"
 assert_lacks "$EVENTS" 'cabal'
-# A Hackage mirror's user and password are the bootstrap's to use, and no
-# line of the deploy's shows them.
+# The deploy's last line names the option, not the mirror given with it.
 status=0
 env -u WIKI_MAKER FAKE_BOOTSTRAP_MAKER_STATUS=3 sh "$case_dir/repo/toolchain/deploy-local.sh" --prefix "$case_dir/why" --name why \
   --hackage-mirror https://me:s3cretpw@mirror.example.org/ >"$out" 2>&1 || status=$?

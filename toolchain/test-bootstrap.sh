@@ -979,35 +979,25 @@ pass 'a download that fails (ghcup, GHC through ghcup, the package index, the ma
 # speaks through fail; the net does not speak a second time. A failure
 # that nothing wraps (here mv, which writes the environment file) is
 # caught by the net, once, through the subshell that holds the lock,
-# naming the step, the status and the log; the net's phrase is the one the
-# checks below find absent, so they can fail.
-# A log an older bootstrap wrote holds a mirror's URL with its password:
-# the excerpts of the log both print show that line, with the password
-# masked (the masked line is there, so the check of the password's absence
-# can fail).
+# naming the step, the status and the log's path, and showing nothing of
+# the log (whose header line, "=== …", every run writes); the net's phrase
+# is the one the checks below find absent, so they can fail.
 fixture net
-mkdir -p "$HOME/.wiki-toolchain"
-printf '+ fetch https://me:0ldpw@mirror.example.org/root.json\n2026-11-30 10:00:00 cabal'"'"'s index and packages come from the Hackage mirror "https://me:0ldpw@mirror.example.org/": written into /x/.cabal/config\n' >>"$HOME/.wiki-toolchain/bootstrap.log"
 status=0
 FAKE_CABAL_PATH_FAIL=1 bootstrap maker >"$case_dir/path" 2>&1 || status=$?
 [ "$status" = 1 ] || fail "a failing cabal path exited $status, not 1: $(cat "$case_dir/path")"
 assert_contains "$case_dir/path" "bootstrap: asking cabal where its package index is (cabal path -z --remote-repo-cache) failed; the end of $HOME/.wiki-toolchain/bootstrap.log:"
 assert_contains "$case_dir/path" "fatal: unable to access 'https://github.com/example/package/'"
 assert_lacks "$case_dir/path" "$NET"
-assert_contains "$case_dir/path" '+ fetch https://***@mirror.example.org/root.json'
-assert_contains "$case_dir/path" 'from the Hackage mirror "https://***@mirror.example.org/"'
-assert_lacks "$case_dir/path" '0ldpw'
-assert_contains "$HOME/.wiki-toolchain/bootstrap.log" '0ldpw'
 printf '#!/bin/sh\nexit 1\n' >"$case_dir/bin/mv"
 chmod +x "$case_dir/bin/mv"
 status=0
 bootstrap maker >"$case_dir/bare" 2>&1 || status=$?
 [ "$status" = 1 ] || fail "a failing mv exited $status, not 1: $(cat "$case_dir/bare")"
-assert_contains "$case_dir/bare" "bootstrap: stopped while writing the environment file $HOME/.wiki-toolchain/env (status 1) without saying why; the end of $HOME/.wiki-toolchain/bootstrap.log may say more:"
-assert_contains "$case_dir/bare" '=== '
+assert_contains "$case_dir/bare" "bootstrap: stopped while writing the environment file $HOME/.wiki-toolchain/env (status 1) without saying why; the end of its log, $HOME/.wiki-toolchain/bootstrap.log, may say more"
 [ "$(grep -c -F "$NET" "$case_dir/bare")" = 1 ] || fail "the net did not speak once: $(cat "$case_dir/bare")"
-assert_contains "$case_dir/bare" '+ fetch https://***@mirror.example.org/root.json'
-assert_lacks "$case_dir/bare" '0ldpw'
+assert_contains "$HOME/.wiki-toolchain/bootstrap.log" '=== '
+assert_lacks "$case_dir/bare" '=== '
 rm "$case_dir/bin/mv"
 # The lock's file cannot be opened (a directory in its place): the net
 # names that step and the status, once.
@@ -1051,28 +1041,39 @@ for usage in 'bogus' 'maker --bogus'; do
   assert_contains "$case_dir/usage" 'usage: '
   assert_lacks "$case_dir/usage" "$NET"
 done
-pass 'a failure nothing explained ends with one line naming the step, the status and the log, a lock that cannot be opened too; nothing more after fail, on success, on not ready, on a blocked check, on old system tools or on a usage error; an older log'"'"'s password is masked in the excerpts'
+# A ghcup on PATH whose `whereis bindir` fails stops a read-only mode
+# with a message, and writes nothing: the toolchain's directory, which is
+# there, is left byte for byte as it was.
+mkdir -p "$case_dir/ghcup-on-path"
+# shellcheck disable=SC2016 # the fake's own text, expanded when it runs.
+printf '#!/bin/sh\n[ "$1 $2" != "whereis bindir" ] || { printf "[ Error ] whereis failed (the fake)\\n" >&2; exit 2; }\nexit 91\n' >"$case_dir/ghcup-on-path/ghcup"
+chmod +x "$case_dir/ghcup-on-path/ghcup"
+snapshot >"$case_dir/before-whereis"
+status=0
+PATH=$case_dir/ghcup-on-path:$PATH bootstrap system-tools native >"$case_dir/whereis" 2>&1 || status=$?
+[ "$status" = 1 ] || fail "system-tools with a failing ghcup whereis exited $status, not 1: $(cat "$case_dir/whereis")"
+assert_contains "$case_dir/whereis" "bootstrap: asking the ghcup on PATH ($case_dir/ghcup-on-path/ghcup) for its bin directory (ghcup whereis bindir) failed"
+assert_lacks "$case_dir/whereis" "$NET"
+snapshot >"$case_dir/after-whereis"
+cmp "$case_dir/before-whereis" "$case_dir/after-whereis" || fail 'system-tools with a failing ghcup whereis wrote something'
+pass 'a failure nothing explained ends with one line naming the step, the status and the log'"'"'s path, a lock that cannot be opened too; nothing more after fail, on success, on not ready, on a blocked check, on old system tools or on a usage error; a read-only mode that stops writes nothing'
 
-# The bootstrap's two functions for URLs, as its text defines them:
-# mask_userinfo, through which every excerpt of the log and every line the
-# bootstrap writes to it go, and url_host, by which a --hackage-mirror is
-# named. Each in dash and in bash's POSIX mode.
-sed -n '/^mask_userinfo() {/,/^}/p;/^url_host() {/,/^}/p' "$SOURCE" >"$TMP/url-functions.sh"
+# url_host, by which a --hackage-mirror is named, as the bootstrap's text
+# defines it, in dash and in bash's POSIX mode.
+sed -n '/^url_host() {/,/^}/p' "$SOURCE" >"$TMP/url-functions.sh"
 for shell in dash 'bash --posix'; do
   command -v "${shell%% *}" >/dev/null 2>&1 || continue
   # shellcheck disable=SC2016 # expanded by the shell under test.
   $shell -c '
     . "$1"
-    printf "%s\n" "a \"https://u:p@h.example/a\" and http://v:q@k.example/b; see https://host.example/path/me@example.org, mail me@x.org" | mask_userinfo
     for u in "https://me:pw@mirror.example.org/" "https://me:pw@mirror.example.org:8443/hackage/?k=v" "\"https://me:pw@mirror.example.org/\"" "https://me:pw@[2001:db8::1]:8443/" "https://bad host/" "not a url"; do
       printf "[%s]\n" "$(url_host "$u")"
     done' sh "$TMP/url-functions.sh" >"$TMP/url-functions.out"
   [ "$(cat "$TMP/url-functions.out")" = "$(printf '%s\n' \
-    'a "https://***@h.example/a" and http://***@k.example/b; see https://host.example/path/me@example.org, mail me@x.org' \
     '[https://mirror.example.org]' '[https://mirror.example.org]' '[https://mirror.example.org]' '[https://[2001:db8::1]]' '[]' '[]')" ] ||
-    fail "$shell: mask_userinfo or url_host gave: $(cat "$TMP/url-functions.out")"
+    fail "$shell: url_host gave: $(cat "$TMP/url-functions.out")"
 done
-pass 'URLs are masked in a quoted URL, two on a line, and not after a path; a mirror is named by its scheme and host alone, with userinfo, a port, quotes or an IPv6 host'
+pass 'a mirror is named by its scheme and host alone, with userinfo, a port, quotes or an IPv6 host, and not at all when they cannot be told'
 
 # A long step in toolchain mode, which the SessionStart hooks use: here cabal
 # updating a missing package index. Its output is kept in the log alone, and
@@ -1609,16 +1610,17 @@ status=0
 FAKE_NO_ROOT=1 WIKI_TOOLCHAIN_HOME=$tc bootstrap native --system-tools --hackage-mirror=https://other.example.org/ >"$case_dir/mirror-no-root" 2>&1 || status=$?
 [ "$status" = 1 ] || fail "a mirror without root.json exited $status, not 1"
 MIRROR='the mirror given with --hackage-mirror (https://other.example.org)'
-assert_contains "$case_dir/mirror-no-root" "bootstrap: $MIRROR has no root.json (it answered HTTP 404; curl: (22) The requested URL returned error: 404): cabal checks Hackage's index against Hackage's own keys"
+assert_contains "$case_dir/mirror-no-root" "bootstrap: $MIRROR has no root.json (it answered HTTP 404; curl's message is at the end of $tc/.wiki-toolchain/bootstrap.log): cabal checks Hackage's index against Hackage's own keys"
+assert_contains "$tc/.wiki-toolchain/bootstrap.log" 'curl: (22) The requested URL returned error: 404'
 cmp "$tc/.cabal/config" "$case_dir/mirror-config" || fail 'a mirror without root.json changed the configuration'
 # A probe that reaches no server (a proxy refuses the tunnel) is not a
 # mirror without root.json: the fetch failed, curl's line and the proxy
 # advice say so, and nothing is written either. A proxy that answers 407
 # wants a user and a password, for an http:// mirror or for the tunnel to
 # an https:// one: the advice says so. The mirror is named by its scheme
-# and host alone: its user and password show nowhere, not on the terminal,
-# not in the lines the bootstrap writes into the log; the configuration
-# keeps them.
+# and host alone, in the messages and in the probe's line of the log: no
+# part of the value given is printed but those; the configuration keeps
+# the value as given.
 for probe in refused proxy-auth-http proxy-auth-tunnel; do
   : >"$EVENTS"
   lines_before=$(wc -l <"$tc/.wiki-toolchain/bootstrap.log")

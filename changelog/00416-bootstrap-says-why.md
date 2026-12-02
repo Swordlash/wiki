@@ -22,8 +22,7 @@ technical: true
   (the wasm sysroot, Chromium, fourmolu, libsodium, Node in the other
   modes), name the step and show the end of the log, where curl's own
   error is. A mirror given with `--hackage-mirror` is named by its host
-  alone, and a user and password in any URL of the log's lines shown are
-  masked. For example:
+  alone. For example:
 
   ```text
   bootstrap: updating cabal's package index failed; the end of /home/me/.wiki-toolchain/bootstrap.log:
@@ -38,5 +37,4 @@ technical: true
 - A failure that no step expected ends with one line, such as
   `bootstrap: stopped while writing the environment file
   /home/me/.wiki-toolchain/env (status 1) without saying why; the end of
-  /home/me/.wiki-toolchain/bootstrap.log may say more:`, and the end of the
-  log.
+  its log, /home/me/.wiki-toolchain/bootstrap.log, may say more`.

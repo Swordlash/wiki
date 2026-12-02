@@ -316,11 +316,12 @@ fi
 # (a bare mv that fails, an assignment from a command that fails, a tool
 # whose error went only to the log) would end the run under set -e with
 # nothing printed: a deploy behind a proxy that refused GitHub stopped so
-# (update_cabal_index). net is the EXIT trap that catches it: when the status is not 0 and
-# nothing has spoken, it names the step the run was in (current_step,
-# which the main steps, run and run_long set), the status and the log,
-# and shows the log's last lines. The usage errors above come before it
-# and print their usage.
+# (update_cabal_index). net is the EXIT trap that catches it: when the
+# status is not 0 and nothing has spoken, it names the step the run was in
+# (current_step, which the main steps, run and run_long set), the status
+# and the log's path. It shows nothing of the log: the log's lines may
+# hold what a tool was given, a proxy's or a mirror's URL among them. The
+# usage errors above come before it and print their usage.
 spoke=
 current_step=
 # The addresses the current step downloads from (see online), for fail's
@@ -329,29 +330,12 @@ reaches=
 net() {
   status=$?
   if [ "$status" != 0 ] && [ -z "$spoke" ]; then
-    printf 'bootstrap: stopped%s (status %s) without saying why; the end of %s may say more:\n' \
-      "${current_step:+ while $current_step}" "$status" "$LOG" | mask_userinfo >&2
-    log_end 20
+    printf 'bootstrap: stopped%s (status %s) without saying why; the end of its log, %s, may say more\n' \
+      "${current_step:+ while $current_step}" "$status" "$LOG" >&2
   fi
   exit "$status"
 }
 trap net EXIT
-
-# Mask the user and password of every URL in the text on standard input:
-# https://user:password@host/ becomes https://***@host/. A mirror's URL
-# may carry them, and a log written by an older bootstrap holds such URLs
-# as given. Everything this script writes to the log, and every excerpt of
-# the log it shows, goes through this; the log itself is not rewritten.
-# The userinfo stops at a slash, an @, a space or a quote, so that an @
-# after a URL's path (an e-mail address) is left alone.
-mask_userinfo() {
-  sed 's#\(://\)[^/@[:space:]"'"'"']*@#\1***@#g'
-}
-
-# The last $1 lines of the log, masked, on standard error.
-log_end() {
-  if [ -f "$LOG" ]; then tail -n "$1" "$LOG" | mask_userinfo >&2 || :; fi
-}
 
 # The scheme and host of the URL $1 (https://mirror.example.org), with no
 # user, password, port, path or query; nothing when they cannot be told
@@ -373,12 +357,11 @@ url_host() {
   '
 }
 
-# Stop the run with a message on stderr, kept in the log too once the
-# log's directory exists.
+# Stop the run with a message on stderr. It writes nothing to the log or
+# anywhere else: the read-only modes stop through it too.
 stop() {
   spoke=1
-  printf 'bootstrap: %s\n' "$*" | mask_userinfo >&2
-  if [ -d "$STATE" ]; then printf '%s %s\n' "$(date '+%F %T')" "$*" | mask_userinfo >>"$LOG" || :; fi
+  printf 'bootstrap: %s\n' "$*" >&2
   exit 1
 }
 
@@ -833,16 +816,16 @@ esac
 mkdir -p "$STATE"
 
 say() {
-  printf 'bootstrap: %s\n' "$*" | mask_userinfo
-  printf '%s %s\n' "$(date '+%F %T')" "$*" | mask_userinfo >>"$LOG"
+  printf 'bootstrap: %s\n' "$*"
+  printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$LOG"
 }
 
 # Stop the run after a step that failed: name the step, show the log's
 # end, and for a step that downloads, say what to check about the network.
 fail() {
   spoke=1
-  printf 'bootstrap: %s failed; the end of %s:\n' "$1" "$LOG" | mask_userinfo >&2
-  log_end 40
+  printf 'bootstrap: %s failed; the end of %s:\n' "$1" "$LOG" >&2
+  tail -n 40 "$LOG" >&2
   [ -z "$reaches" ] || network_advice
   exit 1
 }
@@ -857,7 +840,7 @@ proxy_auth=
 # and git: ghcup and cabal download with curl here, git with libcurl, and
 # none of them reads HTTP_PROXY in capitals.
 network_advice() {
-  printf 'bootstrap: this step downloads from %s. If the lines above show a connection refused or failed (a proxy'"'"'s 403 or 407, "CONNECT tunnel failed", "Could not resolve host", "Failed to connect", a timeout), a proxy or a firewall is in the way of this machine.\n' "$reaches" | mask_userinfo >&2
+  printf 'bootstrap: this step downloads from %s. If the lines above show a connection refused or failed (a proxy'"'"'s 403 or 407, "CONNECT tunnel failed", "Could not resolve host", "Failed to connect", a timeout), a proxy or a firewall is in the way of this machine.\n' "$reaches" >&2
   printf 'bootstrap: behind a proxy, export its address and run this again, as https_proxy=http://proxy.example:3128 and http_proxy=http://proxy.example:3128: curl (which ghcup and cabal download with) and git read https_proxy or HTTPS_PROXY for https:// addresses, http_proxy (in small letters only) for http:// ones, and ALL_PROXY for both; git also reads its http.proxy setting.\n' >&2
   if [ -n "$proxy_auth" ]; then
     printf 'bootstrap: the proxy answered 407: it wants a user and a password, which go in the proxy variable'"'"'s URL, as https_proxy=http://user:password@proxy.example:3128.\n' >&2
@@ -886,7 +869,7 @@ run() {
   outer_step=$current_step
   current_step=$1
   shift
-  printf '+ %s\n' "$*" | mask_userinfo >>"$LOG"
+  printf '+ %s\n' "$*" >>"$LOG"
   "$@" >>"$LOG" 2>&1 || fail "$current_step"
   current_step=$outer_step
 }
@@ -906,7 +889,7 @@ run_long() {
   outer_step=$current_step
   current_step=$1
   shift
-  printf '+ %s\n' "$*" | mask_userinfo >>"$LOG"
+  printf '+ %s\n' "$*" >>"$LOG"
   # A pipeline's status is tee's, so the command's own status goes to a
   # file, which stays empty when the command succeeds.
   status_file=$(mktemp)
@@ -1129,16 +1112,14 @@ hackage_config() {
     # status of an http:// request it forwards, or of the tunnel to an
     # https:// one (http_connect).
     probe_status=0
-    probe_codes=$(fetch "${url}root.json" "$STATE/hackage-root.json" --write-out '%{http_code} %{http_connect}' 2>"$STATE/hackage-root.err") ||
+    probe_codes=$(fetch "${url}root.json" "$STATE/hackage-root.json" --write-out '%{http_code} %{http_connect}' 2>>"$LOG") ||
       probe_status=$?
-    probe_said=$(tail -n 1 "$STATE/hackage-root.err")
-    mask_userinfo <"$STATE/hackage-root.err" >>"$LOG"
-    rm -f "$STATE/hackage-root.json" "$STATE/hackage-root.err"
+    rm -f "$STATE/hackage-root.json"
     if [ "$probe_status" != 0 ]; then
       probe_code=${probe_codes%% *}
       case $probe_code:${probe_codes#* } in
         404:* | 410:*)
-          stop "$(mirror_named) has no root.json (it answered HTTP $probe_code; $probe_said): cabal checks Hackage's index against Hackage's own keys, so the mirror must serve Hackage's signed metadata (root.json, timestamp.json, snapshot.json, mirrors.json) as a full mirror does; nothing was changed in cabal's configuration"
+          stop "$(mirror_named) has no root.json (it answered HTTP $probe_code; curl's message is at the end of $LOG): cabal checks Hackage's index against Hackage's own keys, so the mirror must serve Hackage's signed metadata (root.json, timestamp.json, snapshot.json, mirrors.json) as a full mirror does; nothing was changed in cabal's configuration"
           ;;
         407:* | *:407)
           proxy_auth=1
@@ -1151,7 +1132,7 @@ hackage_config() {
           fail "fetching root.json from $(mirror_named) (nothing was changed in cabal's configuration)"
           ;;
         *)
-          stop "fetching root.json from $(mirror_named) failed: it answered HTTP $probe_code ($probe_said); nothing was changed in cabal's configuration"
+          stop "fetching root.json from $(mirror_named) failed: it answered HTTP $probe_code (curl's message is at the end of $LOG); nothing was changed in cabal's configuration"
           ;;
       esac
     fi

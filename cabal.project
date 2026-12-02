@@ -1,5 +1,6 @@
 packages:
   wiki-core
+  wiki-plugin-budget
   wiki-api
   wiki-app
   wiki-server
@@ -39,6 +40,8 @@ index-state: 2026-11-09T00:00:00Z
 -- optimization field that another file sets back changes the dependencies'
 -- hashes too, and the store would build them all again.
 package wiki-core
+  optimization: False
+package wiki-plugin-budget
   optimization: False
 package wiki-api
   optimization: False

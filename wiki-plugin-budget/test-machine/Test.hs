@@ -1,0 +1,13 @@
+-- | The properties of the budget sheet's machine, natively only, run as
+-- wiki-app-test runs its machines: four examples at a time. The nightly
+-- search of machines (.github/workflows/nightly.yml) runs this suite with
+-- @--match .Machine/@, as it runs wiki-app-test.
+module Main (main) where
+
+import Protolude
+import Test.BudgetMachine qualified as BudgetMachine
+import Test.Hspec (parallel)
+import Test.Hspec.Runner (Config (..), defaultConfig, hspecWith)
+
+main :: IO ()
+main = hspecWith defaultConfig {configConcurrentJobs = Just 4} . parallel $ BudgetMachine.spec

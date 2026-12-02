@@ -3466,29 +3466,30 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   build's time with one more package that has quotes (GHC runs with
   `-j` there, and the project's own comment says local packages
   building together overlap); a pure suite run under Node linking a
-  library with a `jsFields` or `browserJS` splice (steps 3 and 4). (1)
-  starts after #415 merges, which touches the budget's files.
-- **WP5.144 The detached preview shows a presentation as slides (the
-  owner, 2026-12-02: "Czy detached preview prezentacji nie powinno
-  pokazywać prezentacji? Tylko side by side pokazuje").** Left out by
-  WP5.97 and again by WP5.128: `Wiki.App.View.LivePreview` always gives
-  the editor's preview `slides = Nothing`, so a deck is laid out as a
-  document. The contract: the window shows a presentation as the
-  editor's own preview does. The editor's message on the channel
-  carries what its preview shows of the deck (the whole deck or the
-  cursor's slide, `Preview.Slides`, absent for a document), and the
-  window gives it to the same `Preview.component`; a message without
-  the field (an editor's tab loaded before the change) reads as before;
-  until the editor speaks, the page as saved is shown as the whole deck
-  when its kind is a presentation. With one slide shown, the slide is
-  the cursor's, worked out by the window from the text and the cursor's
-  line of the message it draws. With the whole deck shown, nothing
-  scrolls to the cursor's slide yet, in the window or in the editor's
-  own pane (a deck's cards carry no line marks for `followLine`): that
-  follow, for both, is WP5.145's. No "Contents" panel beside a deck. Nothing else of the window changes (an encrypted space's
-  rule, the attachments, the width's switch). Accepted from the start:
-  no viewer's controls (keys, full screen) in the window; whether a
-  slide fits is measured by the editor's own preview only.
+  library with a `jsFields` or `browserJS` splice (steps 3 and 4).
+  **(1) merged, #419 (2026-12-02; three rounds, the last with findings
+  on the new check only, merged on the owner's word).** As built:
+  `wiki-plugin-budget` holds `Wiki.Plugin.Budget.Format`, `.Amount`,
+  `.Sums` and `.Machine`, depends on `wiki-core` alone, and has two
+  suites, the pure one run on wasm too and the machine's native, which
+  the nightly's search of machines runs. On wasm the package builds
+  beside `wiki-api` after `wiki-core`, off the critical path.
+  `Test.PluginImports` reads every package of `cabal.project` and every
+  component of each with Cabal's own parser (`Test.Cabal`, shared with
+  `Test.Licence`): a plugin's package depends, of the local ones, on
+  `wiki-core` and itself only; of the others only `wiki-app` may depend
+  on a plugin's package; a plugin's library modules live under
+  `Wiki.Plugin.<Name>`. AGENTS.md says where a plugin's code lives.
+  **Carried into (2), which extends that test for the interface's
+  package (round 3's findings, none a fault of the moved code):** an
+  unindented comment inside `packages:` ends the list the test reads;
+  an import with a package qualifier is not recognised; a library's
+  `reexported-modules` alias is not held to the namespace; two
+  libraries of one plugin sharing a source directory are counted twice
+  and fail the test wrongly; `build-tool-depends` on a local package is
+  not counted. Also left: the README's and AGENTS.md's sentences on a
+  view's native tests still name `wiki-app-test` for machines;
+  `wiki-core-test`'s budget of time on wasm was not lowered.
 - **WP5.145 A click in a slide's editor shows the cursor (the owner,
   2026-12-02: "Klikanie w edytor prezentacji (slides) znika kursor,
   muszę zrobić strzałkę żeby się pokazał").** In the slide mode of a
@@ -3837,6 +3838,20 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   is the heaviest the demo has (formulas, diagrams, a TikZ picture). Not
   read further: whether the 30 s is spent in the page's own start or
   waiting for a core.
+- **The detached preview shows a presentation as slides (#418,
+  WP5.144, merged 2026-12-02 on the owner's word; four rounds, the
+  last with three findings left).** The editor's message carries the
+  deck's mode (the whole deck or one slide) and the caret's line; the
+  window works out the caret's slide from the text it shows, draws it
+  with the editor's own preview without measuring fit, and brings a
+  newly shown slide's card into view. Left: two tabs editing one page
+  feed one window, so a caret's move of one is applied to the other's
+  text (as two editors of a document always have); a slide deleted and
+  replaced by the next at the same index scrolls nothing; authored HTML
+  with the class `slide-frame` can be what the window's lookup finds;
+  with the whole deck shown nothing scrolls to the caret's slide. The
+  last three go with WP5.145, which replaces the window's own scroll
+  with the rule for both previews.
 - **A slide's footnotes in steps (#417, WP5.146, merged 2026-12-02 on
   the owner's word, three rounds, the last with one finding left).**
   Each footnote of a slide is shown from the step its first drawn
@@ -3847,6 +3862,15 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   inside the box, and takes a page of its own outside it (older than
   the package); a slide that refers to footnotes 1 and 3 shows them
   numbered 1 and 2.
+- **The budget machine's property failed once in CI (2026-12-02, run
+  46942093069, seed 960305402, on #416's branch).** "Corrects or
+  deletes the row the reader opened, or refuses": the check that the
+  host is asked to list the pages again exactly when the rule says
+  found 0 where it expected 1 after a `Wrote`. The machine or the
+  property's model is wrong for a case the moves added on 2026-12-02
+  now reach; a builder is finding which (branch
+  `budget-machine-list-again`). Until it is fixed, a red `native (unit)`
+  with that property's name is this, and is not re-run to green.
 - **The shell's `arrive` waits between taking a route and showing it
   (found in #413's rounds 4 and 5, 2026-12-02; older than budgets).**
   `arrive` ends the preload and asks the gates, each in `H.async`,

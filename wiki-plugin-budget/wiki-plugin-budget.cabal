@@ -1,0 +1,123 @@
+cabal-version:      3.0
+name:               wiki-plugin-budget
+version:            0.1.0.0
+synopsis:           The budget plugin's pure part: a budget's written format, its sums, and its sheet's machine
+license:            MIT
+license-file:       LICENSE
+author:             Mateusz Goślinowski
+maintainer:         mateusz.goslinowski@gmail.com
+category:           Web
+build-type:         Simple
+
+-- haskell-halogen's examples' stanza: the warnings every package here is built
+-- with (cabal.project makes them errors) and the extensions its code assumes.
+common shared
+  default-language: GHC2021
+  ghc-options: -Wall -Wextra -Wcompat -Wno-partial-type-signatures -Wterm-variable-capture -Wredundant-constraints -Wunused-packages
+
+  default-extensions:
+      RankNTypes
+      GeneralizedNewtypeDeriving
+      MultiParamTypeClasses
+      FunctionalDependencies
+      FlexibleContexts
+      FlexibleInstances
+      UndecidableInstances
+      GADTs
+      DeriveFunctor
+      DerivingStrategies
+      NoImplicitPrelude
+      KindSignatures
+      DataKinds
+      OverloadedStrings
+      TypeOperators
+      LambdaCase
+      TypeFamilies
+      OverloadedRecordDot
+      RecordWildCards
+      NamedFieldPuns
+      DuplicateRecordFields
+      PartialTypeSignatures
+      DefaultSignatures
+      StandaloneKindSignatures
+      NoFieldSelectors
+      DerivingVia
+      CPP
+      StrictData
+      RequiredTypeArguments
+      ExplicitNamespaces
+
+-- The plugin "budget" without its surface (WP5.143 of docs/PLAN.md): the
+-- written format of a budget's sheet and months, the amounts, the sums, and
+-- the machine of a sheet's reads and writes. The surface, which needs the
+-- plugins' interface, is still in wiki-app (Wiki.App.Plugin.Budget). Of the
+-- repository's packages this depends on wiki-core alone
+-- (wiki-app's Test.PluginImports checks it).
+library
+  import:           shared
+  hs-source-dirs:   src
+  exposed-modules:
+      Wiki.Plugin.Budget.Amount
+      Wiki.Plugin.Budget.Format
+      Wiki.Plugin.Budget.Machine
+      Wiki.Plugin.Budget.Sums
+  build-depends:
+      base,
+      containers,
+      protolude,
+      text,
+      time,
+      wiki-core
+
+-- The pure tests: the format, the amounts, the sums, and the budget's two
+-- built-in templates (which are wiki-core's). Runs natively, and under Node
+-- on wasm, as wiki-core-test does.
+test-suite wiki-plugin-budget-test
+  import:           shared
+  type:             exitcode-stdio-1.0
+  hs-source-dirs:   test
+  main-is:          Test.hs
+
+  if !arch(wasm32)
+    ghc-options: -threaded -rtsopts "-with-rtsopts=-N"
+
+  other-modules:
+      Test.Budget
+      Test.BudgetSums
+      Test.Cases
+      Test.Templates
+  build-depends:
+      QuickCheck,
+      base,
+      hspec >= 2,
+      protolude,
+      text,
+      time,
+      wiki-core,
+      wiki-plugin-budget
+
+-- The properties of the sheet's machine, natively only, as wiki-app-test's
+-- machines run. The nightly search of machines (.github/workflows/nightly.yml)
+-- runs this suite beside wiki-app-test.
+test-suite wiki-plugin-budget-machine-test
+  import:           shared
+  type:             exitcode-stdio-1.0
+  hs-source-dirs:   test-machine
+  main-is:          Test.hs
+
+  if arch(wasm32)
+    buildable: False
+  else
+    ghc-options: -threaded -rtsopts "-with-rtsopts=-N -A16m"
+    other-modules:
+        Test.BudgetMachine
+    build-depends:
+        QuickCheck,
+        base,
+        containers,
+        hspec >= 2,
+        protolude,
+        text,
+        time,
+        wiki-core,
+        wiki-plugin-budget

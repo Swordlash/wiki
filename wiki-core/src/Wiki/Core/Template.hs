@@ -53,7 +53,7 @@ data BuiltinTemplate = BuiltinTemplate
 -- day it is about.
 --
 -- A budget's sheet holds its settings in a list marked @{.budget}@
--- ("Wiki.Core.Budget"), with an empty @Currency:@ line for the reader to
+-- ("Wiki.Plugin.Budget.Format"), with an empty @Currency:@ line for the reader to
 -- fill: an empty value names no currency, as a sheet without the line.
 -- The two sheets differ only in "Settlement", off in "Budget" and on in
 -- "Budget with settlement": the reader chooses it as the sheet is made.

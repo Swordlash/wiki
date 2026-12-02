@@ -5,23 +5,23 @@
 -- docs/PLAN.md, issue #399): a kind of page, "budget", whose page is a
 -- sheet of expenses. The sheet's months are the pages directly under it
 -- titled with a month (@2026-11@), each holding a table of expenses
--- ("Wiki.Core.Budget"); its settings (currency, settlement, categories)
+-- ("Wiki.Plugin.Budget.Format"); its settings (currency, settlement, categories)
 -- are a list marked @{.budget}@ in its own text. The page view shows the
 -- sheet's own text as a document's, and the sheet's surface after it.
 --
 -- The surface shows one period at a time, the week, the month or the
--- year of today ('Wiki.Core.Budget.Sums.View'), with the period's
+-- year of today ('Wiki.Plugin.Budget.Sums.View'), with the period's
 -- expenses listed by date or by category, the lines of its months' pages
 -- that could not be read, and a summary per category or per stretch of
 -- time (the days of the week, the weeks of the month, the months of the
--- year) with the total ("Wiki.Core.Budget.Sums"). It lists the sheet's
+-- year) with the total ("Wiki.Plugin.Budget.Sums"). It lists the sheet's
 -- months as links, and shows its settings.
 --
 -- Each month's page is read through the page view's read of it ('Child''s
 -- @readText@, decrypted in this browser in an encrypted space) and parsed
 -- in the read's work, once the reader's clock has said what today is.
 -- Which page is read and when is the machine's
--- ("Wiki.App.Plugin.Budget.Machine"), which the surface runs. The surface's
+-- ("Wiki.Plugin.Budget.Machine"), which the surface runs. The surface's
 -- first render draws from its input alone: in the page the server renders
 -- there is no clock, so it shows the switch, the months and the settings,
 -- and a place for the expenses.
@@ -146,10 +146,6 @@ import Web.DOM.Internal.Types (Element (..))
 import Web.HTML.HTMLElement qualified as HTMLElement
 import Web.HTML.HTMLInputElement qualified as HTMLInputElement
 import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindOutput (..), KindView (..), Link, LinkClick, Manifest (..), PageText (..), PageWrite (..), Plugin (..), PluginId, ReaderClock (..), Target (..), WriteFailure (..), WritesState (..), attr, builtin, followLink, kindData, linkAddress, linkProps)
-import Wiki.App.Plugin.Budget.Machine qualified as M
-import Wiki.Core.Budget (Category (..), Expense (..), Payer (..), Row (..), RowKey (..), Settings (..), YearMonth, appendExpense, categoryOf, monthName, readSettings, rowKey, rowProblemText, writeErrorText)
-import Wiki.Core.Budget.Amount (currencyCode, minorDigits, readAmount, writeAmount)
-import Wiki.Core.Budget.Sums (CategorySum (..), Period (..), SortBy (..), Stretch (..), Sums (..), View (..), monthOfTitle, monthTitle, sortedBy)
 import Wiki.Core.Id (PageId (..))
 import Wiki.Core.Markdown.Ast (Block (..), Inline (..), classes, mentionsWhole, plainText)
 import Wiki.Core.Markdown.Html qualified as Html
@@ -158,6 +154,10 @@ import Wiki.Core.Page (Page (..), PageSummary (..))
 import Wiki.Core.PageKind (budgetKind)
 import Wiki.Core.User qualified as User
 import Wiki.Core.Version (Author (..))
+import Wiki.Plugin.Budget.Amount (currencyCode, minorDigits, readAmount, writeAmount)
+import Wiki.Plugin.Budget.Format (Category (..), Expense (..), Payer (..), Row (..), RowKey (..), Settings (..), YearMonth, appendExpense, categoryOf, monthName, readSettings, rowKey, rowProblemText, writeErrorText)
+import Wiki.Plugin.Budget.Machine qualified as M
+import Wiki.Plugin.Budget.Sums (CategorySum (..), Period (..), SortBy (..), Stretch (..), Sums (..), View (..), monthOfTitle, monthTitle, sortedBy)
 
 -- | 'CategoryList' is the form's list of categories, a @\<select>@
 -- element. haskell-halogen has no type for a list, so the wiki reads its
@@ -295,7 +295,7 @@ data Action m
     EditedRow Int
 
 -- | The sheet. The reads of its months' pages are a machine's
--- ("Wiki.App.Plugin.Budget.Machine"): the surface steps it with its input,
+-- ("Wiki.Plugin.Budget.Machine"): the surface steps it with its input,
 -- today's date, the reader's choices and "Try again", and carries out its
 -- reads.
 surface :: forall m. (Typeable m, MonadUUID m, MonadIO m) => H.Component (Const Void) (KindInput m) KindOutput m
@@ -1065,7 +1065,7 @@ openedWith settings was =
 -- a mention (inline code @\@ada@ in the cell, read as the name @\@ada@)
 -- is shown as @\@ada@, which the field reads as the user ada. A note with
 -- a no-break space at an end is shown so, and the field's text is trimmed
--- of it. With the row's own values, the correction ("Wiki.Core.Budget"'s
+-- of it. With the row's own values, the correction ("Wiki.Plugin.Budget.Format"'s
 -- 'replaceRow') keeps the cells of the fields the reader did not change
 -- as written. A note left as it was keeps the row's note's inlines too, and
 -- a note typed is its text, so that the list of writes shows a note as
@@ -1093,7 +1093,7 @@ correctedExpense settings o typed = do
 -- | Whether a write of this expense keeps who paid, under the sheet's
 -- settings read when the write runs: a refusal in the reader's words
 -- otherwise. With settlement off, the writer writes no payer
--- ('Wiki.Core.Budget.writtenExpense'). An expense made with a payer while
+-- ('Wiki.Plugin.Budget.Format.writtenExpense'). An expense made with a payer while
 -- settlement was on (at the click, or before an expense refused is tried
 -- again) would then be saved without one, and the form would say it was
 -- added. So such an expense is refused, and the reader discards it and
@@ -1131,7 +1131,7 @@ loginField input = maybe "" (\l -> paidByDefault l.text) input.login
 -- and the writer would refuse the expense until the reader changed the
 -- field. Then the default is the bare login, which the field reads as a
 -- person named by it ('payerOfField'), as the writer writes such a login
--- ('Wiki.Core.Budget.writtenExpense'). A login that starts with @\@@
+-- ('Wiki.Plugin.Budget.Format.writtenExpense'). A login that starts with @\@@
 -- (@\@ada@) keeps @\@login@: bare, the field would read it as the mention
 -- of another user (@ada@).
 paidByDefault :: Text -> Text

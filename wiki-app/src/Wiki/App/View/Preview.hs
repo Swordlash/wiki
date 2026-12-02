@@ -70,7 +70,15 @@ data Input = Input
   -- preview shows it; the window of its own puts it where the page view
   -- does, above the column of the text ("Wiki.App.View.Reading").
   , slides :: Maybe Slides
-  -- ^ 'Nothing' for a document, shown as its page.
+  -- ^ 'Nothing' for a document, shown as its page. The window of its own
+  -- is given what the editor's preview shows.
+  , measureFits :: Bool
+  -- ^ Whether a presentation's cards are measured, and each marked with
+  -- whether its slide fits ('SlidesMeasured'). The editor's preview
+  -- measures them, laid out 1024 pixels wide and scaled to the pane. The
+  -- window of its own does not: its cards are as wide as its column, sized
+  -- by the stylesheet alone (@slides-fluid@), as a viewer's in a page is,
+  -- and nothing measures them.
   }
 
 -- | Which slides of a presentation the preview shows (WP5.97 of
@@ -82,7 +90,7 @@ data Slides
     SlideAt Int
   | -- | Every slide, one under the other.
     WholeDeck
-  deriving stock (Eq)
+  deriving stock (Eq, Show)
 
 data State = State
   { input :: Input
@@ -159,7 +167,7 @@ component =
       }
   where
     render :: State -> H.ComponentHTML Action IslandSlots m
-    render st@State {input = Input {place, title, body, titled, slides}, known} = case slides of
+    render st@State {input = Input {place, title, body, titled, slides, measureFits}, known} = case slides of
       Nothing ->
         [hh|
           <div class="preview">{% if titled %}{{ Body.heading title body }}{% end %}{{ Body.articleLines FollowLink FromIsland (Body.withPeople known.found place) body }}</div>
@@ -182,7 +190,7 @@ component =
               _ -> []
             fitAt n = fromMaybe Unmeasured (atMay fits (n - 1))
          in [hh|
-              <div ref={{ st.root }} class="preview slides-preview {{ deckClasses d }}" {{ Body.followingLinks FollowLink withPlace }}>
+              <div ref={{ st.root }} class="preview slides-preview {{ deckClasses d }}{% if not measureFits %} slides-fluid{% end %}" {{ Body.followingLinks FollowLink withPlace }}>
                 {% for ((n, s), html) in zip (zip [1 ..] d.slides) rendered %}
                   {{ slideCard title count n (picked n) (fitAt n) s html }}
                 {% end %}
@@ -231,7 +239,7 @@ component =
     startWatch :: H.HalogenM State Action IslandSlots Output m ()
     startWatch = when inBrowser $ do
       st <- get
-      when (isJust st.input.slides && isNothing st.watch) $
+      when (isJust st.input.slides && st.input.measureFits && isNothing st.watch) $
         H.getRef st.root
           >>= traverse_
             ( \element -> do
@@ -251,9 +259,9 @@ component =
           Left _ -> pass
 
 -- | Whether two inputs show the same thing: the same draft, and the same
--- slides of it.
+-- slides of it, measured or not.
 same :: Input -> Input -> Bool
-same a b = sameDraft a b && a.slides == b.slides
+same a b = sameDraft a b && a.slides == b.slides && a.measureFits == b.measureFits
 
 -- | Whether two inputs hold the same draft, read in the same place, at the
 -- same revision of the wiki, whichever slides they show. (The router, the

@@ -41,6 +41,17 @@ function wiki_test_live_send(text, title, line) {
   wikiTestLive?.channel.postMessage({ key: wikiTestLive.hello, text, title, line });
 }
 
+// The same, with how the editor's preview shows a presentation, as JSON:
+// "\"deck\"" or "\"slide\"", and the caret on the line followed.
+function wiki_test_live_send_slides(text, title, line, slides) {
+  wikiTestLive?.channel.postMessage({ key: wikiTestLive.hello, text, title, line, caret: line, slides: JSON.parse(slides) });
+}
+
+// The caret moved to a line, the text the same, as the editor tells it.
+function wiki_test_live_caret(line) {
+  wikiTestLive?.channel.postMessage({ key: wikiTestLive.hello, line, caret: line });
+}
+
 function wiki_test_live_close() {
   wikiTestLive?.channel.postMessage({ key: wikiTestLive.hello, closed: true });
 }

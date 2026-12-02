@@ -4,20 +4,19 @@
 -- word for word. Each package carries a copy rather than pointing at the
 -- root one, because cabal refuses a @license-file@ outside the package
 -- (@cabal check@: "parent directory segment"), so the copies could drift
--- from the root without this.
+-- from the root without this. The @.cabal@ files are read with Cabal's
+-- parser ("Test.Cabal").
 module Test.Licence (spec) where
 
 import Data.ByteString qualified as BS
-import Data.List (lookup)
 import Data.Text qualified as T
+import Distribution.PackageDescription (licenseFiles, packageDescription)
+import Distribution.Pretty (prettyShow)
+import Distribution.Types.PackageDescription (license)
+import Distribution.Utils.Path (getSymbolicPath)
 import Protolude
-import System.Directory (doesFileExist, listDirectory)
+import Test.Cabal (cabalPackages, readPackage, root)
 import Test.Hspec
-
--- | The repository's root, from the package's directory, where the suite
--- runs.
-root :: FilePath
-root = ".."
 
 spec :: Spec
 spec = describe "licence" $ do
@@ -37,28 +36,8 @@ spec = describe "licence" $ do
     licence <- BS.readFile (root <> "/LICENSE")
     packages <- cabalPackages
     for_ packages $ \package -> do
-      -- As bytes, decoded as UTF-8: the files are, whatever the locale says.
-      fields <- cabalFields . decodeUtf8 <$> BS.readFile (root <> "/" <> package <> "/" <> package <> ".cabal")
-      (package, lookup "license" fields) `shouldBe` (package, Just "MIT")
-      (package, lookup "license-file" fields) `shouldBe` (package, Just "LICENSE")
-      copy <- BS.readFile (root <> "/" <> package <> "/LICENSE")
+      description <- packageDescription <$> readPackage package
+      (package, prettyShow (license description)) `shouldBe` (package, "MIT")
+      (package, map getSymbolicPath (licenseFiles description)) `shouldBe` (package, ["LICENSE"])
+      copy <- BS.readFile (root <> "/" <> toS package <> "/LICENSE")
       (package, copy == licence) `shouldBe` (package, True)
-
--- | The directories at the root that hold a package of the same name.
-cabalPackages :: IO [FilePath]
-cabalPackages = do
-  entries <- sort <$> listDirectory root
-  filterM (\d -> doesFileExist (root <> "/" <> d <> "/" <> d <> ".cabal")) entries
-
--- | A @.cabal@ file's top-level fields, the ones at the start of a line
--- before the first stanza, with their values trimmed.
-cabalFields :: Text -> [(Text, Text)]
-cabalFields =
-  mapMaybe field . takeWhile (not . stanza) . T.lines
-  where
-    field line
-      | T.null line || T.isPrefixOf " " line || T.isPrefixOf "--" line = Nothing
-      | otherwise = case T.breakOn ":" line of
-          (name, rest) | not (T.null rest) -> Just (T.toLower (T.strip name), T.strip (T.drop 1 rest))
-          _ -> Nothing
-    stanza line = any (`T.isPrefixOf` line) ["common ", "library", "executable ", "test-suite ", "benchmark ", "flag ", "source-repository "]

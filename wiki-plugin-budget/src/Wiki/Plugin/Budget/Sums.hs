@@ -4,14 +4,14 @@
 --
 -- A sheet is a page of the kind "budget", and its months are the pages
 -- directly under it titled with a month ('monthOfTitle'), each holding a
--- table of expenses ("Wiki.Core.Budget"). The sheet shows one period at a
+-- table of expenses ("Wiki.Plugin.Budget.Format"). The sheet shows one period at a
 -- time: the week, the month or the year of a day ('periodOf'). It reads
 -- the pages of the months the period covers ('monthsOf'), so a week from
 -- Monday 28 December 2026 to Sunday 3 January 2027 reads two months.
 --
 -- Everything here is pure: the sheet's surface ("Wiki.App.Plugin.Budget")
 -- calls it as it renders.
-module Wiki.Core.Budget.Sums
+module Wiki.Plugin.Budget.Sums
   ( -- * Periods
     View (..)
   , Period (..)
@@ -42,7 +42,7 @@ import Data.Time (Day, DayOfWeek (..), addDays, fromGregorian, toGregorian)
 import Data.Time.Calendar (DayPeriod (..), weekFirstDay)
 import Data.Time.Calendar.Month qualified as Time
 import Protolude
-import Wiki.Core.Budget (Category (..), Expense (..), RowProblem, Settings (..), YearMonth, categoryOf)
+import Wiki.Plugin.Budget.Format (Category (..), Expense (..), RowProblem, Settings (..), YearMonth, categoryOf)
 
 ----------------------------------------------------------------------
 -- Periods

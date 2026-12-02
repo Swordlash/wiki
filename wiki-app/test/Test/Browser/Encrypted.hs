@@ -96,14 +96,12 @@ import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Encrypted (keepSeen, seenOf)
 import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Plugin (PageText (..), PageWrite (..), Target (..))
-import Wiki.App.Plugin.Budget.Machine qualified as M
 import Wiki.App.Plugin.Host (ownSetTasks, writeUnder)
 import Wiki.App.Plugin.Host.Ref (PageRef (..))
 import Wiki.App.Route qualified as R
 import Wiki.Core.Access (Access (..))
 import Wiki.Core.Anchor (Anchor (..))
 import Wiki.Core.Attachment (Attachment (..), FileName (..), MimeType (..))
-import Wiki.Core.Budget qualified as Budget
 import Wiki.Core.Comment (Comment (..), Thread (..))
 import Wiki.Core.Encrypted (ChainProblem (..), Kept (..), Seen (..), encryptedPageTitle)
 import Wiki.Core.Export (readArchive)
@@ -121,6 +119,8 @@ import Wiki.Core.Space (Entry (..), Space (..))
 import Wiki.Core.Space qualified as Space
 import Wiki.Core.User (Login (..), Standing (..), User (..))
 import Wiki.Core.Version (Author (..), Version (..), VersionInfo (..), VersionsQuery (..))
+import Wiki.Plugin.Budget.Format qualified as Budget
+import Wiki.Plugin.Budget.Machine qualified as M
 
 $( browserJS
      ["jsbits/test-encrypted.js", "jsbits/test-slides.js", "jsbits/test-calendar.js"]
@@ -320,7 +320,7 @@ spec m = readsOnce Quiet $ do
   -- The host's write of exactly one page ('Exactly'), as a budget's
   -- correction of a row writes it: the second of two equal rows written
   -- again, bound to the version and the text read through the sealed route
-  -- ("Wiki.App.Plugin.Budget.Machine"'s 'M.rowChange'), the save sealed
+  -- ("Wiki.Plugin.Budget.Machine"'s 'M.rowChange'), the save sealed
   -- in the browser.
   it "corrects a row of a month's page under a budget's sheet in an encrypted space through the host, on exactly that page, sealed, and reads it back" $ runPage $ do
     env <- encryptedSpace "user-admin"

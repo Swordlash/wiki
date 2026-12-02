@@ -5,6 +5,8 @@ import: cabal.project
 -- tests and the islands run. Package by package, as there.
 package wiki-core
   optimization: True
+package wiki-plugin-budget
+  optimization: True
 package wiki-api
   optimization: True
 package wiki-app
@@ -28,7 +30,8 @@ shared: True
 -- that -Werror makes an error. So the modules of this repository's own
 -- packages are built in parallel by GHC's own -j instead; cabal still builds
 -- packages in parallel, and the two overlap only where two local packages
--- build at once (wiki-app and wiki-server), which is mild.
+-- build at once (wiki-api and wiki-plugin-budget, which both need only
+-- wiki-core; wiki-app and wiki-server), which is mild.
 semaphore: False
 program-options
   ghc-options: -j

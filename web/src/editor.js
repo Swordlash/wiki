@@ -3135,10 +3135,15 @@ function following(host) {
     const p = pane();
     if (p && p.offsetParent !== null) followLine(p, line);
   };
+  // With the text goes what the preview shows of a presentation, as JSON
+  // the component keeps on the host (data-live-slides; "" for a document,
+  // which sends no field).
   const send = () => {
     clearTimeout(timer);
     timer = null;
-    if (view !== null && !stopped) channel?.postMessage({ key, text: view.state.doc.toString(), title: host.dataset.liveTitle ?? "", line });
+    if (view === null || stopped) return;
+    const slides = host.dataset.liveSlides ?? "";
+    channel?.postMessage({ key, text: view.state.doc.toString(), title: host.dataset.liveTitle ?? "", line, ...(slides === "" ? {} : { slides: JSON.parse(slides) }) });
   };
   const sendSoon = () => {
     if (stopped) return;
@@ -3147,8 +3152,10 @@ function following(host) {
   };
   // The page's title is typed outside CodeMirror: the component keeps it on
   // the host (data-live-title), and a change of it is sent as the text's is.
+  // So is a change of what the preview shows of a presentation
+  // (data-live-slides): another slide, when the cursor moves to it.
   const titles = channel === null ? null : new MutationObserver(sendSoon);
-  titles?.observe(host, { attributes: true, attributeFilter: ["data-live-title"] });
+  titles?.observe(host, { attributes: true, attributeFilter: ["data-live-title", "data-live-slides"] });
   // The editor goes: what is typed but not sent yet is sent first, so that
   // the window keeps the text as it was last typed.
   const gone = () => {

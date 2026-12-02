@@ -396,7 +396,7 @@ import Wiki.App.View.Common
 import Wiki.App.View.Diff (diffView, titleChange)
 import Wiki.App.View.HomeIcon qualified as HomeIcon
 import Wiki.App.View.LinkDialog qualified as LinkDialog
-import Wiki.App.View.LivePreview (liveKey)
+import Wiki.App.View.LivePreview (liveKey, liveSlides)
 import Wiki.App.View.MacrosPanel qualified as MacrosPanel
 import Wiki.App.View.NewKindDialog qualified as NewKindDialog
 import Wiki.App.View.Popup (watchPopup)
@@ -1972,6 +1972,7 @@ component =
                 data-live-key={{ liveKey st.input.space.id st.input.path }}
                 data-title-line={{ if templateWork st then "false" else "true" :: Text }}
                 data-live-title={{ liveTitle st }}
+                data-live-slides={{ liveSlides (previewSlides st work) }}
                 {{ HE.handler' (EventType "wiki-input") typed }}
                 {{ HE.handler' (EventType "wiki-selection") (\ev -> Just $! Selected (selectedSpan ev)) }}
                 {{ HE.handler' (EventType "wiki-changes") (\ev -> Just $! ChangesLeft (changesLeft ev)) }}
@@ -2083,7 +2084,9 @@ component =
       _ -> False
 
     -- The title as typed, for the preview in a window of its own: the
-    -- editor's CodeMirror sends it with the text (web/src/editor.js).
+    -- editor's CodeMirror sends it with the text (web/src/editor.js). What
+    -- the preview shows of a presentation goes with them, from the host's
+    -- @data-live-slides@ ('liveSlides').
     liveTitle :: State -> Text
     liveTitle st = case st.loaded of
       Ready w -> w.title

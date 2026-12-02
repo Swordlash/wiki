@@ -41,6 +41,12 @@ function wiki_test_live_send(text, title, line) {
   wikiTestLive?.channel.postMessage({ key: wikiTestLive.hello, text, title, line });
 }
 
+// The same, with what the editor's preview shows of a presentation, as
+// JSON: "\"deck\"" or a slide's index.
+function wiki_test_live_send_slides(text, title, line, slides) {
+  wikiTestLive?.channel.postMessage({ key: wikiTestLive.hello, text, title, line, slides: JSON.parse(slides) });
+}
+
 function wiki_test_live_close() {
   wikiTestLive?.channel.postMessage({ key: wikiTestLive.hello, closed: true });
 }

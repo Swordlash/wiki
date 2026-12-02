@@ -22,6 +22,24 @@
 -- each tab keeps in memory from what was stored when it loaded, the window
 -- does not see a file uploaded after it opened until it is reloaded.
 --
+-- = A presentation
+--
+-- A presentation is shown as the editor's own preview shows it: as slides
+-- (WP5.144 of docs/PLAN.md). With its text the editor sends what its
+-- preview shows of the deck ('liveSlides'): the whole deck, or the slide
+-- the cursor is on when the editor shows one slide; nothing for a
+-- document. The window gives the same to its preview ('shownSlides').
+-- Until the editor speaks, a page saved as a presentation is shown as its
+-- whole deck. Once the editor has spoken, its word wins over the saved
+-- kind, since the writer may be changing the kind. An editor's tab loaded
+-- before the field existed sends none, and its text is shown as a
+-- document, as it was then. The cursor's line is followed as in a
+-- document, but the slides carry no markers of their lines, so with the
+-- whole deck shown the window does not scroll to the cursor's slide (the
+-- editor's own preview does not either); with one slide shown, the slide
+-- shown is the cursor's. The window does not measure whether a slide fits,
+-- and has no viewer's keys or full screen.
+--
 -- = Laid out as the page
 --
 -- The window is there for the writer to see the page as its readers will,
@@ -30,8 +48,8 @@
 -- chose, with the same switch, Compact and Full width, in the window's
 -- line at the top; the title's row; a template's note and a blog post's
 -- date and neighbours, from the page as saved; the "Contents" panel beside
--- the text when the text shown has enough headings and places no
--- @[[!toc]]@; and the attachments under it. The panel's entries are worked
+-- the text when the text shown has enough headings, places no
+-- @[[!toc]]@ and is not shown as slides; and the attachments under it. The panel's entries are worked
 -- out from the text shown, each time that text changes, so they follow
 -- what is typed. The page's actions, its comments, who reads it and who
 -- wrote it are left out: they are about the page as saved, and need asks
@@ -42,11 +60,18 @@ module Wiki.App.View.LivePreview
   , browserListener
   , component
   , liveKey
+
+    -- * The editor's messages
+  , Heard (..)
+  , heardOf
+  , liveSlides
+  , shownSlides
   )
 where
 
 import Control.Monad.UUID (MonadUUID)
-import Data.Aeson (FromJSON (..), eitherDecodeStrict, withObject, (.!=), (.:?))
+import Data.Aeson (FromJSON (..), Value (..), eitherDecodeStrict, withObject, (.!=), (.:?))
+import Data.Aeson.Types (Parser, explicitParseFieldMaybe)
 import Data.Row (type (.==))
 import Data.Text qualified as T
 import Data.Time (UTCTime)
@@ -71,6 +96,7 @@ import Wiki.Core.Attachment (Attachment (..))
 import Wiki.Core.Id (PageId, SpaceId (..))
 import Wiki.Core.Markdown qualified as Md
 import Wiki.Core.Page (Page (..), PageSummary)
+import Wiki.Core.PageKind (isPresentation)
 import Wiki.Core.Slug (Slug, slugText)
 import Wiki.Core.Space (Space (encryption, id))
 
@@ -128,12 +154,14 @@ showing source title body = Shows source title body (either (const Nothing) Md.c
 
 -- | 'Facts' is what the window shows of the page as saved besides its
 -- text: its id and when it was created (a blog post's date and its
--- neighbours) and whether it is a template (the note above it). Read with
--- the page; the editor sends none of them.
+-- neighbours), whether it is a template (the note above it), and whether
+-- it is a presentation (shown as slides until the editor speaks). Read
+-- with the page; the editor sends none of them.
 data Facts = Facts
   { page :: PageId
   , createdAt :: UTCTime
   , template :: Bool
+  , deck :: Bool
   }
 
 data State = State
@@ -163,21 +191,65 @@ data State = State
   -- ^ Whether the saved page has been fetched: at once in the initial
   -- state when the backend can, so that the first render matches the
   -- server's prerender, and otherwise in 'Initialize'.
+  , said :: Maybe (Maybe Preview.Slides)
+  -- ^ What the editor's preview shows of a presentation, as the editor
+  -- sent it with its last text ('Nothing' inside for a document). 'Nothing'
+  -- until the editor sends a text: the saved kind decides until then
+  -- ('shownSlides').
   }
 
--- | A message of the editor: the text and the line written, that a file
--- was uploaded to the page, or that the editor has gone.
+-- | 'Heard' is a message of the editor: the text and the line written,
+-- with what the editor's preview shows of a presentation; that a file was
+-- uploaded to the page; or that the editor has gone.
 data Heard = Heard
   { text :: Maybe Text
   , title :: Maybe Text
   , line :: Maybe Int
+  , slides :: Maybe Preview.Slides
+  -- ^ Read with a text only. Absent for a document, and in every message
+  -- of an editor loaded before the field existed.
   , uploaded :: Bool
   , closed :: Bool
   }
+  deriving stock (Eq, Show)
 
 instance FromJSON Heard where
   parseJSON = withObject "message" $ \o ->
-    Heard <$> o .:? "text" <*> o .:? "title" <*> o .:? "line" <*> o .:? "attachments" .!= False <*> o .:? "closed" .!= False
+    Heard
+      <$> o
+      .:? "text"
+      <*> o .:? "title"
+      <*> o .:? "line"
+      <*> explicitParseFieldMaybe slidesFrom o "slides"
+      <*> o .:? "attachments" .!= False
+      <*> o .:? "closed" .!= False
+
+-- | A message of the editor read from its JSON, or why it cannot be.
+heardOf :: Text -> Either [Char] Heard
+heardOf raw = eitherDecodeStrict (encodeUtf8 raw)
+
+-- | 'Preview.Slides' in the editor's message: the string @"deck"@ for the
+-- whole deck, a slide's index in the deck (from 0) for one slide.
+slidesFrom :: Value -> Parser Preview.Slides
+slidesFrom = \case
+  String "deck" -> pure Preview.WholeDeck
+  v -> Preview.SlideAt <$> parseJSON v
+
+-- | What the editor's preview shows of a presentation, as JSON for the
+-- editor's message ('slidesFrom' reads it), or "" for a document. The
+-- editor keeps it on CodeMirror's host (@data-live-slides@), and its
+-- CodeMirror sends it with the text (web/src/editor.js).
+liveSlides :: Maybe Preview.Slides -> Text
+liveSlides = \case
+  Nothing -> ""
+  Just Preview.WholeDeck -> "\"deck\""
+  Just (Preview.SlideAt n) -> show n
+
+-- | What the window shows of a presentation: what the editor said with its
+-- last text, once it has sent one; until then the whole deck when the page
+-- is saved as a presentation, and a document otherwise.
+shownSlides :: Bool -> Maybe (Maybe Preview.Slides) -> Maybe Preview.Slides
+shownSlides savedDeck = fromMaybe (if savedDeck then Just Preview.WholeDeck else Nothing)
 
 -- | The page as saved: what the window shows until the editor speaks, its
 -- facts, and the attachments its links resolve to, with their addresses.
@@ -189,7 +261,7 @@ fetchSaved owner input =
     Left e -> pure (Fetched (Failed e) Nothing [] Body.noAddresses)
     Right page -> do
       addresses <- Body.attachmentAddresses owner page.attachments
-      pure (Fetched (showing Saved page.title page.body) (Just Facts {page = page.id, createdAt = page.createdAt, template = page.template}) page.attachments addresses)
+      pure (Fetched (showing Saved page.title page.body) (Just Facts {page = page.id, createdAt = page.createdAt, template = page.template, deck = isPresentation page.kind}) page.attachments addresses)
 
 data Action
   = Initialize
@@ -216,8 +288,8 @@ component =
           article <- H.newRefLabel "live-preview"
           found <- atOnce (fetchSaved noUrlOwner input)
           pure $ case found of
-            Just (Fetched shown facts attachments addresses) -> State {input, shown, facts, feed = Nothing, article, attachments, addresses, owners = Body.ownersOf noUrlOwner, page = 0, refreshes = 0, fetched = True}
-            Nothing -> State {input, shown = Loading, facts = Nothing, feed = Nothing, article, attachments = [], addresses = Body.noAddresses, owners = Body.ownersOf noUrlOwner, page = 0, refreshes = 0, fetched = False}
+            Just (Fetched shown facts attachments addresses) -> State {input, shown, facts, feed = Nothing, article, attachments, addresses, owners = Body.ownersOf noUrlOwner, page = 0, refreshes = 0, fetched = True, said = Nothing}
+            Nothing -> State {input, shown = Loading, facts = Nothing, feed = Nothing, article, attachments = [], addresses = Body.noAddresses, owners = Body.ownersOf noUrlOwner, page = 0, refreshes = 0, fetched = False, said = Nothing}
       , render
       , eval = H.mkEval H.defaultEval {H.handleAction = handleAction, H.receive = Just . Receive, H.initialize = Just Initialize, H.finalize = Just Finalize}
       }
@@ -239,31 +311,37 @@ component =
     -- each part the page view's own ("Wiki.App.View.Reading"); the text in
     -- the editor's preview, which marks each block's line to follow. Every
     -- part is the text's: none is left once the text is gone ('Closed').
-    -- The text's element is @live-preview-body@ in every state.
+    -- The text's element is @live-preview-body@ in every state. A text
+    -- shown as slides has no "Contents" panel: its entries would lead to
+    -- headings that are slides' titles, on cards.
     bodyOf :: State -> [H.ComponentHTML Action Slots m]
     bodyOf st = case st.shown of
-      Shows _ title text contents ->
-        toList (Reading.templateNote . (\f -> f.template) =<< st.facts)
-          <> [Reading.titleRow title text [] | not (Body.startsWithHeading text)]
-          <> toList (st.facts >>= \f -> Reading.postInfo Followed st.input.context st.input.space st.input.pages f.page f.createdAt)
-          <> [ [hh|
+      Shows _ title text found ->
+        let slides = shownSlides (maybe False (\f -> f.deck) st.facts) st.said
+            contents = if isJust slides then Nothing else found
+         in toList (Reading.templateNote . (\f -> f.template) =<< st.facts)
+              <> [Reading.titleRow title text [] | not (Body.startsWithHeading text)]
+              <> toList (st.facts >>= \f -> Reading.postInfo Followed st.input.context st.input.space st.input.pages f.page f.createdAt)
+              <> [ [hh|
                 <div class={{ Reading.mainClasses (isJust contents) False }}>
-                  <div class="page-text live-preview-body" ref={{ st.article }}>{{ previewOf st title text }}{{ Reading.textEnd }}</div>
+                  <div class="page-text live-preview-body" ref={{ st.article }}>{{ previewOf st title text slides }}{{ Reading.textEnd }}</div>
                   {% for entries in maybeToList contents %}
                     <div class="page-side">{{ Reading.contentsPanel FollowLink (place st) entries }}</div>
                   {% end %}
                 </div>
               |]
-             ]
-          <> Reading.attachmentList st.attachments st.addresses
+                 ]
+              <> Reading.attachmentList st.attachments st.addresses
       Failed e -> [[hh|<div class="live-preview-body">{{ errorView e }}</div>|]]
       Loading -> [[hh|<div class="live-preview-body"><p class="loading">Loading…</p></div>|]]
       Closed -> [[hh|<div class="live-preview-body"></div>|]]
 
     -- The text in the editor's preview, without its title: the title's
-    -- row is above the column of the text, as on the page.
-    previewOf :: State -> Text -> Text -> H.ComponentHTML Action Slots m
-    previewOf st title text = HH.slot_ "preview" () Preview.component Preview.Input {place = place st, title, body = text, titled = False, slides = Nothing}
+    -- row is above the column of the text, as on the page. The preview's
+    -- outputs are left: an island's failure is marked in the editor's
+    -- text, and whether a slide fits is measured by the editor's preview.
+    previewOf :: State -> Text -> Text -> Maybe Preview.Slides -> H.ComponentHTML Action Slots m
+    previewOf st title text slides = HH.slot_ "preview" () Preview.component Preview.Input {place = place st, title, body = text, titled = False, slides}
 
     stateText :: Shown -> Text
     stateText = \case
@@ -317,9 +395,9 @@ component =
           stopListening
           -- The new page's fetch registers its own owner.
           Body.releaseOwned (\st -> st.owners) (\owners st -> st {owners})
-          modify (\st -> st {shown = Loading, facts = Nothing, attachments = [], addresses = Body.noAddresses, page = st.page + 1, fetched = False})
+          modify (\st -> st {shown = Loading, facts = Nothing, attachments = [], addresses = Body.noAddresses, page = st.page + 1, fetched = False, said = Nothing})
           handleAction Initialize
-      Listened raw -> case eitherDecodeStrict @Heard (encodeUtf8 raw) of
+      Listened raw -> case heardOf raw of
         Left _ -> pass
         Right heard
           | heard.closed -> modify $ \st -> case st.shown of
@@ -348,10 +426,11 @@ component =
                     title = fromMaybe kept (mfilter (not . T.null) heard.title)
                  in st
                       { shown = case st.shown of
-                          -- The same text under another title: its entries
-                          -- as they were.
+                          -- The same text under another title, or with
+                          -- another slide shown: its entries as they were.
                           Shows _ _ same contents | same == body -> Shows Editor title body contents
                           _ -> showing Editor title body
+                      , said = Just heard.slides
                       }
               for_ heard.line $ \n ->
                 gets (\st -> st.article) >>= H.getRef >>= traverse_ (H.liftEffect . (`followLine` n))

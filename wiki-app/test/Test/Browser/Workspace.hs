@@ -4,7 +4,8 @@
 -- and kept folded, the Markdown's font made smaller and larger and kept so,
 -- the side by side preview scrolled to the block of the cursor's line, and
 -- the preview in a window of its own, which follows the editor of its page
--- on the channel between the wiki's windows. The other window is played by
+-- on the channel between the wiki's windows, a presentation's slides
+-- included. The other window is played by
 -- @jsbits/test-live.js@, on the same channel in this page.
 module Test.Browser.Workspace (spec) where
 
@@ -17,7 +18,7 @@ import Halogen.JSBits (Inert (..), JSText, Safety (..), browserJS, fromJSText, i
 import Halogen.JSBits.Promise (Promise (..), wait)
 import Halogen.VDom.DOM.Monad.Class (MonadBrowserDOM)
 import Protolude hiding (find, wait)
-import Test.Browser.Mount (slugs, start, startAgain)
+import Test.Browser.Mount (makePresentation, slugs, start, startAgain, startOn, startWith)
 import Test.Browser.Outside (untilAttribute)
 import Test.Browser.Text (editorSelection, editorText, markdown, setMarkdown)
 import Test.Hspec.Halogen
@@ -35,6 +36,7 @@ $( browserJS
      , ("js_live_heard", "wiki_test_live_heard", Safe, [t|IO JSText|])
      , ("js_live_heard_all", "wiki_test_live_heard_all", Safe, [t|IO JSText|])
      , ("js_live_send", "wiki_test_live_send", Safe, [t|JSText -> JSText -> Int -> IO ()|])
+     , ("js_live_send_slides", "wiki_test_live_send_slides", Safe, [t|JSText -> JSText -> Int -> JSText -> IO ()|])
      , ("js_live_close", "wiki_test_live_close", Safe, [t|IO ()|])
      , ("js_live_cursor", "wiki_test_live_cursor", Safe, [t|Int -> IO ()|])
      , ("js_history_back", "wiki_test_history_back", Safe, [t|IO ()|])
@@ -224,15 +226,15 @@ spec m = do
 
   it "tells the window of its page what is typed and where" $ runPage $ do
     unsafeIOToPageM js_live_start
-    ui <- start m (Just "user-editor") helloEditor
+    (ui, wiki) <- startWith m (Just "user-editor") helloEditor
     _ <- editorText ui
     setMarkdown ui "# Typed here\n\nand here"
     unsafeIOToPageM (js_live_cursor 14)
     eventually $ do
       heard <- unsafeIOToPageM (fromJSText <$> js_live_heard)
       let message = decodeStrict (encodeUtf8 heard) :: Maybe Value
-      (field "text" =<< message, field "line" =<< message)
-        `shouldBe` (Just (String "# Typed here\n\nand here"), Just (Number 3))
+      (field "text" =<< message, field "line" =<< message, field "slides" =<< message)
+        `shouldBe` (Just (String "# Typed here\n\nand here"), Just (Number 3), Nothing)
     find ui ".editor-detach" >>= \detach -> getAttribute detach "target" `shouldReturn` Just "wiki-live-preview"
     -- The title, which is the first line's, goes with it.
     eventually $ (field "title" =<<) . lastMay <$> heardAll `shouldReturn` Just (String "Typed here")
@@ -250,11 +252,17 @@ spec m = do
       heard <- heardAll
       map (field "closed") (take 1 (reverse heard)) `shouldBe` [Just (Bool True)]
       (field "text" =<< lastMay (filter (isJust . field "text") heard)) `shouldBe` Just (String "# Typed here\n\nand the last words")
+    -- A presentation's editor sends, with its text, what its preview
+    -- shows: slide by slide, the slide the cursor is on, the first.
+    makePresentation wiki deckText
+    deck <- startOn m wiki helloEditor
+    eventually $ (field "slides" =<<) . lastMay . filter (isJust . field "text") <$> heardAll `shouldReturn` Just (Number 0)
+    unmount deck
     unsafeIOToPageM js_live_stop
 
   it "shows the page in a window of its own, following its editor until it goes" $ runPage $ do
     unsafeIOToPageM js_live_start
-    ui <- start m (Just "user-editor") (LivePreview (slugs ["blog"]) (slugs ["hello-world"]))
+    (ui, wiki) <- startWith m (Just "user-editor") helloWindow
     find ui ".live-preview-state" >>= textContent >>= (`shouldSatisfy` T.isInfixOf "The page as saved")
     find ui ".live-preview .page-body h1" >>= (`shouldHaveText` "Hello, world")
     eventually $ unsafeIOToPageM (fromJSText <$> js_live_hello) >>= (`shouldSatisfy` T.isSuffixOf "/hello-world")
@@ -282,10 +290,29 @@ spec m = do
     eventually $ find ui ".live-preview-state" >>= textContent >>= (`shouldSatisfy` T.isInfixOf "The editor was closed")
     length <$> findAll ui ".live-preview .page-body h2" `shouldReturn` 60
     unmount ui
+    -- A presentation: as saved, every slide, scaled to the page's column,
+    -- with no "Contents" panel; then the slide the editor's preview shows.
+    makePresentation wiki deckText
+    deck <- startOn m wiki helloWindow
+    eventually $ length <$> findAll deck ".live-preview .slides-preview .slide-frame" `shouldReturn` 3
+    length <$> findAll deck ".live-preview .slide-offstage" `shouldReturn` 0
+    length <$> findAll deck ".live-preview .page-contents" `shouldReturn` 0
+    -- The preview's measuring runs in the window too: it sets the cards'
+    -- scale from the column's width (jsbits/slide-fit.js), in a frame of
+    -- the browser's, outside the program.
+    eventually $ (readMaybe . T.unpack . T.strip . fromJSText <$> unsafeIOToPageM (js_computed_style (toJSText ".live-preview .slides-preview") (toJSText "--slide-scale"))) >>= (`shouldSatisfy` maybe False (\k -> k > 0 && k <= (1 :: Double)))
+    unsafeIOToPageM (js_live_send_slides (toJSText (deckText <> "\n\nMore.")) (toJSText "Deck") 7 (toJSText "1"))
+    find deck ".live-preview-state" >>= (`shouldHaveText` "Following the editor.")
+    eventually $ length <$> findAll deck ".live-preview .slide-offstage" `shouldReturn` 2
+    find deck ".live-preview .slide-frame[data-slide='2']" >>= \card -> getAttribute card "class" >>= (`shouldSatisfy` maybe False (not . T.isInfixOf "slide-offstage"))
+    unmount deck
     unsafeIOToPageM js_live_stop
   where
     hello = Page (slugs ["blog"]) (slugs ["hello-world"])
     helloEditor = EditPage (slugs ["blog"]) (slugs ["hello-world"])
+    helloWindow = LivePreview (slugs ["blog"]) (slugs ["hello-world"])
+    -- A presentation of three slides: its title's, and two more.
+    deckText = T.intercalate "\n" ["# Deck", "", "By me.", "", "## One", "", "First.", "", "## Two", "", "Second."]
     -- Sixty sections, each a heading and a paragraph: four lines each.
     long = T.concat ["## Section " <> show n <> "\n\nSome text of section " <> show n <> ".\n\n" | n <- [1 .. 60 :: Int]]
     -- The same under the page's title line, which the editor keeps.

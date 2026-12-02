@@ -10,10 +10,13 @@
 -- switch, which tells the shell what the page's tells it; and with the
 -- "Contents" panel for the text shown, worked out again for each text the
 -- editor sends, which goes with the text when the editor of a page of an
--- encrypted space goes.
+-- encrypted space goes. A presentation is drawn as the editor's preview
+-- draws it, as slides, with no panel: as saved, the whole deck; once the
+-- editor speaks, what the editor's preview shows. The messages that tell
+-- it are read here too, without a view.
 module Test.LivePreviewDom (spec) where
 
-import Data.Aeson (Value, encode, object, (.=))
+import Data.Aeson (Value (..), encode, object, (.=))
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.Text qualified as T
 import Halogen.Router qualified as Router
@@ -29,8 +32,10 @@ import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Route (Route (..), route)
 import Wiki.App.View.Common (Context (..), PageWidth (..), ViewOutput (..))
 import Wiki.App.View.LivePreview qualified as LivePreview
+import Wiki.App.View.Preview qualified as Preview
 import Wiki.Core.Id (UserId (..))
 import Wiki.Core.Page (Page (..))
+import Wiki.Core.PageKind (PageKind (..))
 import Wiki.Core.Slug (Slug, mkSlug)
 import Wiki.Core.Space (Space (..))
 import Wiki.Core.Vault (KeyId (..))
@@ -76,7 +81,11 @@ data Rig = Rig
 -- asked, and the post saved first with the text given, if any. The body
 -- runs with it, once it is quiet.
 withWindow :: Bool -> Maybe [Text] -> (Rig -> IO a) -> IO a
-withWindow encrypted saved body = do
+withWindow encrypted = withWindowOf encrypted Document
+
+-- | 'withWindow', the post made a page of this kind before it is saved.
+withWindowOf :: Bool -> PageKind -> Maybe [Text] -> (Rig -> IO a) -> IO a
+withWindowOf encrypted kind saved body = do
   wiki <- newMemWiki ((demoState demoNow) {current = Just (UserId "user-admin")})
   let run :: MemWiki MemDOM a -> MemDOM a
       run = runMemWiki wiki
@@ -89,7 +98,8 @@ withWindow encrypted saved body = do
     ps <- orPanic <$> listPages blog.id
     for_ saved $ \ls -> do
       post <- orPanic <$> getPage blog.id (slugs ["hello-world"])
-      void (orPanic <$> savePage post.id post.updatedAt post.title (T.unlines ls))
+      made <- if kind == Document then pure post else orPanic <$> setPageKind post.id kind
+      void (orPanic <$> savePage made.id made.updatedAt made.title (T.unlines ls))
     pure (me, spaces, blog, ps)
   editor <- Editor <$> newIORef Nothing
   let space = if encrypted then blog {encryption = Just (KeyId "key-1")} else blog
@@ -108,6 +118,19 @@ present view selector = isJust <$> find view selector
 panelEntries :: View q i o -> IO [Text]
 panelEntries view = findAll view ".page-side > details.page-contents nav .toc-list a" >>= traverse N.textContent
 
+-- | A presentation: a title slide and three slides, enough headings for a
+-- "Contents" panel if it were shown as a document.
+deck :: [Text]
+deck = ["# Deck", "", "By me.", "", "## One", "", "First.", "", "## Two", "", "Second.", "", "## Three", "", "Third."]
+
+-- | The numbers of the slides whose cards are shown (not laid out off the
+-- pane), in order.
+cardsShown :: View q i o -> IO [Text]
+cardsShown view = do
+  cards <- findAll view ".slides-preview .slide-frame"
+  shown <- filterM (fmap (maybe True (not . T.isInfixOf "slide-offstage")) . N.attribute "class") cards
+  catMaybes <$> traverse (N.attribute "data-slide") shown
+
 -- | Whether every entry of the lists of headings given links to an element
 -- of the text, by its id.
 linksResolve :: View q i o -> Text -> IO Bool
@@ -117,7 +140,41 @@ linksResolve view selector = do
   pure (not (null hrefs) && all (\h -> maybe False (\x -> Just x `elem` ids) (T.stripPrefix "#" =<< h)) hrefs)
 
 spec :: Spec
-spec = describe "Wiki.App.View.LivePreview, mounted on the in-memory DOM" $ do
+spec = messages >> mounted
+
+-- | The editor's messages as the window reads them, and what the window
+-- shows of a presentation, without a view.
+messages :: Spec
+messages = describe "Wiki.App.View.LivePreview's messages" $ do
+  it "reads what the editor's preview shows of a deck: the whole deck, or a slide by its index" $ do
+    slidesIn (object ["text" .= ("x" :: Text), "slides" .= ("deck" :: Text)]) `shouldBe` Right (Just Preview.WholeDeck)
+    slidesIn (object ["text" .= ("x" :: Text), "slides" .= (3 :: Int)]) `shouldBe` Right (Just (Preview.SlideAt 3))
+    -- What the editor puts on its host is what the window reads back.
+    for_ [Nothing, Just Preview.WholeDeck, Just (Preview.SlideAt 0), Just (Preview.SlideAt 12)] $ \s ->
+      (\h -> h.slides) <$> LivePreview.heardOf ("{\"text\":\"x\"" <> (if T.null (LivePreview.liveSlides s) then "" else ",\"slides\":" <> LivePreview.liveSlides s) <> "}")
+        `shouldBe` Right s
+
+  it "reads a message without the field, as an editor loaded before it sends, as before: a document" $ do
+    LivePreview.heardOf "{\"key\":\"k\",\"text\":\"# A\",\"title\":\"A\",\"line\":2}"
+      `shouldBe` Right LivePreview.Heard {text = Just "# A", title = Just "A", line = Just 2, slides = Nothing, uploaded = False, closed = False}
+    slidesIn (object ["line" .= (4 :: Int)]) `shouldBe` Right Nothing
+    slidesIn (object ["text" .= ("x" :: Text), "slides" .= Null]) `shouldBe` Right Nothing
+
+  it "refuses a message whose field is neither the deck nor an index" $
+    isLeft (slidesIn (object ["text" .= ("x" :: Text), "slides" .= ("all" :: Text)])) `shouldBe` True
+
+  it "shows the editor's word once it has spoken, and until then the saved kind's" $ do
+    LivePreview.shownSlides True Nothing `shouldBe` Just Preview.WholeDeck
+    LivePreview.shownSlides False Nothing `shouldBe` Nothing
+    -- The writer may be changing the kind: the editor's word wins.
+    LivePreview.shownSlides False (Just (Just (Preview.SlideAt 2))) `shouldBe` Just (Preview.SlideAt 2)
+    LivePreview.shownSlides True (Just Nothing) `shouldBe` Nothing
+    LivePreview.shownSlides True (Just (Just Preview.WholeDeck)) `shouldBe` Just Preview.WholeDeck
+  where
+    slidesIn message = (\h -> h.slides) <$> LivePreview.heardOf (decodeUtf8 (toS (encode message)))
+
+mounted :: Spec
+mounted = describe "Wiki.App.View.LivePreview, mounted on the in-memory DOM" $ do
   it "lays the text out at the width chosen, with the page's switch, and tells the shell of a choice" $
     withWindow False Nothing $ \rig -> do
       present rig.view ".live-preview.page-view.page-width-compact" `shouldReturn` True
@@ -185,3 +242,41 @@ spec = describe "Wiki.App.View.LivePreview, mounted on the in-memory DOM" $ do
       textOf rig.view ".live-preview-state" >>= (`shouldSatisfy` (T.isInfixOf "The page as saved"))
       panelEntries rig.view `shouldReturn` ["One", "Two", "Three"]
       linksResolve rig.view ".page-contents .toc-list a" `shouldReturn` True
+
+  it "shows a presentation as saved as its whole deck, with no Contents panel" $
+    withWindowOf False Presentation (Just deck) $ \rig -> do
+      textOf rig.view ".live-preview-state" >>= (`shouldSatisfy` (T.isInfixOf "The page as saved"))
+      present rig.view ".live-preview-body .slides-preview" `shouldReturn` True
+      cardsShown rig.view `shouldReturn` ["1", "2", "3", "4"]
+      present rig.view ".page-contents" `shouldReturn` False
+      present rig.view ".page-main.with-side" `shouldReturn` False
+
+  it "shows the slide the editor's preview shows, and a document when an editor sends none" $
+    withWindowOf False Presentation (Just deck) $ \rig -> do
+      speak rig.editor (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "slides" .= (2 :: Int)])
+      settle rig.view
+      textOf rig.view ".live-preview-state" `shouldReturn` "Following the editor."
+      cardsShown rig.view `shouldReturn` ["3"]
+      -- The cursor moved within the slide: the slide stays.
+      speak rig.editor (object ["line" .= (9 :: Int)])
+      settle rig.view
+      cardsShown rig.view `shouldReturn` ["3"]
+      -- The same text, the whole deck shown in the editor.
+      speak rig.editor (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "slides" .= ("deck" :: Text)])
+      settle rig.view
+      cardsShown rig.view `shouldReturn` ["1", "2", "3", "4"]
+      present rig.view ".page-contents" `shouldReturn` False
+      -- An editor's tab loaded before the field existed sends none: the
+      -- text is shown as a document, as it was then.
+      typed rig.editor deck
+      settle rig.view
+      present rig.view ".slides-preview" `shouldReturn` False
+      panelEntries rig.view `shouldReturn` ["Deck", "One", "Two", "Three"]
+
+  it "keeps the slide shown when the editor goes" $
+    withWindowOf False Presentation (Just deck) $ \rig -> do
+      speak rig.editor (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "slides" .= (0 :: Int)])
+      speak rig.editor (object ["closed" .= True])
+      settle rig.view
+      textOf rig.view ".live-preview-state" >>= (`shouldSatisfy` (T.isInfixOf "The editor was closed"))
+      cardsShown rig.view `shouldReturn` ["1"]

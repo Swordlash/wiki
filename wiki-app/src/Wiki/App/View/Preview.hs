@@ -70,7 +70,8 @@ data Input = Input
   -- preview shows it; the window of its own puts it where the page view
   -- does, above the column of the text ("Wiki.App.View.Reading").
   , slides :: Maybe Slides
-  -- ^ 'Nothing' for a document, shown as its page.
+  -- ^ 'Nothing' for a document, shown as its page. The window of its own
+  -- is given what the editor's preview shows.
   }
 
 -- | Which slides of a presentation the preview shows (WP5.97 of
@@ -82,7 +83,7 @@ data Slides
     SlideAt Int
   | -- | Every slide, one under the other.
     WholeDeck
-  deriving stock (Eq)
+  deriving stock (Eq, Show)
 
 data State = State
   { input :: Input

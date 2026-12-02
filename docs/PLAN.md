@@ -2809,21 +2809,132 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   form and the package's one browser walk, in an encrypted space;
   (5) correcting and deleting an expense; (6) the settings changed
   from the sheet, which widens the write to the sheet's own page.
-  **Open before (3):** where the write runs. The design has the host
-  run it in a machine of the shell, so that leaving the page does
-  not stop it; the lighter way is the surface running it (one request
-  an expense, made whole or not at all) with the shell's question
-  before a route is left ("unsaved changes") asked while a write is
-  out, which costs one output of the surface and one case of
-  `Unsaved`. Accepted from the start, as on the calendar (the owner,
+  **The cut as it went (2026-12-01):** (3) is the host's capability
+  alone, `KindInput.write` (#412), and (4) is the add form, the wait
+  before a route and the walk. A write answers `Either WriteFailure
+  (Child m)`: `Refused` when nothing was written for certain,
+  `Unconfirmed` when the create or the save was sent and its answer did
+  not arrive, so the page may hold the change and the same change is
+  never sent again without a look at the page; the form shows such an
+  expense as "It may have been added", with the month's page, "Add
+  again" and "Discard". **Found while building the form: the pinned
+  haskell-halogen (dd28efa) loses typed characters in a controlled
+  field.** Its `diffProp` writes the `value` property whenever it
+  differs from the element, on every patch, and on wasm an input event's
+  value is read when the queued action runs, not when the event is
+  dispatched; a render made from the state before the last keystroke
+  writes the old text back, and the late read then takes that old text
+  for what was typed. The budget's form does not depend on a fix: its
+  fields are uncontrolled (`value` as an attribute, each field keyed by
+  its name and the form's number, the submit reads the DOM in `H.sync`).
+  The fix is the library's, as two pull requests there. The first (the
+  event's value read at dispatch, the library's 150) is merged and
+  pinned (#414, 2026-12-02, the pin at 03c7c77): on wasm no typed
+  character is lost any more, because a key that finds the loop busy
+  lets the older render finish inside the key's own dispatch and runs
+  its action there. Left until the second: the two writes of `value`
+  still move the cursor to the end of a controlled field when the reader
+  types in the middle of its text while the page is busy. The second (no
+  write of `value` while an action raised from the element has not
+  started, the library's 151) is open and waits for the owner; a bump of
+  the pin, as a package of its own, follows its merge.
+  **(2) merged, #411 (2026-12-01; five rounds, the last not clean,
+  merged on the owner's word).** The kind "budget", the templates
+  "Budget" and "Budget with settlement", and the read-only sheet: sums
+  by category or by stretch of time, the list sorted, the week, the
+  month and the year. As built: the sheet's machine keys a read by the
+  page, its version, the month, the settings and the address; a read out
+  of a page the input lists otherwise is dropped, and a kept read is
+  forgotten when the page's listing changes; a note is shown through a
+  list of what a note may hold (`noteShown`), and "Not counted" shows
+  the line's number, the reason and a link, never the page's text. Left:
+  offline the service worker's kept copy of a month's page can stand for
+  the version the list names (WP5.139); a value the month's page hides
+  (a raw `<template>`, a spoiler in "Paid by") is read in an otherwise
+  good row; a note of tens of kilobytes with many fragments is joined in
+  quadratic time. **(3) merged, #412 (2026-12-01; three rounds, the last
+  not clean, merged on the owner's word).** `KindInput.write`, with the
+  reader's `login`, `displayName` and `mayAdminister`; the host's
+  `ownWrite` and `writeUnder` (the kind's page and the target read fresh
+  with the preload ended, templates never a target, titles compared
+  trimmed, at most three tries, a retry only after a conflict followed
+  by a read of another version). Left: a write sent after another tab
+  changed the account goes out as the new account (accepted above); the
+  HTTP backend answers a refusal for the space's state as a conflict,
+  and with a newer version by then the host starts again on fresh state;
+  a network failure of a request the backend makes before the save or
+  the create is answered `Unconfirmed` though nothing was sent; after
+  the sheet moved within its space during the write, the answered page's
+  address is the old one; in an encrypted space the list's order comes
+  from the cached record when another tab reordered the pages; `write`
+  is not compared when the page view decides whether a surface's input
+  changed; on the sealed route a conflict with its retry and `Exactly`
+  are not tested.
+  **(5), correcting and deleting an expense: the contract (2026-12-02,
+  before it is built).** Edit and Delete on a readable row of the list,
+  for everyone who may edit the page; a reader who is not an
+  administrator of the sheet has no "Paid by" in the edit form, and the
+  payer stays. The row is named by its page, its exact line and its
+  occurrence among equal lines, taken from the kept read in the step
+  that takes the click, never by its place in the sorted list; a newer
+  read without that key closes the form and says why. `replaceRow` and
+  `deleteRow` in wiki-core find the occurrence-th equal line in the page
+  as it is when the write runs and change that line only; a line no
+  longer there refuses with "This expense was changed or deleted since
+  you saw it."; the day stays in the row's month, refused in the pure
+  function. The write is the host's, `Exactly` the row's page, in the
+  same queue as the adds. A change or a delete shifts occurrences on its
+  page, so Edit and Delete are offered on a row only while no change or
+  delete of that page waits, is out, or is made and not yet read. A
+  change leaves the pending list once it is made and a read of its page
+  asked after it is kept; the row shows its old values and stays in the
+  sums until then. An unconfirmed change or delete is never sent again
+  by the machine, and is not worded as safe to repeat: with two equal
+  rows a second send would hit the other one. Accepted from the start:
+  text typed into an open edit form is not guarded when the page is left
+  (only writes are); moving an expense to another month is a delete and
+  an add, not an edit; a row that cannot be read is corrected on its
+  page, not from the sheet; a delete asks once, in the row, and is not
+  undone from the sheet (the page's history holds the version before).
+  **Where the write runs (the owner, 2026-12-01: "Poczekać, może
+  dać jakiś spinner czy coś"):** the surface runs it, one request an
+  expense, made whole or not at all, and a route followed while a
+  write is out waits for its answer: the shell's question before a
+  route is left ("unsaved changes") gains a case that shows the
+  write under way with a spinner and goes on by itself when the
+  write answers, or stays and shows why when it failed. That costs
+  one output of the surface and one case of `Unsaved`. The design's
+  machine of the shell, which ran the write after the page was
+  left, is not built. Accepted from the start, as on the calendar (the owner,
   2026-12-01): a write sent before this tab hears that another tab
   changed the account goes out as the new account; offline the
   service worker's kept copy can stand for a fresh read (WP5.139);
-  the sheet's kind is checked before the save, not in its
-  transaction. Asked of the owner: who is a sheet's administrator
-  (proposed: the space's administrators and the sheet's author);
-  whether a notice in the bell for the space's watchers at every
-  expense is acceptable (each expense is a save).
+  the sheet's kind and the written page's parent are checked before
+  the save, not in its transaction. **(1) merged, #410 (2026-12-01; five
+  rounds, the last clean).** As built it differs from the design in
+  this: with no decimal mark a comma may group thousands and a point
+  may not (`1,234` is 1234, `1.234` is refused); every currency has
+  two minor digits (no maintained package gives the digits and builds
+  on wasm; the code is read and kept); the lines that look like
+  expenses and are not counted are found by line, not by kind of
+  block: every line cut into three cells or more that is not a line
+  of a top-level table or of a top-level fenced block, and every
+  body line of a second table of expenses; a category and a payer
+  named by text are written as literal text (a backslash before the
+  punctuation Markdown reads) and must read back with no mention, or
+  the write is refused (`\@ada` is still a mention in this parser);
+  the settings' names, `on` and the header's names are compared in
+  ASCII; `Wiki.Core.Budget` exports the type `YearMonth` only, since
+  GHC 9.10 parses no `data` in an import list and 9.14 refuses
+  `pattern` there. Left: a row-like line of two cells after a blank
+  line is not reported; a category or a named payer that is an
+  address is written as a link; a table inside a heading spoiler's
+  section is not at the top level for the parser and is not read. **The owner's answers (2026-12-01):** a sheet's
+  administrators are the space's administrators and the sheet's
+  author, and the rule for entering another person's expense may be
+  left out if it turns out complicated ("jeśli to zbyt skomplikowane
+  to można olać"); a notice in the bell for the space's watchers at
+  every expense is accepted (each expense is a save).
 - **WP5.84 is started (the owner, 2026-11-24: "myślę że można zacząć
   pluginy").** Cut into three pull requests, each leaving `main` whole:
   **A**, the application only: the interface, with the assistant and
@@ -3291,6 +3402,32 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
 
 ### Later, or waiting for the owner
 
+- **GHC 9.14.2 and the build semaphore on wasm (the owner, 2026-12-01:
+  "W końcu jest ghc 9.14.2 i jsem"); tried 2026-12-02, blocked
+  upstream.** GHC 9.14.2 builds haskell-halogen with `-Werror` and
+  passes its native suites, with nothing changed. It speaks the
+  semaphore's protocol v2, as the pinned wasm GHC does; GHC 9.14.1,
+  9.12.4 and the JavaScript backend's 9.12.2 speak v1. cabal 3.16 offers
+  v1 only, so with 9.14.2 `semaphore: True` fails under `-Werror`; cabal
+  3.18.2 offers v2, and for a v1 compiler it warns and builds without
+  the semaphore. But cabal 3.18.2 still refuses the pinned wasm GHC: its
+  `--info` names two unit ids that its package database does not hold
+  (`ghc-internal` and `ghc`), and no newer wasm bindist of the 9.14
+  branch exists (ghc-wasm-bindists' newest is 20260731, which
+  ghc-wasm-meta still names). ghcup does not list 9.14.2 yet either, so
+  CI and `toolchain/bootstrap.sh` cannot install it by version. Measured
+  with a wrapper that rewrites the two ids in `--info` (a spike's hack,
+  not to be shipped): the semaphore saves about 5% of haskell-halogen's
+  wasm build (245 s against 260 s, one sample each). So the bump waits
+  for a wasm bindist that cabal 3.18 accepts and for ghcup's 9.14.2, and
+  then goes together, in the library first: GHC 9.14.2, cabal 3.18.2,
+  the new wasm GHC, the semaphore on everywhere. To fix with it:
+  `toolchain/check-semaphore.sh` answers "semaphore ok" for a v2
+  compiler that refuses the semaphore (GHC only warns there, and the
+  probe has no `-Werror`); `CABAL_MIN_VERSION=3.12` in
+  `toolchain/pins.env` is too low for a v2 compiler; the cache keys that
+  hold cabal's version go cold once. The spike's compilers are in
+  `/home/claude-user/spike-toolchains/`.
 - **The calendar, each when something needs it (decision 84):** making
   a day's page that does not exist from a click; `pageAction` and
   `sidebar` contributions (the days folded in the tree); dragging
@@ -3449,6 +3586,29 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
 
 ## Known gaps and notes
 
+- **The smoke suites' examples on the Markdown guide time out when the
+  machine is loaded (seen 2026-12-01 and 2026-12-02, on two pins of the
+  library).** Run beside the native suites (`npm run test-native` runs
+  both, load average about 13 on the owner's machine), up to four
+  examples of `wiki-smoke-demo` and `wiki-smoke-screenshots` that open
+  `/s/docs/p/markdown-guide/` fail with "did not answer within 30000ms:
+  its thread is held" or "had not started within 30000ms"; each passes
+  three of three alone, in 5 to 16 s, and CI has not shown it. The page
+  is the heaviest the demo has (formulas, diagrams, a TikZ picture). Not
+  read further: whether the 30 s is spent in the page's own start or
+  waiting for a core.
+- **Seen in the calendar while the budget was built (2026-12-01), and
+  left.** The calendar's surface on a page tells its machine the time
+  and then the input as two steps, so one render falls between them with
+  the new day and the old pages. The calendar's machines key a listed
+  page by its id and version only: a page moved and read at its old
+  address is kept as read (the budget's machine keys a read by the
+  address too, and forgets a kept read when the listing changes).
+  `ownSetTasks` and `Personal.make` answer a lost answer as a refusal,
+  so "try again" after a write that did reach the server can tick twice
+  (which is harmless) or make a second page (which is not); the budget's
+  write tells the two apart (`Unconfirmed`). A link or code kept in a
+  budget's note keeps its `{#id}`.
 - **The calendar and the day's brief, as built and what they leave
   (decision 84; #396 to #409).** Cut into four pull requests from a
   read of the code on 2026-11-27, then the day's brief in four more.

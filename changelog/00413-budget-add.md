@@ -7,7 +7,7 @@ title: Add an expense from a budget's sheet
 
 - A budget's sheet has a form to add an expense, for everyone who may edit
   the page: the day (today to start with), the category, the amount and a
-  note. Enter in any field adds it. For example, on 2 December, with the
+  note. Enter in the amount or the note adds it. For example, on 2 December, with the
   category "food", the amount and the note typed as
 
   ```text

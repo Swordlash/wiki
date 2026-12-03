@@ -308,6 +308,45 @@ if [ -n "$libsodium_source" ]; then
   libsodium_source=$(realpath "$libsodium_source")
 fi
 
+# --- The net under every failure --------------------------------------------
+#
+# A run that ends with a non-zero status must say why on the terminal. The
+# failures this script expects say so themselves: fail, stop, the checks
+# and the read-only modes print a message and set spoke. Anything else (a
+# bare mv that fails, an assignment from a command that fails) would end
+# the run under set -e with nothing printed. net is the EXIT trap that
+# catches it: when the status is not 0 and nothing has spoken, it prints
+# one line with the step the run was in (current_step, which the main
+# steps, run and run_long set), the status, and the log's path once this
+# run has written its first line there (logged). It prints none of the
+# log's lines: they may hold what a tool was given, a mirror's URL with
+# its password among them. The usage errors above come before it and
+# print their usage.
+spoke=
+logged=
+current_step="finding ghcup"
+net() {
+  status=$?
+  if [ "$status" != 0 ] && [ -z "$spoke" ]; then
+    if [ -n "$logged" ]; then
+      printf 'bootstrap: stopped while %s (status %s) without saying why; the end of its log, %s, may say more\n' \
+        "$current_step" "$status" "$LOG" >&2
+    else
+      printf 'bootstrap: stopped while %s (status %s) without saying why\n' "$current_step" "$status" >&2
+    fi
+  fi
+  exit "$status"
+}
+trap net EXIT
+
+# Stop the run with a message on stderr. It writes nothing to the log or
+# anywhere else: the read-only modes stop through it too.
+stop() {
+  spoke=1
+  printf 'bootstrap: %s\n' "$*" >&2
+  exit 1
+}
+
 # Where ghcup puts its symlinks: the bin directory of a ghcup already on PATH,
 # or the default one this script installs into. Under a named directory the
 # ghcup is that directory's own, whatever is on PATH, so that nothing is
@@ -317,7 +356,8 @@ if [ -n "$NAMED_BASE" ]; then
   GHCUP=$GHCUP_BIN/ghcup
 elif [ "$mode" != ready ] && command -v ghcup >/dev/null 2>&1; then
   GHCUP=$(command -v ghcup)
-  GHCUP_BIN=$("$GHCUP" whereis bindir)
+  GHCUP_BIN=$("$GHCUP" whereis bindir) ||
+    stop "asking the ghcup on PATH ($GHCUP) for its bin directory (ghcup whereis bindir) failed; ghcup's own message, if it printed one, is above"
 else
   GHCUP_BIN=${GHCUP_INSTALL_BASE_PREFIX:-$HOME}/.ghcup/bin
   GHCUP=$GHCUP_BIN/ghcup
@@ -381,6 +421,7 @@ path_lines() {
   printf '%s\n' "$GHCUP_BIN" "$STATE/node/bin"
 }
 
+current_step="printing the environment's lines"
 case $mode in
   env)
     env_lines
@@ -491,6 +532,7 @@ check_system_tools() {
   done
   if [ -n "$system_missing" ]; then
     printf 'bootstrap: --system-tools: this machine lacks what is named above, so nothing was installed or changed\n' >&2
+    spoke=1
     return 1
   fi
 }
@@ -515,6 +557,7 @@ guard_wasm_sysroot() {
     if [ ! -d "$WASM_PREFIX" ] || [ -L "$WASM_PREFIX" ] ||
       [ -n "$(find "$WASM_PREFIX" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
       printf 'bootstrap: BLOCKED: %s is unrecognised or incomplete; refusing to overwrite it. Inspect it and move it aside yourself before retrying.\n' "$WASM_PREFIX" >&2
+      spoke=1
       return 1
     fi
   fi
@@ -710,12 +753,16 @@ ready_done() {
   printf 'bootstrap: ready for %s.\n' "$1"
 }
 
+# The read-only modes answer with their status, and their messages say
+# why it is not 0: the net stays silent for them.
 if [ "$mode" = ready ]; then
+  spoke=1
   ready "$@"
   exit $?
 fi
 
 if [ "$mode" = check ]; then
+  spoke=1
   check
   exit $?
 fi
@@ -724,6 +771,7 @@ fi
 # --system-tools runs it before anything else), or as the first thing of
 # native --system-tools and node --system-tools.
 if [ "$mode" = system-tools ]; then
+  spoke=1
   shift
   [ $# -gt 0 ] || set -- native node
   for need do
@@ -738,6 +786,7 @@ if [ "$mode" = system-tools ]; then
   check_system_tools "$@"
   exit $?
 fi
+current_step="checking this machine's tools and the wasm sysroot"
 if [ -n "$system_tools" ]; then
   check_system_tools "$mode" || exit 1
 fi
@@ -748,6 +797,7 @@ case $mode in
   native | static | maker | node) ;;
   *) guard_wasm_sysroot || exit 1 ;;
 esac
+current_step="making the toolchain's directory $STATE"
 mkdir -p "$STATE"
 
 say() {
@@ -755,18 +805,40 @@ say() {
   printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$LOG"
 }
 
+# Stop the run after a step that failed: name the step and show the log's
+# end. A step that downloads (see downloading) adds one sentence about
+# proxies: a proxy or a firewall that refuses a host shows in the log only
+# as curl's "CONNECT tunnel failed" or "Failed to connect". ghcup and cabal
+# download with curl here, and none of curl and git reads HTTP_PROXY in
+# capitals.
 fail() {
+  spoke=1
   printf 'bootstrap: %s failed; the end of %s:\n' "$1" "$LOG" >&2
   tail -n 40 "$LOG" >&2
+  if [ -n "$downloads" ]; then
+    printf 'bootstrap: if the lines above show a refused or failed connection, a proxy or a firewall may be in the way: curl, with which ghcup and cabal download here, and git read https_proxy or HTTPS_PROXY, http_proxy (in small letters only) and ALL_PROXY.\n' >&2
+  fi
   exit 1
 }
 
+# Run a step that downloads, a run or run_long command, so that fail adds
+# its sentence about proxies.
+downloads=
+downloading() {
+  downloads=1
+  "$@"
+  downloads=
+}
+
 # Run a command with its output in the log; on failure, show the log's end.
+# The step's name is the run's current_step while it runs, for the net.
 run() {
-  step=$1
+  outer_step=$current_step
+  current_step=$1
   shift
   printf '+ %s\n' "$*" >>"$LOG"
-  "$@" >>"$LOG" 2>&1 || fail "$step"
+  "$@" >>"$LOG" 2>&1 || fail "$current_step"
+  current_step=$outer_step
 }
 
 # Run a long step (ghcup installing a compiler, cabal updating its index,
@@ -781,7 +853,8 @@ run_long() {
       run "$@"
       return 0 ;;
   esac
-  step=$1
+  outer_step=$current_step
+  current_step=$1
   shift
   printf '+ %s\n' "$*" >>"$LOG"
   # A pipeline's status is tee's, so the command's own status goes to a
@@ -790,7 +863,8 @@ run_long() {
   { "$@" 2>&1 || printf '%s' "$?" >"$status_file"; } | tee -a "$LOG"
   failed=$(cat "$status_file")
   rm -f "$status_file"
-  [ -z "$failed" ] || fail "$step"
+  [ -z "$failed" ] || fail "$current_step"
+  current_step=$outer_step
 }
 
 fetch() {
@@ -849,6 +923,7 @@ system_packages() {
     done
     if [ -n "$missing" ]; then
       say "missing commands:$missing (and GHC needs GMP's development files); install them and run this again"
+      spoke=1
       exit 1
     fi
     return 0
@@ -856,6 +931,7 @@ system_packages() {
   [ -n "$missing" ] || return 0
   if ! as_root; then
     say "missing Debian packages:$missing; install them (sudo apt-get install$missing) and run this again"
+    spoke=1
     exit 1
   fi
   say "installing Debian packages:$missing"
@@ -875,7 +951,7 @@ install_ghcup() {
   say "installing ghcup $GHCUP_VERSION into $GHCUP_BIN"
   mkdir -p "$GHCUP_BIN"
   tmp=$GHCUP.download
-  run "downloading ghcup" fetch \
+  downloading run "downloading ghcup" fetch \
     "https://downloads.haskell.org/~ghcup/$GHCUP_VERSION/x86_64-linux-ghcup-$GHCUP_VERSION" "$tmp"
   check_sha256 "$tmp" "$GHCUP_SHA256" || fail "checking ghcup's checksum"
   chmod 755 "$tmp"
@@ -895,7 +971,7 @@ ghcup_tool() {
     if "$GHCUP" whereis "$tool" "$version" >/dev/null 2>&1; then
       run "removing a broken $tool $version" "$GHCUP" rm "$tool" "$version"
     fi
-    run_long "installing $tool $version" "$@"
+    downloading run_long "installing $tool $version" "$@"
   fi
 }
 
@@ -926,6 +1002,7 @@ node_commands() {
   done
   if [ -n "$missing" ]; then
     say "missing commands:$missing; install them and run this again (Node is downloaded with curl and unpacked with tar and xz)"
+    spoke=1
     exit 1
   fi
 }
@@ -936,7 +1013,7 @@ install_node() {
     say "installing Node $NODE_VERSION into $NODE_DIR"
     rm -rf "$NODE_DIR" "$NODE_DIR.tmp"
     mkdir -p "$NODE_DIR.tmp"
-    run "downloading Node" fetch \
+    downloading run "downloading Node" fetch \
       "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-x64.tar.xz" "$NODE_DIR.tar.xz"
     check_sha256 "$NODE_DIR.tar.xz" "$NODE_SHA256" || fail "checking Node's checksum"
     run "unpacking Node" tar xJf "$NODE_DIR.tar.xz" --strip-components=1 --directory "$NODE_DIR.tmp"
@@ -996,6 +1073,7 @@ hackage_config() {
     if ! fetch "${url}root.json" "$STATE/hackage-root.json" >>"$LOG" 2>&1; then
       rm -f "$STATE/hackage-root.json"
       say "the Hackage mirror $url does not serve root.json (the end of $LOG says why): cabal checks Hackage's index against Hackage's own keys, so the mirror must serve Hackage's signed metadata (root.json, timestamp.json, snapshot.json, mirrors.json) as a full mirror does; nothing was changed"
+      spoke=1
       exit 1
     fi
     rm -f "$STATE/hackage-root.json"
@@ -1025,12 +1103,20 @@ hackage_config() {
   hackage_changed=1
 }
 
+# cabal runs here with -z (--ignore-project): the toolchain's directory
+# can lie below a cabal.project (a deploy's --prefix inside the checkout),
+# and in a project cabal path and cabal update first clone the project's
+# git packages from GitHub. Behind a proxy that refuses GitHub that clone
+# failed, and the run stopped with cabal path's message in the log alone.
+# A cabal path that fails stops the run with the log's path, not its end.
 update_cabal_index() {
   hackage_config
-  index=$(cd "$STATE" && cabal path --remote-repo-cache 2>>"$LOG")/hackage.haskell.org/01-index.tar
+  index=$(cd "$STATE" && cabal path -z -v0 --remote-repo-cache 2>>"$LOG") ||
+    stop "asking cabal where its package index is (cabal path -z --remote-repo-cache) failed; cabal's message is at the end of $LOG"
+  index=$index/hackage.haskell.org/01-index.tar
   if [ ! -f "$index" ] || [ -n "$hackage_changed" ]; then
     say "updating cabal's package index"
-    run_long "updating cabal's package index" sh -c "cd '$STATE' && cabal update"
+    downloading run_long "updating cabal's package index" sh -c "cd '$STATE' && cabal update -z"
   fi
 }
 
@@ -1044,16 +1130,19 @@ write_env() {
 }
 
 toolchain() {
+  current_step="checking that this machine is x86_64 Linux"
   case "$(uname -s)/$(uname -m)" in
     Linux/x86_64) ;;
     *)
       say "only x86_64 Linux is supported (the pinned downloads are for it); see README.md"
+      spoke=1
       exit 1
       ;;
   esac
   started=$(date +%s)
   quiet_before=$(wc -c <"$LOG")
   if [ "$mode" = node ]; then
+    current_step="installing Node"
     if [ -z "$system_tools" ]; then
       node_commands
       install_node
@@ -1068,14 +1157,19 @@ toolchain() {
     fi
     return 0
   fi
+  current_step="checking the system packages GHC needs"
   system_packages
+  current_step="installing GHC and cabal"
   [ -n "$system_tools" ] || install_native
   # The index first: the maker is built from Hackage's packages, or the
   # mirror's.
+  current_step="updating cabal's package index"
   update_cabal_index
+  current_step="writing the environment file $STATE/env"
   write_env
   # maker: the maker is built, for toolchain/deploy-local.sh to run, and
   # nothing more is installed; the deploy runs the mode it needs after.
+  current_step="building the maker"
   if [ "$mode" = maker ]; then
     build_maker
     say "GHC and cabal are ready, and the maker is built"
@@ -1101,7 +1195,8 @@ build_maker() {
     [ -x "$maker" ] || say "building the maker (maker/; once, later runs reuse it)"
     # A long step: in the deploy's modes its progress (the maker's
     # libraries, then its modules) is shown as it comes, and it is logged.
-    run_long "building the maker (cd maker && cabal build exe:maker)" sh -c 'cd "$1/maker" && cabal build exe:maker' sh "$ROOT"
+    # Its first build downloads the maker's dependencies.
+    downloading run_long "building the maker (cd maker && cabal build exe:maker)" sh -c 'cd "$1/maker" && cabal build exe:maker' sh "$ROOT"
   fi
 }
 hand_over() {
@@ -1114,13 +1209,27 @@ hand_over() {
 
 # --- Main -------------------------------------------------------------------
 
+current_step="starting this run's lines in the toolchain's log"
 printf '\n=== %s bootstrap %s (%s)\n' "$(date '+%F %T')" "$mode" "$ROOT" >>"$LOG"
+logged=1
 
 # The toolchain's lock, held through the maker's part of the run, which lets
 # it go before it warms the store under a lock of its own: a run that is only
 # warming the store does not hold up one that only wants the toolchain.
+# A subshell runs no trap of its parent's, and what it sets does not reach
+# the parent. So the net is set again inside, and the parent leaves the
+# subshell's failure to it: spoke is set before and cleared inside. The
+# lock's descriptor is opened inside too, after the net, so that a lock
+# file that cannot be opened (a directory in its place) is a step that
+# fails like any other.
+spoke=1
 (
+  spoke=
+  trap net EXIT
+  current_step="opening the toolchain's lock $STATE/toolchain.lock"
+  exec 9>"$STATE/toolchain.lock"
+  current_step="waiting for the toolchain's lock"
   lock toolchain
   toolchain
-) 9>"$STATE/toolchain.lock"
+)
 

@@ -4054,6 +4054,18 @@ skips the store. `sh toolchain/bootstrap.sh build` installs what a build needs a
 leaves out Chromium and fourmolu, which only the tests and the formatter use; the
 Dockerfile's builder runs it.
 
+A bootstrap or a deploy that stops always says why. A step that fails is named,
+with the end of `bootstrap.log` (under the toolchain's directory: `~/.wiki-toolchain`,
+or `<prefix>/toolchain/.wiki-toolchain` for a deploy under `--prefix`); a failure no
+step expected ends with one line that names the step, the status and, once the run
+has written to it, the log, as `bootstrap: stopped while writing the environment file
+…/env (status 1) without saying why; the end of its log, …/bootstrap.log, may say
+more`. When the bootstrap fails, `toolchain/deploy-local.sh` ends with `deploy-local:
+installing GHC and cabal failed: toolchain/bootstrap.sh maker ended with status 1; the
+lines above say why, and its log, if it got as far as writing one, is …/bootstrap.log`. A download that fails adds one sentence about proxies: curl, with
+which ghcup and cabal download here, and git read `https_proxy` or `HTTPS_PROXY`,
+`http_proxy` (in small letters only) and `ALL_PROXY`.
+
 The discovery and reuse regression tests run with fake tools and isolated temporary
 homes, without downloads or changes to your installations:
 

@@ -531,6 +531,24 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=toolchain/deploy-lib.sh
 . "$ROOT/toolchain/deploy-lib.sh"
 
+# The net under every failure, as in toolchain/bootstrap.sh. This script
+# stops through die, which prints why and sets spoke. A command that fails
+# where nothing wraps it would end the run under set -e with nothing
+# printed. net is the EXIT trap that catches that: it names the step the
+# run was in (deploy_step) and the status. The maker that this script
+# hands over to with exec reports its own failures.
+spoke=
+deploy_step="reading the options"
+net() {
+  status=$?
+  if [ "$status" != 0 ] && [ -z "$spoke" ]; then
+    printf '%s: stopped while %s (status %s) without saying why; the lines above, if any, are the last it printed\n' \
+      "$PROG" "$deploy_step" "$status" >&2
+  fi
+  exit "$status"
+}
+trap net EXIT
+
 usage() {
   sed -n '2,/^set -eu/{/^set -eu/d;s/^# \{0,1\}//;p;}' "$0"
 }
@@ -763,14 +781,17 @@ done
 if [ -n "$opt_libsodium_source" ] && { [ ! -f "$opt_libsodium_source" ] || [ ! -r "$opt_libsodium_source" ]; }; then
   die "--libsodium-source $opt_libsodium_source: no such file here (or it cannot be read); give libsodium's release tarball, libsodium-<version>.tar.gz"
 fi
+deploy_step="checking the name and the prefix"
 check_name "$name"
 resolve_prefix
 layout
 
 if [ "$action" = stop ]; then
+  deploy_step="taking the deployment down (--stop)"
   undeploy
   exit 0
 fi
+deploy_step="reading the deployment's state"
 prefix_hint=', or deploy this one under another --name'
 require_prefix_of_unit
 
@@ -880,6 +901,7 @@ if [ "$action" = move ]; then
     die "there is no $prev_dir/data/wiki.sqlite to move: the deployment's wiki is not where the deploy keeps it"
 fi
 
+deploy_step="choosing the toolchain's directory"
 user=$(id -un)
 
 # The directory the toolchain is under: --toolchain's, the previous run's,
@@ -1197,6 +1219,7 @@ find_maker() {
 }
 
 if [ "$action" = status ]; then
+  deploy_step="reporting the deployment (--status)"
   if [ ! -f "$state_file" ] && [ ! -f "$unit_file" ]; then
     say "nothing is deployed under the name $name${prefix:+ under $prefix}${prefix:-: a deployment under a prefix is found with --prefix DIR}"
     exit 0
@@ -1307,6 +1330,7 @@ fi
 # WIKI_MAKER, as in the tests, or the one built with its own cabal project.
 # On a machine that has no cabal yet, toolchain/bootstrap.sh maker first
 # installs GHC and cabal under the toolchain's directory and builds it.
+deploy_step="loading the toolchain's environment"
 if [ -z "${WIKI_MAKER:-}" ]; then
   case $opt_system_tools in
     yes) system_tools=yes ;;
@@ -1347,6 +1371,7 @@ if [ -z "${WIKI_MAKER:-}" ]; then
   # bootstrap would leave a toolchain in a directory the maker then
   # refuses to empty.
   if [ -n "$prefix" ] && [ "$toolchain_home" = "$prefix/toolchain" ] && [ -n "$build" ] && [ "$action" = deploy ]; then
+    deploy_step="claiming the prefix $prefix (the directory and its $MARKER)"
     if [ -e "$prefix" ] && [ ! -d "$prefix" ]; then
       die "refusing to install into $prefix: it is not a directory"
     fi
@@ -1361,11 +1386,28 @@ if [ -z "${WIKI_MAKER:-}" ]; then
   fi
   if { [ -n "$build" ] && [ "$action" = deploy ]; } || [ "$action" = move ]; then
     say "installing or checking GHC and cabal, which build the deploy's maker (toolchain/bootstrap.sh maker)${toolchain_home:+, under $toolchain_home}"
-    sh "$ROOT/toolchain/bootstrap.sh" maker ${system_tools:+--system-tools} ${hackage_mirror:+"--hackage-mirror=$hackage_mirror"}
+    deploy_step="installing or checking GHC and cabal (toolchain/bootstrap.sh maker)"
+    # The bootstrap says why it failed. The deploy says too, in its own
+    # words, so that its last line names the command and the log even when
+    # the bootstrap's message scrolled away above a tool's output.
+    bootstrap_status=0
+    sh "$ROOT/toolchain/bootstrap.sh" maker ${system_tools:+--system-tools} ${hackage_mirror:+"--hackage-mirror=$hackage_mirror"} ||
+      bootstrap_status=$?
+    if [ "$bootstrap_status" != 0 ]; then
+      # The line names no option's value: a mirror's URL may carry a
+      # password.
+      printf '%s: installing GHC and cabal failed: toolchain/bootstrap.sh maker ended with status %s; the lines above say why, and its log, if it got as far as writing one, is %s\n' \
+        "$PROG" "$bootstrap_status" "$toolchain_base/.wiki-toolchain/bootstrap.log" >&2
+      spoke=1
+      exit "$bootstrap_status"
+    fi
+    deploy_step="loading the toolchain's environment"
     load_toolchain_env
   fi
 fi
+deploy_step="finding or building the maker"
 find_maker
+deploy_step="starting the maker ($maker)"
 WIKI_DEPLOY_ROOT=$ROOT
 export WIKI_DEPLOY_ROOT
 eval "set -- $deploy_args"

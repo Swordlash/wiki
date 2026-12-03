@@ -2,7 +2,8 @@
 
 -- | The room to write in (WP5.36 of docs/PLAN.md): the sidebar folded away
 -- and kept folded, the Markdown's font made smaller and larger and kept so,
--- the side by side preview scrolled to the block of the cursor's line, and
+-- the side by side preview scrolled to the block of the cursor's line and
+-- spacing the blocks as the page does, and
 -- the preview in a window of its own, which follows the editor of its page
 -- on the channel between the wiki's windows, a presentation's slides
 -- included. The other window is played by
@@ -46,6 +47,7 @@ $( browserJS
      , ("js_choose_filePromise", "wiki_test_choose_file", Safe, [t|JSText -> JSText -> JSText -> JSText -> IO (Promise ())|])
      , ("js_scroll_toPromise", "wiki_test_scroll_to", Safe, [t|Int -> IO (Promise ())|])
      , ("js_box", "wiki_test_box", Safe, [t|JSText -> IO JSText|])
+     , ("js_block_gaps", "wiki_test_block_gaps", Safe, [t|JSText -> IO JSText|])
      , ("js_rect", "wiki_test_rect", Safe, [t|JSText -> IO JSText|])
      , ("js_fit_watches", "wiki_test_fit_watches", Safe, [t|IO Int|])
      ]
@@ -131,6 +133,25 @@ spec m = do
     -- "Show preview" shows the whole page, not the pane beside the text.
     find ui ".editor-show-preview" >>= click
     eventually $ computedStyle ".editor-preview" "overflow-y" `shouldReturn` "visible"
+    unmount ui
+
+  it "spaces a text's blocks in the side by side preview as the page does" $ runPage $ do
+    ui <- start m (Just "user-editor") helloEditor
+    find ui ".editor-side-by-side" >>= click
+    find ui ".editor-preview" >>= shouldBeVisible
+    setMarkdown ui blocks
+    eventually $ find ui ".editor-preview .page-body" >>= textContent >>= (`shouldSatisfy` T.isSuffixOf "Last paragraph.")
+    -- The preview has an empty marker before each block, for following the
+    -- cursor's line; the gaps are those between the blocks themselves.
+    -- They are compared from the first paragraph on, the six gaps of the
+    -- seven blocks after the title: the page shows its byline under the
+    -- title, which the preview has not.
+    inPreview <- textGaps ".editor-preview .page-body"
+    find ui ".editor-save-close" >>= click
+    find ui ".page-view .page-body" >>= textContent >>= (`shouldSatisfy` T.isSuffixOf "Last paragraph.")
+    onPage <- textGaps ".page-view .page-body"
+    length onPage `shouldBe` 6
+    (inPreview, onPage) `shouldSatisfy` \(ps, gs) -> length ps == length gs && and (zipWith (\a b -> abs (a - b) < 0.5) ps gs)
     unmount ui
 
   it "keeps the title on the text's first line, with its # in place, shows it as text, and goes to that line when it is clicked" $ runPage $ do
@@ -355,6 +376,14 @@ spec m = do
     long = T.concat ["## Section " <> show n <> "\n\nSome text of section " <> show n <> ".\n\n" | n <- [1 .. 60 :: Int]]
     -- The same under the page's title line, which the editor keeps.
     titled = "# Hello, world\n\n" <> long
+    -- Eight blocks of different kinds under the title line: paragraphs, a
+    -- list, a heading, code and a box.
+    blocks = "# Hello, world\n\nFirst paragraph.\n\nSecond paragraph:\n- one\n- two\n\n## A heading\n\n```\ncode\n```\n\n> [!NOTE]\n> In a box.\n\nLast paragraph.\n"
+    -- The gaps between the successive blocks of rendered Markdown
+    -- ('wiki_test_block_gaps'), the last six: those between the seven
+    -- blocks of 'blocks' after its title.
+    textGaps :: Text -> PageM s [Double]
+    textGaps selector = reverse . take 6 . reverse . mapMaybe (readMaybe . T.unpack) . T.words . fromJSText <$> unsafeIOToPageM (js_block_gaps (toJSText selector))
     heardAll :: PageM s [Value]
     heardAll =
       unsafeIOToPageM (fromJSText <$> js_live_heard_all) <&> \raw -> case decodeStrict (encodeUtf8 raw) of

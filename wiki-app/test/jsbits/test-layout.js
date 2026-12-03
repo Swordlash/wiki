@@ -31,6 +31,34 @@ function wiki_test_rect(selector) {
   return box.left + " " + box.top + " " + box.right + " " + box.bottom;
 }
 
+// The space between two blocks one above the other, in pixels: from the
+// bottom of the first element the first selector finds to the top of the
+// first element the second finds (Test.Browser.Spoilers and
+// Test.Browser.Slides: the gap above a list after a paragraph). NaN when
+// either is missing.
+function wiki_test_gap(above, below) {
+  const upper = document.querySelector(above);
+  const lower = document.querySelector(below);
+  if (!upper || !lower) return NaN;
+  return lower.getBoundingClientRect().top - upper.getBoundingClientRect().bottom;
+}
+
+// The gaps between the successive blocks in the first element a selector
+// finds, in pixels, from each block's bottom to the next one's top, joined
+// by spaces (Test.Browser.Workspace: the preview's against the page's). The
+// empty markers of source lines in a preview (.source-line) are no blocks.
+// "" when nothing is found.
+function wiki_test_block_gaps(selector) {
+  const element = document.querySelector(selector);
+  if (!element) return "";
+  const blocks = Array.from(element.children).filter((child) => !child.classList.contains("source-line"));
+  const gaps = [];
+  for (let i = 1; i < blocks.length; i++) {
+    gaps.push(blocks[i].getBoundingClientRect().top - blocks[i - 1].getBoundingClientRect().bottom);
+  }
+  return gaps.join(" ");
+}
+
 // Whether the first element a selector finds is the one drawn on top all
 // over its box, as a reader sees it: at its centre and 4 pixels in from
 // each of its corners, inside a rounded border of up to 6 pixels' radius

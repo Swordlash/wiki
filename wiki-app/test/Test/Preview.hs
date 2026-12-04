@@ -9,18 +9,71 @@
 -- second in the browser (c6f0ae82). The browser example that held that by
 -- a bound in milliseconds failed on a slow machine; the parse is pure, so
 -- its cost is held here instead.
+--
+-- Then the real component on the in-memory DOM ("Test.Harness.MemDom"):
+-- the element around a presentation's cards carries the deck's classes,
+-- the size of its text among them, for each text and in both of the
+-- editor's ways of showing it (WP5.147).
 module Test.Preview (spec) where
 
 import Data.Set qualified as Set
 import Data.Text qualified as T
-import Protolude
+import Halogen.Router qualified as Router
+import Halogen.VDom.DOM.Monad (MemDOM, runMemDOM)
+import Halogen.VDom.DOM.Monad.Native qualified as N
+import Protolude hiding (find)
 import System.Mem (getAllocationCounter, setAllocationCounter)
+import Test.Harness.MemDom (find, setInput, settle, viewContext, withView)
 import Test.Hspec
+import Wiki.App.Backend (MonadWiki (..))
+import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
+import Wiki.App.Demo (demoNow, demoState)
+import Wiki.App.Route (Route (..), route)
+import Wiki.App.View.Body (Place (..))
 import Wiki.App.View.Preview (Parsed (..), parse, reparsed)
+import Wiki.App.View.Preview qualified as Preview
 import Wiki.Core.Slides (Deck (..))
+import Wiki.Core.Slug (mkSlug)
+import Wiki.Core.Space (Space (..))
 
 spec :: Spec
-spec = describe "Wiki.App.View.Preview's parse of its draft" $ do
+spec = do
+  parsing
+  mounted
+
+mounted :: Spec
+mounted = describe "Wiki.App.View.Preview, mounted on the in-memory DOM" $
+  it "puts the deck's size of text on the element around its cards, for each text, slide by slide and whole" $ do
+    wiki <- newMemWiki (demoState demoNow)
+    let run :: MemWiki MemDOM a -> MemDOM a
+        run = runMemWiki wiki
+        orPanic = either (panic . show) identity
+        slugs = mapMaybe (rightToMaybe . mkSlug)
+    router <- runMemDOM (run (Router.newRouter "/" Unknown route))
+    (docs, ps) <- runMemDOM . run $ do
+      docs <- orPanic <$> getSpace (slugs ["docs"])
+      ps <- orPanic <$> listPages docs.id
+      pure (docs, ps)
+    let readerContext = viewContext router 0
+        place = Place {context = readerContext, space = docs, pages = ps, path = slugs ["deck"], attachments = [], urls = mempty, downloads = mempty, frames = mempty, people = mempty}
+        -- The editor's pane: it measures its cards.
+        inputOf shown body = Preview.Input {place, title = "Deck", body, titled = False, slides = Just shown, measureFits = True}
+        deckIn size = "[[!style]]{theme=dark" <> size <> "}\n\n## One\n\nText.\n\n## Two\n"
+        -- The classes of the element around the cards.
+        classes view = fmap T.words . join <$> (find view ".slides-preview" >>= traverse (N.attribute "class"))
+    withView run Preview.component (inputOf Preview.WholeDeck (deckIn " size=small")) $ \view -> do
+      settle view
+      cs <- classes view
+      cs `shouldSatisfy` maybe False (\c -> all (`elem` c) ["slides-theme-dark", "slides-wide", "slides-size-small"])
+      for_ [(Preview.SlideAt 1, " size=large", "slides-size-large"), (Preview.WholeDeck, " size=Large", "slides-size-large"), (Preview.SlideAt 0, "", "slides-size-normal"), (Preview.SlideAt 0, " size=huge", "slides-size-normal"), (Preview.WholeDeck, " size=small", "slides-size-small")] $ \(shown, size, wanted) -> do
+        setInput view (inputOf shown (deckIn size))
+        settle view
+        cs' <- classes view
+        (size, fmap (filter ("slides-size-" `T.isPrefixOf`)) cs') `shouldBe` (size, Just [wanted])
+    Router.stop router
+
+parsing :: Spec
+parsing = describe "Wiki.App.View.Preview's parse of its draft" $ do
   it "keeps its parse of a long deck when only another slide is shown, and parses a new text once" $ do
     let kept = parse longDeck
         typed = longDeck <> "\nOne more line."

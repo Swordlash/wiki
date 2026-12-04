@@ -17,9 +17,11 @@
 -- * PDF, made by pandoc's LaTeX writer and @xelatex@, through pandoc's own
 --   PDF path in a temporary directory it removes afterwards;
 -- * for a presentation ("Wiki.Core.PageKind", "Wiki.Core.Slides"): PowerPoint, and Beamer's LaTeX or its
---   PDF. The deck's aspect ratio becomes Beamer's @aspectratio@, and its
---   theme a Beamer theme ('beamerLook'). PowerPoint gets pandoc's own
---   reference presentation, which is 16:9, whatever the deck says.
+--   PDF. The deck's aspect ratio becomes Beamer's @aspectratio@, its
+--   theme a Beamer theme, and the size of its text the class's size in
+--   points ('beamerLook'). PowerPoint gets pandoc's own reference
+--   presentation, which is 16:9 and of one size of text, whatever the
+--   deck says.
 --
 -- A space is one document of its pages in its order, under a title page
 -- (its name, its description, when it was exported) and a table of
@@ -93,6 +95,7 @@ module Wiki.Server.Export
     -- * Writing
   , writeDocument
   , beamerLook
+  , beamerPoints
   )
 where
 
@@ -135,7 +138,7 @@ import Wiki.Core.Math (Macros (..), spaceMacros)
 import Wiki.Core.Order (ChildOrder (..))
 import Wiki.Core.Page (Page (..), pageNumber, pageTreeOrder, summaryOf)
 import Wiki.Core.PageKind (isPresentation)
-import Wiki.Core.Slides (Aspect (..), Deck (..), DeckOptions (..), Theme (..), deckOf)
+import Wiki.Core.Slides (Aspect (..), Deck (..), DeckOptions (..), TextSize (..), Theme (..), deckOf)
 import Wiki.Core.Slug (Slug)
 import Wiki.Core.Space (Space (..), rootPage)
 import Wiki.Core.Url (Url (..))
@@ -571,14 +574,17 @@ withDate :: UTCTime -> P.Pandoc -> P.Pandoc
 withDate now (P.Pandoc (P.Meta meta) bs) =
   P.Pandoc (P.Meta (Map.insert "date" (P.MetaInlines (B.toList (B.text (T.strip (toS (formatTime defaultTimeLocale "%e %B %Y" now)))))) meta)) bs
 
--- | A deck's look in Beamer: its aspect ratio, and a theme close to the
--- wiki's. The wiki's @beamer@ look, a title bar and a footer with the
--- title and the slide number, is Beamer's Madrid; @light@ is Beamer's plain
--- default; @dark@ is the default theme, light on dark.
+-- | A deck's look in Beamer: its aspect ratio, a theme close to the
+-- wiki's, and the size of its text. The wiki's @beamer@ look, a title bar
+-- and a footer with the title and the slide number, is Beamer's Madrid;
+-- @light@ is Beamer's plain default; @dark@ is the default theme, light on
+-- dark. The size is the class's own ('beamerPoints'), which scales every
+-- text of a slide together, as the browser's factor does.
 beamerLook :: DeckOptions -> [(Text, P.MetaValue)]
 beamerLook o =
   [ ("aspectratio", P.MetaString (case o.aspect of Wide -> "169"; Standard -> "43"))
   ]
+    <> [("fontsize", P.MetaString points) | Just points <- [beamerPoints o.size]]
     <> case o.theme of
       Beamer -> [("theme", P.MetaString "Madrid")]
       Light -> []
@@ -594,6 +600,25 @@ beamerLook o =
               ]
           )
         ]
+
+-- | The document class's size in points for a size of a deck's text, the
+-- option pandoc's template writes as @\\documentclass[…]{beamer}@. None
+-- for the normal size: the class's own default, 11pt, which every deck
+-- had before the size existed, so that its LaTeX is the same as then.
+-- Beamer offers 8, 9, 10, 11, 12, 14, 17 and 20pt. The browser's factors
+-- of the normal size (@web/style.css@, @--slide-text-factor@) are 9/11
+-- and 12/11 to match these two. Measured on a 16:9 slide of filler text,
+-- 9pt holds 1.63 times what 11pt holds and the browser's small 1.55
+-- times its normal; 12pt holds 0.88 times and the browser's large 0.77
+-- times. So a slide that fits in the browser at a size fits in the PDF at
+-- that size too. 10pt (1.35 times) would have cut in the PDF what the
+-- browser's small showed whole (WP5.147 of docs/PLAN.md). PowerPoint
+-- keeps the option only as a property of its file.
+beamerPoints :: TextSize -> Maybe Text
+beamerPoints = \case
+  SmallText -> Just "9pt"
+  NormalText -> Nothing
+  LargeText -> Just "12pt"
 
 -- | Write a document in a format, with its images from the media bag, and
 -- with a table of contents when asked. What pandoc or TeX could not make

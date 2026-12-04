@@ -37,11 +37,12 @@
 -- theirs.
 --
 -- The deck's look is set once, at the top level of the page, by the line
--- @[[!style]]{theme=dark aspect=4:3}@ (themes: @beamer@, the default,
--- @light@ and @dark@; aspects: @16:9@, the default, and @4:3@), an empty
--- box of the class 'styleClass'. It shows nothing, on the page or on a
--- slide. The first one counts; the editor warns of any other
--- ("Wiki.Core.Markdown.Problems").
+-- @[[!style]]{theme=dark aspect=4:3 size=small}@ (themes: @beamer@, the
+-- default, @light@ and @dark@; aspects: @16:9@, the default, and @4:3@;
+-- sizes of the text: @small@, @normal@, the default, and @large@), an
+-- empty box of the class 'styleClass'. It shows nothing, on the page or on
+-- a slide. The first one counts; the editor warns of any other, and of a
+-- size it does not know ("Wiki.Core.Markdown.Problems").
 --
 -- Steps are counted as Beamer counts them, so that a Beamer PDF has one
 -- page for each step the browser shows. Each block is shown from the step
@@ -109,9 +110,12 @@ module Wiki.Core.Slides
   , DeckOptions (..)
   , Theme (..)
   , Aspect (..)
+  , TextSize (..)
   , defaultDeckOptions
   , themeName
   , aspectName
+  , sizeName
+  , unknownOptions
 
     -- * Rendering
   , RenderedSlide (..)
@@ -181,10 +185,12 @@ data SlideTitle = SlideTitle
   }
   deriving stock (Eq, Show)
 
--- | 'DeckOptions': how a deck is shown, its theme and its slides' aspect ratio.
+-- | 'DeckOptions': how a deck is shown: its theme, its slides' aspect
+-- ratio and the size of their text.
 data DeckOptions = DeckOptions
   { theme :: Theme
   , aspect :: Aspect
+  , size :: TextSize
   }
   deriving stock (Eq, Show)
 
@@ -207,8 +213,19 @@ data Aspect
     Standard
   deriving stock (Eq, Show, Enum, Bounded)
 
+-- | 'TextSize': the size of a deck's text, the same on every slide. In
+-- the browser it is a factor of every font size on a slide; in Beamer's
+-- PDF it is the document class's size in points (WP5.147 of
+-- docs/PLAN.md).
+data TextSize
+  = SmallText
+  | -- | The size every deck had before the attribute existed. The default.
+    NormalText
+  | LargeText
+  deriving stock (Eq, Show, Enum, Bounded)
+
 defaultDeckOptions :: DeckOptions
-defaultDeckOptions = DeckOptions {theme = Beamer, aspect = Wide}
+defaultDeckOptions = DeckOptions {theme = Beamer, aspect = Wide, size = NormalText}
 
 -- | A theme's name, as written in the @theme@ attribute and at the end of
 -- the stylesheet's class.
@@ -223,6 +240,14 @@ aspectName :: Aspect -> Text
 aspectName = \case
   Wide -> "16:9"
   Standard -> "4:3"
+
+-- | A size's name, as written in the @size@ attribute and at the end of
+-- the stylesheet's class (@slides-size-…@).
+sizeName :: TextSize -> Text
+sizeName = \case
+  SmallText -> "small"
+  NormalText -> "normal"
+  LargeText -> "large"
 
 -- | The page's blocks as a deck.
 deckOf :: [Block] -> Deck
@@ -322,10 +347,27 @@ optionsOf attrs =
   DeckOptions
     { theme = fromMaybe defaultDeckOptions.theme (named themeName =<< attribute "theme" attrs)
     , aspect = fromMaybe defaultDeckOptions.aspect (named aspectName . T.replace "/" ":" =<< attribute "aspect" attrs)
+    , size = fromMaybe defaultDeckOptions.size (named sizeName =<< attribute "size" attrs)
     }
-  where
-    named :: (Enum a, Bounded a) => (a -> Text) -> Text -> Maybe a
-    named name value = find (\a -> name a == T.toLower (T.strip value)) [minBound .. maxBound]
+
+-- | The value an option's attribute names, if it names one: its name
+-- ('themeName', 'sizeName') in any case, with spaces around it.
+named :: (Enum a, Bounded a) => (a -> Text) -> Text -> Maybe a
+named name value = find (\a -> name a == T.toLower (T.strip value)) [minBound .. maxBound]
+
+-- | The attributes of @[[!style]]@ whose value names nothing, which the
+-- editor warns of: each with its key, the value as written, the names it
+-- takes and the default's name, which the slides show instead. Only the
+-- size is checked. A theme or an aspect this program does not know falls
+-- back to the default without a word, as it did before the size existed.
+-- The check reads a value as 'optionsOf' does ('named'), so that the
+-- warning and the slides never disagree.
+unknownOptions :: Attributes -> [(Text, Text, [Text], Text)]
+unknownOptions attrs =
+  [ ("size", value, map sizeName [minBound .. maxBound], sizeName defaultDeckOptions.size)
+  | Just value <- [attribute "size" attrs]
+  , isNothing (named sizeName value)
+  ]
 
 -- | Each footnote placed at the end of the first slide that refers to it,
 -- and the footnotes no slide refers to at the end of the last slide.

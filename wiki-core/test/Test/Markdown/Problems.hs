@@ -172,6 +172,20 @@ spec = describe "Wiki.Core.Markdown.Problems" $ do
     it "warns in a presentation of a look after the first, and of one not at the top level" $
       map (\(l, _, m) -> (l, T.take 17 m)) (warned Presentation "[[!style]]{theme=dark}\n\n[[!style]]{theme=light}\n\n> [[!style]]\n")
         `shouldBe` [(3, "Only the first [["), (5, "[[!style]] is rea")]
+    it "warns in a presentation of a size the look that is read does not know, on its line" $ do
+      warned Presentation "# T\n\n[[!style]]{theme=dark size=huge}\n\n## One\n"
+        `shouldBe` [(3, Warning, "“huge” is not a size of [[!style]], which is small, normal or large: the slides keep the default, normal")]
+      -- Each known size, in any case, and none at all: nothing.
+      for_ ["small", "normal", "large", "Large"] $ \name ->
+        warned Presentation ("[[!style]]{size=" <> name <> "}\n\n## One\n") `shouldBe` []
+      warned Presentation "[[!style]]{theme=dark}\n" `shouldBe` []
+      -- A theme or an aspect it does not know falls back without a word, as before.
+      warned Presentation "[[!style]]{theme=madrid aspect=21:9}\n" `shouldBe` []
+      -- A look that is not read is warned of as such, not for its size.
+      map (\(l, _, m) -> (l, T.take 17 m)) (warned Presentation "[[!style]]{size=small}\n\n[[!style]]{size=huge}\n")
+        `shouldBe` [(3, "Only the first [[")]
+      -- In a document the look is warned of as doing nothing, its size with it.
+      map (\(l, _, m) -> (l, T.take 17 m)) (warned Document "[[!style]]{size=huge}\n") `shouldBe` [(1, "[[!style]] sets a")]
     it "reads the look after a heading spoiler as the slides read it: applied, so not warned of" $ do
       let source = "# [[!spoiler]] Title\n\n[[!style]]{theme=dark}\n\n## One\n"
       warned Presentation source `shouldBe` []

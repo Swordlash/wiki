@@ -103,7 +103,7 @@ import Wiki.App.View.Common
 import Wiki.Core.Markdown (parseMarkdown)
 import Wiki.Core.Page (Page (attachments, body, kind, title), PageSummary)
 import Wiki.Core.PageKind (isPresentation)
-import Wiki.Core.Slides (Aspect (..), Deck (..), DeckOptions (..), Fit (..), RenderedSlide (..), Slide (..), SlideTitle (..), deckOf, fitName, showingStep, themeName)
+import Wiki.Core.Slides (Aspect (..), Deck (..), DeckOptions (..), Fit (..), RenderedSlide (..), Slide (..), SlideTitle (..), deckOf, fitName, showingStep, sizeName, themeName)
 import Wiki.Core.Slug (Slug)
 import Wiki.Core.Space (Space (id))
 import Wiki.Core.Version (Author)
@@ -593,13 +593,19 @@ fitTitle = \case
   Tight -> "May be cut slightly: less than half a line to spare, or up to a line beyond the slide"
   Overflowing -> "Cut: more than a line beyond the slide"
 
--- | A deck's classes: its theme and its shape, which set the colours and
--- the shape of its slides.
+-- | A deck's classes: its theme, its shape and the size of its text,
+-- which set the colours, the shape and the font sizes of its slides. Every
+-- place a deck is drawn (the slides view, the editor's preview, a viewer
+-- in a page) puts them on the element around its slides.
 deckClasses :: Deck -> Text
 deckClasses deck =
-  "slides-theme-" <> themeName deck.options.theme <> " " <> case deck.options.aspect of
-    Wide -> "slides-wide"
-    Standard -> "slides-standard"
+  T.unwords
+    [ "slides-theme-" <> themeName deck.options.theme
+    , case deck.options.aspect of
+        Wide -> "slides-wide"
+        Standard -> "slides-standard"
+    , "slides-size-" <> sizeName deck.options.size
+    ]
 
 -- | A slide's number out of the total, as the footer and the controls
 -- write it.

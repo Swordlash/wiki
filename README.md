@@ -492,10 +492,10 @@ A list between `[[!incremental]]` and `[[/incremental]]`, or after a line `{.inc
 A `[[!style]]` line at the top level of the page says how the slides look:
 
 ```markdown
-[[!style]]{theme=dark aspect=4:3}
+[[!style]]{theme=dark aspect=4:3 size=small}
 ```
 
-Themes are `beamer` (the default), `light` and `dark`; slides are `16:9` (the default) or `4:3`.
+Themes are `beamer` (the default), `light` and `dark`; slides are `16:9` (the default) or `4:3`. The text of every slide, and of the PDF, is `small`, `normal` (the default) or `large`.
 
 [^steps]: A footnote is shown from the step of the text that refers to it: this one from the first, a footnote after a pause with what follows the pause.
 ````
@@ -508,7 +508,8 @@ It is [these nine slides](https://swordlash.github.io/wiki/s/docs/p/markdown-gui
   nothing in its text makes it one. A `[[!style]]` line says how the deck
   looks and shows nothing itself: `theme=beamer` (the default: a title bar,
   and a footer with the page's title and the slide's number), `light` or
-  `dark`, and `aspect=16:9` (the default) or `4:3`.
+  `dark`, `aspect=16:9` (the default) or `4:3`, and `size=normal` (the
+  default), `small` or `large` for the text of every slide.
 - **Slides.** Each `##` heading of the page's top level starts a slide and is
   its title, and each `#` heading a title slide; a heading inside a list, a
   quotation or a box, and a `###` heading, is a heading on its slide, and a

@@ -615,3 +615,34 @@ function wiki_test_fit_watches() {
 function wiki_test_deck_watches() {
   return globalThis.wikiDeckWatching?.() ?? 0;
 }
+
+// How a card of the editor's preview is laid out, by the slide's number:
+// the font sizes of its title, its body, its footer and the first inline
+// code in its body, and the slide's own box, in CSS pixels of the card's
+// 1024-pixel layout, which the card's scale to the pane does not change.
+// "null" when there is no such card.
+function wiki_test_card_sizes(n) {
+  const slide = document.querySelector(`.editor-preview .slide-frame[data-slide="${n}"] .slide`);
+  if (!slide) return "null";
+  const font = (selector) => parseFloat(getComputedStyle(slide.querySelector(selector)).fontSize);
+  return JSON.stringify({
+    title: font(".slide-title"),
+    body: font(".slide-body"),
+    footer: font(".slide-footer"),
+    code: font(".slide-body code"),
+    width: slide.offsetWidth,
+    height: slide.offsetHeight,
+  });
+}
+
+// The listing that scrolls (a fence with rows=N) on a card of the editor's
+// preview, by the slide's number: its font size, and how many of its own
+// lines its box shows (its height inside the padding over its line
+// height). "null" when the card has none.
+function wiki_test_card_listing(n) {
+  const listing = document.querySelector(`.editor-preview .slide-frame[data-slide="${n}"] .slide pre.code-scroll`);
+  if (!listing) return "null";
+  const style = getComputedStyle(listing);
+  const room = listing.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+  return JSON.stringify({ font: parseFloat(style.fontSize), lines: room / parseFloat(style.lineHeight) });
+}

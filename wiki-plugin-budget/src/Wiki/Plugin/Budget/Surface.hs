@@ -103,7 +103,7 @@
 --
 -- Changing the settings is done in the editor. With the plugin off, "New
 -- page" offers no budget, and a sheet's page is shown as a document.
-module Wiki.App.Plugin.Budget
+module Wiki.Plugin.Budget.Surface
   ( budget
   , budgetId
   , expenseWrite

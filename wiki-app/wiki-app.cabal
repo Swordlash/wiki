@@ -115,7 +115,6 @@ library
       Wiki.App.Plugin.Assistant.Options
       Wiki.App.Plugin.Assistant.Panel
       Wiki.App.Plugin.Assistant.Settings
-      Wiki.App.Plugin.Budget
       Wiki.App.Plugin.Calendar
       Wiki.App.Plugin.Calendar.Brief
       Wiki.App.Plugin.Calendar.Brief.Machine

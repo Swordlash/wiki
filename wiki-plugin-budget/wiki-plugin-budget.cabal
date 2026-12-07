@@ -1,7 +1,7 @@
 cabal-version:      3.0
 name:               wiki-plugin-budget
 version:            0.1.0.0
-synopsis:           The budget plugin's pure part: a budget's written format, its sums, and its sheet's machine
+synopsis:           The budget plugin: a budget's written format, its sums, its sheet's machine and its surface
 license:            MIT
 license-file:       LICENSE
 author:             Mateusz Goślinowski
@@ -47,12 +47,15 @@ common shared
       RequiredTypeArguments
       ExplicitNamespaces
 
--- The plugin "budget" without its surface (WP5.143 of docs/PLAN.md): the
--- written format of a budget's sheet and months, the amounts, the sums, and
--- the machine of a sheet's reads and writes. The surface, which needs the
--- plugins' interface, is still in wiki-app (Wiki.App.Plugin.Budget). Of the
--- repository's packages this depends on wiki-core alone
--- (wiki-app's Test.PluginImports checks it).
+-- The plugin "budget" (WP5.143 of docs/PLAN.md): the written format of a
+-- budget's sheet and months, the amounts, the sums, the machine of a
+-- sheet's reads and writes, and the sheet's surface, a Halogen component
+-- (Wiki.Plugin.Budget.Surface). Of the repository's packages this depends
+-- on wiki-core and the plugins' interface (wiki-plugin-api, its main
+-- library, never wiki-plugin-api:host) alone; wiki-app's
+-- Test.PluginImports checks it. The surface's tests that mount it in the
+-- host (Test.BudgetDom, Test.BudgetLeaveDom) are in wiki-app-test, which
+-- has the host and the in-memory DOM's harness.
 library
   import:           shared
   hs-source-dirs:   src
@@ -61,13 +64,29 @@ library
       Wiki.Plugin.Budget.Format
       Wiki.Plugin.Budget.Machine
       Wiki.Plugin.Budget.Sums
+      Wiki.Plugin.Budget.Surface
   build-depends:
       base,
       containers,
       protolude,
+      row-types,
       text,
       time,
-      wiki-core
+      haskell-halogen-core,
+      haskell-halogen-jsbits,
+      haskell-halogen-th,
+      wiki-core,
+      wiki-plugin-api
+
+  -- The surface is written as HTML through haskell-halogen-th's hh
+  -- quoter, as wiki-app's views are. Natively its plugin expands each
+  -- quote as the module is parsed, so that an error inside one is
+  -- reported at its line and column; a plugin cannot run in the
+  -- WebAssembly cross compiler, where the quoter itself does the same
+  -- work.
+  if !arch(wasm32)
+    build-depends: haskell-halogen-th-plugin
+    ghc-options:   -fplugin=Halogen.TH.Plugin
 
 -- The pure tests: the format, the amounts, the sums, and the budget's two
 -- built-in templates (which are wiki-core's). Runs natively, and under Node

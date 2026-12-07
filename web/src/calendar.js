@@ -1,6 +1,6 @@
 // A calendar's month (WP5.93 of docs/PLAN.md): FullCalendar's month view,
 // in an element the calendar's page (the plugin "calendar",
-// Wiki.App.Plugin.Calendar) holds by ref and never looks inside, and beside
+// Wiki.Plugin.Calendar.Surface) holds by ref and never looks inside, and beside
 // it, chosen in its toolbar, a week of five days (Monday to Friday), a week
 // of seven and a day, FullCalendar's time grid. It always opens on the
 // month. It is read-only: FullCalendar's interaction plugin is not bundled,
@@ -95,7 +95,7 @@ const oneDateRead = (node, linked) => {
 };
 
 // The name the page gives a view of FullCalendar's, in the range the month
-// tells it (Wiki.App.Plugin.Calendar.Island's shownRange): the month, the
+// tells it (Wiki.Plugin.Calendar.Island's shownRange): the month, the
 // week of five days (Monday to Friday), the week of seven, and the day.
 const viewNames = { dayGridMonth: "month", timeGridWorkWeek: "work-week", timeGridWeek: "week", timeGridDay: "day" };
 
@@ -268,7 +268,7 @@ const toldOf = (given) => (Array.isArray(given) ? { range: null, older: true, en
 // range as `wiki-calendar-range` names it: "week 2026-11-23 2026-11-30"),
 // and are those that range shows: which entries a view shows (in the month
 // the highlighted ones only) is the page's to decide
-// (Wiki.App.Plugin.Calendar.Machine's shownIn), and the month draws what it
+// (Wiki.Plugin.Calendar.Machine's shownIn), and the month draws what it
 // is told. After the reader pages or changes the view, the month draws the
 // entries it has until the page tells it those of the new range; in
 // another view than theirs, none. `data-entries` and `data-view` are there

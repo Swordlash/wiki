@@ -1,6 +1,7 @@
 packages:
   wiki-core
   wiki-plugin-budget
+  wiki-plugin-calendar
   wiki-api
   wiki-plugin-api
   wiki-app
@@ -43,6 +44,8 @@ index-state: 2026-11-09T00:00:00Z
 package wiki-core
   optimization: False
 package wiki-plugin-budget
+  optimization: False
+package wiki-plugin-calendar
   optimization: False
 package wiki-api
   optimization: False

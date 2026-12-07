@@ -18,8 +18,6 @@ import Test.Hspec
 import Test.QuickCheck
 import Wiki.Api.Plugins (PluginChoice (..), PluginState (..), Plugins (..), noPlugins)
 import Wiki.App.Plugin.Assistant.Agent (buttonsOf)
-import Wiki.App.Plugin.Calendar (dayName, days, marked)
-import Wiki.App.Plugin.Calendar.Island (Marked (..))
 import Wiki.App.Plugin.Errors (errors, islandFailures)
 import Wiki.App.Plugin.Registry (Contributed (..), builtinIds, contributed, isOn, manifests, onAmong, optionsOf, plugins)
 import Wiki.App.Route (Route (..), route)
@@ -31,6 +29,8 @@ import Wiki.Core.Page (PageSummary (..))
 import Wiki.Core.PageKind (PageKind (..), budgetKind, calendarKind, knownKinds)
 import Wiki.Core.Slug (mkSlug)
 import Wiki.Plugin (AgentButton (..), Child (..), Diagnostics (..), Drawn (..), Face (..), KindView (..), Manifest (..), PageText, Plugin (..), PluginId (..), builtin)
+import Wiki.Plugin.Calendar.Island (Marked (..))
+import Wiki.Plugin.Calendar.Surface (dayName, days, marked)
 import Wiki.Plugin.Internal.Link (linkTo)
 
 -- | A plugin of the tests, whose diagnostics are one warning naming it.

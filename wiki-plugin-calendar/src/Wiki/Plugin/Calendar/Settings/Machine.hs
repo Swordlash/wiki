@@ -1,4 +1,4 @@
--- | The calendar's options ("Wiki.App.Plugin.Calendar.Settings") as a
+-- | The calendar's options ("Wiki.Plugin.Calendar.Settings") as a
 -- machine: a pure 'step' over 'Event's, which the surface runs and whose
 -- 'Effect's it carries out. Nothing of Halogen is imported here, so the
 -- rules are tested over any order of events and answers
@@ -30,7 +30,7 @@
 -- * Another reader: the press under way and the rows go in the step that
 --   takes the new input; the asks out stay counted until they answer, and
 --   their answers change nothing.
-module Wiki.App.Plugin.Calendar.Settings.Machine
+module Wiki.Plugin.Calendar.Settings.Machine
   ( -- * The model
     Model (..)
   , Input (..)
@@ -48,8 +48,8 @@ module Wiki.App.Plugin.Calendar.Settings.Machine
 where
 
 import Protolude
-import Wiki.App.Plugin.Calendar.Options (maxSubscriptions, tooMany)
 import Wiki.Core.Id (PageId, SpaceId)
+import Wiki.Plugin.Calendar.Options (maxSubscriptions, tooMany)
 
 -- | 'Ticket' is the number of one ask: its answer comes back with it.
 newtype Ticket = Ticket Int
@@ -58,7 +58,7 @@ newtype Ticket = Ticket Int
 -- | 'Input' is what the surface tells the machine of its input: the
 -- reader's session, whether a user is signed in, the calendars subscribed
 -- to (each with its space), whether the reader's personal space is enabled
--- ('Wiki.App.Plugin.Personal' given), whether the page has settled,
+-- ('Wiki.Plugin.Personal' given), whether the page has settled,
 -- whether an edit of the options is being written, and whether the
 -- reader's settings are read.
 data Input = Input

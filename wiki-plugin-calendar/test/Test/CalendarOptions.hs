@@ -1,4 +1,4 @@
--- | The calendar's options for a reader ("Wiki.App.Plugin.Calendar.Options"):
+-- | The calendar's options for a reader ("Wiki.Plugin.Calendar.Options"):
 -- the subscriptions read back as they were written, every other key and
 -- every entry the calendar cannot read kept, a page listed once, at most
 -- fifty, and a subscription taken back giving the options as they were.
@@ -11,8 +11,8 @@ import Protolude
 import Test.Hspec
 import Test.Hspec.QuickCheck (prop)
 import Test.QuickCheck
-import Wiki.App.Plugin.Calendar.Options
 import Wiki.Core.Id (PageId (..), SpaceId (..))
+import Wiki.Plugin.Calendar.Options
 
 -- | A subscription to one of a few pages, so that the same page comes
 -- again, in one of two spaces.
@@ -68,7 +68,7 @@ withoutEmpty = \case
   other -> other
 
 spec :: Spec
-spec = describe "Wiki.App.Plugin.Calendar.Options" $ do
+spec = describe "Wiki.Plugin.Calendar.Options" $ do
   prop "reads back the subscriptions written, each page once, in the order subscribed" $
     forAll (listOf genSubscription) $ \ss ->
       let written = foldl' (\o s -> either (const o) identity (subscribe s o)) Nothing ss

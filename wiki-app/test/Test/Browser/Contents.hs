@@ -36,7 +36,6 @@ import Wiki.App.Backend.Mem (newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Islands (MonadIslands)
-import Wiki.App.Plugin.Calendar (calendar)
 import Wiki.App.Route (Route (..))
 import Wiki.Core.Id (UserId (..))
 import Wiki.Core.Page (Page (body, id, kind, space, template, title, updatedAt), PageSummary (id, parent, slug, title, updatedAt))
@@ -45,6 +44,7 @@ import Wiki.Core.Space (Space (id))
 import Wiki.Core.Version (VersionsQuery (..))
 import Wiki.Plugin (Child (..), KindInput (..), KindOutput, KindView (..), PageText (..), Plugin (..))
 import Wiki.Plugin qualified as Plugin
+import Wiki.Plugin.Calendar.Surface (calendar)
 import Wiki.Plugin.Internal.Link qualified as Link
 
 -- Where things are in the window (test/jsbits/test-layout.js); a

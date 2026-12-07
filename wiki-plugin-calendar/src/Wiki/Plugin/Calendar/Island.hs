@@ -29,7 +29,7 @@
 --
 -- Natively there is no browser: 'showMonth' and 'dropMonth' do nothing,
 -- and a native test dispatches the events itself, made from JSON.
-module Wiki.App.Plugin.Calendar.Island
+module Wiki.Plugin.Calendar.Island
   ( showMonth
   , showEntries
   , dropMonth
@@ -55,8 +55,8 @@ import Protolude
 import Web.DOM.Internal.Types (Element (..))
 import Web.Event.CustomEvent (CustomEvent (..))
 import Web.Event.Event (Event (..))
-import Wiki.App.Plugin.Calendar.Machine (Entry (..), Range (..), View (..))
 import Wiki.Core.Markdown.Day (EntryTime (..))
+import Wiki.Plugin.Calendar.Machine (Entry (..), Range (..), View (..))
 
 $( browserJS
      ["jsbits/calendar.js"]
@@ -85,8 +85,8 @@ showMonth host days = liftIO (js_show host (toJSText (decodeUtf8 (BSL.toStrict (
 -- end ("09:30", or null), its label, whether it is highlighted, its task
 -- box (null, false for to do, true for done), and whether it is a missed
 -- task. The month draws them as they are: which entries a view shows is
--- the machine's to decide ("Wiki.App.Plugin.Calendar.Machine"'s
--- 'Wiki.App.Plugin.Calendar.Machine.shownIn'). Once it has drawn them for
+-- the machine's to decide ("Wiki.Plugin.Calendar.Machine"'s
+-- 'Wiki.Plugin.Calendar.Machine.shownIn'). Once it has drawn them for
 -- the range it shows, it says so (its @data-entries@ and @data-view@
 -- attributes). Before
 -- the month is drawn they are kept for it. It returns at once: call it in
@@ -128,7 +128,7 @@ entryJson e =
     clock = toS . formatTime defaultTimeLocale "%H:%M"
 
 -- | 'Marked' is a day the month marks as having a page: its date, the
--- address of its page ('Wiki.App.Plugin.linkAddress'), and its name in
+-- address of its page ('Wiki.Plugin.linkAddress'), and its name in
 -- words, which names the link for a screen reader.
 data Marked = Marked
   { day :: Day

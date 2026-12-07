@@ -35,13 +35,13 @@ import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..), pluginOptionsReadIn, setPluginOptionsIn)
 import Wiki.App.Backend.Plugins (MonadPlugins (..), anotherAccount, changedElsewhere, editAttempts, editPluginOptions)
 import Wiki.App.Demo (demoNow, demoState)
-import Wiki.App.Plugin.Calendar.Options (Subscription (..), isSubscribed, subscribe, subscriptions, unsubscribe)
 import Wiki.App.View.Plugins.Machine
 import Wiki.Core.Id
   ( PageId (..)
   , SpaceId (..)
   , UserId (..)
   )
+import Wiki.Plugin.Calendar.Options (Subscription (..), isSubscribed, subscribe, subscriptions, unsubscribe)
 
 calendarId :: PluginId
 calendarId = PluginId "calendar"

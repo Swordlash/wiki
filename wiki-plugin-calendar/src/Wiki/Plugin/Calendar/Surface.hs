@@ -8,7 +8,7 @@
 -- a document's, and the calendar's surface after it.
 --
 -- The surface is a month, drawn by FullCalendar in the browser
--- ("Wiki.App.Plugin.Calendar.Island"), with the list of the days under it.
+-- ("Wiki.Plugin.Calendar.Island"), with the list of the days under it.
 -- Its toolbar changes it to a week of five days, a week of seven or a day,
 -- which show every entry of their days at their hours; it opens on the
 -- month each time.
@@ -30,7 +30,7 @@
 -- @readText@, decrypted in this browser in an encrypted space) and parsed
 -- here, once the month is drawn and has told its range. Which page is read
 -- and when, and what the month is told, are the machine's
--- ("Wiki.App.Plugin.Calendar.Machine"), which the surface runs. A task is
+-- ("Wiki.Plugin.Calendar.Machine"), which the surface runs. A task is
 -- drawn with its box, a done one struck through and a missed one red, by
 -- the reader's clock the page view gives, which the surface reads when
 -- its entries change and once more at the moment a task shown turns
@@ -42,12 +42,12 @@
 -- A reader who is signed in subscribes to the calendar with the button
 -- above the month, "Subscribe", and stops with the same button, then named
 -- "Unsubscribe". The subscriptions are the plugin's options for the reader
--- ("Wiki.App.Plugin.Calendar.Options"), which the host writes; the start
+-- ("Wiki.Plugin.Calendar.Options"), which the host writes; the start
 -- page's "Today" shows the entries of the calendars subscribed to.
 --
 -- With the plugin off, "New page" offers no calendar, and a calendar's
 -- page is shown as a document.
-module Wiki.App.Plugin.Calendar
+module Wiki.Plugin.Calendar.Surface
   ( calendar
   , calendarId
   , days
@@ -79,16 +79,16 @@ import Halogen.TH (hh)
 import Protolude hiding (State)
 import Web.DOM.Internal.Types (Element)
 import Web.Event.Event (EventType (..))
-import Wiki.App.Plugin.Calendar.Brief qualified as Brief
-import Wiki.App.Plugin.Calendar.Clock (pauseUntil)
-import Wiki.App.Plugin.Calendar.Island (Marked (..), clickedDay, drawnProblem, dropMonth, foldList, showEntries, showMonth, shownRange)
-import Wiki.App.Plugin.Calendar.Machine qualified as M
-import Wiki.App.Plugin.Calendar.Options (Subscription (..), isSubscribed, subscribe, unsubscribe)
-import Wiki.App.Plugin.Calendar.Settings qualified as Settings
 import Wiki.Core.Markdown.Day (DayEntry, dayOfTitle)
 import Wiki.Core.Page (Page (..), PageSummary (..))
 import Wiki.Core.PageKind (calendarKind)
 import Wiki.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindOutput (..), KindView (..), Link, LinkClick, Manifest (..), Options (..), OptionsChange (..), PageText (..), Plugin (..), PluginId, ReaderClock (..), StartSection (..), attr, builtin, followLink, kindData, linkAddress, linkProps, openLink)
+import Wiki.Plugin.Calendar.Brief qualified as Brief
+import Wiki.Plugin.Calendar.Clock (pauseUntil)
+import Wiki.Plugin.Calendar.Island (Marked (..), clickedDay, drawnProblem, dropMonth, foldList, showEntries, showMonth, shownRange)
+import Wiki.Plugin.Calendar.Machine qualified as M
+import Wiki.Plugin.Calendar.Options (Subscription (..), isSubscribed, subscribe, unsubscribe)
+import Wiki.Plugin.Calendar.Settings qualified as Settings
 
 -- | The plugin.
 calendar :: (Typeable m, MonadUUID m, MonadIO m) => Plugin m
@@ -112,7 +112,7 @@ manifest = builtin "calendar" "Calendar" "A kind of page that shows a month with
 -- | The days among the pages under a calendar, newest first: each page
 -- whose title is a date ('dayOfTitle'), with its date. A template is not a
 -- day, whatever its title. Two pages of one date keep the space's order.
--- Of the pages of an input, or of its data ('Wiki.App.Plugin.kindData').
+-- Of the pages of an input, or of its data ('Wiki.Plugin.kindData').
 days :: (HasField "page" c PageSummary) => [c] -> [(Day, c)]
 days under = sortOn (Down . fst) [(d, c) | c <- under, not c.page.template, Just d <- [dayOfTitle c.page.title]]
 
@@ -162,7 +162,7 @@ data Island = Island
   , foldDays :: Element -> IO ()
   }
 
--- | The island in the browser ("Wiki.App.Plugin.Calendar.Island").
+-- | The island in the browser ("Wiki.Plugin.Calendar.Island").
 browserIsland :: Island
 browserIsland = Island {showDays = showMonth, showDayEntries = showEntries, dropDays = dropMonth, foldDays = foldList}
 
@@ -217,7 +217,7 @@ data Action m
 
 -- | The month, and the list of the calendar's days under it, with this
 -- island. The reads of the days' pages are a machine's
--- ("Wiki.App.Plugin.Calendar.Machine"): the surface steps it with its
+-- ("Wiki.Plugin.Calendar.Machine"): the surface steps it with its
 -- input, the range the month tells and "Try again", and carries out its
 -- effects.
 surfaceWith :: forall m. (Typeable m, MonadUUID m, MonadIO m) => Island -> H.Component (Const Void) (KindInput m) KindOutput m

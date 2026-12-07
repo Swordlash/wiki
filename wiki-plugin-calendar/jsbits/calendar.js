@@ -1,4 +1,4 @@
-// What a calendar's page (Wiki.App.Plugin.Calendar.Island) asks of the
+// What a calendar's page (Wiki.Plugin.Calendar.Island) asks of the
 // browser: its month put in the element the page holds, its days and its
 // entries changed, and the month taken out, which only forward to
 // globalThis.wikiIslands, published by the page's islands.js

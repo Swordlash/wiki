@@ -65,7 +65,7 @@
 // showCalendar puts a calendar's month (with its weeks and its day) in the
 // element its page holds (calendar.js, FullCalendar, bundled into
 // islands/calendar.js with its stylesheet beside it, islands/calendar.css,
-// both fetched the first time a calendar's page is shown), for wiki-app/jsbits/calendar.js; dropCalendar
+// both fetched the first time a calendar's page is shown), for wiki-plugin-calendar/jsbits/calendar.js; dropCalendar
 // takes it out. The element gets a "wiki-island-drawn" event once the month
 // is drawn, as a diagram's does.
 // The demo's export and import, which have nowhere better to be bundled.

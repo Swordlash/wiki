@@ -115,16 +115,6 @@ library
       Wiki.App.Plugin.Assistant.Options
       Wiki.App.Plugin.Assistant.Panel
       Wiki.App.Plugin.Assistant.Settings
-      Wiki.App.Plugin.Calendar
-      Wiki.App.Plugin.Calendar.Brief
-      Wiki.App.Plugin.Calendar.Brief.Machine
-      Wiki.App.Plugin.Calendar.Clock
-      Wiki.App.Plugin.Calendar.Island
-      Wiki.App.Plugin.Calendar.Machine
-      Wiki.App.Plugin.Calendar.Options
-      Wiki.App.Plugin.Calendar.Rows
-      Wiki.App.Plugin.Calendar.Settings
-      Wiki.App.Plugin.Calendar.Settings.Machine
       Wiki.App.Plugin.Errors
       Wiki.App.Plugin.External
       Wiki.App.Plugin.External.Frame
@@ -274,7 +264,8 @@ library
       wiki-core,
       wiki-plugin-api,
       wiki-plugin-api:host,
-      wiki-plugin-budget
+      wiki-plugin-budget,
+      wiki-plugin-calendar
 
   -- The views are written as HTML through haskell-halogen-th's hh quoter.
   -- Natively its plugin expands each quote as the module is parsed, so that
@@ -398,11 +389,7 @@ test-suite wiki-app-test
         Test.BudgetLeaveDom
         Test.CalendarBriefDom
         Test.CalendarSettingsDom
-        Test.CalendarSettingsMachine
-        Test.CalendarBriefMachine
         Test.CalendarDom
-        Test.CalendarMachine
-        Test.CalendarOptions
         Test.CalendarEntriesDom
         Test.KindWrite
         Test.DayPageDom
@@ -500,7 +487,8 @@ test-suite wiki-app-test
         wiki-core,
         wiki-plugin-api,
         wiki-plugin-api:host,
-        wiki-plugin-budget
+        wiki-plugin-budget,
+        wiki-plugin-calendar
 
 -- The islands in headless Chromium, with the page's islands.js and
 -- islands.css loaded (test/web/bundle.sh): the hspec-halogen executable, as
@@ -600,7 +588,8 @@ test-suite wiki-app-browser-test
       wiki-core,
       wiki-plugin-api,
       wiki-plugin-api:host,
-      wiki-plugin-budget
+      wiki-plugin-budget,
+      wiki-plugin-calendar
 
   if arch(wasm32) && !flag(interactive)
     ghc-options:

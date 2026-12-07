@@ -1,4 +1,4 @@
--- | The entries in a calendar's month ("Wiki.App.Plugin.Calendar"), on the
+-- | The entries in a calendar's month ("Wiki.Plugin.Calendar.Surface"), on the
 -- in-memory DOM ("Test.Harness.MemDom"): the real surface, given an island
 -- that keeps what the surface tells it (natively the browser's does
 -- nothing), and days whose reads are held in a gate until the test
@@ -39,9 +39,6 @@ import Wiki.App.Backend (MonadWiki (..), Session, session)
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
-import Wiki.App.Plugin.Calendar (Island (..), surfaceWith)
-import Wiki.App.Plugin.Calendar.Island (Marked (..), rangeText)
-import Wiki.App.Plugin.Calendar.Machine (Entry (..))
 import Wiki.App.Route (Route (..), route)
 import Wiki.App.View.Common (pageRouteOf)
 import Wiki.App.View.Page qualified as Page
@@ -53,6 +50,9 @@ import Wiki.Core.PageKind (calendarKind)
 import Wiki.Core.Slug (Slug, mkSlug)
 import Wiki.Core.Space (Space (..))
 import Wiki.Plugin (Child (..), KindInput (..), PageText (..), ReaderClock (..), WriteFailure (..))
+import Wiki.Plugin.Calendar.Island (Marked (..), rangeText)
+import Wiki.Plugin.Calendar.Machine (Entry (..))
+import Wiki.Plugin.Calendar.Surface (Island (..), surfaceWith)
 import Wiki.Plugin.Internal.Link (linkTo)
 
 slugs :: [Text] -> [Slug]

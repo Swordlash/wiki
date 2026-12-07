@@ -2326,7 +2326,7 @@ pre.numbered > code {
 }
 
 /* A calendar's month and days, after its text (the plugin "calendar",
-   Wiki.App.Plugin.Calendar). The month is FullCalendar's, styled by
+   Wiki.Plugin.Calendar.Surface). The month is FullCalendar's, styled by
    islands/calendar.css (web/src/calendar.css), which loads with it; the
    list of days under it is folded once the month is drawn. */
 .calendar-days {
@@ -2698,7 +2698,7 @@ pre.numbered > code {
   gap: 0.4rem;
 }
 
-/* The start page's "Today" (Wiki.App.Plugin.Calendar.Brief), above the
+/* The start page's "Today" (Wiki.Plugin.Calendar.Brief), above the
    start page's document. Its body keeps at least the height of a few
    lines from the page the server renders on, so that the document under
    it moves only when the list is longer than that. A highlighted entry is

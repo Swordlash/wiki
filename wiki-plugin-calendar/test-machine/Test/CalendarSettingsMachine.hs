@@ -1,5 +1,5 @@
 -- | The calendar's options as a machine
--- ("Wiki.App.Plugin.Calendar.Settings.Machine"), over generated orders of
+-- ("Wiki.Plugin.Calendar.Settings.Machine"), over generated orders of
 -- presses, answers, answers lost, edits written or refused, calendars made
 -- elsewhere, another reader and the page settling, against a model of the
 -- server: the calendars at the top of the reader's personal space and the
@@ -14,9 +14,9 @@ import Protolude
 import Test.Hspec
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
-import Wiki.App.Plugin.Calendar.Options (maxSubscriptions)
-import Wiki.App.Plugin.Calendar.Settings.Machine
 import Wiki.Core.Id (PageId (..), SpaceId (..))
+import Wiki.Plugin.Calendar.Options (maxSubscriptions)
+import Wiki.Plugin.Calendar.Settings.Machine
 
 -- | One thing that happens.
 data Move
@@ -237,7 +237,7 @@ runOf :: [Move] -> World
 runOf = foldl' play start
 
 spec :: Spec
-spec = describe "Wiki.App.Plugin.Calendar.Settings.Machine" $ do
+spec = describe "Wiki.Plugin.Calendar.Settings.Machine" $ do
   modifyMaxSuccess (const 2000) . prop "keeps its rules over any order of presses, answers, lost answers, edits and readers, and makes one calendar a press at most" $
     forAll (scale (* 2) (listOf genMove)) $ \moves ->
       let w = drain (runOf moves)

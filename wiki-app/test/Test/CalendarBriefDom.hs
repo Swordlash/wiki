@@ -1,4 +1,4 @@
--- | The start page's "Today" ("Wiki.App.Plugin.Calendar.Brief") on the
+-- | The start page's "Today" ("Wiki.Plugin.Calendar.Brief") on the
 -- in-memory DOM ("Test.Harness.MemDom"), over the demo's wiki: the real
 -- section, given the host's reads of the calendars' pages
 -- ("Wiki.App.Plugin.Host"'s 'ownPages') over the in-memory backend and a
@@ -42,7 +42,6 @@ import Wiki.App.Backend (MonadWiki (..), Session, session)
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki, switchUser)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
-import Wiki.App.Plugin.Calendar (calendar)
 import Wiki.App.Plugin.Host (ownPages)
 import Wiki.App.Route (Route (..), route)
 import Wiki.App.View.Common (Context)
@@ -54,6 +53,7 @@ import Wiki.Core.PageKind (calendarKind)
 import Wiki.Core.Slug (Slug, mkSlug)
 import Wiki.Core.Space (Space (..))
 import Wiki.Plugin (OptionsChange (..), OwnPage (..), OwnPages (..), PageText (..), Plugin (..), ReaderClock (..), StartInput (..), StartSection (..), TaskRefusal (..), Unreached (..))
+import Wiki.Plugin.Calendar.Surface (calendar)
 import Wiki.Plugin.Internal.Ref (PageRef (..))
 
 slugs :: [Text] -> [Slug]

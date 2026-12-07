@@ -1,5 +1,5 @@
 -- | The rules of the calendar's reads of its days' pages
--- ("Wiki.App.Plugin.Calendar.Machine"), over generated orders of the
+-- ("Wiki.Plugin.Calendar.Machine"), over generated orders of the
 -- ranges the month shows, answers of the reads (in any order, failed or
 -- not), and changes on the server and in the input, against a model of the
 -- server: two calendars with pages under them, each page with a text and a
@@ -40,12 +40,12 @@ import Protolude hiding (Read)
 import Test.Hspec
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
-import Wiki.App.Plugin.Calendar.Machine
 import Wiki.Core.Id (PageId (..))
 import Wiki.Core.Markdown.Day (DayEntry (..), EntryTime (..), dayOfTitle, deadline, missed)
+import Wiki.Plugin.Calendar.Machine
 
 spec :: Spec
-spec = describe "Wiki.App.Plugin.Calendar.Machine" $ do
+spec = describe "Wiki.Plugin.Calendar.Machine" $ do
   modifyMaxSuccess (const 300) . prop "keeps its rules over any order of ranges, answers, edits and changes of input" $
     forAll (scale (* 3) (listOf genMove)) $ \moves ->
       let played = foldl' play start moves

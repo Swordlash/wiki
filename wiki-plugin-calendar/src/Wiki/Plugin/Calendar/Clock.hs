@@ -1,7 +1,7 @@
 -- | The reader's clock as the calendar's surfaces wait on it: the month
--- ("Wiki.App.Plugin.Calendar") and the start page's "Today"
--- ("Wiki.App.Plugin.Calendar.Brief").
-module Wiki.App.Plugin.Calendar.Clock
+-- ("Wiki.Plugin.Calendar.Surface") and the start page's "Today"
+-- ("Wiki.Plugin.Calendar.Brief").
+module Wiki.Plugin.Calendar.Clock
   ( pauseUntil
   )
 where

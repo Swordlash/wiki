@@ -1,4 +1,4 @@
--- | The calendar ("Wiki.App.Plugin.Calendar"), a kind of page a plugin
+-- | The calendar ("Wiki.Plugin.Calendar.Surface"), a kind of page a plugin
 -- brings, in the real views on the in-memory DOM ("Test.Harness.MemDom"),
 -- over the demo's wiki: "New page" ("Wiki.App.View.NewPage") offers the
 -- kind while the plugin is on and not while it is off, and the page view
@@ -30,7 +30,6 @@ import Wiki.App.Backend (MonadWiki (..), Session (..), WikiError (..), anonymous
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki, switchUser)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
-import Wiki.App.Plugin.Calendar.Options (tooMany)
 import Wiki.App.Route (Route (..), route)
 import Wiki.App.Route qualified as R
 import Wiki.App.View.Common (Context (..), ViewOutput (..), pageRouteOf)
@@ -44,6 +43,7 @@ import Wiki.Core.PageKind (PageKind (..), calendarKind)
 import Wiki.Core.Slug (Slug, mkSlug)
 import Wiki.Core.Space (Space (..))
 import Wiki.Core.User (Standing (..))
+import Wiki.Plugin.Calendar.Options (tooMany)
 
 slugs :: [Text] -> [Slug]
 slugs = mapMaybe (rightToMaybe . mkSlug)

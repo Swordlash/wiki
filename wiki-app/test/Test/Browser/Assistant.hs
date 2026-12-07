@@ -52,14 +52,14 @@ import Halogen.JSBits (JSText, Safety (..), browserJS, fromJSText, toJSText)
 import Halogen.VDom.DOM.Monad.Class (MonadBrowserDOM)
 import Protolude hiding (find, replace)
 import System.IO.Unsafe (unsafePerformIO)
-import Test.Browser.Http (answerWith, serveDemo, servePlugins, serverStarts, serverStops, startServerOver)
+import Test.Browser.Http (Asked (..), answerWith, askedNow, holdNext, release, serveDemo, servePlugins, serverStarts, serverStops, startServerOver)
 import Test.Browser.Mount (slugs)
 import Test.Browser.Mount qualified as Mount
 import Test.Browser.Text (editorText, markdown, untilFocusTaken)
 import Test.Hspec.Halogen
 import Test.LegacyKeys (Keys, changeKeys)
 import Web.Storage.IndexedDB (MonadIndexedDB)
-import Wiki.Api.Plugins (Plugins)
+import Wiki.Api.Plugins (PluginId (..), Plugins)
 import Wiki.Api.ServerSettings (AssistantApi (..), AssistantService (..))
 import Wiki.Api.Types (SessionInfo (..))
 import Wiki.App.Assistant (MonadAssistant (..))
@@ -101,6 +101,7 @@ $( browserJS
      , ("js_holding", "wiki_test_assistant_holding", Safe, [t|IO Int|])
      , ("js_let_go", "wiki_test_assistant_let_go", Safe, [t|IO ()|])
      , ("js_click_twice", "wiki_test_click_twice", Safe, [t|JSText -> IO Bool|])
+     , ("js_refuse_options", "wiki_test_assistant_refuse_options", Safe, [t|JSText -> IO ()|])
      ]
  )
 
@@ -944,6 +945,39 @@ spec m = readsOnce Quiet $ do
     (map (fieldText ["model"]) <$> checks) `shouldReturn` [Just "claude-opus-5-5"]
     (\s -> (settingsOf Anthropic s).key) <$> settingsFor m (UserId "user-editor") >>= (`shouldBe` Just (ApiKey "gw-token"))
 
+  -- Codex's fourth round on #420: the field of the provider switched to,
+  -- focused with an id typed and not yet kept, is removed when the server
+  -- refuses the switch. The browser fires change on it as it goes, which
+  -- was taken for an id typed for the provider restored.
+  it "keeps an id typed for a provider whose switch the server refused out of the restored provider's model" $ runFresh $ do
+    scriptWith [] (object [])
+    -- The scripted provider chosen, and OpenAI's API at a server on this
+    -- machine, which needs no key: a button for each.
+    keep m (UserId "user-editor") (withModel Scripted "scripted-own" (withBaseUrl OpenAI "http://localhost:11434/v1" (chooseProvider Scripted defaultSettings)))
+    ui <- serverOver m [] (EditPage (slugs ["blog"]) (slugs ["hello-world"]))
+    _ <- editorText ui
+    find ui scriptedButton >>= click
+    find ui ".assistant-using" >>= textContent >>= (`shouldSatisfy` T.isInfixOf "Scripted")
+    -- OpenAI's API, whose write the server holds, then refuses.
+    let optionsAt = "api/v1/account/plugins/" <> assistantId.text <> "/options"
+    unsafeIOToPageM (js_refuse_options (toJSText optionsAt))
+    holdNext "PUT" optionsAt
+    find ui ".editor-provider[data-provider='openai']" >>= click
+    find ui ".assistant-using" >>= textContent >>= (`shouldSatisfy` T.isInfixOf "localhost")
+    -- "Other…", and an id typed in its field, which keeps the focus.
+    _ <- perform (js_choose (toJSText ".assistant-model-choice") (toJSText ""))
+    find ui ".assistant-model-other" >>= (`typeText` "gpt-draft")
+    release
+    find ui ".assistant-using" >>= textContent >>= (`shouldSatisfy` T.isInfixOf "Scripted")
+    -- The scripted provider's model is the one it had, and no write of
+    -- the options carried the id.
+    (\s -> (settingsOf Scripted s).model) <$> settingsFor m (UserId "user-editor") >>= (`shouldBe` Just (ModelName "scripted-own"))
+    writes <- filter (\r -> r.method == "PUT" && r.url == optionsAt) <$> askedNow
+    length writes `shouldSatisfy` (>= 2)
+    filter (\r -> "gpt-draft" `T.isInfixOf` r.body) writes `shouldBe` []
+    unmount ui
+    serverStops
+
 -- | The assistant's settings, as the demo's editor, over a server (the
 -- test's own, in fetch's place) whose session offers these services of
 -- the assistant. The test stops the server with 'serverStops'.
@@ -953,6 +987,20 @@ settingsOver
   => [AssistantService]
   -> PageM s (Mounted s Shell.Query Void m)
 settingsOver m services = do
+  ui <- serverOver m services (UserSettings AssistantSection)
+  _ <- find ui ".assistant-provider-settings[data-provider='anthropic'] .assistant-service"
+  pure ui
+
+-- | The shell at a route, as the demo's editor, over a server (the test's
+-- own, in fetch's place) whose session offers these services of the
+-- assistant. The test stops the server with 'serverStops'.
+serverOver
+  :: forall m
+  ->(Typeable m, MonadBrowserTest m, MonadBrowserDOM m, MonadIslands m, MonadAssistant m, MonadUUID m, MonadIndexedDB m)
+  => [AssistantService]
+  -> Route
+  -> PageM s (Mounted s Shell.Query Void m)
+serverOver m services route = do
   serverStarts
   serveDemo
   me <- unsafeIOToPageM $ do
@@ -962,9 +1010,7 @@ settingsOver m services = do
   servePlugins
   env <- unsafeIOToPageM (newHttpEnv browserTransport)
   unsafeIOToPageM (writeIORef optionsHere (Just (runTest (runHttpWiki env pluginsNow :: m (Either WikiError Plugins)))))
-  ui <- startServerOver m env (UserSettings AssistantSection)
-  _ <- find ui ".assistant-provider-settings[data-provider='anthropic'] .assistant-service"
-  pure ui
+  startServerOver m env route
 
 -- | The administration's services of the test's server: a gateway that
 -- speaks Anthropic's API, and a server of Ollama that speaks OpenAI's.

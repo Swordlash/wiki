@@ -20,7 +20,7 @@
 -- "Unsubscribe"; a failed read with "Try again", which reads it again.
 --
 -- The rules over every order of answers are the machine's properties
--- ("Test.CalendarBriefMachine").
+-- (wiki-plugin-calendar's "Test.CalendarBriefMachine").
 module Test.CalendarBriefDom (spec) where
 
 import Data.Aeson (Value, object, (.=))

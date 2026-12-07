@@ -19,7 +19,7 @@
 -- hour.
 --
 -- The rules over every order of answers and changes are the machine's
--- properties ("Test.CalendarMachine").
+-- properties (wiki-plugin-calendar's "Test.CalendarMachine").
 module Test.CalendarEntriesDom (spec) where
 
 import Data.Aeson (object, (.=))

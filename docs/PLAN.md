@@ -3490,6 +3490,29 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   not counted. Also left: the README's and AGENTS.md's sentences on a
   view's native tests still name `wiki-app-test` for machines;
   `wiki-core-test`'s budget of time on wasm was not lowered.
+  **(2) merged, #426 (2026-12-07; five rounds, the last with findings
+  on the import check only, merged on the owner's word).** As built:
+  `wiki-plugin-api` holds `Wiki.Plugin`, the capabilities
+  (`Wiki.Plugin.Capability.*`) and the host-only modules
+  (`Wiki.Plugin.Internal.Ref`, `.Link`, `.Assistant`: the constructors
+  of `PageRef`, `Link` and `LinkClick`, and `linkTo`); the graph is
+  `wiki-core` ← `wiki-api` ← `wiki-plugin-api` ← `wiki-plugin-<name>` ←
+  `wiki-app`. Rules the test holds: no package of the project renames
+  or re-exports a `Wiki.*` module (`mixins`, `reexported-modules`), so
+  an import's name is the module's own; an import line the check cannot
+  read fails it; `Internal` and `Capability` are no plugin's name; the
+  legacy `build-tools` field is refused. **Left from round 5:** two
+  imports on one line joined by `;` in a CPP branch (the first only is
+  read); a module file with a non-ASCII name is not scanned; `.` is
+  added as a source directory when both arms of an `if`/`else` set
+  `hs-source-dirs`. **(2a), next, before (3):** the import check reads
+  text and each round found another way past it, so the compiler takes
+  the boundary over: `Wiki.Plugin.Internal.*` moves into a public
+  sub-library `wiki-plugin-api:host`, which `wiki-app` and its suites
+  list and plugin packages may not (the dependency rule reads the
+  sub-library's name too); `Wiki.Plugin` re-exports the types
+  abstractly. The check is then needed only for the built-ins still in
+  `wiki-app`, until steps (3) to (6) move them.
 - **WP5.145 A click in a slide's editor shows the cursor (the owner,
   2026-12-02: "Klikanie w edytor prezentacji (slides) znika kursor,
   muszę zrobić strzałkę żeby się pokazał").** In the slide mode of a

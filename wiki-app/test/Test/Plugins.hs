@@ -30,7 +30,7 @@ import Wiki.Core.PageKind (PageKind (..), budgetKind, calendarKind, knownKinds)
 import Wiki.Core.Slug (mkSlug)
 import Wiki.Plugin (AgentButton (..), Child (..), Diagnostics (..), Drawn (..), Face (..), KindView (..), Manifest (..), PageText, Plugin (..), PluginId (..), builtin)
 import Wiki.Plugin.Calendar.Island (Marked (..))
-import Wiki.Plugin.Calendar.Surface (dayName, days, marked)
+import Wiki.Plugin.Calendar.Surface (marked)
 import Wiki.Plugin.Internal.Link (linkTo)
 
 -- | A plugin of the tests, whose diagnostics are one warning naming it.
@@ -200,24 +200,9 @@ spec = describe "plugins" $ do
             , template
             , kind = Document
             }
-        -- The pages under a calendar, by title and whether each is a
-        -- template, in the space's order, each linking home.
-        under titles = do
-          router <- runMemDOM (Router.newRouter "/" Unknown route)
-          pure [Child {page = summary title template position, link = linkTo router Home, readText = notRead} | (position, (title, template)) <- zip [0 ..] titles]
-        listed titles = (\cs -> [(d, c.page.title) | (d, c) <- days cs]) <$> under titles
         -- The pages' read, which these pure functions never call.
         notRead :: IO (Either Text PageText)
         notRead = pure (Left "not read")
-    it "are the pages titled with a date, newest first" $
-      listed [("2026-11-02", False), ("2026-11-27", False), (" 2025-12-31 ", False)]
-        `shouldReturn` [(fromGregorian 2026 11 27, "2026-11-27"), (fromGregorian 2026 11 2, "2026-11-02"), (fromGregorian 2025 12 31, " 2025-12-31 ")]
-    it "leave out a page whose title is no date, and a template" $
-      listed [("Notes", False), ("2026-11-27 planning", False), ("2026-02-30", False), ("2026-11-26", True), ("2026-11-25", False)]
-        `shouldReturn` [(fromGregorian 2026 11 25, "2026-11-25")]
-    it "keep the space's order for two pages of one date" $ do
-      cs <- under [("2026-11-27", False), ("2026-11-27", False)]
-      [c.page.position | (_, c) <- days cs] `shouldBe` [0, 1]
     it "are marked in the month once a date, at the address of the first page of the date, named in words" $ do
       router <- runMemDOM (Router.newRouter "/" Unknown route)
       let place (n :: Int) = Page [slugOf "team"] [slugOf "days", slugOf ("p" <> show n)]
@@ -228,8 +213,6 @@ spec = describe "plugins" $ do
         `shouldBe` [ (fromGregorian 2026 11 27, Router.href router (place 0), "Friday, 27 November 2026")
                    , (fromGregorian 2026 11 25, Router.href router (place 2), "Wednesday, 25 November 2026")
                    ]
-    it "name a day in words" $
-      dayName (fromGregorian 2026 11 27) `shouldBe` "Friday, 27 November 2026"
 
   describe "the writing assistant's buttons" $ do
     let neutral = AgentButton {key = "assistant", label = "Assistant", title = "Assistant", ariaLabel = "Assistant", selected = True, unreachable = False, face = ChatGlyph}

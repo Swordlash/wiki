@@ -104,8 +104,9 @@ library
     build-depends: haskell-halogen-th-plugin
     ghc-options:   -fplugin=Halogen.TH.Plugin
 
--- The pure tests: the options a reader's calendars are kept in. Runs
--- natively, and under Node on wasm, as wiki-core-test does.
+-- The pure tests: the options a reader's calendars are kept in, and a
+-- calendar's days. Runs natively, and under Node on wasm, as
+-- wiki-core-test does.
 test-suite wiki-plugin-calendar-test
   import:           shared
   type:             exitcode-stdio-1.0
@@ -116,13 +117,15 @@ test-suite wiki-plugin-calendar-test
     ghc-options: -threaded -rtsopts "-with-rtsopts=-N"
 
   other-modules:
-      Test.Cases
+      Test.CalendarDays
       Test.CalendarOptions
+      Test.Cases
   build-depends:
       QuickCheck,
       aeson,
       hspec >= 2,
       protolude,
+      time,
       wiki-core,
       wiki-plugin-calendar
 

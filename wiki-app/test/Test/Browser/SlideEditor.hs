@@ -62,6 +62,7 @@ $( browserJS
      , ("js_preview_to_end", "wiki_test_preview_to_end", Safe, [t|IO Double|])
      , ("js_preview_pane", "wiki_test_preview_pane", Safe, [t|Int -> IO JSText|])
      , ("js_row_key_then_click", "wiki_test_slide_row_key_then_click", Safe, [t|Int -> JSText -> Int -> IO JSText|])
+     , ("js_preview_scaledPromise", "wiki_test_preview_scaled", Safe, [t|IO (Promise ())|])
      , ("js_drop_filePromise", "wiki_test_drop_file", Safe, [t|JSText -> JSText -> JSText -> JSText -> IO (Promise ())|])
      , ("js_pastePromise", "wiki_test_paste", Safe, [t|JSText -> JSText -> JSText -> JSText -> JSText -> IO (Promise Bool)|])
      , ("js_row_text", "wiki_test_slide_row_text", Safe, [t|Int -> IO JSText|])
@@ -1436,12 +1437,15 @@ spec m = readsOnce Idle $ do
     waitQuiet
     selectText ui (lineAt "## Three") (lineAt "## Three")
     waitQuiet
-    -- The measures held while the pane opens, so that the one after it is
-    -- waited for: it comes in an animation frame, outside the program.
-    unsafeIOToPageM (js_fit_hold True)
+    -- The measure that the pane's opening brings, which scales the cards
+    -- to the open pane, is waited for: it comes in an animation frame,
+    -- outside the program, and writes the cards' scale. Without that
+    -- measure the wait is not over before the suite's deadline; with it
+    -- and no owed scroll, the card is out of sight.
+    scaled <- unsafeIOToPageM js_preview_scaledPromise
     find ui ".editor-side-by-side" >>= click
     waitQuiet
-    fitRelease
+    unsafeIOToPageM (wait scaled)
     pane <- previewPane 3
     pane.shown `shouldBe` [1, 2, 3, 4, 5]
     pane.top `shouldSatisfy` (\t -> t >= -1 && t <= 1)

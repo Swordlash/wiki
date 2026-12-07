@@ -174,6 +174,23 @@ function wiki_test_slide_row_caret(index) {
 
 // The editor's preview pane scrolled to its end, as an author scrolls it
 // to a slide's notes: how far it scrolled.
+// A promise kept when the scale of the editor's preview's cards is next
+// written (jsbits/slide-fit.js's measure sets --slide-scale on the cards'
+// element when the pane's width changes it). The promise is kept after the
+// measure's frame has run to its end, the scroll owed to the cursor's
+// slide included.
+function wiki_test_preview_scaled() {
+  const root = document.querySelector(".editor-preview .slides-preview");
+  return new Promise((resolve) => {
+    if (!root) return;
+    const written = new MutationObserver(() => {
+      written.disconnect();
+      resolve();
+    });
+    written.observe(root, { attributes: true, attributeFilter: ["style"] });
+  });
+}
+
 function wiki_test_preview_to_end() {
   const pane = document.querySelector(".editor-preview");
   if (!pane) return 0;

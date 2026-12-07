@@ -64,6 +64,7 @@ library
       Wiki.Plugin
       Wiki.Plugin.Capability.Assistant
       Wiki.Plugin.Internal.Assistant
+      Wiki.Plugin.Internal.Link
       Wiki.Plugin.Internal.Ref
   build-depends:
       aeson,

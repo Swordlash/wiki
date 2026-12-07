@@ -46,9 +46,10 @@ import Wiki.Core.PageKind (PageKind (..), budgetKind)
 import Wiki.Core.Slug (Slug, mkSlug)
 import Wiki.Core.Space (Space (..), pagePath)
 import Wiki.Core.User (Login (..), Standing (..))
-import Wiki.Plugin (Child (..), KindInput (..), PageText (..), PageWrite (..), Target (..), WriteFailure (..), linkTo)
+import Wiki.Plugin (Child (..), KindInput (..), PageText (..), PageWrite (..), Target (..), WriteFailure (..))
 import Wiki.Plugin.Budget.Format qualified as Budget
 import Wiki.Plugin.Budget.Machine qualified as M
+import Wiki.Plugin.Internal.Link (linkTo)
 import Wiki.Plugin.Internal.Ref (PageRef (..))
 
 slugs :: [Text] -> [Slug]

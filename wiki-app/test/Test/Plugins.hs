@@ -30,7 +30,8 @@ import Wiki.Core.Markdown.Render (IslandKey (..))
 import Wiki.Core.Page (PageSummary (..))
 import Wiki.Core.PageKind (PageKind (..), budgetKind, calendarKind, knownKinds)
 import Wiki.Core.Slug (mkSlug)
-import Wiki.Plugin (AgentButton (..), Child (..), Diagnostics (..), Drawn (..), Face (..), KindView (..), Manifest (..), PageText, Plugin (..), PluginId (..), builtin, linkTo)
+import Wiki.Plugin (AgentButton (..), Child (..), Diagnostics (..), Drawn (..), Face (..), KindView (..), Manifest (..), PageText, Plugin (..), PluginId (..), builtin)
+import Wiki.Plugin.Internal.Link (linkTo)
 
 -- | A plugin of the tests, whose diagnostics are one warning naming it.
 saying :: Text -> Plugin IO

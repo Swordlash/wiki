@@ -41,8 +41,9 @@ import Wiki.Core.PageKind qualified as Kind
 import Wiki.Core.Slug (Slug)
 import Wiki.Core.Space (Space (..), pagePath)
 import Wiki.Core.User (User (..))
-import Wiki.Plugin (Capabilities (..), Child (..), Document (..), Link, Local (..), Manifest (..), OwnPage (..), OwnPages (..), PageText (..), PageWrite (..), Personal (..), SecretField (..), Secrets (..), Target (..), TaskRefusal (..), Unavailable (..), Unreached (..), WriteFailure (..), linkTo)
+import Wiki.Plugin (Capabilities (..), Child (..), Document (..), Link, Local (..), Manifest (..), OwnPage (..), OwnPages (..), PageText (..), PageWrite (..), Personal (..), SecretField (..), Secrets (..), Target (..), TaskRefusal (..), Unavailable (..), Unreached (..), WriteFailure (..))
 import Wiki.Plugin.Capability.Assistant (AssistantCapabilities (..), Models (..))
+import Wiki.Plugin.Internal.Link (linkTo)
 import Wiki.Plugin.Internal.Ref (PageRef (..))
 
 -- | The capabilities of one plugin, by its manifest, in a view with this

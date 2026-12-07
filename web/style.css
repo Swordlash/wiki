@@ -9369,6 +9369,13 @@ a.mention {
   width: 11rem;
 }
 
+/* The keyed slot of the field of another model's id, in the panel and on
+   the settings page: the field's parent, which takes no room of its own. */
+.assistant-model-other-slot,
+.assistant-model-name-slot {
+  display: contents;
+}
+
 /* Ask or Agent: two buttons joined, the mode in force pressed. */
 .assistant-mode {
   display: inline-flex;

@@ -52,6 +52,12 @@ function wiki_test_assistant_refuse_options(url) {
   ];
 }
 
+// Whether the element that has the focus is the first a selector finds.
+function wiki_test_assistant_has_focus(selector) {
+  const element = document.querySelector(selector);
+  return element !== null && document.activeElement === element;
+}
+
 // Choose an option of a select, as the author would: its value set, and its
 // change event, which is what the component listens for.
 function wiki_test_choose(selector, value) {

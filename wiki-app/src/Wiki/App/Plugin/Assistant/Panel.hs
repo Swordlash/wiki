@@ -603,16 +603,26 @@ component =
                   </select>
                 </label>
               |]
+            -- The field sits alone in a keyed slot that is always there
+            -- and takes no room of its own (@display: contents@), so that
+            -- the mode, the model and the effort are never moved when the
+            -- field is made again: a control moved in the page loses the
+            -- focus.
+            otherSlot =
+              HH.keyed
+                @I.HTMLspan
+                (HH.ElemName "span")
+                [HP.class_ "assistant-model-other-slot"]
+                [("other-" <> ownerKey owner, otherField) | other]
          in Just
-              ( HH.keyed
-                  @I.HTMLdiv
-                  (HH.ElemName "div")
-                  [HP.class_ "assistant-choices"]
-                  ( [("mode", modes), ("model", modelChoice)]
-                      <> [("other-" <> ownerKey owner, otherField) | other]
-                      <> [("effort", effortChoice)]
-                  )
-              )
+              [hh|
+                <div class="assistant-choices">
+                  {{ modes }}
+                  {{ modelChoice }}
+                  {{ otherSlot }}
+                  {{ effortChoice }}
+                </div>
+              |]
       _ -> Nothing
 
     -- Enter sends and Escape closes the panel; any other key goes to the

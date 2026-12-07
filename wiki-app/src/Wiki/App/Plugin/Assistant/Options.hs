@@ -437,42 +437,48 @@ component =
         -- a change of address, kept or rolled back, makes the field again,
         -- so that what was typed for one service is never in the field of
         -- another. Its rendered text is often the empty text under both,
-        -- and Halogen would leave the typed text in a field it kept.
+        -- and Halogen would leave the typed text in a field it kept. The
+        -- field sits alone in a keyed slot that is always there and takes
+        -- no room of its own (@display: contents@), so that the controls
+        -- around it are never moved when it is made again: a control moved
+        -- in the page loses the focus.
         owner = modelOwner p s
         modelSet =
-          HH.keyed
-            @I.HTMLfieldset
-            (HH.ElemName "fieldset")
-            [HP.class_ "assistant-model", HP.disabled checking]
-            ( [("legend", [hh|<legend>Model</legend>|]), ("row", modelRow)]
-                <> [("other-" <> ownerKey owner, otherField) | other]
-                <> [("listing", l) | l <- maybeToList listingView]
-            )
-        modelRow =
           [hh|
-            <div class="assistant-model-row">
-              <select class="assistant-model-choice" aria-label={{ "The model of " <> providerLabel p }} onValueChange={{ ChooseModel p }}>
-                {% if not (null choices.recommended) %}
-                  <optgroup label="Recommended">
-                    {% for m in choices.recommended %}
-                      {{ option m }}
-                    {% end %}
-                  </optgroup>
+            <fieldset class="assistant-model" disabled={{ checking }}>
+              <legend>Model</legend>
+              <div class="assistant-model-row">
+                <select class="assistant-model-choice" aria-label={{ "The model of " <> providerLabel p }} onValueChange={{ ChooseModel p }}>
+                  {% if not (null choices.recommended) %}
+                    <optgroup label="Recommended">
+                      {% for m in choices.recommended %}
+                        {{ option m }}
+                      {% end %}
+                    </optgroup>
+                  {% end %}
+                  {% if not (null choices.others) %}
+                    <optgroup label="All models">
+                      {% for m in choices.others %}
+                        {{ option m }}
+                      {% end %}
+                    </optgroup>
+                  {% end %}
+                  <option value="" selected={{ other }}>Other…</option>
+                </select>
+                {% if canList %}
+                  <button type="button" class="assistant-refresh" disabled={{ listing }} onClick={{ const (Refresh p) }}>Refresh the list</button>
                 {% end %}
-                {% if not (null choices.others) %}
-                  <optgroup label="All models">
-                    {% for m in choices.others %}
-                      {{ option m }}
-                    {% end %}
-                  </optgroup>
-                {% end %}
-                <option value="" selected={{ other }}>Other…</option>
-              </select>
-              {% if canList %}
-                <button type="button" class="assistant-refresh" disabled={{ listing }} onClick={{ const (Refresh p) }}>Refresh the list</button>
-              {% end %}
-            </div>
+              </div>
+              {{ otherSlot }}
+              {{ listingView }}
+            </fieldset>
           |]
+        otherSlot =
+          HH.keyed
+            @I.HTMLspan
+            (HH.ElemName "span")
+            [HP.class_ "assistant-model-name-slot"]
+            [("other-" <> ownerKey owner, otherField) | other]
         otherField =
           [hh|<input type="text" class="assistant-model-name" spellcheck="false" placeholder="A model's id" aria-label={{ "Another model of " <> providerLabel p }} value={{ modelFieldText st s p }} onValueChange={{ TypedModel owner }} {{ foldMap (\label -> [HP.ref label]) (Map.lookup p st.modelFields) }}>|]
         choices = modelChoices p ps

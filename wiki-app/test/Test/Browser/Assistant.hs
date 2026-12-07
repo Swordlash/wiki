@@ -52,7 +52,7 @@ import Halogen.JSBits (JSText, Safety (..), browserJS, fromJSText, toJSText)
 import Halogen.VDom.DOM.Monad.Class (MonadBrowserDOM)
 import Protolude hiding (find, replace)
 import System.IO.Unsafe (unsafePerformIO)
-import Test.Browser.Http (Asked (..), answerWith, askedNow, holdNext, release, serveDemo, servePlugins, serverStarts, serverStops, startServerOver)
+import Test.Browser.Http (Asked (..), answerWith, askedNow, holdNext, holdingEnv, release, serveDemo, servePlugins, serverStarts, serverStops, startServerOver)
 import Test.Browser.Mount (slugs)
 import Test.Browser.Mount qualified as Mount
 import Test.Browser.Text (editorText, markdown, untilFocusTaken)
@@ -65,7 +65,7 @@ import Wiki.Api.Types (SessionInfo (..))
 import Wiki.App.Assistant (MonadAssistant (..))
 import Wiki.App.Assistant.Sync (MonadVault)
 import Wiki.App.Backend (MonadWiki (..), Session (..), WikiError, session)
-import Wiki.App.Backend.Http (browserTransport, newHttpEnv, runHttpWiki)
+import Wiki.App.Backend.Http (HttpEnv, browserTransport, newHttpEnv, runHttpWiki)
 import Wiki.App.Backend.Mem (newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State qualified as M
 import Wiki.App.Backend.Plugins (MonadPlugins (..))
@@ -102,6 +102,7 @@ $( browserJS
      , ("js_let_go", "wiki_test_assistant_let_go", Safe, [t|IO ()|])
      , ("js_click_twice", "wiki_test_click_twice", Safe, [t|JSText -> IO Bool|])
      , ("js_refuse_options", "wiki_test_assistant_refuse_options", Safe, [t|JSText -> IO ()|])
+     , ("js_has_focus", "wiki_test_assistant_has_focus", Safe, [t|JSText -> IO Bool|])
      ]
  )
 
@@ -950,25 +951,11 @@ spec m = readsOnce Quiet $ do
   -- refuses the switch. The browser fires change on it as it goes, which
   -- was taken for an id typed for the provider restored.
   it "keeps an id typed for a provider whose switch the server refused out of the restored provider's model" $ runFresh $ do
-    scriptWith [] (object [])
-    -- The scripted provider chosen, and OpenAI's API at a server on this
-    -- machine, which needs no key: a button for each.
-    keep m (UserId "user-editor") (withModel Scripted "scripted-own" (withBaseUrl OpenAI "http://localhost:11434/v1" (chooseProvider Scripted defaultSettings)))
-    ui <- serverOver m [] (EditPage (slugs ["blog"]) (slugs ["hello-world"]))
-    _ <- editorText ui
-    find ui scriptedButton >>= click
-    find ui ".assistant-using" >>= textContent >>= (`shouldSatisfy` T.isInfixOf "Scripted")
-    -- OpenAI's API, whose write the server holds, then refuses.
-    let optionsAt = "api/v1/account/plugins/" <> assistantId.text <> "/options"
-    unsafeIOToPageM (js_refuse_options (toJSText optionsAt))
-    holdNext "PUT" optionsAt
-    find ui ".editor-provider[data-provider='openai']" >>= click
-    find ui ".assistant-using" >>= textContent >>= (`shouldSatisfy` T.isInfixOf "localhost")
+    ui <- switchRefused m
     -- "Other…", and an id typed in its field, which keeps the focus.
     _ <- perform (js_choose (toJSText ".assistant-model-choice") (toJSText ""))
     find ui ".assistant-model-other" >>= (`typeText` "gpt-draft")
-    release
-    find ui ".assistant-using" >>= textContent >>= (`shouldSatisfy` T.isInfixOf "Scripted")
+    refusedNow ui
     -- The scripted provider's model is the one it had, and no write of
     -- the options carried the id.
     (\s -> (settingsOf Scripted s).model) <$> settingsFor m (UserId "user-editor") >>= (`shouldBe` Just (ModelName "scripted-own"))
@@ -977,6 +964,55 @@ spec m = readsOnce Quiet $ do
     filter (\r -> "gpt-draft" `T.isInfixOf` r.body) writes `shouldBe` []
     unmount ui
     serverStops
+
+  -- Codex's fifth round on #420: the field of another model's id, made
+  -- again for the provider restored, moved the Effort control after it,
+  -- and the focus on Effort went to the page's body.
+  it "keeps the focus on the effort while the field of another model's id is made again for the provider restored" $ runFresh $ do
+    ui <- switchRefused m
+    _ <- perform (js_choose (toJSText ".assistant-model-choice") (toJSText ""))
+    _ <- find ui ".assistant-model-other"
+    find ui ".assistant-effort" >>= focus
+    unsafeIOToPageM (js_has_focus (toJSText ".assistant-effort")) `shouldReturn` True
+    refusedNow ui
+    _ <- find ui ".assistant-model-other"
+    unsafeIOToPageM (js_has_focus (toJSText ".assistant-effort")) `shouldReturn` True
+    unmount ui
+    serverStops
+
+-- | The editor, as the demo's editor, over a server with no time limit on
+-- a request ('holdingEnv'), with the panel open on the scripted provider;
+-- then OpenAI's API at a server on this machine (which needs no key, so
+-- it has a button) chosen, whose write of the options the server holds,
+-- and refuses once it is let go ('refusedNow').
+switchRefused
+  :: forall m
+  ->(Typeable m, MonadBrowserTest m, MonadBrowserDOM m, MonadIslands m, MonadAssistant m, MonadVault m, MonadUUID m, MonadIndexedDB m)
+  => PageM s (Mounted s Shell.Query Void m)
+switchRefused m = do
+  scriptWith [] (object [])
+  keep m (UserId "user-editor") (withModel Scripted "scripted-own" (withBaseUrl OpenAI "http://localhost:11434/v1" (chooseProvider Scripted defaultSettings)))
+  ui <- serverOver m holdingEnv [] (EditPage (slugs ["blog"]) (slugs ["hello-world"]))
+  _ <- editorText ui
+  find ui scriptedButton >>= click
+  find ui ".assistant-using" >>= textContent >>= (`shouldSatisfy` T.isInfixOf "Scripted")
+  unsafeIOToPageM (js_refuse_options (toJSText optionsAt))
+  holdNext "PUT" optionsAt
+  find ui ".editor-provider[data-provider='openai']" >>= click
+  find ui ".assistant-using" >>= textContent >>= (`shouldSatisfy` T.isInfixOf "localhost")
+  pure ui
+
+-- | Let the write held by 'switchRefused' go: the server refuses it, the
+-- panel says why, and the scripted provider is the assistant's again.
+refusedNow :: Mounted s q o n -> PageM s ()
+refusedNow ui = do
+  release
+  find ui ".assistant-setup" >>= textContent >>= (`shouldSatisfy` T.isInfixOf "A plugin's options are at most 64 KiB.")
+  find ui ".assistant-using" >>= textContent >>= (`shouldSatisfy` T.isInfixOf "Scripted")
+
+-- | Where the assistant's options are written.
+optionsAt :: Text
+optionsAt = "api/v1/account/plugins/" <> assistantId.text <> "/options"
 
 -- | The assistant's settings, as the demo's editor, over a server (the
 -- test's own, in fetch's place) whose session offers these services of
@@ -987,20 +1023,22 @@ settingsOver
   => [AssistantService]
   -> PageM s (Mounted s Shell.Query Void m)
 settingsOver m services = do
-  ui <- serverOver m services (UserSettings AssistantSection)
+  ui <- serverOver m (unsafeIOToPageM (newHttpEnv browserTransport)) services (UserSettings AssistantSection)
   _ <- find ui ".assistant-provider-settings[data-provider='anthropic'] .assistant-service"
   pure ui
 
 -- | The shell at a route, as the demo's editor, over a server (the test's
 -- own, in fetch's place) whose session offers these services of the
--- assistant. The test stops the server with 'serverStops'.
+-- assistant, through the backend given, made once the server has
+-- started. The test stops the server with 'serverStops'.
 serverOver
   :: forall m
   ->(Typeable m, MonadBrowserTest m, MonadBrowserDOM m, MonadIslands m, MonadAssistant m, MonadUUID m, MonadIndexedDB m)
-  => [AssistantService]
+  => PageM s HttpEnv
+  -> [AssistantService]
   -> Route
   -> PageM s (Mounted s Shell.Query Void m)
-serverOver m services route = do
+serverOver m backend services route = do
   serverStarts
   serveDemo
   me <- unsafeIOToPageM $ do
@@ -1008,7 +1046,7 @@ serverOver m services route = do
     runMemWiki wiki session
   answerWith "GET" "api/v1/session" 200 SessionInfo {user = me.user, groups = me.groups, grants = me.grants, standing = SignedIn, providers = [], exports = [], boxes = [], homePage = me.homePage, mathMacros = Nothing, assistantServices = services, whatsNew = Nothing}
   servePlugins
-  env <- unsafeIOToPageM (newHttpEnv browserTransport)
+  env <- backend
   unsafeIOToPageM (writeIORef optionsHere (Just (runTest (runHttpWiki env pluginsNow :: m (Either WikiError Plugins)))))
   startServerOver m env route
 

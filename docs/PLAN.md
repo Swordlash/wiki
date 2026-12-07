@@ -3515,8 +3515,20 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   remains for the built-ins inside `wiki-app`, with its three gaps,
   until steps (3) to (6) move them. The `Dockerfile`'s `LIBRARIES`
   names the sub-library (`wiki-plugin-api:lib:host`): without it cabal
-  refuses the dependencies-only step. **Next: (3),** the budget's
-  surface into `wiki-plugin-budget`.
+  refuses the dependencies-only step. **(3) merged, #430 (2026-12-07;
+  one round, clean):** `Wiki.App.Plugin.Budget` is
+  `Wiki.Plugin.Budget.Surface` in `wiki-plugin-budget`, moved whole; it
+  imported nothing of `Wiki.App.*`, so the interface gained nothing.
+  The package's library depends on `wiki-plugin-api`'s main library
+  and on haskell-halogen. `Test.BudgetDom` and `Test.BudgetLeaveDom`
+  stay in `wiki-app-test`: they mount the component through the host
+  and the page's views; a move of the surface-only examples needs a
+  small test host outside `wiki-app`. On wasm the package builds alone
+  after `wiki-plugin-api` and before `wiki-app`: about 27 s more on
+  the critical path. Still not shown: a pure suite under Node linking
+  a library with a `jsFields` or `browserJS` splice (the budget's pure
+  suite passes, but the linker leaves the surface's object out).
+  **Next: (4),** the calendar with `jsbits/calendar.js`.
 - **WP5.145 A click in a slide's editor shows the cursor (the owner,
   2026-12-02: "Klikanie w edytor prezentacji (slides) znika kursor,
   muszę zrobić strzałkę żeby się pokazał").** In the slide mode of a

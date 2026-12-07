@@ -23,6 +23,7 @@ where
 
 import Data.ByteString qualified as BS
 import Data.Text qualified as T
+import Distribution.Compat.NonEmptySet qualified as NonEmptySet
 import Distribution.Fields (Field (..), FieldLine (..), Name (..), readFields)
 import Distribution.ModuleName (ModuleName)
 import Distribution.ModuleName qualified as ModuleName
@@ -30,7 +31,6 @@ import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, r
 import Distribution.Types.Benchmark (benchmarkBuildInfo)
 import Distribution.Types.BuildInfo (BuildInfo (..))
 import Distribution.Types.CondTree (CondBranch (..), CondTree (..))
-import Distribution.Compat.NonEmptySet qualified as NonEmptySet
 import Distribution.Types.Dependency (Dependency, depLibraries, depPkgName)
 import Distribution.Types.ExeDependency (ExeDependency (..))
 import Distribution.Types.Executable (buildInfo)

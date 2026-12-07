@@ -121,6 +121,7 @@ import Halogen.TH (hh)
 import Protolude hiding (State)
 import Web.Event.Event (Event, EventType (..))
 import Web.UIEvent.KeyboardEvent (KeyboardEvent (..))
+import Wiki.App.Plugin.Assistant.Settings (ModelOwner, modelFor, modelOwner, ownerKey)
 import Wiki.Core.Assistant
   ( AssistantError (kind)
   , ErrorKind (BadKey, Unreachable)
@@ -146,7 +147,6 @@ import Wiki.Core.Assistant
   , modelChoices
   , modelLabel
   , pageCapOf
-  , providerKey
   , providerLabel
   , ready
   , serviceName
@@ -404,7 +404,7 @@ data Action m
   | Followed LinkClick
   | ChooseMode Mode
   | ChooseModel Text
-  | TypedModel Text
+  | TypedModel ModelOwner Text
   | ChooseEffort Text
   | TryAgain Provider
   | NewConversation
@@ -551,14 +551,16 @@ component =
                   onClick={{ const (ChooseMode md) }}
                 >{{ modeLabel md }}</button>
               |]
-            -- The field of another model's id is keyed by the provider: a
-            -- switch of provider, kept or rolled back, makes the field
-            -- again, so that what was typed for one provider is never in
-            -- the field of another. Its rendered text is often the empty
-            -- text under both, and Halogen would leave the typed text in a
-            -- field it kept.
+            -- The field of another model's id is keyed by its owner, the
+            -- provider and its service address ('ModelOwner'): a change of
+            -- either, kept or rolled back, makes the field again, so that
+            -- what was typed for one owner is never in the field of
+            -- another. Its rendered text is often the empty text under
+            -- both, and Halogen would leave the typed text in a field it
+            -- kept.
+            owner = modelOwner s.provider s
             otherField =
-              [hh|<input type="text" class="assistant-model-other" spellcheck="false" aria-label="The model's id" placeholder="A model's id" value={{ otherModelText s }} disabled={{ st.talking }} onValueChange={{ TypedModel }} ref={{ st.modelField }}>|]
+              [hh|<input type="text" class="assistant-model-other" spellcheck="false" aria-label="The model's id" placeholder="A model's id" value={{ otherModelText s }} disabled={{ st.talking }} onValueChange={{ TypedModel owner }} ref={{ st.modelField }}>|]
             modes =
               [hh|
                 <div class="assistant-mode" role="group" aria-label="Mode">
@@ -607,7 +609,7 @@ component =
                   (HH.ElemName "div")
                   [HP.class_ "assistant-choices"]
                   ( [("mode", modes), ("model", modelChoice)]
-                      <> [("other-" <> providerKey s.provider, otherField) | other]
+                      <> [("other-" <> ownerKey owner, otherField) | other]
                       <> [("effort", effortChoice)]
                   )
               )
@@ -841,12 +843,20 @@ component =
       -- before. Then the field's rendered text stays as it was, and the
       -- render, whose value is the one rendered last, does not write the
       -- field: the field is given its text here.
-      TypedModel m -> do
+      --
+      -- An id typed for another owner than the current one changes
+      -- nothing: its field was removed (the browser fires @change@ on a
+      -- focused field with text not yet committed as it goes), and the
+      -- ref now names the current owner's field. The editor applies the
+      -- change to its settings only while they are still the owner's
+      -- ('modelFor').
+      TypedModel owner m -> do
         st <- get
-        for_ (rightToMaybe =<< st.input.settings) $ \s -> do
-          let kept = if T.null (T.strip m) then s else withModel s.provider m s
+        for_ (rightToMaybe =<< st.input.settings) $ \s -> when (modelOwner s.provider s == owner) $ do
+          let typed = not (T.null (T.strip m))
+              kept = if typed then withModel s.provider m s else s
           H.getRef st.modelField >>= traverse_ (H.liftEffect . keepFieldText (otherModelText s) (otherModelText kept))
-        unless (T.null (T.strip m)) $ changeSettings (\s -> withModel s.provider m s)
+          when typed $ changeSettings (modelFor owner m)
       ChooseEffort e -> modify (\st -> st {effortChoice = Just e})
       TryAgain p -> H.raise (Retry p)
       NewConversation -> do

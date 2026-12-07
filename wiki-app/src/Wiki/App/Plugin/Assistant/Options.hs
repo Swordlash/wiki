@@ -100,18 +100,21 @@ where
 
 import Control.Monad.IO.Unlift (MonadUnliftIO)
 import Control.Monad.UUID (MonadUUID)
+import DOM.HTML.Indexed qualified as I
 import Data.Map.Strict qualified as Map
 import Data.Row (type (.==))
 import Data.Set qualified as Set
 import Data.Text qualified as T
 import Data.Time (UTCTime, getCurrentTime)
 import Halogen qualified as H
+import Halogen.HTML qualified as HH
 import Halogen.HTML.Properties qualified as HP
 import Halogen.Machine qualified as Machine
 import Halogen.Subscription qualified as HS
 import Halogen.Sync qualified as Sync
 import Halogen.TH (hh)
 import Protolude hiding (State)
+import Wiki.App.Plugin.Assistant.Settings (ModelOwner (..), modelFor, modelOwner, ownerKey)
 import Wiki.App.Plugin.Assistant.Settings qualified as Settings
 import Wiki.Core.Assistant
   ( AssistantError (..)
@@ -189,8 +192,10 @@ data State m = State
   -- ("Wiki.App.Plugin.Assistant.Settings").
   , secure :: Bool
   , scripted :: Bool
-  , typedModels :: Map Provider Text
-  -- ^ A model typed in the "Another" field, kept while another model is chosen.
+  , typedModels :: Map ModelOwner Text
+  -- ^ A model typed in the "Another" field, kept while another model is
+  -- chosen, for the owner it was typed for: the provider and its service
+  -- address.
   , modelFields :: Map Provider H.RefLabel
   -- ^ Each provider's "Another" field, which 'TypedModel' writes when it
   -- turns a model down.
@@ -228,7 +233,7 @@ data Action m
   | CheckPassed Provider ModelName
   | Choose Provider
   | ChooseModel Provider Text
-  | TypedModel Provider Text
+  | TypedModel ModelOwner Text
   | Test Provider
   | Refresh Provider
   | ChooseService Provider Text
@@ -411,8 +416,40 @@ component =
               {% end %}
             {% end %}
           {% end %}
-          <fieldset class="assistant-model" disabled={{ checking }}>
-            <legend>Model</legend>
+          {{ modelSet }}
+          <label class="field assistant-effort-field">
+            <span>Effort</span>
+            <select class="assistant-default-effort" disabled={{ checking }} onValueChange={{ ChooseEffort p }}>
+              {% for e in efforts p %}
+                <option value={{ e }} selected={{ effortOf ps == e }}>{{ effortName e }}</option>
+              {% end %}
+            </select>
+          </label>
+          <p class="account-note assistant-effort-hint">How hard the model thinks before it answers, at the start of each conversation. A higher effort answers more carefully, more slowly, and costs more. The chat can change it for one conversation.</p>
+          {{ checkView }}
+        </section>
+      |]
+      where
+        ps = settingsOf p s
+        locked = isJust (Settings.lockedKeys (Machine.current st.machine))
+        -- The model's choice. Its field of another model's id is keyed by
+        -- its owner, the provider and its service address ('ModelOwner'):
+        -- a change of address, kept or rolled back, makes the field again,
+        -- so that what was typed for one service is never in the field of
+        -- another. Its rendered text is often the empty text under both,
+        -- and Halogen would leave the typed text in a field it kept.
+        owner = modelOwner p s
+        modelSet =
+          HH.keyed
+            @I.HTMLfieldset
+            (HH.ElemName "fieldset")
+            [HP.class_ "assistant-model", HP.disabled checking]
+            ( [("legend", [hh|<legend>Model</legend>|]), ("row", modelRow)]
+                <> [("other-" <> ownerKey owner, otherField) | other]
+                <> [("listing", l) | l <- maybeToList listingView]
+            )
+        modelRow =
+          [hh|
             <div class="assistant-model-row">
               <select class="assistant-model-choice" aria-label={{ "The model of " <> providerLabel p }} onValueChange={{ ChooseModel p }}>
                 {% if not (null choices.recommended) %}
@@ -435,26 +472,9 @@ component =
                 <button type="button" class="assistant-refresh" disabled={{ listing }} onClick={{ const (Refresh p) }}>Refresh the list</button>
               {% end %}
             </div>
-            {% if other %}
-              <input type="text" class="assistant-model-name" spellcheck="false" placeholder="A model's id" aria-label={{ "Another model of " <> providerLabel p }} value={{ modelFieldText st s p }} onValueChange={{ TypedModel p }} {{ foldMap (\label -> [HP.ref label]) (Map.lookup p st.modelFields) }}>
-            {% end %}
-            {{ listingView }}
-          </fieldset>
-          <label class="field assistant-effort-field">
-            <span>Effort</span>
-            <select class="assistant-default-effort" disabled={{ checking }} onValueChange={{ ChooseEffort p }}>
-              {% for e in efforts p %}
-                <option value={{ e }} selected={{ effortOf ps == e }}>{{ effortName e }}</option>
-              {% end %}
-            </select>
-          </label>
-          <p class="account-note assistant-effort-hint">How hard the model thinks before it answers, at the start of each conversation. A higher effort answers more carefully, more slowly, and costs more. The chat can change it for one conversation.</p>
-          {{ checkView }}
-        </section>
-      |]
-      where
-        ps = settingsOf p s
-        locked = isJust (Settings.lockedKeys (Machine.current st.machine))
+          |]
+        otherField =
+          [hh|<input type="text" class="assistant-model-name" spellcheck="false" placeholder="A model's id" aria-label={{ "Another model of " <> providerLabel p }} value={{ modelFieldText st s p }} onValueChange={{ TypedModel owner }} {{ foldMap (\label -> [HP.ref label]) (Map.lookup p st.modelFields) }}>|]
         choices = modelChoices p ps
         chosen = chosenModel p ps
         -- At another service's address there are two more causes. The
@@ -576,12 +596,14 @@ component =
             , checks = if Map.lookup p st.checks == Just Checking && Set.notMember p st.testingKept then Map.delete p st.checks else st.checks
             }
       Choose p -> happen (Settings.Changed (chooseProvider p))
-      -- "Other…": show its field, with the model typed there last, if any.
+      -- "Other…": show its field, with the model typed there last for
+      -- the provider at its address, if any.
       ChooseModel p "" -> do
         modify (\st -> st {otherModels = Set.insert p st.otherModels})
-        typed <- gets (\st -> Map.findWithDefault "" p st.typedModels)
-        unless (T.null (T.strip typed)) $ do
-          happen (Settings.Changed (withModel p typed))
+        owner <- gets (\st -> modelOwner p <$> Settings.settings (Machine.current st.machine))
+        typed <- gets (\st -> maybe "" (\o -> Map.findWithDefault "" o st.typedModels) owner)
+        for_ owner $ \o -> unless (T.null (T.strip typed)) $ do
+          happen (Settings.Changed (modelFor o typed))
           modify (\st -> st {checks = Map.delete p st.checks})
       ChooseModel p m -> do
         happen (Settings.Changed (withModel p m))
@@ -591,17 +613,25 @@ component =
       -- rendered text stays as it was, and the render, whose value is the
       -- one rendered last, does not write the field: the field is given
       -- its text here.
-      TypedModel p m -> do
-        let shown st = (\s -> modelFieldText st s p) <$> Settings.settings (Machine.current st.machine)
-        before <- gets shown
-        modify (\st -> st {typedModels = Map.insert p m st.typedModels})
-        unless (T.null (T.strip m)) $ do
-          happen (Settings.Changed (withModel p m))
-          modify (\st -> st {checks = Map.delete p st.checks})
-        after <- gets shown
-        field <- gets (\st -> Map.lookup p st.modelFields)
-        for_ ((,,) <$> before <*> after <*> field) $ \(b, a, label) ->
-          H.getRef label >>= traverse_ (H.liftEffect . keepFieldText b a)
+      --
+      -- An id typed for another owner than the current one changes
+      -- nothing: its field was removed (the browser fires @change@ on a
+      -- focused field with text not yet committed as it goes), and the
+      -- ref now names the current owner's field.
+      TypedModel owner m -> do
+        let p = owner.provider
+            shown st = (\s -> modelFieldText st s p) <$> Settings.settings (Machine.current st.machine)
+        current <- gets (\st -> modelOwner p <$> Settings.settings (Machine.current st.machine))
+        when (current == Just owner) $ do
+          before <- gets shown
+          modify (\st -> st {typedModels = Map.insert owner m st.typedModels})
+          unless (T.null (T.strip m)) $ do
+            happen (Settings.Changed (modelFor owner m))
+            modify (\st -> st {checks = Map.delete p st.checks})
+          after <- gets shown
+          field <- gets (\st -> Map.lookup p st.modelFields)
+          for_ ((,,) <$> before <*> after <*> field) $ \(b, a, label) ->
+            H.getRef label >>= traverse_ (H.liftEffect . keepFieldText b a)
       Test p ->
         gets (\st -> Settings.settings (Machine.current st.machine)) >>= \case
           Just s | Right r <- readyFor p s -> do
@@ -723,9 +753,9 @@ serviceBinding p s = serviceText (serviceFor p s)
 
 -- | The text a provider's "Another" field shows: the model chosen, or,
 -- while the model chosen is one of the list's, the text typed in the
--- field last.
+-- field last for the provider at its address.
 modelFieldText :: State m -> Settings -> Provider -> Text
-modelFieldText st s p = if listed then Map.findWithDefault "" p st.typedModels else chosen.text
+modelFieldText st s p = if listed then Map.findWithDefault "" (modelOwner p s) st.typedModels else chosen.text
   where
     ps = settingsOf p s
     choices = modelChoices p ps

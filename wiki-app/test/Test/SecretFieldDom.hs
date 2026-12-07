@@ -419,6 +419,27 @@ spec = describe "Wiki.App.View.SecretField" $ do
           fieldText view field `shouldReturn` Just (ScalarText "my-gpt")
           committedShows view field "" "my-gpt"
 
+    -- The panel's field is keyed by the address too: options from
+    -- elsewhere that move Anthropic to another gateway, whose field shows
+    -- the empty text as the first gateway's did, make the field again.
+    it "keeps an id typed in the editor's panel out of the field after the provider's address changes" $
+      withAssistant $ \run can -> do
+        let editing = Editing {title = "A page", body = "Some text.", selection = Nothing, pending = 0, decisions = mempty, encrypted = False, document = Nothing}
+            given options = AgentInput {user = Just alice, options = Just options, refused = Nothing, editing = Just editing, can}
+            field = ".assistant-model-other"
+        withView run AssistantAgent.component (given atGateway) $ \view -> do
+          settle view
+          tell view (Press "anthropic" True)
+          settle view
+          chooseIn view ".assistant-model-choice" ""
+          fieldText view field `shouldReturn` Just (ScalarText "")
+          typeInto view field "claude-draft"
+          settle view
+          setInput view (given (optionsValue (withBaseUrl Anthropic otherGateway.text defaultSettings)))
+          settle view
+          textOf view ".assistant-using" >>= (`shouldSatisfy` T.isInfixOf "other-gateway.example")
+          fieldText view field `shouldReturn` Just (ScalarText "")
+
     -- Codex's fourth round on #420: two gateways of one provider each
     -- showed the empty field, and an id typed for the second, whose choice
     -- the server refused, was kept for the first. (Between the provider's

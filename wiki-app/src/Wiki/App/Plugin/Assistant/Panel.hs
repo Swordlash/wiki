@@ -847,9 +847,10 @@ component =
       -- An id typed for another owner than the current one changes
       -- nothing: its field was removed (the browser fires @change@ on a
       -- focused field with text not yet committed as it goes), and the
-      -- ref now names the current owner's field. The editor applies the
-      -- change to its settings only while they are still the owner's
-      -- ('modelFor').
+      -- ref now names the current owner's field. The check here is the
+      -- one that covers a switch of provider. The editor applies the
+      -- change only while the owner's provider is still at the owner's
+      -- address ('modelFor').
       TypedModel owner m -> do
         st <- get
         for_ (rightToMaybe =<< st.input.settings) $ \s -> when (modelOwner s.provider s == owner) $ do

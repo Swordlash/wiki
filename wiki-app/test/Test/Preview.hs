@@ -23,7 +23,7 @@ import Halogen.VDom.DOM.Monad (MemDOM, runMemDOM)
 import Halogen.VDom.DOM.Monad.Native qualified as N
 import Protolude hiding (find)
 import System.Mem (getAllocationCounter, setAllocationCounter)
-import Test.Harness.MemDom (find, setInput, settle, viewContext, withView)
+import Test.Harness.MemDom (View, find, findAll, setInput, settle, viewContext, withView)
 import Test.Hspec
 import Wiki.App.Backend (MonadWiki (..))
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
@@ -42,35 +42,77 @@ spec = do
   mounted
 
 mounted :: Spec
-mounted = describe "Wiki.App.View.Preview, mounted on the in-memory DOM" $
+mounted = describe "Wiki.App.View.Preview, mounted on the in-memory DOM" $ do
   it "puts the deck's size of text on the element around its cards, for each text, slide by slide and whole" $ do
-    wiki <- newMemWiki (demoState demoNow)
-    let run :: MemWiki MemDOM a -> MemDOM a
-        run = runMemWiki wiki
-        orPanic = either (panic . show) identity
-        slugs = mapMaybe (rightToMaybe . mkSlug)
-    router <- runMemDOM (run (Router.newRouter "/" Unknown route))
-    (docs, ps) <- runMemDOM . run $ do
-      docs <- orPanic <$> getSpace (slugs ["docs"])
-      ps <- orPanic <$> listPages docs.id
-      pure (docs, ps)
-    let readerContext = viewContext router 0
-        place = Place {context = readerContext, space = docs, pages = ps, path = slugs ["deck"], attachments = [], urls = mempty, downloads = mempty, frames = mempty, people = mempty}
-        -- The editor's pane: it measures its cards.
-        inputOf shown body = Preview.Input {place, title = "Deck", body, titled = False, slides = Just shown, measureFits = True}
+    let -- The editor's pane: it measures its cards.
+        inputOf place shown line body = Preview.Input {place, title = "Deck", body, titled = False, slides = Just shown, measureFits = True, cursorLine = line}
         deckIn size = "[[!style]]{theme=dark" <> size <> "}\n\n## One\n\nText.\n\n## Two\n"
         -- The classes of the element around the cards.
         classes view = fmap T.words . join <$> (find view ".slides-preview" >>= traverse (N.attribute "class"))
-    withView run Preview.component (inputOf Preview.WholeDeck (deckIn " size=small")) $ \view -> do
+    withPreview (\place -> inputOf place Preview.WholeDeck 1 (deckIn " size=small")) $ \place view -> do
       settle view
       cs <- classes view
       cs `shouldSatisfy` maybe False (\c -> all (`elem` c) ["slides-theme-dark", "slides-wide", "slides-size-small"])
-      for_ [(Preview.SlideAt 1, " size=large", "slides-size-large"), (Preview.WholeDeck, " size=Large", "slides-size-large"), (Preview.SlideAt 0, "", "slides-size-normal"), (Preview.SlideAt 0, " size=huge", "slides-size-normal"), (Preview.WholeDeck, " size=small", "slides-size-small")] $ \(shown, size, wanted) -> do
-        setInput view (inputOf shown (deckIn size))
+      -- The cursor on the second slide's heading (line 7), or on the first
+      -- line, in the first slide.
+      for_ [(Preview.CursorSlide, 7, " size=large", "slides-size-large"), (Preview.WholeDeck, 7, " size=Large", "slides-size-large"), (Preview.CursorSlide, 1, "", "slides-size-normal"), (Preview.CursorSlide, 1, " size=huge", "slides-size-normal"), (Preview.WholeDeck, 1, " size=small", "slides-size-small")] $ \(shown, line, size, wanted) -> do
+        setInput view (inputOf place shown line (deckIn size))
         settle view
         cs' <- classes view
         (size, fmap (filter ("slides-size-" `T.isPrefixOf`)) cs') `shouldBe` (size, Just [wanted])
-    Router.stop router
+
+  it "draws the slide of the cursor's line alone, and names that slide and what is shown for the follow of the cursor, in the whole deck too" $ do
+    let -- The window of its own: it measures nothing.
+        inputOf place shown line body = Preview.Input {place, title = "Deck", body, titled = False, slides = Just shown, measureFits = False, cursorLine = line}
+        -- The title's slide (lines 1 to 3), "One" (5 to 7), "Two" (9 to
+        -- 11), "Three" (13 to the end).
+        deck = T.intercalate "\n" ["# Deck", "", "By me.", "", "## One", "", "First.", "", "## Two", "", "Second.", "", "## Three", "", "Third."]
+        -- A heading typed on line 7: the line is in a new third slide.
+        split = T.replace "First." "## Split" deck
+        shownCards view = do
+          cards <- findAll view ".slides-preview > .slide-frame"
+          shown <- filterM (fmap (maybe True (not . T.isInfixOf "slide-offstage")) . N.attribute "class") cards
+          catMaybes <$> traverse (N.attribute "data-slide") shown
+        kept view = find view ".slides-preview" >>= maybe (pure (Nothing, Nothing)) (\e -> (,) <$> N.attribute "data-cursor-slide" e <*> N.attribute "data-cursor-shows" e)
+    withPreview (\place -> inputOf place Preview.CursorSlide 10 deck) $ \place view -> do
+      let at shown line body = setInput view (inputOf place shown line body) >> settle view
+      settle view
+      shownCards view `shouldReturn` ["3"]
+      kept view `shouldReturn` (Just "3", Just "slide")
+      at Preview.CursorSlide 1 deck
+      shownCards view `shouldReturn` ["1"]
+      -- Past the end: the last slide.
+      at Preview.CursorSlide 40 deck
+      shownCards view `shouldReturn` ["4"]
+      kept view `shouldReturn` (Just "4", Just "slide")
+      -- The whole deck: every card, the cursor's named.
+      at Preview.WholeDeck 6 deck
+      shownCards view `shouldReturn` ["1", "2", "3", "4"]
+      kept view `shouldReturn` (Just "2", Just "deck")
+      -- The same line in a new text: the slide is found in that text.
+      at Preview.CursorSlide 7 split
+      shownCards view `shouldReturn` ["3"]
+      kept view `shouldReturn` (Just "3", Just "slide")
+
+-- | The preview mounted on the in-memory DOM, with the input made for a
+-- place in the demo's docs space; the body runs with that place and the
+-- view.
+withPreview :: (Place -> Preview.Input) -> (Place -> View (Const Void) Preview.Input Preview.Output -> IO a) -> IO a
+withPreview inputFor body = do
+  wiki <- newMemWiki (demoState demoNow)
+  let run :: MemWiki MemDOM a -> MemDOM a
+      run = runMemWiki wiki
+      orPanic = either (panic . show) identity
+      slugs = mapMaybe (rightToMaybe . mkSlug)
+  router <- runMemDOM (run (Router.newRouter "/" Unknown route))
+  (docs, ps) <- runMemDOM . run $ do
+    docs <- orPanic <$> getSpace (slugs ["docs"])
+    ps <- orPanic <$> listPages docs.id
+    pure (docs, ps)
+  let place = Place {context = viewContext router 0, space = docs, pages = ps, path = slugs ["deck"], attachments = [], urls = mempty, downloads = mempty, frames = mempty, people = mempty}
+  outcome <- withView run Preview.component (inputFor place) (body place)
+  Router.stop router
+  pure outcome
 
 parsing :: Spec
 parsing = describe "Wiki.App.View.Preview's parse of its draft" $ do

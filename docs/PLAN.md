@@ -3529,55 +3529,6 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   a library with a `jsFields` or `browserJS` splice (the budget's pure
   suite passes, but the linker leaves the surface's object out).
   **Next: (4),** the calendar with `jsbits/calendar.js`.
-- **WP5.145 A click in a slide's editor shows the cursor (the owner,
-  2026-12-02: "Klikanie w edytor prezentacji (slides) znika kursor,
-  muszę zrobić strzałkę żeby się pokazał").** In the slide mode of a
-  presentation's editor (WP5.103, `Wiki.App.View.SlideRow`, a
-  CodeMirror per open row) a click leaves no cursor drawn until a key
-  moves it. More from the owner the same day: a double click does not
-  select a word, and a selection dragged with the mouse disappears and
-  comes back while it is dragged, "jakby się coś przerysowywało". So
-  something acts on every change of the selection (a render that
-  touches the row, or a selection written back to the view that made
-  it); the reproduction counts, during one drag, the transactions our
-  code dispatches to the view, the attaches of its CodeMirror and the
-  renders, and checks the main editor too. A video at 240 frames a
-  second (the owner, the same day) shows the page never at rest: the
-  slide in the side-by-side preview alternates between two layouts for
-  as long as it is watched, its notes paragraph wrapped in two ways,
-  with a scrollbar in the pane; one letter added to the paragraph stops
-  it. So a measure of the slide changes what it measures (the pane's
-  scrollbar and the slide's width or scale are the first suspects),
-  and each turn may render the editor, which would explain the cursor
-  and the selection. The package starts there: a test that the page
-  comes to rest at the threshold, the loop's two halves found, the
-  measure made independent of what it changes. Also the owner's: the
-  side-by-side preview does not follow the cursor in slide mode; with
-  the cursor on the last slide's heading the pane shows the slide's
-  lower part and has to be scrolled up. **As cut (2026-12-03):** the
-  cursor and selection's fix and the scrollbar's are #424; the
-  following of the cursor is a pull request of its own, stacked on it,
-  with this contract, narrowed after a first review round on a wider
-  one: the preview keeps the cursor's slide in sight, in the editor's
-  pane and in the detached window, through one mechanism. It scrolls
-  when the number of the cursor's slide changes, when what is shown
-  changes between the whole deck and one slide, and every time the
-  preview comes to be shown (changed 2026-12-07 after #428's first
-  review, from "with a scroll still owed": while the preview is not
-  shown nothing is scrolled and nothing is remembered, so no order of
-  moves made while it was hidden can lose the scroll); the card's top goes to
-  the top of the view where the content is long enough to allow it,
-  and as near as the scroll can go otherwise (no room is added after
-  the last card). The preview works out the cursor's slide itself from
-  the cursor's line, on the parse it makes to draw the deck: neither
-  the editor nor the window parses the text a second time for it.
-  Accepted from the start: a slide deleted while another takes its
-  number scrolls nothing; renaming a slide scrolls nothing; within a
-  slide nothing follows the cursor's block (the notes), which needs
-  line marks from the deck's renderer. The cause was not known at first: the package starts with a
-  reproduction in a real browser (a click on a closed row's header, a
-  click in an open row's text, a click in another open row) and fixes
-  what lets the cursor go undrawn, with that reproduction as its test.
 - **WP5.147, second step: a size for one slide or a piece of one (the
   owner, 2026-12-02: "dobrze by było granularne").** The first step is
   merged (#422): `[[!style]]{size=small|normal|large}` for the whole
@@ -3886,8 +3837,29 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   replaced by the next at the same index scrolls nothing; authored HTML
   with the class `slide-frame` can be what the window's lookup finds;
   with the whole deck shown nothing scrolls to the caret's slide. The
-  last three go with WP5.145, which replaces the window's own scroll
-  with the rule for both previews.
+  last three went with #428, below.
+- **The preview keeps the cursor's slide in sight (#428, WP5.145,
+  merged 2026-12-07; five rounds, the last with one finding left).**
+  One mechanism for the editor's pane and the detached window
+  (`slide-fit.js`). It scrolls when the number of the cursor's slide
+  changes, when what is shown changes between the whole deck and one
+  slide, when the scroller changes (the pane or the window), and every
+  time the preview comes to be shown; while it is not shown nothing is
+  scrolled and nothing is remembered. The preview works out the
+  cursor's slide from the cursor's line on its own parse
+  (`Preview.Input.cursorLine`); the line travels beside `wiki-input`'s
+  text, whose detail stays a string, so that a tab still on the old
+  wasm reads its text. Accepted from the start: a slide deleted while
+  another takes its number scrolls nothing; renaming a slide scrolls
+  nothing; within a slide nothing follows the cursor's block. Left:
+  with the whole deck shown, in a browser without scroll anchoring, an
+  image that loads late above the cursor's card moves the card and
+  nothing scrolls back until the cursor changes slide (holding a
+  position through later layout changes without fighting the reader's
+  scroll is a second mechanism); the preview toggled off and on within
+  one frame scrolls nothing; a pane opened at exactly the hidden
+  layout's width waits for the next measure; in the window, a document
+  that turns to one slide does not scroll.
 - **The deck viewer's machine gives a reading one watch and one read
   (#427).** The nightly's search of machines found it (2026-12-06, run
   47633316979, seed 1400651191): two changes of reading in a row queued
@@ -3932,7 +3904,7 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   is forwarded to the hidden master as plain `select`;
   `scrollbar-gutter: stable` on the side-by-side pane). Left: Undo
   Selection after an arrow key and a quick click skips a place (fixed
-  with the preview's following, which is still to come); no test closes
+  in #428); no test closes
   the scrollbar's loop in the suite's browser, which hides scrollbars.
   *haskell-halogen 152* (master 25b140a): a field's `value` is compared
   with the value rendered last only in fields the reader types text

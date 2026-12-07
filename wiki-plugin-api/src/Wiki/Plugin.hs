@@ -993,8 +993,9 @@ clearField :: (MonadIO m) => Element -> m ()
 clearField element = liftIO $ for_ (HTMLInputElement.fromElement element) (\input -> input.value_set "")
 
 -- | Put back a text field's text after the view turned an edit down.
--- Halogen writes a field's value only when the value rendered differs
--- from the value rendered last. A view that turns an edit down and keeps
+-- Halogen writes the value of a field the reader types text into (a
+-- textarea, a text input) only when the value rendered differs from the
+-- value rendered last. A view that turns an edit down and keeps
 -- the value it rendered before (a capital letter typed over the same
 -- small letter in a field that keeps small letters, a model id left
 -- blank) renders that same value, so the render writes nothing, and the

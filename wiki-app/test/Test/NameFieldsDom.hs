@@ -4,7 +4,7 @@
 -- the name of a kind of box ("Wiki.App.View.BoxKindForm").
 --
 -- Each form keeps the name typed in small letters and renders it. Halogen
--- writes a field's value only when the value rendered differs from the
+-- writes a text field's value only when the value rendered differs from the
 -- value rendered last. A capital typed over the same small letter leaves
 -- the name as it was, so the render writes nothing, and the field would
 -- keep the capital: the form writes the field itself. Without that write,

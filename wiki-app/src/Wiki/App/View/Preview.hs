@@ -79,9 +79,11 @@ data Input = Input
   -- window of its own does not: its cards are as wide as its column, sized
   -- by the stylesheet alone (@slides-fluid@), as a viewer's in a page is,
   -- and nothing measures them.
-  , cursorLine :: Int
+  , cursorLine :: Maybe Int
   -- ^ The line the cursor is on in 'body', from 1, as the editor counts
-  -- lines. The preview finds the slide of that line itself, in the parse
+  -- lines; 'Nothing' for a text no editor is writing (a page as saved,
+  -- shown in a window of its own before its editor speaks), whose deck
+  -- has no cursor's slide to keep in sight. The preview finds the slide of that line itself, in the parse
   -- it draws the deck from ('Parsed'): the slide is then of the text
   -- drawn, and nothing else parses the text for it. 'CursorSlide' shows
   -- that slide, and the preview keeps it in sight: when the slide's number
@@ -165,9 +167,12 @@ slideOfLine :: Parsed -> Int -> Int
 slideOfLine p line = max 1 (min (length p.deck.slides) (1 + fromMaybe 0 (slideAtLine p.spans line)))
 
 -- | The cursor's slide for an input, with its text parsed: 1 for a
--- document, whose slides are not looked for.
+-- document, whose slides are not looked for, and for a text without a
+-- cursor.
 cursorSlideIn :: Parsed -> Input -> Int
-cursorSlideIn p input = maybe 1 (const (slideOfLine p input.cursorLine)) input.slides
+cursorSlideIn p input = case (input.slides, input.cursorLine) of
+  (Just _, Just line) -> slideOfLine p line
+  _ -> 1
 
 -- | The draft parsed for the text the preview is given now: the parse kept
 -- when the text is the one it was made for, as when only another slide is
@@ -237,7 +242,7 @@ component =
               _ -> []
             fitAt n = fromMaybe Unmeasured (atMay fits (n - 1))
          in [hh|
-              <div ref={{ st.root }} class="preview slides-preview {{ deckClasses d }}{% if not measureFits %} slides-fluid{% end %}" data-cursor-slide={{ show st.cursorSlide :: Text }} data-cursor-shows={{ showing }} {{ Body.followingLinks FollowLink withPlace }}>
+              <div ref={{ st.root }} class="preview slides-preview {{ deckClasses d }}{% if not measureFits %} slides-fluid{% end %}" data-cursor-slide={{ if isJust st.input.cursorLine then show st.cursorSlide else "" :: Text }} data-cursor-shows={{ showing }} {{ Body.followingLinks FollowLink withPlace }}>
                 {% for ((n, s), html) in zip (zip [1 ..] d.slides) rendered %}
                   {{ slideCard title count n (picked n) (fitAt n) s html }}
                 {% end %}
@@ -320,10 +325,10 @@ component =
           Left _ -> pass
 
 -- | Whether two inputs show the same thing, the cursor's line aside: the
--- same draft, shown the same way, measured or not. The cursor's line is
--- compared by its slide ('cursorSlideIn').
+-- same draft, shown the same way, measured or not, with a cursor or
+-- without. The cursor's line is compared by its slide ('cursorSlideIn').
 same :: Input -> Input -> Bool
-same a b = sameDraft a b && a.slides == b.slides && a.measureFits == b.measureFits
+same a b = sameDraft a b && a.slides == b.slides && a.measureFits == b.measureFits && isJust a.cursorLine == isJust b.cursorLine
 
 -- | Whether two inputs hold the same draft, read in the same place, at the
 -- same revision of the wiki, whichever slides they show. (The router, the

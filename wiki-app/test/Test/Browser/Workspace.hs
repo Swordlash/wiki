@@ -326,6 +326,8 @@ spec m = do
     makePresentation wiki deckText
     deck <- startOn m wiki helloWindow
     eventually $ length <$> findAll deck ".live-preview .slides-preview .slide-frame" `shouldReturn` 3
+    -- No editor has spoken: the deck as saved has no caret's slide.
+    find deck ".live-preview .slides-preview" >>= (`getAttribute` "data-cursor-slide") >>= (`shouldBe` Just "")
     length <$> findAll deck ".live-preview .slide-offstage" `shouldReturn` 0
     length <$> findAll deck ".live-preview .page-contents" `shouldReturn` 0
     unsafeIOToPageM js_fit_watches `shouldReturn` watching
@@ -410,6 +412,25 @@ spec m = do
     settle
     unsafeIOToPageM (js_live_card_top 3) >>= (`shouldSatisfy` (\t -> t >= -1 && t < 360))
     unmount deck
+    unsafeIOToPageM js_live_stop
+
+  -- Round 2 of #428's review: the first slides the window draws from an
+  -- editor's text, the caret already on a slide far down. The follow of
+  -- the caret's slide took the slides it started with as followed, and
+  -- the window stayed at the first slide until the caret moved. The text
+  -- here replaces the page as saved, a document; the editor's first message
+  -- reaching a window that has not drawn the page yet starts the follow on
+  -- such slides in the same way. (Seen failing so.)
+  it "brings the caret's slide into view in a window of its own when the first slides it draws come from the editor" $ runPage $ do
+    unsafeIOToPageM js_live_start
+    (ui, _) <- startWith m (Just "user-editor") helloWindow
+    find ui ".live-preview .page-body h1" >>= (`shouldHaveText` "Hello, world")
+    eventually $ unsafeIOToPageM (fromJSText <$> js_live_hello) >>= (`shouldSatisfy` T.isSuffixOf "/hello-world")
+    unsafeIOToPageM (js_live_send_slides (toJSText notesDeck) (toJSText "Deck") (lineOf "## Two") (toJSText "\"deck\""))
+    eventually $ find ui ".live-preview .slides-preview" >>= (`getAttribute` "data-cursor-slide") >>= (`shouldBe` Just "3")
+    settle
+    unsafeIOToPageM (js_live_card_top 3) >>= (`shouldSatisfy` (\t -> t >= -1 && t < 360))
+    unmount ui
     unsafeIOToPageM js_live_stop
   where
     hello = Page (slugs ["blog"]) (slugs ["hello-world"])

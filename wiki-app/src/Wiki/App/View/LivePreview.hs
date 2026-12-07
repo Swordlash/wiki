@@ -45,7 +45,11 @@
 -- preview keeps the caret's slide in sight instead, going to its top when
 -- the caret goes to another slide, or the editor turns from the whole deck
 -- to one slide or back, as the editor's own preview does; a caret moved
--- within the slide scrolls nothing. The window does not measure whether a
+-- within the slide scrolls nothing. The first slides drawn from an
+-- editor's text are followed too, whether they come with the window's first
+-- message or replace a text shown as a document: the caret's card is
+-- brought to the top. The page as saved has no caret ('editorsCaret'),
+-- and its deck opens at its top. The window does not measure whether a
 -- slide fits: its cards are sized by the stylesheet alone
 -- ('Preview.measureFits'). It has no viewer's keys or full screen.
 --
@@ -283,6 +287,14 @@ heardIn savedDeck heard d =
         _ -> Nothing
    in if drawn new == drawn d then Nothing else Just new
 
+-- | The line of the editor's caret in the text shown, for the preview to
+-- keep its slide in sight: none for the page as saved, which no editor
+-- has spoken about yet, so that its deck opens where the page puts it.
+editorsCaret :: Draft -> Maybe Int
+editorsCaret d = case d.shown of
+  Shows Editor _ _ -> Just d.caretLine
+  _ -> Nothing
+
 -- | What the window's preview shows of the draft's text, the page saved as
 -- a presentation or not: nothing of slides for a document, the whole deck,
 -- or the slide of the caret's line.
@@ -464,7 +476,7 @@ component =
     -- outputs are left: an island's failure is marked in the editor's
     -- text, and whether a slide fits is measured by the editor's preview.
     previewOf :: State -> Text -> Text -> Maybe Preview.Slides -> H.ComponentHTML Action Slots m
-    previewOf st title text slides = HH.slot_ "preview" () Preview.component Preview.Input {place = place st, title, body = text, titled = False, slides, measureFits = False, cursorLine = st.draft.caretLine}
+    previewOf st title text slides = HH.slot_ "preview" () Preview.component Preview.Input {place = place st, title, body = text, titled = False, slides, measureFits = False, cursorLine = editorsCaret st.draft}
 
     stateText :: Shown -> Text
     stateText = \case

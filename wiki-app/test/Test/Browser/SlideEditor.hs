@@ -1541,13 +1541,43 @@ spec m = readsOnce Idle $ do
     selectText ui (lineAt "## Four") (lineAt "## Four")
     waitQuiet
     followedAfter (find ui ".editor-show-preview" >>= click) `shouldReturn` 4
-    json <- unsafeIOToPageM (fromJSText <$> js_preview_alone 4)
-    case decodeStrict (encodeUtf8 json) :: Maybe Alone of
-      Just alone -> do
-        -- The window scrolled, so the bars stay over what it shows.
-        alone.scrolled `shouldSatisfy` (> 0)
-        alone.top `shouldSatisfy` (\t -> t >= alone.bars - 1 && t <= alone.bars + 24)
-      Nothing -> expectationFailure ("no preview read: " <> toS json)
+    belowBars 4
+
+  -- Round 2 of #428's review: the preview beside the text gives way to the
+  -- preview alone. The cards stay shown, and the cursor's slide and the
+  -- way of showing stay the same, but what scrolls them changes from the
+  -- pane to the window, and the card was left where the pane had it, below
+  -- the window's view. (Seen failing so: no card was brought into view.)
+  it "shows the cursor's slide below the bars at the top of the window when the preview beside the text gives way to the preview alone" $ runPage $ do
+    let lineAt line = T.length (fst (T.breakOn line notesDeck))
+    (ui, _) <- openDeck notesDeck
+    modeButton ui "Raw" >>= click
+    waitQuiet
+    selectText ui (lineAt "Body.") (lineAt "Body.")
+    waitQuiet
+    followedAfter (find ui ".editor-side-by-side" >>= click) `shouldReturn` 2
+    followedAfter (selectText ui (lineAt "## Four") (lineAt "## Four")) `shouldReturn` 4
+    (\p -> p.top) <$> previewPane 4 >>= (`shouldSatisfy` (\t -> t >= -1 && t <= 1))
+    followedAfter (find ui ".editor-show-preview" >>= click) `shouldReturn` 4
+    belowBars 4
+
+  -- Round 2 of #428's review: "Show preview" with text typed but not shown
+  -- yet, whose cursor is in another slide. The render that shows the text
+  -- and hides the editor's toolbar brings the card into view before the
+  -- height of the bars that stay at the window's top is measured again
+  -- into the stylesheet's variables: a card placed by those variables
+  -- stopped as far below the bars as the toolbar was tall. (Seen failing
+  -- so.)
+  it "shows the cursor's slide below the bars at the top of the window when the preview is shown alone with text typed but not shown yet" $ runPage $ do
+    let lineAt line = T.length (fst (T.breakOn line notesDeck))
+        added = "## Added\n\nNew.\n\n"
+    (ui, _) <- openDeck notesDeck
+    modeButton ui "Raw" >>= click
+    waitQuiet
+    selectText ui (lineAt "Body.") (lineAt "Body.")
+    waitQuiet
+    followedAfter (unsafeIOToPageM (js_insert_then_click (lineAt "## Three") (toJSText added) (lineAt "## Four" + T.length added) (toJSText ".editor-show-preview"))) `shouldReturn` 5
+    belowBars 5
 
   -- Round 1 of #428's review: the preview is given the cursor's line with
   -- the text it shows. A line break typed just before the next slide's
@@ -2808,6 +2838,19 @@ data Alone = Alone {top :: Double, bars :: Double, scrolled :: Double}
 
 instance FromJSON Alone where
   parseJSON = withObject "Alone" $ \o -> Alone <$> o .: "top" <*> o .: "bars" <*> o .: "scrolled"
+
+-- | The card of a slide in the editor's preview shown alone is just below
+-- the bars that stay at the top of the window, which has scrolled to it:
+-- its top at most 0.75rem (12 pixels) and a pixel of rounding below them.
+belowBars :: Int -> PageM s ()
+belowBars slide = do
+  json <- unsafeIOToPageM (fromJSText <$> js_preview_alone slide)
+  case decodeStrict (encodeUtf8 json) :: Maybe Alone of
+    Just alone -> do
+      -- The window scrolled, so the bars stay over what it shows.
+      alone.scrolled `shouldSatisfy` (> 0)
+      (alone.top - alone.bars) `shouldSatisfy` (\d -> d >= -1 && d <= 13)
+    Nothing -> expectationFailure ("no preview read: " <> toS json)
 
 -- | Do something that brings the cursor's slide into view in the editor's
 -- preview, and wait until it has (jsbits/slide-fit.js's follow, which a

@@ -173,87 +173,135 @@ function wiki_fit_again(id) {
 // presentation and in the preview in a window of its own, whether or not
 // their cards are measured (WP5.145 of docs/PLAN.md). Wiki.App.View.Preview
 // renders on the cards' element the number, from 1, of the cursor's slide
-// (data-cursor-slide) and what is shown (data-cursor-shows: "deck" for
-// every slide, "slide" for the cursor's alone). What the cards scroll in
-// goes to that card's top in two cases: while the cards are shown, when
-// either attribute changes; and once each time the cards come to be shown.
-// While the cards are not shown, nothing is scrolled and nothing is kept
-// for later: coming to be shown brings the cursor's card into view
-// whatever happened while they were hidden. A rename, or any other change
-// of the text, changes neither attribute, and scrolls nothing.
+// (data-cursor-slide, empty for a deck no editor is writing) and what is
+// shown (data-cursor-shows: "deck" for every slide, "slide" for the
+// cursor's alone).
 //
-// The cards are shown when their element has a box and is visible. The
-// editor's pane of a presentation, closed, is laid out off the screen to be
-// measured, invisible (web/style.css), so it has a box all the same, and
-// its width may be the open pane's: no change of size tells that it opened.
-// An IntersectionObserver against the page's body does: the pane closed is
-// placed against the window (position: fixed), outside the body, and a
-// pane not laid out has no box, so the element of cards intersects the
-// body exactly while the pane is in the page, wherever the window is
-// scrolled. The observer only says when to look again; what is shown is
-// read from the element then. The window's cards are always shown.
+// The follow's state is the number, the way of showing and what the cards
+// scroll in: the element (the editor's pane beside the text) or the window
+// (the editor's preview shown alone, the preview in a window of its own).
+// While the cards are shown, a change of any of the three brings the
+// cursor's card into view, and so does the cards coming to be shown. While
+// they are not shown, nothing is scrolled and nothing is kept for later:
+// coming to be shown brings the cursor's card into view whatever happened
+// while they were hidden. A rename, or any other change of the text,
+// changes none of the three, and scrolls nothing.
 //
-// The first number and way of showing, and whether the cards are shown,
-// are taken as they are, and scroll nothing: the preview opens where its
-// page puts it. Before a scroll, the cards' scale is written for the width
-// they are shown at (wikiFitScale), since a pane just opened is measured
-// a frame later: a scroll made at the closed pane's scale put the card
-// elsewhere once the measure scaled it.
+// The first render is followed as any change when it has a cursor's slide:
+// an editor's text, whether the window's first message or a text shown as
+// a document before. A deck without one (a page as saved, in a window of
+// its own) is taken as it is, and opens where its page puts it.
 //
-// The card's top goes to the top of the view where the content below it is
-// long enough, and as near as the scroll can go otherwise: no room is
-// added after the last card.
+// When to look again: a change of the attributes or of a card's class (a
+// MutationObserver); a change of the cards' element's size, which a change
+// of what they scroll in brings (the pane beside the text, half the
+// editor's width, gives way to the preview alone, as wide as the editor:
+// a ResizeObserver); and the cards coming to be shown or going (an
+// IntersectionObserver against the page's body). The editor's pane of a
+// presentation, closed, is laid out off the screen to be measured,
+// invisible (web/style.css), so it has a box all the same, and its width
+// may be the open pane's: no change of size tells that it opened. The
+// pane closed is placed against the window (position: fixed), outside the
+// body, and a pane not laid out has no box, so the element of cards
+// intersects the body exactly while the pane is in the page, wherever the
+// window is scrolled. The observers only say when to look again: what is
+// shown, and what scrolls, is read from the elements then.
+//
+// Before a scroll, the cards' scale is written for the width they are
+// shown at (wikiFitScale), since a pane just opened is measured a frame
+// later: a scroll made at the closed pane's scale put the card elsewhere
+// once the measure scaled it. The card's top goes to the top of the view
+// where the content below it is long enough, and as near as the scroll can
+// go otherwise: no room is added after the last card.
 const wikiSlideFollows = new Map();
+
+// The bars that stay at the top of the window while it scrolls: the
+// header, the page's actions (the window of its own), the editor's top
+// (around its toolbar), and the toolbar where it sticks alone (a phone).
+// jsbits/layout.js measures the same bars into CSS variables, but only in
+// a ResizeObserver's turn: a render that hides the editor's toolbar and
+// shows another slide follows the slide before those variables change.
+const wikiStuckBars = [".wiki-header", ".page-actions", ".editor-top", ".editor-toolbar"];
+
+// How far down the window the bars that stay at its top reach once they
+// are stuck there: their heights as laid out now, each counted once (the
+// toolbar inside the editor's top is not counted again).
+function wikiStuckHeight() {
+  const counted = [];
+  for (const selector of wikiStuckBars) {
+    const bar = document.querySelector(selector);
+    if (!bar || counted.some((outer) => outer.contains(bar))) continue;
+    if (!/^(sticky|fixed)$/.test(getComputedStyle(bar).position)) continue;
+    counted.push(bar);
+  }
+  return counted.reduce((sum, bar) => sum + bar.getBoundingClientRect().height, 0);
+}
+
+// The element a deck's cards scroll in, whether or not it has anything to
+// scroll now; null for the window.
+function wikiScrollerOf(root) {
+  let scroller = root.parentElement;
+  while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+  return scroller;
+}
 
 function wiki_slides_follow(root) {
   const id = ++wikiFitNext;
   const wantedNow = () => `${root.dataset.cursorSlide ?? ""} ${root.dataset.cursorShows ?? ""}`;
   const shownNow = () => root.getClientRects().length > 0 && getComputedStyle(root).visibility === "visible";
-  let followed = wantedNow();
+  // What was followed last: a deck without a cursor's slide is taken as
+  // followed at the start; one with a cursor's slide is not, and the first
+  // look brings its card into view.
+  let followed = (root.dataset.cursorSlide ?? "") === "" ? wantedNow() : null;
+  let followedIn = wikiScrollerOf(root);
   let shown = shownNow();
   // Whether the card was brought into view: not when it is not drawn yet,
   // or not shown yet (a render that changes the number in one step and the
   // card's class in a later one).
-  const bringIntoView = () => {
+  const bringIntoView = (scroller) => {
     const number = root.dataset.cursorSlide ?? "";
-    if (number === "") return false;
     // The deck's own cards, the element's children: a slide's own HTML may
     // hold an element of that class.
     const card = [...root.children].find((child) => child.classList.contains("slide-frame") && child.dataset.slide === number);
     if (!card || getComputedStyle(card).visibility !== "visible") return false;
     if (wikiFitScaled.has(root)) wikiFitScale(root);
-    // The element the cards scroll in (the editor's pane beside the text),
-    // whether or not it has anything to scroll now; with none, the window
-    // (the editor's preview shown alone, the preview in a window of its
-    // own), where the card's scroll-margin-top keeps it below the bars that
-    // stay at the top. The browser stops the scroll at its end.
-    let scroller = root.parentElement;
-    while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+    // In the window, the card's top goes below the bars that stay at the
+    // window's top, read from the bars now (wikiStuckHeight), with a gap of
+    // 0.75rem. The browser stops the scroll at its end.
     if (scroller) scroller.scrollTop += card.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-    else card.scrollIntoView({ block: "start" });
+    else {
+      const gap = 0.75 * parseFloat(getComputedStyle(document.documentElement).fontSize);
+      window.scrollTo(window.scrollX, window.scrollY + card.getBoundingClientRect().top - wikiStuckHeight() - gap);
+    }
     // For the browser tests: told of each scroll, with the card's number.
     globalThis.wikiSlidesFollowed?.(Number(number));
     return true;
   };
-  // What is wanted taken as followed while the cards are not shown, and
-  // when its card has been brought into view while they are: a card not
-  // drawn yet is brought into view at the next change of the cards.
+  // What is wanted taken as followed while the cards are not shown, or have
+  // no cursor's slide, and when its card has been brought into view while
+  // they are: a card not drawn yet is brought into view at the next change
+  // of the cards.
   const look = () => {
     if (!root.isConnected) return;
     const wanted = wantedNow();
-    if (!shownNow()) {
-      shown = false;
+    const scroller = wikiScrollerOf(root);
+    if (!shownNow() || (root.dataset.cursorSlide ?? "") === "") {
+      shown = shownNow();
       followed = wanted;
+      followedIn = scroller;
       return;
     }
-    if (shown && wanted === followed) return;
-    if (bringIntoView()) {
+    if (shown && wanted === followed && scroller === followedIn) return;
+    if (bringIntoView(scroller)) {
       shown = true;
       followed = wanted;
+      followedIn = scroller;
     }
   };
   const slides = new MutationObserver(look);
   slides.observe(root, { subtree: true, attributes: true, attributeFilter: ["class", "data-cursor-slide", "data-cursor-shows"] });
+  const sizes = new ResizeObserver(look);
+  sizes.observe(root);
   // A callback late enough to tell both a hiding and a showing again: the
   // hiding counts, so that the showing brings the card into view.
   const inPage = new IntersectionObserver((entries) => {
@@ -263,8 +311,10 @@ function wiki_slides_follow(root) {
   inPage.observe(root);
   wikiSlideFollows.set(id, () => {
     slides.disconnect();
+    sizes.disconnect();
     inPage.disconnect();
   });
+  look();
   return id;
 }
 

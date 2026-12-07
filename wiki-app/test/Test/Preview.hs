@@ -45,7 +45,7 @@ mounted :: Spec
 mounted = describe "Wiki.App.View.Preview, mounted on the in-memory DOM" $ do
   it "puts the deck's size of text on the element around its cards, for each text, slide by slide and whole" $ do
     let -- The editor's pane: it measures its cards.
-        inputOf place shown line body = Preview.Input {place, title = "Deck", body, titled = False, slides = Just shown, measureFits = True, cursorLine = line}
+        inputOf place shown line body = Preview.Input {place, title = "Deck", body, titled = False, slides = Just shown, measureFits = True, cursorLine = Just line}
         deckIn size = "[[!style]]{theme=dark" <> size <> "}\n\n## One\n\nText.\n\n## Two\n"
         -- The classes of the element around the cards.
         classes view = fmap T.words . join <$> (find view ".slides-preview" >>= traverse (N.attribute "class"))
@@ -63,7 +63,7 @@ mounted = describe "Wiki.App.View.Preview, mounted on the in-memory DOM" $ do
 
   it "draws the slide of the cursor's line alone, and names that slide and what is shown for the follow of the cursor, in the whole deck too" $ do
     let -- The window of its own: it measures nothing.
-        inputOf place shown line body = Preview.Input {place, title = "Deck", body, titled = False, slides = Just shown, measureFits = False, cursorLine = line}
+        inputOf place shown line body = Preview.Input {place, title = "Deck", body, titled = False, slides = Just shown, measureFits = False, cursorLine = Just line}
         -- The title's slide (lines 1 to 3), "One" (5 to 7), "Two" (9 to
         -- 11), "Three" (13 to the end).
         deck = T.intercalate "\n" ["# Deck", "", "By me.", "", "## One", "", "First.", "", "## Two", "", "Second.", "", "## Three", "", "Third."]

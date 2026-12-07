@@ -492,6 +492,13 @@ spec = describe "Wiki.App.View.DeckViewer.Machine" $ modifyMaxSuccess (max cases
     -- addresses at the sign-out.
     [t | (LiveAddresses, t) <- (foldl' play start [Tell 0, TakeNear 0, HandlePage 0, HandleList 0, Deliver 0, SignOut, SignIn, Give]).faults] `shouldBe` []
 
+  it "shows the answer to its one read when two changes of reading are rendered after both" $
+    -- The nightly's case of 2026-12-06 (seed 1400651191): two changes of
+    -- reading, then the link rendered twice. Each render told a watch,
+    -- and each watch made a read for the same reading. The second read
+    -- was answered first, and the first, read after a save, last.
+    QC.once $ settles (foldl' play start [Reload, Give, Privatize 0, SignOut, Give, Render, Tell 0, TakeNear 0, Render, Tell 0, TakeNear 0, HandlePage 1, Edit 0, HandleList 0, Deliver 0])
+
   it "shows the answer to a read made for its reading once everything has come back" $
     QC.property $
       forAllShrinkShow genRun shrinkRun show $ \run ->

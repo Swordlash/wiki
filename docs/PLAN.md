@@ -3505,14 +3505,18 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   imports on one line joined by `;` in a CPP branch (the first only is
   read); a module file with a non-ASCII name is not scanned; `.` is
   added as a source directory when both arms of an `if`/`else` set
-  `hs-source-dirs`. **(2a), next, before (3):** the import check reads
-  text and each round found another way past it, so the compiler takes
-  the boundary over: `Wiki.Plugin.Internal.*` moves into a public
-  sub-library `wiki-plugin-api:host`, which `wiki-app` and its suites
-  list and plugin packages may not (the dependency rule reads the
-  sub-library's name too); `Wiki.Plugin` re-exports the types
-  abstractly. The check is then needed only for the built-ins still in
-  `wiki-app`, until steps (3) to (6) move them.
+  `hs-source-dirs`. **(2a) merged, #429 (2026-12-07; one round, clean):** the
+  compiler keeps the boundary. `Wiki.Plugin.Internal.*` is the public
+  sub-library `wiki-plugin-api:host` (`wiki-plugin-api/host/`), listed
+  by `wiki-app`'s library and its two suites only; a plugin package
+  that imports one of its modules is refused by GHC ("a member of the
+  hidden package"), and one that lists `wiki-plugin-api:host` is
+  refused by `Test.PluginImports`, in either spelling. The import check
+  remains for the built-ins inside `wiki-app`, with its three gaps,
+  until steps (3) to (6) move them. The `Dockerfile`'s `LIBRARIES`
+  names the sub-library (`wiki-plugin-api:lib:host`): without it cabal
+  refuses the dependencies-only step. **Next: (3),** the budget's
+  surface into `wiki-plugin-budget`.
 - **WP5.145 A click in a slide's editor shows the cursor (the owner,
   2026-12-02: "Klikanie w edytor prezentacji (slides) znika kursor,
   muszę zrobić strzałkę żeby się pokazał").** In the slide mode of a

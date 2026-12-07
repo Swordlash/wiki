@@ -26,7 +26,10 @@
 -- module, the capabilities under "Wiki.Plugin.Capability", its own
 -- modules, wiki-core and packages that are not the wiki's; nothing else of
 -- the application's inside. A test of the imports keeps that
--- (@Test.PluginImports@). An external plugin, a later package, will
+-- (@Test.PluginImports@). The host's half of the interface
+-- (@Wiki.Plugin.Internal.*@) is in a library of its own,
+-- wiki-plugin-api:host, which a plugin package does not list, so the
+-- compiler keeps it from such a plugin. An external plugin, a later package, will
 -- implement the same names over messages, in a sandboxed frame.
 --
 -- The interface is a package of its own, wiki-plugin-api, which depends

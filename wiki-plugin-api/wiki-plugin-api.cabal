@@ -48,24 +48,21 @@ common shared
       ExplicitNamespaces
 
 -- The plugins' interface (decision 69 and WP5.143 of docs/PLAN.md): the
--- module a plugin imports (Wiki.Plugin), the capabilities made for one
--- plugin (Wiki.Plugin.Capability.*), and the host's half of what the two
--- share, whose constructors only the host uses (Wiki.Plugin.Internal.*).
--- The host, the registry and the external plugins' code are wiki-app's.
--- Of the repository's packages this depends on wiki-core and wiki-api
--- alone, so that a plugin's package can depend on it without depending on
--- the application (wiki-app's Test.PluginImports checks it). It has no hh
--- quote and no splice, so it needs neither haskell-halogen-th nor its
--- plugin.
+-- module a plugin imports (Wiki.Plugin) and the capabilities made for one
+-- plugin (Wiki.Plugin.Capability.*). The host's half of what the two share
+-- is in the sub-library host below; this library re-exports its types
+-- without their constructors. The host, the registry and the external
+-- plugins' code are wiki-app's. Of the repository's packages this depends
+-- on wiki-core and wiki-api alone, so that a plugin's package can depend on
+-- it without depending on the application (wiki-app's Test.PluginImports
+-- checks it). It has no hh quote and no splice, so it needs neither
+-- haskell-halogen-th nor its plugin.
 library
   import:           shared
   hs-source-dirs:   src
   exposed-modules:
       Wiki.Plugin
       Wiki.Plugin.Capability.Assistant
-      Wiki.Plugin.Internal.Assistant
-      Wiki.Plugin.Internal.Link
-      Wiki.Plugin.Internal.Ref
   build-depends:
       aeson,
       base,
@@ -73,7 +70,29 @@ library
       row-types,
       time,
       haskell-halogen-core,
+      wiki-api,
+      wiki-core,
+      wiki-plugin-api:host
+
+-- The host's half of the interface (Wiki.Plugin.Internal.*): the
+-- constructors of a reference to a page, of a link and of a click on one,
+-- the making of a link, and an open chat of the assistant. Only the host
+-- makes these. A library of its own so that the compiler keeps them from a
+-- plugin: wiki-app and its suites list wiki-plugin-api:host, and a plugin
+-- package does not (Test.PluginImports refuses it), so GHC hides these
+-- modules from the plugin's code. Public, so that wiki-app can list it.
+library host
+  import:           shared
+  visibility:       public
+  hs-source-dirs:   host
+  exposed-modules:
+      Wiki.Plugin.Internal.Assistant
+      Wiki.Plugin.Internal.Link
+      Wiki.Plugin.Internal.Ref
+  build-depends:
+      aeson,
+      protolude,
+      haskell-halogen-core,
       haskell-halogen-jsbits,
       haskell-halogen-router,
-      wiki-api,
       wiki-core

@@ -4,7 +4,8 @@
 -- constructors, and every operation but 'linkTo'.
 --
 -- Making a link is the host's: 'linkTo' and the constructors are here, in
--- a module a plugin does not import ("Test.PluginImports"). The equality
+-- the host's library, wiki-plugin-api:host, which a plugin package does
+-- not list ("Test.PluginImports"). The equality
 -- of links assumes the application's one router (two equal routes of two
 -- routers with different bases would be equal links with different
 -- addresses), so a plugin must not make a link over a router of its own.

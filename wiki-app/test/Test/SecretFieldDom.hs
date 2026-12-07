@@ -419,12 +419,14 @@ spec = describe "Wiki.App.View.SecretField" $ do
           fieldText view field `shouldReturn` Just (ScalarText "my-gpt")
           committedShows view field "" "my-gpt"
 
-    -- Codex's fourth round on #420: two services of one provider each
-    -- showed the empty field, and an id typed for the gateway, whose
-    -- choice the server refused, was kept for the provider's own service.
+    -- Codex's fourth round on #420: two gateways of one provider each
+    -- showed the empty field, and an id typed for the second, whose choice
+    -- the server refused, was kept for the first. (Between the provider's
+    -- own service and a gateway, the notes above the field differ, and
+    -- the field was made again anyway.)
     it "keeps an id typed in the assistant's settings out of the field after a change of service is rolled back" $
       withAssistant $ \run can -> do
-        let given refused = OptionsInput {user = Just alice, options = Nothing, refused, adopted = True, can, reader = 0, writingOptions = False, settingsRead = True, pageSettled = True, own = Nothing, personal = Left can.optionsLink}
+        let given refused = OptionsInput {user = Just alice, options = Just atGateway, refused, adopted = True, can, reader = 0, writingOptions = False, settingsRead = True, pageSettled = True, own = Nothing, personal = Left can.optionsLink}
             anthropic selector = "[data-provider=anthropic] " <> selector
             field = anthropic ".assistant-model-name"
         withView run AssistantOptions.component (given Nothing) $ \view -> do
@@ -433,12 +435,12 @@ spec = describe "Wiki.App.View.SecretField" $ do
           -- An id typed, not yet kept: the field has not been left.
           typeInto view field "claude-draft"
           settle view
-          -- The gateway, which the server refuses: Anthropic's own service
-          -- again.
-          chooseIn view (anthropic ".assistant-service") gateway.text
+          -- Another gateway, which the server refuses: the first again.
+          chooseIn view (anthropic ".assistant-service") otherGateway.text
+          serviceShown view `shouldReturn` otherGateway
           setInput view (given (Just refusal))
           settle view
-          (findAll view (anthropic ".assistant-service option") >>= traverse (property "selected")) `shouldReturn` [Just (ScalarBool True)]
+          serviceShown view `shouldReturn` gateway
           fieldText view field `shouldReturn` Just (ScalarText "")
           -- Leaving the field keeps nothing.
           told <- length <$> (outputs view :: IO [OptionsOutput])
@@ -448,25 +450,25 @@ spec = describe "Wiki.App.View.SecretField" $ do
 
     it "keeps nothing of an id committed in the assistant's settings by a field of a service rolled back" $
       withAssistant $ \run can -> do
-        let given refused = OptionsInput {user = Just alice, options = Nothing, refused, adopted = True, can, reader = 0, writingOptions = False, settingsRead = True, pageSettled = True, own = Nothing, personal = Left can.optionsLink}
+        let given refused = OptionsInput {user = Just alice, options = Just atGateway, refused, adopted = True, can, reader = 0, writingOptions = False, settingsRead = True, pageSettled = True, own = Nothing, personal = Left can.optionsLink}
             anthropic selector = "[data-provider=anthropic] " <> selector
             field = anthropic ".assistant-model-name"
         withView run AssistantOptions.component (given Nothing) $ \view -> do
           settle view
           chooseIn view (anthropic ".assistant-model-choice") ""
-          -- The gateway, and an id typed in its field, not yet kept.
-          chooseIn view (anthropic ".assistant-service") gateway.text
+          -- Another gateway, and an id typed in its field, not yet kept.
+          chooseIn view (anthropic ".assistant-service") otherGateway.text
           typeInto view field "gateway-draft"
           settle view
-          atGatewayField <- element view field
-          -- The gateway refused: Anthropic's own service, in a field of its
-          -- own.
+          atOther <- element view field
+          -- The other gateway refused: the first, in a field of its own.
           setInput view (given (Just refusal))
           settle view
+          serviceShown view `shouldReturn` gateway
           fieldText view field `shouldReturn` Just (ScalarText "")
           -- The removed field commits its text: nothing is kept.
           told <- length <$> (outputs view :: IO [OptionsOutput])
-          N.dispatch "change" (object []) atGatewayField
+          N.dispatch "change" (object []) atOther
           settle view
           (length <$> (outputs view :: IO [OptionsOutput])) `shouldReturn` told
           fieldText view field `shouldReturn` Just (ScalarText "")
@@ -503,10 +505,22 @@ spec = describe "Wiki.App.View.SecretField" $ do
       atomicModifyIORef' node.props (\ps -> (Map.insert "value" (ScalarText value) ps, ()))
       N.dispatch "change" (object []) node
       settle view
+    -- The address of the service Anthropic's select shows chosen.
+    serviceShown :: View q i o -> IO Url
+    serviceShown view = do
+      options <- findAll view "[data-provider=anthropic] .assistant-service option"
+      chosen <- filterM (fmap (== Just (ScalarBool True)) . property "selected") options
+      for chosen (property "value") >>= \case
+        [Just (ScalarText url)] -> pure (Url url)
+        other -> panic ("one service chosen, not " <> show other)
 
 -- | The gateway the options of 'withKeptElsewhere' name for Anthropic.
 gateway :: Url
 gateway = Url "https://gateway.example/anthropic"
+
+-- | Another gateway in front of Anthropic's API.
+otherGateway :: Url
+otherGateway = Url "https://other-gateway.example/anthropic"
 
 -- | Options that send Anthropic's requests to 'gateway'.
 atGateway :: Value

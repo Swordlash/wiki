@@ -3536,35 +3536,14 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   reproduction in a real browser (a click on a closed row's header, a
   click in an open row's text, a click in another open row) and fixes
   what lets the cursor go undrawn, with that reproduction as its test.
-- **WP5.147 The size of a presentation's text (the owner, 2026-12-02:
-  "wstępnie na całym ale dobrze by było granularne").** Today
-  `[[!style]]` takes `theme` and `aspect` only, and a slide that does
-  not fit is marked, not shrunk. First step, for the whole deck:
-  `[[!style]]{size=small}`, with `small`, `normal` (today's size, the
-  default) and `large`. In the browser the three are steps of the
-  slide's base size, so everything on a slide scales together and the
-  editor's measure of what fits follows by itself; in the Beamer PDF
-  they are the class's point sizes, chosen so that a deck that fits in
-  the browser at a size fits in the PDF at that size as nearly as the
-  two can agree (the builder measures and says). An unknown `size` is
-  a problem the editor shows, as an unknown theme is. The guide's part
-  on a deck's look gains it. Second step, not cut yet: a size for one
-  slide or for a piece of one (a box, as Beamer's `\small` is for a
-  piece of text); Beamer sets the base size for the whole document, so
-  a slide's own size is a scale there, to be looked at then.
-- **WP5.148 A list right after a paragraph sits closer to it (the
-  owner, 2026-12-02: between a text and the list after it "jest spory
-  odstęp, tak jakby był tam enter", space is wasted).** Nothing in
-  `web/style.css` sets the margins of a paragraph or a list in rendered
-  text, so the browser's own apply: a paragraph and the list that
-  follows it stand as far apart as two paragraphs, on pages and on
-  slides alike. The rule: a list that directly follows a paragraph has
-  about a third of that gap above it, everywhere rendered Markdown is
-  shown (the page, the previews, a slide, a comment), and nothing else
-  moves (a list after a heading, two lists, a paragraph after a list).
-  The PDF's spacing is LaTeX's own and is left. A check in a real
-  browser that the gap is smaller than between two paragraphs and not
-  zero.
+- **WP5.147, second step: a size for one slide or a piece of one (the
+  owner, 2026-12-02: "dobrze by było granularne").** The first step is
+  merged (#422): `[[!style]]{size=small|normal|large}` for the whole
+  deck, a factor on the slide's base size (9/11, 1, 12/11) that a value
+  on one slide can override, Beamer's 9pt and 12pt in the PDF. Not cut
+  yet: Beamer sets the base size for the whole document, so a slide's
+  own size is a scale there, and a piece of text is a box as `\small`
+  is.
 - **WP5.140 What a load may show while a sign-out is out (found by
   #407, 2026-12-01; on `main` before it).** `sealScreen` drops the
   reads out at that moment only. A `reload` asked while the
@@ -3867,6 +3846,47 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   with the whole deck shown nothing scrolls to the caret's slide. The
   last three go with WP5.145, which replaces the window's own scroll
   with the rule for both previews.
+- **Merged by the owner on 2026-12-03 and 2026-12-04, while the
+  session was out of its limit of use, with review rounds not clean;
+  what each leaves.** *#416, the bootstrap and the local deploy say why
+  they stopped* (six rounds; cut down after the fourth to its purpose:
+  cabal reads no project above the toolchain's directory, a net that
+  prints the step, the status and the log's path, one fixed sentence
+  about proxies after a failed download, the deploy's own last line).
+  Left: the read-only modes mark that they spoke before they run, so
+  an unexpected failure inside `check` or `ready` can still end without
+  a line; a failed write of the environment file in the `node` mode is
+  named as installing Node; the deploy's net adds a line after
+  `bootstrap.sh env` has explained its own failure; a URL with a
+  password can appear in the log's end that a failure shows, as before;
+  behind a proxy that refuses GitHub the deploy gets past the bootstrap
+  and meets GitHub again in the maker's stage. *#422, a deck's text
+  size* (the first round's fixes pushed, the second not read before the
+  merge). Left: at 4:3 the browser holds more text than the PDF at
+  every size; paddings fixed in `rem`, Mermaid's drawings and an `html`
+  fence's frame do not scale; an unknown theme or aspect is still
+  silent where an unknown size warns. *#423, a list right after a
+  paragraph sits closer, and the editor's previews space blocks as the
+  page does* (the `.source-line` markers no longer stop margins
+  collapsing). Left: the rule is CSS written case by case, and misses
+  something that renders nothing between the two (the preview then
+  differs from the page), a paragraph and its list in two successive
+  steps of a slide, a list with an anchor, a list whose first item
+  starts with a heading; a rule that cannot miss a case would have the
+  renderer mark the pair. *#424, the cursor and the selection in a
+  slide's row, and the preview that kept resizing* (a click's selection
+  is forwarded to the hidden master as plain `select`;
+  `scrollbar-gutter: stable` on the side-by-side pane). Left: Undo
+  Selection after an arrow key and a quick click skips a place (fixed
+  with the preview's following, which is still to come); no test closes
+  the scrollbar's loop in the suite's browser, which hides scrollbars.
+  *haskell-halogen 152* (master 25b140a): a field's `value` is compared
+  with the value rendered last only in fields the reader types text
+  into; every other element as before. Left there: an `input` that
+  changes its type after its first render keeps its first
+  classification; a `textarea` whose child text changes under an
+  unchanged `value`; remote's order of a type given as property and as
+  attribute. The wiki's pin to it is #420.
 - **A slide's footnotes in steps (#417, WP5.146, merged 2026-12-02 on
   the owner's word, three rounds, the last with one finding left).**
   Each footnote of a slide is shown from the step its first drawn

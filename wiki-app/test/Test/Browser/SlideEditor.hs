@@ -63,6 +63,15 @@ $( browserJS
      , ("js_preview_pane", "wiki_test_preview_pane", Safe, [t|Int -> IO JSText|])
      , ("js_row_key_then_click", "wiki_test_slide_row_key_then_click", Safe, [t|Int -> JSText -> Int -> IO JSText|])
      , ("js_preview_scaledPromise", "wiki_test_preview_scaled", Safe, [t|IO (Promise ())|])
+     , ("js_preview_followedPromise", "wiki_test_preview_followed", Safe, [t|IO (Promise ())|])
+     , ("js_preview_followed_last", "wiki_test_preview_followed_last", Safe, [t|IO Int|])
+     , ("js_cursor_slides_start", "wiki_test_cursor_slides_start", Safe, [t|IO ()|])
+     , ("js_cursor_slides", "wiki_test_cursor_slides", Safe, [t|IO JSText|])
+     , ("js_insert_then_click", "wiki_test_insert_then_click", Safe, [t|Int -> JSText -> Int -> JSText -> IO ()|])
+     , ("js_preview_closed_width", "wiki_test_preview_closed_width", Safe, [t|IO Int|])
+     , ("js_preview_no_anchoring", "wiki_test_preview_no_anchoring", Safe, [t|IO ()|])
+     , ("js_preview_cards_width", "wiki_test_preview_cards_width", Safe, [t|IO Int|])
+     , ("js_preview_alone", "wiki_test_preview_alone", Safe, [t|Int -> IO JSText|])
      , ("js_drop_filePromise", "wiki_test_drop_file", Safe, [t|JSText -> JSText -> JSText -> JSText -> IO (Promise ())|])
      , ("js_pastePromise", "wiki_test_paste", Safe, [t|JSText -> JSText -> JSText -> JSText -> JSText -> IO (Promise Bool)|])
      , ("js_row_text", "wiki_test_slide_row_text", Safe, [t|Int -> IO JSText|])
@@ -1426,10 +1435,9 @@ spec m = readsOnce Idle $ do
     after.top `shouldSatisfy` (\t -> t >= 0 && t < after.height)
 
   -- The preview beside the text is laid out off the screen while it is
-  -- not shown, where its cards are measured, and the cursor's slide cannot
-  -- be brought into sight there. The scroll is owed, and made when the pane
-  -- is shown: the cards' element changes width, and the measure that
-  -- follows, which scales the cards to the pane, makes it.
+  -- not shown, where its cards are measured, and nothing is scrolled
+  -- there. When the pane comes to be shown, the cursor's card is brought
+  -- into view once, at the open pane's scale.
   it "shows the cursor's slide from its top in the preview beside the text when it is opened after the cursor went to another slide" $ runPage $ do
     let lineAt line = T.length (fst (T.breakOn line notesDeck))
     (ui, _) <- openDeck notesDeck
@@ -1437,18 +1445,128 @@ spec m = readsOnce Idle $ do
     waitQuiet
     selectText ui (lineAt "## Three") (lineAt "## Three")
     waitQuiet
-    -- The measure that the pane's opening brings, which scales the cards
-    -- to the open pane, is waited for: it comes in an animation frame,
-    -- outside the program, and writes the cards' scale. Without that
-    -- measure the wait is not over before the suite's deadline; with it
-    -- and no owed scroll, the card is out of sight.
-    scaled <- unsafeIOToPageM js_preview_scaledPromise
-    find ui ".editor-side-by-side" >>= click
-    waitQuiet
-    unsafeIOToPageM (wait scaled)
+    followedAfter (find ui ".editor-side-by-side" >>= click) `shouldReturn` 3
     pane <- previewPane 3
     pane.shown `shouldBe` [1, 2, 3, 4, 5]
     pane.top `shouldSatisfy` (\t -> t >= -1 && t <= 1)
+
+  -- Round 1 of #428's review: the pane opened by the click that also
+  -- shows the text typed just before it, whose cursor is in another
+  -- slide. The render of that text changes the cursor's slide as the pane
+  -- opens, before the measure scales the cards to the open pane, a frame
+  -- later or, on a slow machine, more: the scroll made then, at the closed
+  -- pane's scale, left the card far from the pane's top once the cards
+  -- were scaled. The measures are held back until the scroll is made, as
+  -- a slow machine holds them. Chromium's scroll anchoring moved the card
+  -- back to the top as the cards above it shrank, which a browser need not
+  -- do: the pane has none here. (Seen failing so, and passing with the
+  -- anchoring.)
+  it "shows the cursor's slide from its top at the open pane's scale when the pane opens with text typed but not shown yet" $ runPage $ do
+    let lineAt line = T.length (fst (T.breakOn line notesDeck))
+        added = "## Added\n\nNew.\n\n"
+    (ui, _) <- openDeck notesDeck
+    modeButton ui "Raw" >>= click
+    waitQuiet
+    selectText ui (lineAt "Body.") (lineAt "Body.")
+    waitQuiet
+    -- A slide put before the third, the cursor on the heading of the
+    -- fourth, now the fifth, and the pane opened in the same moment: the
+    -- text is shown with the pane, and the cursor's slide changes from the
+    -- second to the fifth as the pane opens.
+    let cursor = lineAt "## Four" + T.length added
+    unsafeIOToPageM (js_preview_no_anchoring >> js_fit_hold True)
+    followed <- unsafeIOToPageM js_preview_followedPromise
+    unsafeIOToPageM (js_insert_then_click (lineAt "## Three") (toJSText added) cursor (toJSText ".editor-side-by-side"))
+    waitQuiet
+    unsafeIOToPageM (wait followed)
+    fitRelease
+    unsafeIOToPageM (js_preview_scaledPromise >>= wait)
+    unsafeIOToPageM js_preview_followed_last `shouldReturn` 5
+    pane <- previewPane 5
+    pane.shown `shouldBe` [1, 2, 3, 4, 5, 6]
+    pane.top `shouldSatisfy` (\t -> t >= -1 && t <= 1)
+
+  -- Round 1 of #428's review: the pane opened with nothing else changed,
+  -- not even its size. The pane closed is as wide as the cards' layout,
+  -- and an open pane of that width opens with no change that a measure
+  -- hears: the scroll waited for such a measure, and was never made.
+  -- (Seen failing so: no card was brought into view.)
+  it "shows the cursor's slide from its top in the preview beside the text when it opens without a change of size" $ runPage $ do
+    let lineAt line = T.length (fst (T.breakOn line notesDeck))
+    (ui, _) <- openDeck notesDeck
+    modeButton ui "Raw" >>= click
+    waitQuiet
+    selectText ui (lineAt "## Four") (lineAt "## Four")
+    waitQuiet
+    closed <- unsafeIOToPageM js_preview_closed_width
+    followedAfter (find ui ".editor-side-by-side" >>= click) `shouldReturn` 4
+    -- The cards laid out as wide open as closed.
+    unsafeIOToPageM js_preview_cards_width `shouldReturn` closed
+    (\p -> p.top) <$> previewPane 4 >>= (`shouldSatisfy` (\t -> t >= -1 && t <= 1))
+
+  -- Round 1 of #428's review: the cursor went from a slide to another and
+  -- back while the pane was closed. The pane had last been scrolled to
+  -- that slide, then down to its notes; the scroll waited for when the
+  -- pane opened was of a slide equal to the one last scrolled to, and was
+  -- not made. (Seen failing so.)
+  it "shows the cursor's slide from its top in the preview beside the text when the cursor left it and came back while the pane was closed" $ runPage $ do
+    let lineAt line = T.length (fst (T.breakOn line notesDeck))
+    (ui, _) <- openDeck notesDeck
+    modeButton ui "Raw" >>= click
+    waitQuiet
+    selectText ui (lineAt "Body.") (lineAt "Body.")
+    waitQuiet
+    followedAfter (find ui ".editor-side-by-side" >>= click) `shouldReturn` 2
+    followedAfter (selectText ui (lineAt "## Four") (lineAt "## Four")) `shouldReturn` 4
+    unsafeIOToPageM js_preview_to_end >>= (`shouldSatisfy` (> 0))
+    (\p -> p.top) <$> previewPane 4 >>= (`shouldSatisfy` (< 0))
+    find ui ".editor-side-by-side" >>= click
+    waitQuiet
+    selectText ui (lineAt "Body.") (lineAt "Body.")
+    waitQuiet
+    selectText ui (lineAt "## Four") (lineAt "## Four")
+    waitQuiet
+    followedAfter (find ui ".editor-side-by-side" >>= click) `shouldReturn` 4
+    (\p -> p.top) <$> previewPane 4 >>= (`shouldSatisfy` (\t -> t >= -1 && t <= 1))
+
+  -- Round 1 of #428's review: the preview shown alone scrolls with the
+  -- window, under the header and the editor's top, which stay at the top
+  -- of the window. The card of the cursor's slide stops below them, not
+  -- under them. (Seen failing so: the card's top was at the window's top.)
+  it "shows the cursor's slide below the bars at the top of the window when the preview is shown alone" $ runPage $ do
+    let lineAt line = T.length (fst (T.breakOn line notesDeck))
+    (ui, _) <- openDeck notesDeck
+    modeButton ui "Raw" >>= click
+    waitQuiet
+    selectText ui (lineAt "## Four") (lineAt "## Four")
+    waitQuiet
+    followedAfter (find ui ".editor-show-preview" >>= click) `shouldReturn` 4
+    json <- unsafeIOToPageM (fromJSText <$> js_preview_alone 4)
+    case decodeStrict (encodeUtf8 json) :: Maybe Alone of
+      Just alone -> do
+        -- The window scrolled, so the bars stay over what it shows.
+        alone.scrolled `shouldSatisfy` (> 0)
+        alone.top `shouldSatisfy` (\t -> t >= alone.bars - 1 && t <= alone.bars + 24)
+      Nothing -> expectationFailure ("no preview read: " <> toS json)
+
+  -- Round 1 of #428's review: the preview is given the cursor's line with
+  -- the text it shows. A line break typed just before the next slide's
+  -- heading puts the cursor on the line that heading has in the text
+  -- shown until the pause after typing: given the cursor's line of the
+  -- text typed, the preview named the next slide, then the cursor's own
+  -- again. (Seen failing so: the numbers were 2, 3, 2.)
+  it "names the cursor's slide, not the next one, while a line break typed before the next slide's heading waits to be shown" $ runPage $ do
+    let beforeTwo = T.length (fst (T.breakOn "## Two" deck)) - 1
+    (ui, _) <- openDeck deck
+    modeButton ui "Raw" >>= click
+    waitQuiet
+    selectText ui beforeTwo beforeTwo
+    waitQuiet
+    unsafeIOToPageM js_cursor_slides_start
+    insertText ui beforeTwo "\n"
+    waitQuiet
+    json <- unsafeIOToPageM (fromJSText <$> js_cursor_slides)
+    (decodeStrict (encodeUtf8 json) :: Maybe [Text]) `shouldSatisfy` maybe False (\seen -> not (null seen) && all (== "2") seen)
 
   -- The history of selections that Undo Selection (Ctrl+U) walks back is
   -- the hidden editor's, which groups two moves of the cursor made within
@@ -2680,6 +2798,30 @@ rowKeyThenClick :: Int -> Text -> Int -> PageM s [Int]
 rowKeyThenClick i key at = do
   json <- perform (fromJSText <$> js_row_key_then_click i (toJSText key) at)
   maybe (expectationFailure ("no heads: " <> toS json)) pure (decodeStrict (encodeUtf8 json))
+
+-- | 'Alone' is where the editor's preview shown alone is (test-slides.js's
+-- wiki_test_preview_alone): the top of the card asked about below the
+-- window's top, where the bars that stay at the window's top end, and how
+-- far the window is scrolled.
+data Alone = Alone {top :: Double, bars :: Double, scrolled :: Double}
+  deriving stock (Show)
+
+instance FromJSON Alone where
+  parseJSON = withObject "Alone" $ \o -> Alone <$> o .: "top" <*> o .: "bars" <*> o .: "scrolled"
+
+-- | Do something that brings the cursor's slide into view in the editor's
+-- preview, and wait until it has (jsbits/slide-fit.js's follow, which a
+-- render or the pane's opening starts, the second outside the program)
+-- and the cards' scale is the one for the pane's width, which the measure
+-- writes a frame later: the number of the card brought into view last.
+followedAfter :: PageM s () -> PageM s Int
+followedAfter act = do
+  followed <- unsafeIOToPageM js_preview_followedPromise
+  act
+  waitQuiet
+  unsafeIOToPageM (wait followed)
+  unsafeIOToPageM (js_preview_scaledPromise >>= wait)
+  unsafeIOToPageM js_preview_followed_last
 
 previewPane :: Int -> PageM s Pane
 previewPane slide = do

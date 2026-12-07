@@ -63,10 +63,11 @@ measureAgain (FitWatch i _) = liftIO (js_fit_again i)
 -- in an element of slide cards (@jsbits/slide-fit.js@): its number there.
 -- The element says which slide by its @data-cursor-slide@, and whether
 -- every slide or that one alone is shown by its @data-cursor-shows@. When
--- either changes, what the cards scroll in goes to that card's top. A
--- scroll that cannot be made while the cards are not shown (the editor's
--- pane closed) is made when the measuring finds them shown. It runs whether
--- or not the cards are measured.
+-- either changes while the cards are shown, and once each time the cards
+-- come to be shown (the editor's pane opened), what the cards scroll in
+-- goes to that card's top. While the cards are not shown nothing is
+-- scrolled, and nothing is kept for later. It runs whether or not the
+-- cards are measured.
 newtype SlideFollow = SlideFollow Int
 
 -- | Start keeping the cursor's slide in sight in an element. Natively

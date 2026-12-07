@@ -72,10 +72,21 @@ function wikiFitOf(slide) {
   return [below, wider];
 }
 
-function wikiFitMeasure(root) {
+// The elements of cards whose scale is written to their width (the
+// editor's pane, wiki_fit_watch): the follow of the cursor's slide writes it
+// before it scrolls, so that the card is where the measure would put it.
+const wikiFitScaled = new WeakSet();
+
+// The cards' scale written for the width of their element now: the cards
+// are 1024 pixels wide, shown at most that wide.
+function wikiFitScale(root) {
   const width = root.clientWidth;
   const scale = width > 0 ? String(Math.min(1, width / 1024)) : "1";
   if (root.style.getPropertyValue("--slide-scale") !== scale) root.style.setProperty("--slide-scale", scale);
+}
+
+function wikiFitMeasure(root) {
+  wikiFitScale(root);
   const found = [];
   for (const slide of root.querySelectorAll(".slide-frame .slide")) {
     const fit = wikiFitOf(slide);
@@ -103,11 +114,6 @@ function wiki_fit_watch(root, callback) {
     const found = wikiFitMeasure(root);
     // For the browser tests: how long each measure of the cards took.
     if (Array.isArray(globalThis.wikiFitTimes)) globalThis.wikiFitTimes.push(performance.now() - start);
-    // A scroll to the cursor's slide owed while the pane was not shown
-    // (wiki_slides_follow), made now that the cards are scaled to the pane.
-    // The pane shown changes the cards' element's width, which the
-    // ResizeObserver above hears, and this measure follows.
-    wikiSlideFollowOwed.get(root)?.();
     callback(JSON.stringify(found));
   };
   const schedule = () => {
@@ -133,11 +139,13 @@ function wiki_fit_watch(root, callback) {
   document.fonts?.addEventListener("loadingerror", schedule);
   observe();
   schedule();
+  wikiFitScaled.add(root);
   wikiFitSchedules.add(schedule);
   wikiFitAgain.set(id, schedule);
   wikiFitWatches.set(id, () => {
     wikiFitSchedules.delete(schedule);
     wikiFitAgain.delete(id);
+    wikiFitScaled.delete(root);
     cancelAnimationFrame(frame);
     sizes.disconnect();
     changes.disconnect();
@@ -166,57 +174,78 @@ function wiki_fit_again(id) {
 // their cards are measured (WP5.145 of docs/PLAN.md). Wiki.App.View.Preview
 // renders on the cards' element the number, from 1, of the cursor's slide
 // (data-cursor-slide) and what is shown (data-cursor-shows: "deck" for
-// every slide, "slide" for the cursor's alone). When either changes, what
-// the cards scroll in goes to that card's top. The render that shows
-// another slide is the one that changes them, so the watch is of the
-// render's own changes to the element. A rename, or any other change of
-// the text, changes neither, and scrolls nothing.
+// every slide, "slide" for the cursor's alone). What the cards scroll in
+// goes to that card's top in two cases: while the cards are shown, when
+// either attribute changes; and once each time the cards come to be shown.
+// While the cards are not shown, nothing is scrolled and nothing is kept
+// for later: coming to be shown brings the cursor's card into view
+// whatever happened while they were hidden. A rename, or any other change
+// of the text, changes neither attribute, and scrolls nothing.
 //
-// The first number and way of showing are taken as they are, and scroll
-// nothing: the preview opens where its page puts it. A scroll that cannot
-// be made because the card is not shown (the editor's pane closed, laid out
-// off the screen to be measured) is owed: the measuring of the pane's cards
-// makes it once the pane is shown and the cards are scaled to it
-// (wikiSlideFollowOwed). The window's cards are always shown.
+// The cards are shown when their element has a box and is visible. The
+// editor's pane of a presentation, closed, is laid out off the screen to be
+// measured, invisible (web/style.css), so it has a box all the same, and
+// its width may be the open pane's: no change of size tells that it opened.
+// An IntersectionObserver against the page's body does: the pane closed is
+// placed against the window (position: fixed), outside the body, and a
+// pane not laid out has no box, so the element of cards intersects the
+// body exactly while the pane is in the page, wherever the window is
+// scrolled. The observer only says when to look again; what is shown is
+// read from the element then. The window's cards are always shown.
+//
+// The first number and way of showing, and whether the cards are shown,
+// are taken as they are, and scroll nothing: the preview opens where its
+// page puts it. Before a scroll, the cards' scale is written for the width
+// they are shown at (wikiFitScale), since a pane just opened is measured
+// a frame later: a scroll made at the closed pane's scale put the card
+// elsewhere once the measure scaled it.
 //
 // The card's top goes to the top of the view where the content below it is
 // long enough, and as near as the scroll can go otherwise: no room is
 // added after the last card.
 const wikiSlideFollows = new Map();
 
-// The follow of the cursor's slide for each element of cards, as the
-// measuring of that element finds it to make a scroll still owed.
-const wikiSlideFollowOwed = new WeakMap();
-
 function wiki_slides_follow(root) {
   const id = ++wikiFitNext;
   const wantedNow = () => `${root.dataset.cursorSlide ?? ""} ${root.dataset.cursorShows ?? ""}`;
+  const shownNow = () => root.getClientRects().length > 0 && getComputedStyle(root).visibility === "visible";
   let followed = wantedNow();
-  const follow = () => {
+  let shown = shownNow();
+  const bringIntoView = () => {
     const number = root.dataset.cursorSlide ?? "";
-    const wanted = wantedNow();
-    if (wanted === followed || number === "" || !root.isConnected) return;
+    if (number === "") return;
     // The deck's own cards, the element's children: a slide's own HTML may
     // hold an element of that class.
     const card = [...root.children].find((child) => child.classList.contains("slide-frame") && child.dataset.slide === number);
-    // A card off the pane, or a pane not shown, is hidden: the scroll is
-    // owed until it is shown.
     if (!card || getComputedStyle(card).visibility !== "visible") return;
-    followed = wanted;
-    // The element the cards scroll in (the editor's pane), whether or not it
-    // has anything to scroll now; with none, the window (the preview in a
-    // window of its own). The browser stops the scroll at its end.
+    if (wikiFitScaled.has(root)) wikiFitScale(root);
+    // The element the cards scroll in (the editor's pane beside the text),
+    // whether or not it has anything to scroll now; with none, the window
+    // (the editor's preview shown alone, the preview in a window of its
+    // own), where the card's scroll-margin-top keeps it below the bars that
+    // stay at the top. The browser stops the scroll at its end.
     let scroller = root.parentElement;
     while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
     if (scroller) scroller.scrollTop += card.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     else card.scrollIntoView({ block: "start" });
+    // For the browser tests: told of each scroll, with the card's number.
+    globalThis.wikiSlidesFollowed?.(Number(number));
   };
-  const slides = new MutationObserver(follow);
+  const look = () => {
+    if (!root.isConnected) return;
+    const now = shownNow();
+    const wanted = wantedNow();
+    if (now && (!shown || wanted !== followed)) bringIntoView();
+    shown = now;
+    followed = wanted;
+  };
+  const slides = new MutationObserver(look);
   slides.observe(root, { subtree: true, attributes: true, attributeFilter: ["class", "data-cursor-slide", "data-cursor-shows"] });
-  wikiSlideFollowOwed.set(root, follow);
+  const inPage = new IntersectionObserver(look, { root: document.body });
+  inPage.observe(root);
   wikiSlideFollows.set(id, () => {
     slides.disconnect();
-    wikiSlideFollowOwed.delete(root);
+    inPage.disconnect();
   });
   return id;
 }

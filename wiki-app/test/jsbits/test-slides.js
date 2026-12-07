@@ -172,18 +172,20 @@ function wiki_test_slide_row_caret(index) {
   return JSON.stringify({ focus, head, faults });
 }
 
-// The editor's preview pane scrolled to its end, as an author scrolls it
-// to a slide's notes: how far it scrolled.
-// A promise kept when the scale of the editor's preview's cards is next
-// written (jsbits/slide-fit.js's measure sets --slide-scale on the cards'
-// element when the pane's width changes it). The promise is kept after the
-// measure's frame has run to its end, the scroll owed to the cursor's
-// slide included.
+// A promise kept when the cards' scale in the editor's preview is the one
+// for the width of their element (jsbits/slide-fit.js's wikiFitScale): at
+// once, or when the measure next writes it.
 function wiki_test_preview_scaled() {
   const root = document.querySelector(".editor-preview .slides-preview");
+  const scaled = () => {
+    const width = root.clientWidth;
+    return root.style.getPropertyValue("--slide-scale") === (width > 0 ? String(Math.min(1, width / 1024)) : "1");
+  };
   return new Promise((resolve) => {
     if (!root) return;
+    if (scaled()) return resolve();
     const written = new MutationObserver(() => {
+      if (!scaled()) return;
       written.disconnect();
       resolve();
     });
@@ -191,6 +193,97 @@ function wiki_test_preview_scaled() {
   });
 }
 
+// A promise kept when the follow of the cursor's slide
+// (jsbits/slide-fit.js's wiki_slides_follow) next brings a card into view.
+// The number of the card brought into view last is kept for
+// wiki_test_preview_followed_last. A watchdog breaks the promise when no
+// card is brought into view in thirty seconds, the suite's deadline for
+// the page: a follow that never comes fails the example rather than
+// holding the suite until its own limit.
+function wiki_test_preview_followed() {
+  return new Promise((resolve, reject) => {
+    const watchdog = setTimeout(() => reject(new Error("no card of the preview was brought into view")), 30000);
+    globalThis.wikiSlidesFollowed = (number) => {
+      globalThis.wikiTestFollowedLast = number;
+      clearTimeout(watchdog);
+      resolve();
+    };
+  });
+}
+
+// The number of the card the follow of the cursor's slide brought into
+// view last, since wiki_test_preview_followed; 0 for none.
+function wiki_test_preview_followed_last() {
+  return globalThis.wikiTestFollowedLast ?? 0;
+}
+
+// Every number of the cursor's slide the editor's preview names
+// (data-cursor-slide) from now on, the first included: the values a render
+// gives and the next takes back are kept too (wiki_test_cursor_slides).
+function wiki_test_cursor_slides_start() {
+  const root = document.querySelector(".editor-preview .slides-preview");
+  const seen = [root?.dataset.cursorSlide ?? ""];
+  globalThis.wikiTestCursorSlides = seen;
+  globalThis.wikiTestCursorWatch?.disconnect();
+  if (!root) return;
+  globalThis.wikiTestCursorWatch = new MutationObserver((records) => {
+    for (const record of records) seen.push(record.target.dataset.cursorSlide ?? "");
+  });
+  globalThis.wikiTestCursorWatch.observe(root, { attributes: true, attributeFilter: ["data-cursor-slide"] });
+}
+
+// The numbers named since wiki_test_cursor_slides_start, as JSON.
+function wiki_test_cursor_slides() {
+  return JSON.stringify(globalThis.wikiTestCursorSlides ?? []);
+}
+
+// Text put in the editor's text at `at`, the cursor at `cursor`, and at once
+// a click on the button a selector finds, in one call: the click comes
+// before the preview's pause after typing ends, however busy the machine.
+function wiki_test_insert_then_click(at, text, cursor, selector) {
+  const contents = [...document.querySelectorAll(".editor-cm .cm-content")].filter((content) => content.wikiEditor);
+  contents[contents.length - 1]?.wikiEditor.replace(at, at, text, cursor, cursor);
+  document.querySelector(selector)?.click();
+}
+
+// The editor's preview pane given the closed pane's width and padding
+// (web/style.css), open or closed: the open pane then lays its cards out
+// as wide as the closed one, and opens without a change of size. The
+// width the cards' element has inside the pane.
+function wiki_test_preview_closed_width() {
+  const pane = document.querySelector(".editor-preview");
+  if (!pane) return 0;
+  pane.style.width = "1024px";
+  pane.style.padding = "0 1.25rem";
+  return pane.querySelector(".slides-preview")?.clientWidth ?? 0;
+}
+
+// The editor's preview pane without the browser's scroll anchoring
+// (overflow-anchor), which keeps the card at the pane's top in place while
+// the cards above it change height: in a browser without it, a scroll made
+// before the cards are scaled leaves the card where the old scale put it.
+function wiki_test_preview_no_anchoring() {
+  const pane = document.querySelector(".editor-preview");
+  if (pane) pane.style.overflowAnchor = "none";
+}
+
+// The width the editor's preview's cards' element has now.
+function wiki_test_preview_cards_width() {
+  return document.querySelector(".editor-preview .slides-preview")?.clientWidth ?? 0;
+}
+
+// The editor's preview shown alone, which scrolls with the window, as JSON
+// {top, bars, scrolled}: where the card numbered `slide` (from 1) is below
+// the window's top, where the bars that stay at the top of the window end
+// (the header and the editor's top), and how far the window is scrolled.
+function wiki_test_preview_alone(slide) {
+  const card = document.querySelector(`.editor-preview .slides-preview > .slide-frame[data-slide="${slide}"]`);
+  const bars = [".wiki-header", ".editor-top"].map((s) => document.querySelector(s)?.getBoundingClientRect().bottom ?? 0);
+  return JSON.stringify({ top: card ? card.getBoundingClientRect().top : NaN, bars: Math.max(...bars), scrolled: window.scrollY });
+}
+
+// The editor's preview pane scrolled to its end, as an author scrolls it
+// to a slide's notes: how far it scrolled.
 function wiki_test_preview_to_end() {
   const pane = document.querySelector(".editor-preview");
   if (!pane) return 0;

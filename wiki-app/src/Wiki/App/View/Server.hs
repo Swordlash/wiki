@@ -69,7 +69,7 @@ import Wiki.Api.Export (ExportFormat, formatLabel)
 import Wiki.Api.ServerSettings
 import Wiki.App.Backend (MonadLoad (..), Session (exports), WikiError (..))
 import Wiki.App.Backend.Admin (MonadAdmin (..))
-import Wiki.App.Editor.Browser (putBackField)
+import Wiki.App.Editor.Browser (keepFieldText)
 import Wiki.App.View.Common
 import Wiki.Core.Url (Url (..))
 
@@ -720,13 +720,18 @@ component =
           modify (\st -> st {editing = EditingProvider (Just name) (providerFormOf' p), refusal = Nothing})
       RemoveProvider name -> save (\s -> (unchanged s) {providers = filter (\p -> p.name /= name) (unchanged s).providers})
       -- The name is kept in small letters. A capital typed over the same
-      -- small letter keeps the name as it was, and the render, whose
-      -- value is the one rendered last, does not write the field: the
-      -- field is given the name here.
+      -- small letter leaves the name the field renders as it was, and the
+      -- render, whose value is the one rendered last, does not write the
+      -- field: the field is given the name here.
       TypedName t -> do
-        let name = T.toLower t
-        onProvider (\f -> f {typedName = name})
-        gets (\st -> st.nameField) >>= H.getRef >>= traverse_ (H.liftEffect . putBackField t name)
+        let typedNameOf st = case st.editing of
+              EditingProvider _ form -> Just form.typedName
+              _ -> Nothing
+        before <- gets typedNameOf
+        onProvider (\f -> f {typedName = T.toLower t})
+        after <- gets typedNameOf
+        for_ ((,) <$> before <*> after) $ \(b, a) ->
+          gets (\st -> st.nameField) >>= H.getRef >>= traverse_ (H.liftEffect . keepFieldText b a)
       ChoseKind t -> onProvider (\f -> f {chosenKind = fromMaybe f.chosenKind (readKind t)})
       TypedClientId t -> onProvider (\f -> f {typedClientId = t})
       TypedIssuer t -> onProvider (\f -> f {typedIssuer = t})

@@ -29,7 +29,7 @@ import Halogen.HTML.Events qualified as HE
 import Halogen.HTML.Properties qualified as HP
 import Halogen.TH (hh)
 import Protolude hiding (State)
-import Wiki.App.Editor.Browser (putBackField)
+import Wiki.App.Editor.Browser (keepFieldText)
 import Wiki.Core.Markdown.Box (AlertKind (Custom), BoxColour (..), BoxIcon (..), BoxKind (..), colourName, iconName, kindTitle, readColour, readHexColour, readIcon, themeColours)
 import Wiki.Core.Markdown.Render qualified as Md
 
@@ -138,13 +138,14 @@ component =
       -- What is typed stays: only whether the host is saving changes.
       Receive input -> modify (\st -> st {input})
       -- The name is kept in small letters. A capital typed over the same
-      -- small letter keeps the name as it was, and the render, whose
-      -- value is the one rendered last, does not write the field: the
-      -- field is given the name here.
+      -- small letter leaves the name the field renders as it was, and the
+      -- render, whose value is the one rendered last, does not write the
+      -- field: the field is given the name here.
       TypedKind t -> do
+        before <- gets (\st -> st.form.typedKind)
         let kind = T.toLower t
         onForm (\f -> f {typedKind = kind})
-        gets (\st -> st.kindField) >>= H.getRef >>= traverse_ (H.liftEffect . putBackField t kind)
+        gets (\st -> st.kindField) >>= H.getRef >>= traverse_ (H.liftEffect . keepFieldText before kind)
       TypedLabel t -> onForm (\f -> f {typedLabel = t})
       ChoseColour t
         | t == "custom" -> onForm (\f -> f {chosenColour = if isCustom f.chosenColour then f.chosenColour else CustomColour defaultCustomColour})

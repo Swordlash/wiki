@@ -307,6 +307,31 @@ spec = describe "Wiki.App.View.SecretField" $ do
           fieldText view field `shouldReturn` Just (ScalarText "my-model")
           committedShows view field "" "my-model"
           committedShows view field "  my-model " "my-model"
+
+    -- Codex's first round on #420: a listed model typed in the panel's
+    -- field stayed in it, and was still shown under the next provider.
+    it "shows a listed model typed in the editor's panel, as the settings do, and only under its provider" $
+      withAssistant $ \run can -> do
+        let editing = Editing {title = "A page", body = "Some text.", selection = Nothing, pending = 0, decisions = mempty, encrypted = False, document = Nothing}
+            field = ".assistant-model-other"
+        withView run AssistantAgent.component AgentInput {user = Just alice, options = Nothing, refused = Nothing, editing = Just editing, can} $ \view -> do
+          settle view
+          tell view (Press "anthropic" True)
+          settle view
+          -- "Other…" chosen while a listed model is: the field is empty.
+          choices <- element view ".assistant-model-choice"
+          atomicModifyIORef' choices.props (\ps -> (Map.insert "value" (ScalarText "") ps, ()))
+          N.dispatch "change" (object []) choices
+          settle view
+          fieldText view field `shouldReturn` Just (ScalarText "")
+          -- Another listed model typed there is the one used, and the field
+          -- shows it, as the assistant's settings do.
+          committedShows view field "claude-haiku-5-5" "claude-haiku-5-5"
+          textOf view ".assistant-using" >>= (`shouldSatisfy` T.isInfixOf "Haiku")
+          -- Another provider: the field shows what was typed for it, nothing.
+          tell view (Press "openai" True)
+          settle view
+          fieldText view field `shouldReturn` Just (ScalarText "")
   where
     token selector = "[data-secret=token] " <> selector
     endpoint selector = "[data-secret=endpoint] " <> selector

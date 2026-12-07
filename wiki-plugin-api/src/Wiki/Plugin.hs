@@ -123,7 +123,7 @@ module Wiki.Plugin
   , attr
   , focusElement
   , clearField
-  , putBackField
+  , keepFieldText
   )
 where
 
@@ -992,19 +992,20 @@ focusElement = liftIO . HTMLElement.focusWithoutScrolling . coerce
 clearField :: (MonadIO m) => Element -> m ()
 clearField element = liftIO $ for_ (HTMLInputElement.fromElement element) (\input -> input.value_set "")
 
--- | Put back a text field's text after the view turned an edit down.
+-- | Give a text field the text its view renders, when the render will not.
 -- Halogen writes the value of a field the reader types text into (a
 -- textarea, a text input) only when the value rendered differs from the
--- value rendered last. A view that turns an edit down and keeps
--- the value it rendered before (a capital letter typed over the same
--- small letter in a field that keeps small letters, a model id left
--- blank) renders that same value, so the render writes nothing, and the
--- field would keep the edit. The view calls this in the step that turns
--- the edit down, with the text the edit carried and the text the view
--- keeps. The field is written only while it still holds the edit's text:
--- a later key's action puts its own text in order. Run it in
--- 'Halogen.liftEffect'.
-putBackField :: (MonadIO m) => Text -> Text -> Element -> m ()
-putBackField typed kept element = liftIO $ for_ (HTMLInputElement.fromElement element) $ \input -> do
-  held <- input.value
-  when (held == typed && held /= kept) (input.value_set kept)
+-- value rendered last. A step that takes an edit and leaves the field's
+-- rendered text as it was (a capital letter typed over the same small
+-- letter in a field that keeps small letters, a model id left blank) is
+-- followed by a render that writes nothing, and the field would keep what
+-- the reader typed. The view calls this in that step, with the text the
+-- field rendered before the step and the text it renders after. When the
+-- two are the same and the field holds other text, the field is given the
+-- rendered text. When they differ, the render writes the field, and this
+-- writes nothing. Run it in 'Halogen.liftEffect'.
+keepFieldText :: (MonadIO m) => Text -> Text -> Element -> m ()
+keepFieldText before after element =
+  when (before == after) $ liftIO $ for_ (HTMLInputElement.fromElement element) $ \input -> do
+    held <- input.value
+    when (held /= after) (input.value_set after)

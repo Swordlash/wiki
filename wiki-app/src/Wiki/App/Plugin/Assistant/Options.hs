@@ -160,7 +160,7 @@ import Wiki.Core.Assistant
 import Wiki.Core.Assistant.Reference (markdownReference)
 import Wiki.Core.Assistant.Split (keptValue, secretOf, serviceFor, serviceText)
 import Wiki.Core.Url (Url (..))
-import Wiki.Plugin (Capabilities (..), FieldInput (..), FieldOutput (..), FieldSlot, Local (..), OptionsInput (..), OptionsOutput (..), SecretField (..), Secrets (..), Unavailable (Failed), attr, putBackField, secretField)
+import Wiki.Plugin (Capabilities (..), FieldInput (..), FieldOutput (..), FieldSlot, Local (..), OptionsInput (..), OptionsOutput (..), SecretField (..), Secrets (..), Unavailable (Failed), attr, keepFieldText, secretField)
 import Wiki.Plugin.Capability.Assistant
   ( AssistantApi (..)
   , AssistantCapabilities (..)
@@ -587,17 +587,21 @@ component =
         happen (Settings.Changed (withModel p m))
         modify (\st -> st {checks = Map.delete p st.checks, otherModels = Set.delete p st.otherModels})
       -- A model left blank keeps the model chosen, and so does one typed
-      -- as the model chosen with spaces around it. Neither changes the
-      -- value the field renders, so the render does not write the field:
-      -- the field is given the model kept here.
+      -- as the model chosen with spaces around it. Then the field's
+      -- rendered text stays as it was, and the render, whose value is the
+      -- one rendered last, does not write the field: the field is given
+      -- its text here.
       TypedModel p m -> do
+        let shown st = (\s -> modelFieldText st s p) <$> Settings.settings (Machine.current st.machine)
+        before <- gets shown
         modify (\st -> st {typedModels = Map.insert p m st.typedModels})
         unless (T.null (T.strip m)) $ do
           happen (Settings.Changed (withModel p m))
           modify (\st -> st {checks = Map.delete p st.checks})
-        st <- get
-        for_ ((,) <$> Settings.settings (Machine.current st.machine) <*> Map.lookup p st.modelFields) $ \(s, label) ->
-          H.getRef label >>= traverse_ (H.liftEffect . putBackField m (modelFieldText st s p))
+        after <- gets shown
+        field <- gets (\st -> Map.lookup p st.modelFields)
+        for_ ((,,) <$> before <*> after <*> field) $ \(b, a, label) ->
+          H.getRef label >>= traverse_ (H.liftEffect . keepFieldText b a)
       Test p ->
         gets (\st -> Settings.settings (Machine.current st.machine)) >>= \case
           Just s | Right r <- readyFor p s -> do

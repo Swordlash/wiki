@@ -44,6 +44,8 @@
 --
 -- * one watch of the link runs at a time, and none after the viewer
 --   closed;
+-- * one read is out at a time for a reading, as the machine numbers
+--   readings (its generation);
 -- * a deck shown was read for the reading the viewer was last given;
 -- * a watch stopped starts no read;
 -- * the addresses of the deck shown are not let go, once the viewer was
@@ -135,6 +137,9 @@ data Context = Context
 data Out = Out
   { fetch :: Int
   , madeFor :: Context
+  , madeIn :: Int
+  -- ^ The machine's generation when the read was made: its reading, as
+  -- the machine numbers readings.
   , sentIn :: Int
   , pageRead :: Maybe (Maybe (Int, [Int]))
   -- ^ The page as read: 'Nothing' until read, then the version and steps
@@ -151,8 +156,9 @@ data World = World
   , context :: Context
   , given :: Context
   -- ^ The context the viewer was last given.
-  , rendered :: Int
-  -- ^ How many 'Rendered' the viewer has still to be told.
+  , rendered :: [Int]
+  -- ^ The 'Rendered' the viewer has still to be told, oldest first, by
+  -- the generation each was asked in.
   , watchesRunning :: Map Int (Int, Context)
   -- ^ The browser's watches running, by the model's number, with the
   -- number each tells and the reading it was started for.
@@ -254,7 +260,7 @@ readingOf c = Reading {session = c.sessionNo, revision = c.rev, link = c.named}
 start :: World
 start =
   let c = Context {user = Just 1, sessionNo = 1, rev = 0, named = 0}
-      w0 = World {view = initial (Linked (readingOf c) ()), server = firstServer, context = c, given = c, rendered = 0, watchesRunning = mempty, nears = [], looks = [], outs = [], owners = mempty, readsMade = mempty, answers = mempty, finished = False, trace = [], faults = []}
+      w0 = World {view = initial (Linked (readingOf c) ()), server = firstServer, context = c, given = c, rendered = [], watchesRunning = mempty, nears = [], looks = [], outs = [], owners = mempty, readsMade = mempty, answers = mempty, finished = False, trace = [], faults = []}
    in event "mounted" Started w0
 
 -- | The world after the viewer took an event, and carried out its
@@ -272,9 +278,9 @@ effect :: Effect Int () -> World -> World
 effect e w = case e of
   Watch n -> w {watchesRunning = Map.insert n (n, w.given) w.watchesRunning, looks = w.looks <> [n]}
   Unwatch n -> w {watchesRunning = Map.delete n w.watchesRunning}
-  Fetch f _ () -> w {outs = w.outs <> [Out {fetch = f, madeFor = w.given, sentIn = w.context.sessionNo, pageRead = Nothing, answer = Nothing}], owners = Map.insert f False w.owners, readsMade = Map.insert f w.given w.readsMade}
+  Fetch f _ () -> w {outs = w.outs <> [Out {fetch = f, madeFor = w.given, madeIn = w.view.generation, sentIn = w.context.sessionNo, pageRead = Nothing, answer = Nothing}], owners = Map.insert f False w.owners, readsMade = Map.insert f w.given w.readsMade}
   Release f -> w {owners = Map.insert f True w.owners}
-  WhenRendered -> w {rendered = w.rendered + 1}
+  WhenRendered g -> w {rendered = w.rendered <> [g]}
 
 noted :: Text -> World -> World
 noted what w = w {trace = (what <> "    [" <> summary w.view <> "]") : w.trace}
@@ -309,9 +315,9 @@ play w = \case
             (_, fx) = step given w.view
             w' = event "given its input" given w {given = w.context}
          in w' {faults = w'.faults <> [(SameInput, "an equal input asked for " <> show fx) | w.context == w.given, not (null fx)]}
-  Render
-    | w.rendered > 0 -> event "the link is rendered" Rendered w {rendered = w.rendered - 1}
-    | otherwise -> w
+  Render -> case w.rendered of
+    g : rest -> event ("the link is rendered for generation " <> show g) (Rendered g) w {rendered = rest}
+    [] -> w
   Tell i -> case atMay (Map.toList w.watchesRunning) i of
     -- The browser's watch tells once and stops itself.
     Just (n, (g, c)) -> noted ("watch " <> show n <> " tells") w {watchesRunning = Map.delete n w.watchesRunning, nears = w.nears <> [(n, g, c)]}
@@ -387,6 +393,10 @@ checked w = w {faults = w.faults <> problems}
     m = w.view
     problems =
       [(OneWatch, "watches running: " <> show (Map.keys w.watchesRunning)) | Map.size w.watchesRunning > (if w.finished then 0 else 1)]
+        <> [ (OneRead, "reads out for generation " <> show g <> ": " <> show fs)
+           | (g, fs) <- Map.toList (Map.fromListWith (flip (<>)) [(o.madeIn, [o.fetch]) | o <- w.outs])
+           , length fs > 1
+           ]
         <> [ (ForReading, "the deck shown was read for " <> show c <> ", the viewer was given " <> show w.given)
            | Ready _ _ <- [m.loaded]
            , Just f <- [m.shownOwner]
@@ -415,7 +425,7 @@ settled w0 = go (40 :: Int) (play w0 Give)
   where
     go 0 w = w
     go n w
-      | w.rendered > 0 = go (n - 1) (play w Render)
+      | not (null w.rendered) = go (n - 1) (play w Render)
       | not (Map.null w.watchesRunning) = go (n - 1) (play w (Tell 0))
       | not (null w.nears) = go (n - 1) (play w (TakeNear 0))
       | not (null w.looks) = go (n - 1) (play w (TakeLook 0))
@@ -440,12 +450,13 @@ settles w0 =
 
 -- | 'Rule' is each rule a run is checked against, as the module's Haddock
 -- lists them.
-data Rule = OneWatch | ForReading | Stale | LiveAddresses | Owners | InDeck | SameInput | Looks
+data Rule = OneWatch | OneRead | ForReading | Stale | LiveAddresses | Owners | InDeck | SameInput | Looks
   deriving stock (Eq, Show, Enum, Bounded)
 
 ruleText :: Rule -> [Char]
 ruleText = \case
   OneWatch -> "runs one watch of its link at a time, and none once closed, on any run"
+  OneRead -> "has one read out at a time for a reading, on any run"
   ForReading -> "shows a deck only for the reading it was last given, on any run"
   Stale -> "starts no read for a watch of an earlier reading, on any run"
   LiveAddresses -> "shows no deck whose addresses were let go, on any run"
@@ -492,12 +503,12 @@ spec = describe "Wiki.App.View.DeckViewer.Machine" $ modifyMaxSuccess (max cases
     -- addresses at the sign-out.
     [t | (LiveAddresses, t) <- (foldl' play start [Tell 0, TakeNear 0, HandlePage 0, HandleList 0, Deliver 0, SignOut, SignIn, Give]).faults] `shouldBe` []
 
+  -- The nightly's case of 2026-12-06 (seed 1400651191): two changes of
+  -- reading, then the link rendered twice. Each render started a watch,
+  -- and each watch a read, for the same reading. The second read was
+  -- answered first, and the first, read after a save, last.
   it "shows the answer to its one read when two changes of reading are rendered after both" $
-    -- The nightly's case of 2026-12-06 (seed 1400651191): two changes of
-    -- reading, then the link rendered twice. Each render told a watch,
-    -- and each watch made a read for the same reading. The second read
-    -- was answered first, and the first, read after a save, last.
-    QC.once $ settles (foldl' play start [Reload, Give, Privatize 0, SignOut, Give, Render, Tell 0, TakeNear 0, Render, Tell 0, TakeNear 0, HandlePage 1, Edit 0, HandleList 0, Deliver 0])
+    QC.once (settles (foldl' play start [Reload, Give, Privatize 0, SignOut, Give, Render, Tell 0, TakeNear 0, Render, Tell 0, TakeNear 0, HandlePage 1, Edit 0, HandleList 0, Deliver 0]))
 
   it "shows the answer to a read made for its reading once everything has come back" $
     QC.property $

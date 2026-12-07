@@ -27,7 +27,14 @@
 -- * a read is numbered, with the generation it was made in: its answer is
 --   shown only for the reading it was made for, and its owner of
 --   addresses is let go either way;
--- * one watch runs at a time: none is started while one runs.
+-- * one watch runs at a time: none is started while one runs;
+-- * the render asked at a change of reading tells the generation it was
+--   asked in: a render asked for an earlier reading starts no watch. Two
+--   changes of reading in a row ask for two renders, and both can come
+--   after the second change. Without the generation, each would start a
+--   watch for the same reading, and each watch a read: two reads out for
+--   one reading, whose answers can come back in any order. So a reading
+--   has one watch, and one read, at most.
 module Wiki.App.View.DeckViewer.Machine
   ( Model (..)
   , Reading (..)
@@ -112,8 +119,9 @@ data Event s l h x
     Finished
   | -- | A new input.
     Received (Target s l h x)
-  | -- | The link is rendered after a change of reading: it can be watched.
-    Rendered
+  | -- | The link is rendered after the change of reading that moved the
+    -- generation to this number: it can be watched.
+    Rendered Int
   | -- | The watch under this number told that the link came near the
     -- window.
     Near Int
@@ -141,9 +149,10 @@ data Effect l h
     Fetch Int l h
   | -- | Let go of the addresses made under this read's owner.
     Release Int
-  | -- | Tell 'Rendered' once the link is rendered: in the action after
-    -- this one, when the element the viewer's ref holds is the link's.
-    WhenRendered
+  | -- | Tell 'Rendered' with this generation once the link is rendered:
+    -- in the action after this one, when the element the viewer's ref
+    -- holds is the link's.
+    WhenRendered Int
   deriving stock (Eq, Show)
 
 -- | The viewer before it starts: the page view's presentation shown at
@@ -169,8 +178,14 @@ step event m
         (Linked _ _, _) ->
           let (m', unwatch) = unwatched m
               (m'', release) = released m'
-           in (m'' {target, loaded = Link, current = 1, shownStep = 1, generation = m.generation + 1}, unwatch <> release <> [WhenRendered])
-      Rendered -> watched m
+              generation = m.generation + 1
+           in (m'' {target, loaded = Link, current = 1, shownStep = 1, generation}, unwatch <> release <> [WhenRendered generation])
+      -- Only the render asked for this reading is heard: one asked for an
+      -- earlier reading would start a second watch, and a second read,
+      -- for this one.
+      Rendered g
+        | g /= m.generation -> (m, [])
+        | otherwise -> watched m
       -- Only the watch running is heard: one stopped since may have told
       -- before it was stopped, for an earlier reading.
       Near w

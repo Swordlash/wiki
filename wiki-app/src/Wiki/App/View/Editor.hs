@@ -224,7 +224,7 @@
 --
 -- = The writing assistant
 --
--- The writing assistant is a plugin's agent ("Wiki.App.Plugin",
+-- The writing assistant is a plugin's agent ("Wiki.Plugin",
 -- "Wiki.App.Plugin.Assistant.Agent"; WP4.19 and WP5.84 of docs/PLAN.md),
 -- which the editor mounts for its whole life when the plugin is on. The
 -- agent's buttons, round bubbles floating at the top right of the text
@@ -384,8 +384,6 @@ import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Islands qualified as Islands
 import Wiki.App.Live (Feed (..))
 import Wiki.App.Live qualified as Live
-import Wiki.App.Plugin (Agent (..), AgentButton, AgentOutput, AgentQuery (..), Diagnostics (..), Drawn (..), Face (..), Manifest (..))
-import Wiki.App.Plugin qualified as Plugin (AgentButton (..), AgentInput (..), AgentOutput (..), Editing (..))
 import Wiki.App.Plugin.External qualified as External
 import Wiki.App.Plugin.External.Frames qualified as Frames
 import Wiki.App.Plugin.Host (capabilities, documentOf)
@@ -439,6 +437,8 @@ import Wiki.Core.Slug (Slug)
 import Wiki.Core.Space (Space (conversion, encryption, id, mathMacros, name))
 import Wiki.Core.User (Login (..), User (displayName, id, login))
 import Wiki.Core.Version (Author (..), Version (author))
+import Wiki.Plugin (Agent (..), AgentButton, AgentOutput, AgentQuery (..), Diagnostics (..), Drawn (..), Face (..), Manifest (..))
+import Wiki.Plugin qualified as Plugin (AgentButton (..), AgentInput (..), AgentOutput (..), Editing (..))
 
 -- | The editor's input: the space the shell has loaded, with its pages,
 -- and the path of the page to edit there.

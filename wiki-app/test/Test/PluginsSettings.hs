@@ -104,13 +104,13 @@ import Wiki.App.Backend (WikiError (..))
 import Wiki.App.Backend.Http.Cache (Cache (externalPlugins, plugins), Reading (..), Stored (cache), afterWrite, changedBy, emptyCache, kept, storedAnswer, storedOf)
 import Wiki.App.Backend.Mem.State (MemState (..), externalPluginsIn, installExternalIn, pluginsIn, removeExternalIn, setExternalPolicyIn, setPluginOptionsIfNoneIn, setPluginOptionsIn, setPluginStateIn, setWikiPluginsIn, wikiPluginsIn)
 import Wiki.App.Demo (demoNow, demoState)
-import Wiki.App.Plugin (Manifest (..))
 import Wiki.App.Plugin.Registry (manifests, optionsFor)
 import Wiki.App.View.Latest (madeAfter)
 import Wiki.App.View.Plugins.Machine
 import Wiki.Core.Access (Access (..))
 import Wiki.Core.Id (UserId (..))
 import Wiki.Core.Permission (Grants (..))
+import Wiki.Plugin (Manifest (..))
 
 spec :: Spec
 spec = describe "plugins in the settings" $ do

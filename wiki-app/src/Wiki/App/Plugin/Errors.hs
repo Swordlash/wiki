@@ -1,5 +1,5 @@
 -- | The errors of formulas and diagrams: a built-in plugin
--- ("Wiki.App.Plugin") whose 'Diagnostics' are the failures of the
+-- ("Wiki.Plugin") whose 'Diagnostics' are the failures of the
 -- libraries that draw the preview's islands. A formula KaTeX cannot parse,
 -- a diagram Mermaid cannot parse and a picture TeX cannot draw each become
 -- a problem on the lines where the island is written, with the library's
@@ -17,8 +17,8 @@ where
 
 import Data.Map.Strict qualified as Map
 import Protolude
-import Wiki.App.Plugin (Diagnostics (..), Drawn (..), Plugin (..), builtin)
 import Wiki.Core.Markdown.Problems (Problem, islandProblem)
+import Wiki.Plugin (Diagnostics (..), Drawn (..), Plugin (..), builtin)
 
 -- | The plugin.
 errors :: Plugin m

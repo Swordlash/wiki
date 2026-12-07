@@ -194,6 +194,7 @@ import Wiki.Core.Markdown.Starts (Kept (..), longerEnd, textRange)
 import Wiki.Core.SlideRows (Row (..), RowKey (..), Rows (..), rowStarts)
 import Wiki.Core.SlideRows qualified as SlideRows
 import Wiki.Core.User (Login (..), User (..))
+import Wiki.Plugin (clearField, focusElement)
 
 -- What works on the text as CodeMirror and the textarea count it, in
 -- UTF-16 code units, and the live preview's channel between windows: logic
@@ -637,10 +638,6 @@ focusText host =
 goToTitleLine :: (MonadIO m) => Element -> m ()
 goToTitleLine = liftIO . js_title_line
 
--- | Give an element the focus, without scrolling to it.
-focusElement :: (MonadIO m) => Element -> m ()
-focusElement = liftIO . HTMLElement.focusWithoutScrolling . coerce
-
 -- | Give an element the focus, and scroll it into view by the least
 -- amount, in the box that scrolls it and in the window, only where it is
 -- not already seen: an entry of a grid that scrolls (the "Emoji" menu's),
@@ -714,11 +711,6 @@ previewShown host = liftIO $ codeMirror host >>= traverse_ (.previewShown)
 -- | Scroll the window back to where it was before the preview was shown.
 textShown :: (MonadIO m) => Element -> m ()
 textShown host = liftIO $ codeMirror host >>= traverse_ (.textShown)
-
--- | Empty a form field the component does not control, such as a password
--- once it has been sent: what was typed in it would otherwise stay there.
-clearField :: (MonadIO m) => Element -> m ()
-clearField element = liftIO $ for_ (HTMLInputElement.fromElement element) (\input -> input.value_set "")
 
 -- | Click an element, as the user would.
 clickElement :: (MonadIO m) => Element -> m ()

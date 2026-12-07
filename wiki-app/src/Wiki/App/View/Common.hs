@@ -96,7 +96,6 @@ import Data.Text qualified as T
 import Data.Time (UTCTime, defaultTimeLocale, formatTime)
 import Data.Type.Equality (type (~))
 import Halogen.HTML qualified as HH
-import Halogen.HTML.Properties qualified as HP
 import Halogen.Router (Follow, Router)
 import Halogen.Router qualified as Router
 import Halogen.TH (hh)
@@ -119,6 +118,7 @@ import Wiki.Core.Slug (Slug)
 import Wiki.Core.Space (Icon (..), Space (active, homePage, icon, id, name, owner, pageOrder, personalContainer, slug), colourFor, colourOf, iconLetter, isPersonal, pagePath, rootPage)
 import Wiki.Core.User (Avatar, Standing (..), User (id))
 import Wiki.Core.Version (Author (..))
+import Wiki.Plugin (WritesState (..), attr, writesAtRest)
 
 -- | 'Context': what the shell knows that every view needs. That is the
 -- router, who is asking, and the tree of spaces
@@ -199,10 +199,10 @@ data ViewOutput
   | -- | The reader chose how wide pages are laid out: the shell keeps it.
     ChoseWidth PageWidth
   | -- | A plugin's surface in the view set the plugin's options ('Nothing'
-    -- clears them): the shell writes them ("Wiki.App.Plugin").
+    -- clears them): the shell writes them ("Wiki.Plugin").
     PluginOptions PluginId (Maybe Value)
   | -- | A plugin's surface in the view asked for an edit of the plugin's
-    -- options ("Wiki.App.Plugin"'s @OptionsChange@): the shell applies it
+    -- options ("Wiki.Plugin"'s @OptionsChange@): the shell applies it
     -- to the options it reads from the server, and writes the result.
     PluginOptionsEdit PluginId (Maybe Value -> Either Text (Maybe Value))
   | -- | The state of the writes the plugin's surface in the page view asked
@@ -227,32 +227,12 @@ data ViewQuery a
     -- away: the page view's unsaved ticks ("Wiki.App.View.Page").
     HasUnsaved (Bool -> a)
   | -- | The state of the writes that a plugin's surface in the view asked
-    -- for ("Wiki.App.View.Page", "Wiki.App.Plugin"'s @KindOutput@);
+    -- for ("Wiki.App.View.Page", "Wiki.Plugin"'s @KindOutput@);
     -- 'writesAtRest' when there are none. Out or waiting alone, a route
     -- followed away waits for them; anything waiting, refused or
     -- unconfirmed, beside anything else not saved, the shell asks before
     -- the route is followed, naming each.
     KindWritesNow (WritesState -> a)
-
--- | 'WritesState' is the state of the writes a plugin's surface asked of
--- the host ("Wiki.App.Plugin"'s @KindInput@'s @write@), as counts, each a
--- fact of its own: the requests out ('out'), which may still be made; the
--- writes waiting their turn, not sent ('waiting'), lost if the surface
--- goes; and the writes refused, or whose answer did not arrive
--- ('refused'), which the surface shows with why and which leaving loses.
--- All 0 ('writesAtRest') when every write was made, or none was asked.
--- The page view tells the shell each change ('KindWrites').
-data WritesState = WritesState
-  { out :: Int
-  , waiting :: Int
-  , refused :: Int
-  }
-  deriving stock (Eq, Show)
-
--- | No write out, none waiting, none refused: the state of a surface with
--- no write.
-writesAtRest :: WritesState
-writesAtRest = WritesState {out = 0, waiting = 0, refused = 0}
 
 -- | The wiki's built-in math macros as the administration keeps them, as
 -- the first block of a formula's macros, marked so that the islands read
@@ -530,10 +510,6 @@ textField label value onInput =
       <input type="text" value={{ value }} onValueInput={{ onInput }} required autofocus>
     </label>
   |]
-
--- | An attribute Halogen has no property for (@role@, @aria-*@).
-attr :: Text -> Text -> HH.IProp r i
-attr name = HP.attr (HH.AttrName name)
 
 -- | A boolean ARIA state (@aria-expanded@, @aria-pressed@), as ARIA writes it.
 ariaBool :: Bool -> Text

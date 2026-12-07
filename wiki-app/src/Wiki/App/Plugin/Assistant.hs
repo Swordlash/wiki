@@ -1,4 +1,4 @@
--- | The writing assistant, a built-in plugin ("Wiki.App.Plugin"; WP4.19
+-- | The writing assistant, a built-in plugin ("Wiki.Plugin"; WP4.19
 -- and WP5.84 of docs/PLAN.md): a chat with a model that edits the page
 -- being written, through the user's own key for a provider. It is the
 -- editor's agent ("Wiki.App.Plugin.Assistant.Agent"), with a panel of its
@@ -20,11 +20,11 @@ where
 import Control.Monad.IO.Unlift (MonadUnliftIO)
 import Control.Monad.UUID (MonadUUID)
 import Protolude
-import Wiki.App.Plugin (Agent (..), Manifest (..), Options (..), Plugin (..), PluginId, SecretSpec (..), builtin)
 import Wiki.App.Plugin.Assistant.Agent qualified as Agent
 import Wiki.App.Plugin.Assistant.Options qualified as Options
 import Wiki.Core.Assistant (Provider (..))
 import Wiki.Core.Assistant.Split (secretOf)
+import Wiki.Plugin (Agent (..), Manifest (..), Options (..), Plugin (..), PluginId, SecretSpec (..), builtin)
 
 -- | The plugin.
 assistant :: (Typeable m, MonadUUID m, MonadUnliftIO m) => Plugin m

@@ -22,7 +22,6 @@ import Wiki.App.Backend (MonadWiki (..), Session, session)
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
-import Wiki.App.Plugin (Link, OptionsChange (..), OptionsInput (..), OptionsOutput (..), OwnPage (..), OwnPages (..), Personal (..), Plugin (..), Unreached (..), linkAddress)
 import Wiki.App.Plugin.Calendar (calendar)
 import Wiki.App.Plugin.Calendar.Options (Subscription (..), maxSubscriptions, subscriptions, tooMany)
 import Wiki.App.Plugin.Calendar.Settings qualified as Settings
@@ -35,6 +34,7 @@ import Wiki.Core.Page (PageSummary (..))
 import Wiki.Core.Page qualified as P
 import Wiki.Core.PageKind (calendarKind)
 import Wiki.Core.Space (Space (..), rootPage)
+import Wiki.Plugin (Link, OptionsChange (..), OptionsInput (..), OptionsOutput (..), OwnPage (..), OwnPages (..), Personal (..), Plugin (..), Unreached (..), linkAddress)
 
 orPanic :: (Show e) => Either e a -> a
 orPanic = either (panic . show) identity

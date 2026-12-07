@@ -9,6 +9,8 @@ package wiki-plugin-budget
   optimization: True
 package wiki-api
   optimization: True
+package wiki-plugin-api
+  optimization: True
 package wiki-app
   optimization: True
 package wiki-server

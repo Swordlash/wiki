@@ -8,7 +8,7 @@ where
 
 import Data.Time (LocalTime, NominalDiffTime)
 import Protolude
-import Wiki.App.Plugin (ReaderClock (..))
+import Wiki.Plugin (ReaderClock (..))
 
 -- | How long a wake for a moment waits: what the reader's clock says is
 -- left until it ('waitUntil'). When that is nothing, the clock is read

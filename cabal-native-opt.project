@@ -46,6 +46,10 @@ package wiki-api
   optimization: True
   ghc-options: -O2
 
+package wiki-plugin-api
+  optimization: True
+  ghc-options: -O2
+
 package wiki-app
   optimization: True
   ghc-options: -O2

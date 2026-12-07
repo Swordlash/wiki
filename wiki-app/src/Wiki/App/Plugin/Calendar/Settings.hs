@@ -1,6 +1,6 @@
 {-# LANGUAGE QuasiQuotes #-}
 
--- | The calendar's options ("Wiki.App.Plugin"'s 'Options'), in the
+-- | The calendar's options ("Wiki.Plugin"'s 'Options'), in the
 -- settings' section "Plugins": the calendars the reader subscribed to, and
 -- "Add calendar".
 --
@@ -36,13 +36,13 @@ import Halogen.Machine qualified as Machine
 import Halogen.Sync qualified as Sync
 import Halogen.TH (hh)
 import Protolude hiding (State)
-import Wiki.App.Plugin (Link, LinkClick, OptionsChange (..), OptionsInput (..), OptionsOutput (..), OwnPage (..), OwnPages (..), Personal (..), Unreached (..), attr, followLink, linkProps)
 import Wiki.App.Plugin.Calendar.Brief.Machine qualified as M'
 import Wiki.App.Plugin.Calendar.Options (Subscription (..), subscribe, subscriptions, unsubscribe)
 import Wiki.App.Plugin.Calendar.Rows qualified as Rows
 import Wiki.App.Plugin.Calendar.Settings.Machine qualified as M
 import Wiki.Core.Id (PageId)
 import Wiki.Core.Page (PageSummary (..))
+import Wiki.Plugin (Link, LinkClick, OptionsChange (..), OptionsInput (..), OptionsOutput (..), OwnPage (..), OwnPages (..), Personal (..), Unreached (..), attr, followLink, linkProps)
 
 -- | What the host's list gives for a subscribed calendar.
 type Row = Either Unreached OwnPage

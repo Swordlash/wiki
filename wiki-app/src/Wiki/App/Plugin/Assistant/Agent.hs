@@ -1,5 +1,5 @@
 -- | The writing assistant's agent: the assistant plugin's 'Agent'
--- ("Wiki.App.Plugin"), which the editor mounts for its whole life.
+-- ("Wiki.Plugin"), which the editor mounts for its whole life.
 --
 -- The agent holds the user's assistant settings for the editor
 -- ("Wiki.App.Plugin.Assistant.Settings"): its options, as the host gives
@@ -40,11 +40,9 @@ import Halogen.HTML qualified as HH
 import Halogen.Machine qualified as Machine
 import Halogen.Sync qualified as Sync
 import Protolude hiding (State)
-import Wiki.App.Plugin (AgentButton (..), AgentInput (..), AgentOutput (..), AgentQuery (..), Capabilities (..), Editing (..), Face (..), Local (..), SecretField (..), Secrets (..), Unavailable (..))
 import Wiki.App.Plugin.Assistant.Icons (claudeColour, claudePath, openAiPath)
 import Wiki.App.Plugin.Assistant.Panel qualified as Panel
 import Wiki.App.Plugin.Assistant.Settings qualified as Settings
-import Wiki.App.Plugin.Capability.Assistant qualified as Capability (AssistantCapabilities (..), Models (..))
 import Wiki.Core.Assistant
   ( Provider (..)
   , ProviderSettings (..)
@@ -59,6 +57,8 @@ import Wiki.Core.Assistant
   , usable
   , withReached
   )
+import Wiki.Plugin (AgentButton (..), AgentInput (..), AgentOutput (..), AgentQuery (..), Capabilities (..), Editing (..), Face (..), Local (..), SecretField (..), Secrets (..), Unavailable (..))
+import Wiki.Plugin.Capability.Assistant qualified as Capability (AssistantCapabilities (..), Models (..))
 
 type Slots = ("panel" .== H.Slot Panel.Query Panel.Output ())
 

@@ -64,7 +64,7 @@ import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.Map.Strict qualified as Map
 import Data.MediaType (MediaType (..))
 import Data.Text qualified as T
-import Data.Time (Day, LocalTime (..), NominalDiffTime, TimeOfDay (..), UTCTime (..), addDays, defaultTimeLocale, formatTime, toGregorian, utc, utcToLocalTime)
+import Data.Time (Day, LocalTime (..), TimeOfDay (..), UTCTime (..), addDays, defaultTimeLocale, formatTime, toGregorian, utc, utcToLocalTime)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime, utcTimeToPOSIXSeconds)
 import Halogen.JSBits (Inert, JSText, JSVal, Safety (..), browserJS, fromJSBytes, fromJSText, inBrowser, isNull, jsValText, toJSBytes, toJSText)
 import Halogen.JSBits.Fields (Member (..), inlineJS, jsFields)
@@ -89,6 +89,7 @@ import Web.URL qualified as URL
 import Wiki.App.Route (Route, routeOfHref)
 import Wiki.Core.Anchor (Anchor (..))
 import Wiki.Core.Id (CommentThreadId (..))
+import Wiki.Plugin (ReaderClock (..))
 
 -- The zip files are the page's archive library's (archive.js), the
 -- reader's selection is read as "Wiki.Core.Anchor" reads a page
@@ -629,16 +630,6 @@ $(inlineJS "js_local_now" "(() => { const d = globalThis.wikiIslands?.clockHooks
 -- as year, month, day, hour and minute: from 'Date' instants, so that a
 -- change of summer time between the two is counted.
 $(inlineJS "js_until_local" "new Date($1, $2 - 1, $3, $4, $5).getTime() - (globalThis.wikiIslands?.clockHooks?.now() ?? new Date()).getTime()" [t|Int -> Int -> Int -> Int -> Int -> IO Double|])
-
--- | 'ReaderClock' is the reader's clock, as the page view reads it to mark
--- a day's missed tasks ("Wiki.Core.Markdown.Day"'s @missed@): the present
--- time in the reader's time zone, and how long it is from now until a
--- moment of that time zone. The second is not the difference of the two
--- local times across a change of summer time.
-data ReaderClock = ReaderClock
-  { readNow :: IO LocalTime
-  , waitUntil :: LocalTime -> IO NominalDiffTime
-  }
 
 -- | 'readerClock' is the reader's clock as their browser keeps it.
 -- WebAssembly has no time zone of its own, so the browser's 'Date' says

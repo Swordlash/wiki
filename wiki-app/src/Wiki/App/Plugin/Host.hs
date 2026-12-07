@@ -1,4 +1,4 @@
--- | The host's side of the plugins' capabilities ("Wiki.App.Plugin"): the
+-- | The host's side of the plugins' capabilities ("Wiki.Plugin"): the
 -- records of functions a plugin gets, made from the application's classes
 -- and the views' context. The editor and the settings page make them as
 -- they render, for one plugin; a plugin never imports this module.
@@ -28,9 +28,6 @@ import Wiki.App.Assistant.Sync (MonadVault, Owned, owned)
 import Wiki.App.Backend (MonadLoad (..), MonadWiki (..), Session (..), WikiError (..))
 import Wiki.App.Backend.Encrypted (KeyState (..), keyStateText)
 import Wiki.App.Editor.Browser (currentText, focusText, proposeEdit, trackedChanges)
-import Wiki.App.Plugin (Capabilities (..), Child (..), Document (..), Link, Local (..), Manifest (..), OwnPage (..), OwnPages (..), PageText (..), PageWrite (..), Personal (..), SecretField (..), Secrets (..), Target (..), TaskRefusal (..), Unavailable (..), Unreached (..), WriteFailure (..), linkTo)
-import Wiki.App.Plugin.Capability.Assistant (AssistantCapabilities (..), Models (..))
-import Wiki.App.Plugin.Host.Ref (PageRef (..))
 import Wiki.App.Plugin.Host.Secrets (loadLocal, putSecret, readSecretsHere, refreshSecrets, removeSecret, saveLocal)
 import Wiki.App.Route (Route (PermanentLink, UserSettings), SettingsSection (AssistantSection, PluginsSection, ProfileSection, SecuritySection), pageRoute)
 import Wiki.App.View.Common (Context (..), errorMessage, findSpace, mayEdit, ownSpace, spacePathOf)
@@ -44,6 +41,10 @@ import Wiki.Core.PageKind qualified as Kind
 import Wiki.Core.Slug (Slug)
 import Wiki.Core.Space (Space (..), pagePath)
 import Wiki.Core.User (User (..))
+import Wiki.Plugin (Capabilities (..), Child (..), Document (..), Link, Local (..), Manifest (..), OwnPage (..), OwnPages (..), PageText (..), PageWrite (..), Personal (..), SecretField (..), Secrets (..), Target (..), TaskRefusal (..), Unavailable (..), Unreached (..), WriteFailure (..))
+import Wiki.Plugin.Capability.Assistant (AssistantCapabilities (..), Models (..))
+import Wiki.Plugin.Internal.Link (linkTo)
+import Wiki.Plugin.Internal.Ref (PageRef (..))
 
 -- | The capabilities of one plugin, by its manifest, in a view with this
 -- context. A plugin's settings are the writing assistant's own section
@@ -117,7 +118,7 @@ documentOf host =
     }
 
 -- | The read of a page under the page a kind's surface shows
--- ("Wiki.App.Plugin"'s 'Wiki.App.Plugin.Child'): the page at this path of
+-- ("Wiki.Plugin"'s 'Wiki.App.Plugin.Child'): the page at this path of
 -- its space, as the page view reads a page ('getPage'), decrypted in this
 -- browser in an encrypted space. A page found at the path that is not the
 -- one with this id (the page moved, and another took its place since the
@@ -150,7 +151,7 @@ childRead space path pid = do
     Left e -> Left (errorMessage e)
 
 -- | The reads of the pages of a plugin's own kind, for a section of the
--- start page ("Wiki.App.Plugin"'s 'OwnPages'), in a view with this context.
+-- start page ("Wiki.Plugin"'s 'OwnPages'), in a view with this context.
 -- The kind is the plugin's 'Wiki.App.Plugin.KindView''s; a plugin that
 -- brings none is answered 'Gone' for every page.
 --
@@ -167,7 +168,7 @@ ownPages context kind =
     { list = \wanted -> maybe (pure (Map.fromList [(p, Left Gone) | (p, _) <- wanted])) (\k -> ownList context k wanted) kind
     , readPage = \r -> childRead r.space r.path r.page
     , setTasks = \r base clicks -> maybe (pure (Left (NotSaved "This plugin brings no kind of page."))) (\k -> ownSetTasks k r base clicks) kind
-    , link = \r -> linkTo context.router r.route
+    , link = \r -> linkTo context.router (pageRoute r.spacePath r.path)
     , permanent = \p -> linkTo context.router (PermanentLink p Nothing)
     }
 
@@ -218,12 +219,12 @@ ownPageIn context kind space spacePath ps p = case find (\x -> x.id == p) ps of
         let index = Map.fromList [(x.id, x) | x <- ps]
             refOf pid =
               let path = fromMaybe [] (pagePath space (`Map.lookup` index) pid)
-               in PageRef {space = space.id, path, page = pid, route = pageRoute spacePath path}
+               in PageRef {space = space.id, spacePath, path, page = pid}
          in Right OwnPage {page, ref = refOf page.id, mayEdit = mayEdit context space.id, under = [(c, refOf c.id) | c <- ps, c.parent == Just page.id]}
   Nothing -> Left Gone
 
 -- | What a plugin of this kind may make in the reader's personal space
--- ("Wiki.App.Plugin"'s 'Personal'), in a view with this context; or, for a
+-- ("Wiki.Plugin"'s 'Personal'), in a view with this context; or, for a
 -- plugin that brings no kind of page or while the reader has no personal
 -- space enabled ('ownSpace'), the link to the settings' "Profile", where
 -- the reader enables it.
@@ -305,7 +306,7 @@ ownSetTasks kind r base clicks = do
       _ -> pure False
 
 -- | 'KindInput''s @write@ for the surface of a plugin of this kind,
--- mounted on the page at this reference ("Wiki.App.Plugin"'s
+-- mounted on the page at this reference ("Wiki.Plugin"'s
 -- 'PageWrite'): 'writeUnder', with the page written given as a 'Child' of
 -- that page. The child's link is made with the context's router, and its
 -- read is 'childRead' at the page's path.

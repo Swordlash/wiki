@@ -15,13 +15,13 @@ import Wiki.Api.Plugins (PluginChoice (..), PluginId (..), PluginState (..), Plu
 import Wiki.Api.Plugins.External (noExternalPlugins)
 import Wiki.App.Assistant.Migrate (Outcome (..))
 import Wiki.App.Backend (WikiError (..))
-import Wiki.App.Plugin (SecretName (..), Unavailable (..))
 import Wiki.App.Plugin.Assistant.Settings qualified as S
 import Wiki.App.View.Migration.Machine qualified as M
 import Wiki.App.View.Plugins.Machine qualified as P
 import Wiki.Core.Assistant (Mode (..), Provider (..), Settings (..), chooseProvider, defaultSettings, withMode, withReached)
 import Wiki.Core.Assistant.Split (optionsValue)
 import Wiki.Core.Id (UserId (..))
+import Wiki.Plugin (SecretName (..), Unavailable (..))
 
 spec :: Spec
 spec = do

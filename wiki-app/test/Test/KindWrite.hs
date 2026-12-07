@@ -34,9 +34,7 @@ import Wiki.App.Backend (MonadLoad (..), MonadWiki (..), Session (..), WikiError
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki, switchUser)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
-import Wiki.App.Plugin (Child (..), KindInput (..), PageText (..), PageWrite (..), Target (..), WriteFailure (..), linkTo)
 import Wiki.App.Plugin.Host (ownWrite, writeTries)
-import Wiki.App.Plugin.Host.Ref (PageRef (..))
 import Wiki.App.Route (Route (..), pageRoute, route)
 import Wiki.App.View.Common (Context, errorMessage, spacePathOf)
 import Wiki.App.View.Page qualified as Page
@@ -48,8 +46,11 @@ import Wiki.Core.PageKind (PageKind (..), budgetKind)
 import Wiki.Core.Slug (Slug, mkSlug)
 import Wiki.Core.Space (Space (..), pagePath)
 import Wiki.Core.User (Login (..), Standing (..))
+import Wiki.Plugin (Child (..), KindInput (..), PageText (..), PageWrite (..), Target (..), WriteFailure (..))
 import Wiki.Plugin.Budget.Format qualified as Budget
 import Wiki.Plugin.Budget.Machine qualified as M
+import Wiki.Plugin.Internal.Link (linkTo)
+import Wiki.Plugin.Internal.Ref (PageRef (..))
 
 slugs :: [Text] -> [Slug]
 slugs = mapMaybe (rightToMaybe . mkSlug)
@@ -209,7 +210,7 @@ pathIn w s pid = do
 refOf :: Wiki -> Space -> P.Page -> IO PageRef
 refOf w s p = do
   path <- pathIn w s p.id
-  pure PageRef {space = s.id, path, page = p.id, route = pageRoute (spacePathOf w.spaces s.id) path}
+  pure PageRef {space = s.id, spacePath = spacePathOf w.spaces s.id, path, page = p.id}
 
 -- | The write, by the host, under the sheet of the wiki, with what happens
 -- at its writes.
@@ -370,9 +371,9 @@ spec = describe "the host's write of a page under a page of a plugin's kind" $ d
       -- The sheet's path, with the id of another sheet: what the page view
       -- holds after the sheet was moved and another took its address.
       other <- runMemWiki w.wiki (orPanic <$> createPageOf budgetKind w.team.id Nothing "Other sheet" sheetText)
-      (another, calls) <- raced w [] (ownWrite (contextOf w) budgetKind PageRef {space = ref.space, path = ref.path, page = other.id, route = ref.route} (addTo "2026-11" "milk"))
+      (another, calls) <- raced w [] (ownWrite (contextOf w) budgetKind PageRef {space = ref.space, spacePath = ref.spacePath, path = ref.path, page = other.id} (addTo "2026-11" "milk"))
       (const () <$> another) `shouldBe` moved
-      (gone, calls') <- raced w [] (ownWrite (contextOf w) budgetKind PageRef {space = ref.space, path = slugs ["no-such-sheet"], page = ref.page, route = ref.route} (addTo "2026-11" "milk"))
+      (gone, calls') <- raced w [] (ownWrite (contextOf w) budgetKind PageRef {space = ref.space, spacePath = ref.spacePath, path = slugs ["no-such-sheet"], page = ref.page} (addTo "2026-11" "milk"))
       (const () <$> gone) `shouldBe` moved
       (count "save" (calls <> calls'), count "create" (calls <> calls'), count "list" (calls <> calls')) `shouldBe` (0, 0, 0)
       bodyOf w w.november.id `shouldReturn` Just novemberText

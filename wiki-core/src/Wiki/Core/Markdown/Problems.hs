@@ -112,7 +112,7 @@ data ProblemKind
     -- when the presentation is read from the whole text, while the
     -- editor's rows keep them apart ("Wiki.Core.SlideRows.swallowed").
     SlideSwallows
-  | -- | What a plugin found in the text ("Wiki.App.Plugin"): an external
+  | -- | What a plugin found in the text ("Wiki.Plugin"): an external
     -- plugin's diagnostics, whose message starts with the plugin's name.
     FromPlugin
   deriving stock (Eq, Ord, Show, Enum, Bounded)

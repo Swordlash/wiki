@@ -2,6 +2,7 @@ packages:
   wiki-core
   wiki-plugin-budget
   wiki-api
+  wiki-plugin-api
   wiki-app
   wiki-server
   wiki-smoke
@@ -44,6 +45,8 @@ package wiki-core
 package wiki-plugin-budget
   optimization: False
 package wiki-api
+  optimization: False
+package wiki-plugin-api
   optimization: False
 package wiki-app
   optimization: False

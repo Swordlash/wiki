@@ -81,7 +81,6 @@ import Wiki.App.Assistant (KeyOwner, MonadAssistant (..), holdingAcrossTabs, hol
 import Wiki.App.Assistant.Keys (legacyRecordHere, readLegacy)
 import Wiki.App.Assistant.Sync (MonadVault (..), owned)
 import Wiki.App.Backend (WikiError (..))
-import Wiki.App.Plugin (Manifest (..))
 import Wiki.App.Plugin.Host.Secrets (loadLocal, readContentsHeld, saveLocal, takeSourcesHeld)
 import Wiki.App.Plugin.Registry (assistantId, manifests)
 import Wiki.App.Vault (Step, VaultDevice (..), fetched, forgetting, keepKeysAsAsked, keepVaultKey, opensVault, readDevice, vaultKeyHere, vaultSlot, wikiText, writeDevice)
@@ -91,6 +90,7 @@ import Wiki.Core.Assistant.Vault (assistantItem, sealingData)
 import Wiki.Core.Id (UserId (..))
 import Wiki.Core.Vault (Item (..), itemOf, withoutItem)
 import Wiki.Core.Vault.Plugin (Contents (..))
+import Wiki.Plugin (Manifest (..))
 
 -- | 'Outcome' is how a run ended: nothing legacy is left in this browser
 -- or in the vault ('Moved'); something is, and waits for what a run

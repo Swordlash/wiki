@@ -111,14 +111,7 @@ import Halogen.Subscription qualified as HS
 import Halogen.Sync qualified as Sync
 import Halogen.TH (hh)
 import Protolude hiding (State)
-import Wiki.App.Plugin (Capabilities (..), FieldInput (..), FieldOutput (..), FieldSlot, Local (..), OptionsInput (..), OptionsOutput (..), SecretField (..), Secrets (..), Unavailable (Failed), attr, secretField)
 import Wiki.App.Plugin.Assistant.Settings qualified as Settings
-import Wiki.App.Plugin.Capability.Assistant
-  ( AssistantApi (..)
-  , AssistantCapabilities (..)
-  , AssistantService (..)
-  , Models (..)
-  )
 import Wiki.Core.Assistant
   ( AssistantError (..)
   , ErrorKind (BadKey, Unreachable)
@@ -166,6 +159,13 @@ import Wiki.Core.Assistant
 import Wiki.Core.Assistant.Reference (markdownReference)
 import Wiki.Core.Assistant.Split (keptValue, secretOf, serviceFor, serviceText)
 import Wiki.Core.Url (Url (..))
+import Wiki.Plugin (Capabilities (..), FieldInput (..), FieldOutput (..), FieldSlot, Local (..), OptionsInput (..), OptionsOutput (..), SecretField (..), Secrets (..), Unavailable (Failed), attr, secretField)
+import Wiki.Plugin.Capability.Assistant
+  ( AssistantApi (..)
+  , AssistantCapabilities (..)
+  , AssistantService (..)
+  , Models (..)
+  )
 
 -- | What the settings page gives the view ('Wiki.App.Plugin.OptionsInput').
 type Input m = OptionsInput m

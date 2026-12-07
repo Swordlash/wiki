@@ -1,5 +1,5 @@
 -- | The calendar's options for a reader, as the server keeps them for the
--- plugin ("Wiki.App.Plugin"'s options): the calendars the reader
+-- plugin ("Wiki.Plugin"'s options): the calendars the reader
 -- subscribed to, whose entries the start page's "Today" shows.
 --
 -- The options are one JSON value, kept in the clear on the server. The

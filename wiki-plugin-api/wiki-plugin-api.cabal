@@ -1,0 +1,79 @@
+cabal-version:      3.0
+name:               wiki-plugin-api
+version:            0.1.0.0
+synopsis:           The plugins' interface: what a plugin is, what it gives the wiki, and what it may ask of the host
+license:            MIT
+license-file:       LICENSE
+author:             Mateusz Goślinowski
+maintainer:         mateusz.goslinowski@gmail.com
+category:           Web
+build-type:         Simple
+
+-- haskell-halogen's examples' stanza: the warnings every package here is built
+-- with (cabal.project makes them errors) and the extensions its code assumes.
+common shared
+  default-language: GHC2021
+  ghc-options: -Wall -Wextra -Wcompat -Wno-partial-type-signatures -Wterm-variable-capture -Wredundant-constraints -Wunused-packages
+
+  default-extensions:
+      RankNTypes
+      GeneralizedNewtypeDeriving
+      MultiParamTypeClasses
+      FunctionalDependencies
+      FlexibleContexts
+      FlexibleInstances
+      UndecidableInstances
+      GADTs
+      DeriveFunctor
+      DerivingStrategies
+      NoImplicitPrelude
+      KindSignatures
+      DataKinds
+      OverloadedStrings
+      TypeOperators
+      LambdaCase
+      TypeFamilies
+      OverloadedRecordDot
+      RecordWildCards
+      NamedFieldPuns
+      DuplicateRecordFields
+      PartialTypeSignatures
+      DefaultSignatures
+      StandaloneKindSignatures
+      NoFieldSelectors
+      DerivingVia
+      CPP
+      StrictData
+      RequiredTypeArguments
+      ExplicitNamespaces
+
+-- The plugins' interface (decision 69 and WP5.143 of docs/PLAN.md): the
+-- module a plugin imports (Wiki.Plugin), the capabilities made for one
+-- plugin (Wiki.Plugin.Capability.*), and the host's half of what the two
+-- share, whose constructors only the host uses (Wiki.Plugin.Internal.*).
+-- The host, the registry and the external plugins' code are wiki-app's.
+-- Of the repository's packages this depends on wiki-core and wiki-api
+-- alone, so that a plugin's package can depend on it without depending on
+-- the application (wiki-app's Test.PluginImports checks it). It has no hh
+-- quote and no splice, so it needs neither haskell-halogen-th nor its
+-- plugin.
+library
+  import:           shared
+  hs-source-dirs:   src
+  exposed-modules:
+      Wiki.Plugin
+      Wiki.Plugin.Capability.Assistant
+      Wiki.Plugin.Internal.Assistant
+      Wiki.Plugin.Internal.Link
+      Wiki.Plugin.Internal.Ref
+  build-depends:
+      aeson,
+      base,
+      protolude,
+      row-types,
+      time,
+      haskell-halogen-core,
+      haskell-halogen-jsbits,
+      haskell-halogen-router,
+      wiki-api,
+      wiki-core

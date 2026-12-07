@@ -27,7 +27,6 @@ import Wiki.Api.Vault (StoredVault (..))
 import Wiki.App.Assistant (KeyRef, MonadAssistant (..), NewIdentity (..), closeKeyOwner, openKeyOwner)
 import Wiki.App.Assistant.Migrate (Outcome (..), migrateAssistant)
 import Wiki.App.Assistant.Sync (Fetched (..), MonadVault (..))
-import Wiki.App.Plugin (Manifest (..), Unavailable)
 import Wiki.App.Plugin.Host.Secrets (readSecrets)
 import Wiki.App.Plugin.Registry (assistantId, manifests)
 import Wiki.App.Vault (VaultDevice (..), readDevice, vaultSlot)
@@ -37,6 +36,7 @@ import Wiki.Core.Assistant.Vault (DeviceRecord (..), ServerCopy (..), assistantI
 import Wiki.Core.Id (UserId (..))
 import Wiki.Core.Vault (Item (..), Sealed, Vault (..), identityItem, itemOf, vaultFormat, withItem)
 import Wiki.Core.Vault.Plugin (SecretName)
+import Wiki.Plugin (Manifest (..), Unavailable)
 
 spec :: forall m -> (MonadBrowserTest m, MonadAssistant m, MonadVault m) => Spec
 spec m = do

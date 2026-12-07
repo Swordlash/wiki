@@ -77,7 +77,7 @@
 --
 -- The machine also runs the expenses the reader adds ('Submitted'). Each
 -- is written by the host, which appends it to the first page of its
--- month under the sheet, or makes that page ("Wiki.App.Plugin"'s
+-- month under the sheet, or makes that page ("Wiki.Plugin"'s
 -- @PageWrite@). The rules of the writes:
 --
 -- * The expenses are kept in the order asked, each with a 'WriteTicket':
@@ -138,7 +138,7 @@
 --
 -- The machine also runs the corrections and the deletes of an expense
 -- the reader makes from the list ('Saved', 'Confirmed'). Each is a write
--- of the host's too, of exactly the row's page ("Wiki.App.Plugin"'s
+-- of the host's too, of exactly the row's page ("Wiki.Plugin"'s
 -- @Exactly@), in the same queue as the expenses added: one write out at a
 -- time, in the order asked, whatever its kind ('Change'). The rules:
 --
@@ -422,7 +422,7 @@ data Change = Append | Replace RowRef | Remove RowRef
 --
 -- The write is bound to that read: it is made on that version of the
 -- page, under those settings, or refused. The host refuses another
--- version ("Wiki.App.Plugin"'s @ExactlyAt@), and 'rowChange' refuses
+-- version ("Wiki.Plugin"'s @ExactlyAt@), and 'rowChange' refuses
 -- another text or other settings. Equal values are not identity. A key
 -- made of values matches again after someone deletes the row and adds an
 -- identical one, and a row whose text did not change reads otherwise
@@ -475,7 +475,7 @@ data AddState = Waiting | Sending | Added PageId | NotAdded Failure
 -- | 'Failure' is why a write answered no page, in the reader's words:
 -- nothing was written, for certain ('Refused'); or the write was sent and
 -- its answer did not arrive, so the page may hold the expense
--- ('Unconfirmed'). The host's @WriteFailure@ ("Wiki.App.Plugin") as the
+-- ('Unconfirmed'). The host's @WriteFailure@ ("Wiki.Plugin") as the
 -- machine keeps it.
 data Failure = Refused Text | Unconfirmed Text
   deriving stock (Eq, Show)
@@ -1187,11 +1187,11 @@ monthOfPage settings m title body version
 -- | What a correction ('Just' the row's new values) or a delete
 -- ('Nothing') writes, given the sheet's settings and the month's page's
 -- text as they are when the write runs: the text to save, or why nothing
--- is written. It is the pure part of the host's write ("Wiki.App.Plugin"'s
+-- is written. It is the pure part of the host's write ("Wiki.Plugin"'s
 -- @PageWrite@'s @change@).
 --
 -- The write is bound to the read the row was taken from ('RowRef'). The
--- host checks the version ("Wiki.App.Plugin"'s @ExactlyAt@). Here, when
+-- host checks the version ("Wiki.Plugin"'s @ExactlyAt@). Here, when
 -- the page's text is not that read's text, or the settings are not those
 -- the read was made under, the write is refused with 'pageChanged', and
 -- nothing is written. Otherwise the key finds the row inside that very

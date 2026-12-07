@@ -36,8 +36,6 @@ import Wiki.App.Backend.Mem (newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Islands (MonadIslands)
-import Wiki.App.Plugin (Child (..), KindInput (..), KindOutput, KindView (..), PageText (..), Plugin (..))
-import Wiki.App.Plugin qualified as Plugin
 import Wiki.App.Plugin.Calendar (calendar)
 import Wiki.App.Route (Route (..))
 import Wiki.Core.Id (UserId (..))
@@ -45,6 +43,9 @@ import Wiki.Core.Page (Page (body, id, kind, space, template, title, updatedAt),
 import Wiki.Core.PageKind qualified as Kind
 import Wiki.Core.Space (Space (id))
 import Wiki.Core.Version (VersionsQuery (..))
+import Wiki.Plugin (Child (..), KindInput (..), KindOutput, KindView (..), PageText (..), Plugin (..))
+import Wiki.Plugin qualified as Plugin
+import Wiki.Plugin.Internal.Link qualified as Link
 
 -- Where things are in the window (test/jsbits/test-layout.js); a
 -- calendar's month held and read (test/jsbits/test-calendar.js); the
@@ -903,7 +904,7 @@ calendarInput router wiki = runMemWiki wiki $ do
     pure
       Child
         { page = c
-        , link = Plugin.linkTo router (Page (slugs ["team"]) (slugs ["days"] <> [c.slug]))
+        , link = Link.linkTo router (Page (slugs ["team"]) (slugs ["days"] <> [c.slug]))
         , readText = pure (bimap show (\p -> PageText {id = p.id, title = p.title, body = p.body, updatedAt = p.updatedAt}) read')
         }
   pure KindInput {page = shown, under, write = \_ -> pure (Left (Plugin.Refused "No write in this test.")), user = Nothing, login = Nothing, displayName = Nothing, mayAdminister = False, options = Nothing, refused = Nothing, writingOptions = False, settingsRead = True, mayEdit = True, reader = 0, clock = Nothing}

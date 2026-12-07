@@ -39,7 +39,6 @@ import Wiki.App.Backend (MonadWiki (..), Session, session)
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
-import Wiki.App.Plugin (Child (..), KindInput (..), PageText (..), ReaderClock (..), WriteFailure (..), linkTo)
 import Wiki.App.Plugin.Calendar (Island (..), surfaceWith)
 import Wiki.App.Plugin.Calendar.Island (Marked (..), rangeText)
 import Wiki.App.Plugin.Calendar.Machine (Entry (..))
@@ -53,6 +52,8 @@ import Wiki.Core.Page qualified as P
 import Wiki.Core.PageKind (calendarKind)
 import Wiki.Core.Slug (Slug, mkSlug)
 import Wiki.Core.Space (Space (..))
+import Wiki.Plugin (Child (..), KindInput (..), PageText (..), ReaderClock (..), WriteFailure (..))
+import Wiki.Plugin.Internal.Link (linkTo)
 
 slugs :: [Text] -> [Slug]
 slugs = mapMaybe (rightToMaybe . mkSlug)

@@ -57,7 +57,6 @@ import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.DemoUsers (MonadDemoUsers)
 import Wiki.App.Islands (MonadIslands (..))
 import Wiki.App.Islands.Monad (ChosenFile (..))
-import Wiki.App.Plugin (Manifest (..))
 import Wiki.App.Plugin.Registry (manifests)
 import Wiki.App.Route (Route (..), SettingsSection (..), route)
 import Wiki.App.Route qualified as R
@@ -69,6 +68,7 @@ import Wiki.Core.Id (UserId (..))
 import Wiki.Core.Slug (Slug, mkSlug)
 import Wiki.Core.Space (Space (id))
 import Wiki.Core.User (Standing (..))
+import Wiki.Plugin (Manifest (..))
 
 spec :: Spec
 spec = do

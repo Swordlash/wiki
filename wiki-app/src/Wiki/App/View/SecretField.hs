@@ -48,12 +48,12 @@ import Halogen.TH (hh)
 import Protolude hiding (State)
 import Wiki.App.Assistant (KeyOwner, MonadAssistant (..), closeKeyOwner, openKeyOwner)
 import Wiki.App.Assistant.Sync (MonadVault, owned)
-import Wiki.App.Plugin (FieldInput (..), FieldOutput (..), Link, LinkClick, Manifest (..), SecretName (..), SecretSpec (..), Unavailable (..), followLink, linkProps)
 import Wiki.App.Plugin.Host.Secrets (putSecret, readSecretsForField, removeSecret)
 import Wiki.App.Vault (unlockWithPasskey, unlockWithPassword)
 import Wiki.App.View.SecretField.Machine (Answer (..), Effect (..), Event (..), Job (..), Model (..), Shown (..), Told (..), busy, initialBound, needsOwner, step)
 import Wiki.Core.Id (UserId)
 import Wiki.Core.User (Password (..))
+import Wiki.Plugin (FieldInput (..), FieldOutput (..), Link, LinkClick, Manifest (..), SecretName (..), SecretSpec (..), Unavailable (..), followLink, linkProps)
 
 data State m = State
   { input :: FieldInput m

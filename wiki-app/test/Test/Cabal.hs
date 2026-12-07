@@ -36,9 +36,12 @@ import Distribution.Types.Executable (buildInfo)
 import Distribution.Types.ForeignLib (foreignLibBuildInfo)
 import Distribution.Types.GenericPackageDescription (GenericPackageDescription (..))
 import Distribution.Types.GenericPackageDescription.Lens (allCondTrees)
+import Distribution.Types.IncludeRenaming (IncludeRenaming (..))
 import Distribution.Types.LegacyExeDependency (LegacyExeDependency (..))
 import Distribution.Types.Library (Library, exposedModules, libBuildInfo, reexportedModules)
+import Distribution.Types.Mixin (Mixin (..))
 import Distribution.Types.ModuleReexport (ModuleReexport (..))
+import Distribution.Types.ModuleRenaming (ModuleRenaming (..))
 import Distribution.Types.PackageDescription (setupBuildInfo)
 import Distribution.Types.PackageName (unPackageName)
 import Distribution.Types.SetupBuildInfo (setupDepends)
@@ -105,13 +108,21 @@ isLibrary kind = kind `elem` [MainLibrary, SubLibrary]
 -- branch of its @if@ blocks adds to it: the packages it depends on (by
 -- name, @wiki-app@ for @wiki-app:contract@, and the packages of the
 -- programs its build runs), the modules it lists (exposed, other, and the
--- names a library re-exports), and its source directories.
+-- names a library re-exports), its source directories, and the modules it
+-- names under another name ('aliases').
 data Component = Component
   { kind :: Kind
   , name :: Text
   , depends :: [Text]
   , modules :: [Text]
   , sourceDirs :: [FilePath]
+  , aliases :: [(Text, Text)]
+  -- ^ Each module the component reaches under another name, as the
+  -- original module and the name: a library's re-export
+  -- (@reexported-modules: A as B@ gives @(A, B)@) and each renaming of a
+  -- @mixins:@ line, of the modules a package provides and of those it
+  -- requires (@mixins: p (A as B) requires (C as D)@). An import of the
+  -- name is an import of the original module.
   }
   deriving stock (Eq, Show)
 
@@ -120,15 +131,16 @@ data Component = Component
 -- none is left out.
 components :: GenericPackageDescription -> [Component]
 components description =
-  [component MainLibrary "" libraryModules libBuildInfo t | Just t <- [condLibrary description]]
-    <> [component SubLibrary (named n) libraryModules libBuildInfo t | (n, t) <- condSubLibraries description]
-    <> [component ForeignLibrary (named n) none foreignLibBuildInfo t | (n, t) <- condForeignLibs description]
-    <> [component Executable (named n) none buildInfo t | (n, t) <- condExecutables description]
-    <> [component TestSuite (named n) none testBuildInfo t | (n, t) <- condTestSuites description]
-    <> [component Benchmark (named n) none benchmarkBuildInfo t | (n, t) <- condBenchmarks description]
+  [component MainLibrary "" libraryModules reexports libBuildInfo t | Just t <- [condLibrary description]]
+    <> [component SubLibrary (named n) libraryModules reexports libBuildInfo t | (n, t) <- condSubLibraries description]
+    <> [component ForeignLibrary (named n) none none foreignLibBuildInfo t | (n, t) <- condForeignLibs description]
+    <> [component Executable (named n) none none buildInfo t | (n, t) <- condExecutables description]
+    <> [component TestSuite (named n) none none testBuildInfo t | (n, t) <- condTestSuites description]
+    <> [component Benchmark (named n) none none benchmarkBuildInfo t | (n, t) <- condBenchmarks description]
   where
     named = toS . unUnqualComponentName
     none = const []
+    reexports library = [(moduleReexportOriginalName r, moduleReexportName r) | r <- reexportedModules library]
 
 -- | The modules a library exposes: those it lists, and the names it
 -- re-exports other packages' modules under (@reexported-modules: A as B@
@@ -138,14 +150,15 @@ libraryModules library = exposedModules library <> map moduleReexportName (reexp
 
 -- | A component from its tree of conditions: the fields of every node, the
 -- one outside any @if@ and each branch's.
-component :: Kind -> Text -> (a -> [ModuleName]) -> (a -> BuildInfo) -> CondTree v [Dependency] a -> Component
-component kind name exposed info tree =
+component :: Kind -> Text -> (a -> [ModuleName]) -> (a -> [(ModuleName, ModuleName)]) -> (a -> BuildInfo) -> CondTree v [Dependency] a -> Component
+component kind name exposed renamed info tree =
   Component
     { kind
     , name
     , depends = ordNub ([dependencyName d | (_, ds) <- nodes, d <- ds] <> [t | (a, _) <- nodes, t <- toolsOf (info a)])
     , modules = ordNub [dotted m | (a, _) <- nodes, m <- exposed a <> otherModules (info a)]
     , sourceDirs = ordNub [getSymbolicPath d | (a, _) <- nodes, d <- hsSourceDirs (info a)]
+    , aliases = ordNub [(dotted original, dotted new) | (a, _) <- nodes, (original, new) <- renamed a <> concatMap mixinRenamings (mixins (info a))]
     }
   where
     nodes = nodesWith tree
@@ -164,6 +177,19 @@ dependsOf description =
     ( concatMap (\c -> c.depends) (components description)
         <> maybe [] (map dependencyName . setupDepends) (setupBuildInfo (packageDescription description))
     )
+
+-- | The renamings of a @mixins:@ line, as the original module and its new
+-- name: those of the modules the mixed-in package provides and those of
+-- the modules it requires. A line with no renaming, or one that hides
+-- modules, gives no new name.
+mixinRenamings :: Mixin -> [(ModuleName, ModuleName)]
+mixinRenamings mixin = renamings (includeProvidesRn rn) <> renamings (includeRequiresRn rn)
+  where
+    rn = mixinIncludeRenaming mixin
+    renamings = \case
+      ModuleRenaming pairs -> pairs
+      DefaultRenaming -> []
+      HidingRenaming _ -> []
 
 -- | The packages whose programs a component's build runs: its
 -- @build-tool-depends@ (@wiki-smoke:wiki-smoke-waits@ gives @wiki-smoke@),

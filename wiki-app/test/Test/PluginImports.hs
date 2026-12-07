@@ -7,9 +7,9 @@
 -- 'interfaceParts' gives: @Wiki.Plugin.Capability.\<Name\>@, the
 -- capabilities made for one plugin (today's shape, which no other plugin
 -- is to come to depend on), and @Wiki.Plugin.Internal.*@, the host's half
--- of the interface (a reference to a page, an open chat), whose
--- constructors no plugin may use. These names are the interface's, so no
--- plugin may be named @Capability@ or @Internal@.
+-- of the interface (a reference to a page, an open chat, the making of a
+-- link), whose constructors no plugin may use. These names are the
+-- interface's, so no plugin may be named @Capability@ or @Internal@.
 --
 -- A plugin's code is in a package of its own, @wiki-plugin-\<name\>@
 -- (WP5.143 of docs/PLAN.md), whose modules are @Wiki.Plugin.\<Name\>@ and
@@ -49,6 +49,12 @@
 --   interface's package is one of the interface's ('isInterface'). The rule
 --   of the imports then applies to each. The packages' executables, suites
 --   and benchmarks (@Main@, @Test.*@) are held by the first rule only.
+--
+-- * What a module is reached as ('aliasBreaks'): an import of a name that
+--   a re-export or a @mixins:@ renaming gives is an import of the original
+--   module. So a plugin package renames no module its own modules may not
+--   import, in any component, and no other package gives a name in the
+--   interface's or a plugin's namespace to another module.
 --
 -- The @.cabal@ files and @cabal.project@ are read with Cabal's parser
 -- ("Test.Cabal"). The rule of the imports reads the sources' import lines,
@@ -199,6 +205,24 @@ outsideNamespace package
   where
     plugin = fromMaybe (panic ("no plugin's name in " <> package)) (pluginName package)
 
+-- | The modules a package reaches under another name ("Test.Cabal"'s
+-- @aliases@: a library's re-export, a @mixins:@ renaming) that the rule
+-- of the imports forbids it, as the original and the name. An import of
+-- the name is an import of the original, so a rule read off the import
+-- lines alone would be got round. In a plugin package, neither module of
+-- a renaming may be one the plugin's own modules may not import: the
+-- package declares no re-export of, and no mixin over, a host-only module
+-- (@Wiki.Plugin.Internal.*@), another plugin's or the application's. In
+-- any other package, a name in the interface's namespace or a plugin's is
+-- not given to another module: a plugin could import the name.
+aliasBreaks :: Text -> [(Text, Text)] -> [(Text, Text)]
+aliasBreaks package = filter breaks
+  where
+    breaks (original, alias) = case pluginName package of
+      Just plugin -> not (null (forbidden ("Wiki.Plugin." <> plugin) [original, alias]))
+      Nothing -> original /= alias && importable alias
+    importable m = isInterface m || isJust (packagePluginOf m) || isJust (appPluginOf m)
+
 -- | The dependencies of a package that the first rule forbids it, given
 -- the repository's packages. A plugin package may depend, of them, on
 -- wiki-core, the interface and itself (its suites depend on its library);
@@ -238,7 +262,7 @@ spec = describe "the plugins' imports" $ do
     -- A reference to a page is the host's to make: a plugin that could
     -- make one could read any page ("Wiki.Plugin"'s @OwnPages@). An open
     -- chat likewise is the host's.
-    forbidden "Wiki.App.Plugin.Calendar.Brief" ["Wiki.Plugin", "Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Internal.Assistant"] `shouldBe` ["Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Internal.Assistant"]
+    forbidden "Wiki.App.Plugin.Calendar.Brief" ["Wiki.Plugin", "Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Internal.Assistant", "Wiki.Plugin.Internal.Link"] `shouldBe` ["Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Internal.Assistant", "Wiki.Plugin.Internal.Link"]
 
   it "let a plugin in the application import its own package, and no other plugin's" $ do
     forbidden "Wiki.App.Plugin.Budget" ["Wiki.Plugin.Budget", "Wiki.Plugin.Budget.Format", "Wiki.Plugin.Budget.Machine", "Wiki.Plugin.BudgetX", "Wiki.Plugin.Calendar.Rows"]
@@ -295,6 +319,25 @@ spec = describe "the plugins' imports" $ do
     description <- either panic pure (parsePackage cabal)
     [outsideNamespace "wiki-plugin-x" c.modules | c <- components description] `shouldBe` [["Wiki.Slug"]]
 
+  it "hold the modules a package renames, in a re-export or a mixin, to the rule of the imports" $ do
+    let cabal =
+          "cabal-version: 3.0\nname: wiki-plugin-x\nversion: 0.1\n\nlibrary\n  exposed-modules: Wiki.Plugin.X\n  mixins: wiki-plugin-api (Wiki.Plugin.Internal.Ref as Wiki.Plugin.X.Ref) requires (Wiki.Plugin.Capability.Y as Wiki.Plugin.X.Sig)\n\nlibrary inner\n  reexported-modules: wiki-plugin-api:Wiki.Plugin.Internal.Link as Wiki.Plugin.X.Link, wiki-plugin-api:Wiki.Plugin as Wiki.Plugin.X.Api, wiki-core:Wiki.Core.Id as Wiki.Plugin.X.Id\n"
+    description <- either panic pure (parsePackage cabal)
+    let aliases = concatMap (\c -> c.aliases) (components description)
+    aliases
+      `shouldBe` [ ("Wiki.Plugin.Internal.Ref", "Wiki.Plugin.X.Ref")
+                 , ("Wiki.Plugin.Capability.Y", "Wiki.Plugin.X.Sig")
+                 , ("Wiki.Plugin.Internal.Link", "Wiki.Plugin.X.Link")
+                 , ("Wiki.Plugin", "Wiki.Plugin.X.Api")
+                 , ("Wiki.Core.Id", "Wiki.Plugin.X.Id")
+                 ]
+    aliasBreaks "wiki-plugin-x" aliases
+      `shouldBe` [("Wiki.Plugin.Internal.Ref", "Wiki.Plugin.X.Ref"), ("Wiki.Plugin.Capability.Y", "Wiki.Plugin.X.Sig"), ("Wiki.Plugin.Internal.Link", "Wiki.Plugin.X.Link")]
+    aliasBreaks "wiki-plugin-api" [("Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Capability.X"), ("Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Internal.Ref")]
+      `shouldBe` [("Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Capability.X")]
+    aliasBreaks "wiki-app" [("Wiki.Plugin.Internal.Ref", "Wiki.App.Plugin.Budget.Ref"), ("Wiki.Plugin.Internal.Ref", "Wiki.App.Ref")]
+      `shouldBe` [("Wiki.Plugin.Internal.Ref", "Wiki.App.Plugin.Budget.Ref")]
+
   it "let only wiki-app depend on a plugin package, a plugin package only on wiki-core and the interface, and the interface only on wiki-core and wiki-api" $ do
     let locals = ["wiki-api", "wiki-app", "wiki-core", "wiki-server", "wiki-smoke", "wiki-plugin-api", "wiki-plugin-budget", "wiki-plugin-calendar"]
         depends = ["base", "wiki-core", "wiki-api", "wiki-plugin-api", "wiki-plugin-budget", "wiki-plugin-calendar"]
@@ -337,18 +380,20 @@ spec = describe "the plugins' imports" $ do
     let modules = app <> concat packaged
     -- The scan reads the plugins and the interface themselves, not an
     -- empty directory.
-    let expected = ["Wiki.App.Plugin.Assistant", "Wiki.App.Plugin.Assistant.Agent", "Wiki.App.Plugin.Assistant.Icons", "Wiki.App.Plugin.Assistant.Options", "Wiki.App.Plugin.Assistant.Panel", "Wiki.App.Plugin.Budget", "Wiki.App.Plugin.Calendar", "Wiki.App.Plugin.Calendar.Brief", "Wiki.App.Plugin.Calendar.Brief.Machine", "Wiki.App.Plugin.Calendar.Options", "Wiki.App.Plugin.Errors", "Wiki.App.Plugin.Host", "Wiki.App.Plugin.Registry", "Wiki.Plugin", "Wiki.Plugin.Capability.Assistant", "Wiki.Plugin.Internal.Assistant", "Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Budget.Amount", "Wiki.Plugin.Budget.Format", "Wiki.Plugin.Budget.Machine", "Wiki.Plugin.Budget.Sums"]
+    let expected = ["Wiki.App.Plugin.Assistant", "Wiki.App.Plugin.Assistant.Agent", "Wiki.App.Plugin.Assistant.Icons", "Wiki.App.Plugin.Assistant.Options", "Wiki.App.Plugin.Assistant.Panel", "Wiki.App.Plugin.Budget", "Wiki.App.Plugin.Calendar", "Wiki.App.Plugin.Calendar.Brief", "Wiki.App.Plugin.Calendar.Brief.Machine", "Wiki.App.Plugin.Calendar.Options", "Wiki.App.Plugin.Errors", "Wiki.App.Plugin.Host", "Wiki.App.Plugin.Registry", "Wiki.Plugin", "Wiki.Plugin.Capability.Assistant", "Wiki.Plugin.Internal.Assistant", "Wiki.Plugin.Internal.Link", "Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Budget.Amount", "Wiki.Plugin.Budget.Format", "Wiki.Plugin.Budget.Machine", "Wiki.Plugin.Budget.Sums"]
     sort [name | (name, _) <- modules, name `elem` expected] `shouldBe` sort expected
     broken <- for modules $ \(name, path) -> do
       source <- decodeUtf8 <$> BS.readFile path
       pure [(name, imported) | imported <- forbidden name (importsOf source)]
     concat broken `shouldBe` []
 
-  it "hold for the dependencies and the names of every package of the project" $ do
+  it "hold for the dependencies, the renamed modules and the names of every package of the project" $ do
     packages <- projectPackages
     for_ packages $ \package -> do
       depends <- dependsOf <$> readPackage package
       (package, dependencyBreaks packages package depends) `shouldBe` (package, [])
+      aliases <- concatMap (\c -> c.aliases) . components <$> readPackage package
+      (package, aliasBreaks package aliases) `shouldBe` (package, [])
       (package, misnamed package) `shouldBe` (package, False)
       when (isPluginPackage package || package == interfacePackage) $
         (package, depends) `shouldSatisfy` (elem "wiki-core" . snd)

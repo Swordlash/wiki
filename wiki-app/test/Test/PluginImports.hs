@@ -50,11 +50,14 @@
 --   of the imports then applies to each. The packages' executables, suites
 --   and benchmarks (@Main@, @Test.*@) are held by the first rule only.
 --
--- * What a module is reached as ('aliasBreaks'): an import of a name that
---   a re-export or a @mixins:@ renaming gives is an import of the original
---   module. So a plugin package renames no module its own modules may not
---   import, in any component, and no other package gives a name in the
---   interface's or a plugin's namespace to another module.
+-- * No package of the project renames a module of the wiki ('renamesWiki'):
+--   in no component of any package does a @mixins:@ renaming (of the
+--   modules a package provides or of those it requires) or a
+--   @reexported-modules@ entry take a @Wiki.*@ module or give a @Wiki.*@
+--   name. An import of a renamed module would name the module by another
+--   name, and the rule of the imports, which reads the names, could be got
+--   round. So the name an import gives is always the module's own. No
+--   package uses either field today.
 --
 -- The @.cabal@ files and @cabal.project@ are read with Cabal's parser
 -- ("Test.Cabal"). The rule of the imports reads the sources' import lines,
@@ -205,23 +208,17 @@ outsideNamespace package
   where
     plugin = fromMaybe (panic ("no plugin's name in " <> package)) (pluginName package)
 
--- | The modules a package reaches under another name ("Test.Cabal"'s
--- @aliases@: a library's re-export, a @mixins:@ renaming) that the rule
--- of the imports forbids it, as the original and the name. An import of
--- the name is an import of the original, so a rule read off the import
--- lines alone would be got round. In a plugin package, neither module of
--- a renaming may be one the plugin's own modules may not import: the
--- package declares no re-export of, and no mixin over, a host-only module
--- (@Wiki.Plugin.Internal.*@), another plugin's or the application's. In
--- any other package, a name in the interface's namespace or a plugin's is
--- not given to another module: a plugin could import the name.
-aliasBreaks :: Text -> [(Text, Text)] -> [(Text, Text)]
-aliasBreaks package = filter breaks
+-- | The renamings and re-exports of a component ("Test.Cabal"'s
+-- @aliases@, as the original module and the name) that take or give a
+-- @Wiki.*@ module: all of them are refused, in every package. A rule that
+-- followed a name back to its module would have to know every way Cabal
+-- gives a module another name, in every package; refusing the renaming
+-- keeps each import's name the module's own, which the rule of the
+-- imports reads.
+renamesWiki :: [(Text, Text)] -> [(Text, Text)]
+renamesWiki = filter (\(original, alias) -> wiki original || wiki alias)
   where
-    breaks (original, alias) = case pluginName package of
-      Just plugin -> not (null (forbidden ("Wiki.Plugin." <> plugin) [original, alias]))
-      Nothing -> original /= alias && importable alias
-    importable m = isInterface m || isJust (packagePluginOf m) || isJust (appPluginOf m)
+    wiki m = "Wiki." `T.isPrefixOf` m
 
 -- | The dependencies of a package that the first rule forbids it, given
 -- the repository's packages. A plugin package may depend, of them, on
@@ -319,24 +316,30 @@ spec = describe "the plugins' imports" $ do
     description <- either panic pure (parsePackage cabal)
     [outsideNamespace "wiki-plugin-x" c.modules | c <- components description] `shouldBe` [["Wiki.Slug"]]
 
-  it "hold the modules a package renames, in a re-export or a mixin, to the rule of the imports" $ do
+  it "refuse every renaming or re-export of a module of the wiki, in a re-export or a mixin" $ do
     let cabal =
-          "cabal-version: 3.0\nname: wiki-plugin-x\nversion: 0.1\n\nlibrary\n  exposed-modules: Wiki.Plugin.X\n  mixins: wiki-plugin-api (Wiki.Plugin.Internal.Ref as Wiki.Plugin.X.Ref) requires (Wiki.Plugin.Capability.Y as Wiki.Plugin.X.Sig)\n\nlibrary inner\n  reexported-modules: wiki-plugin-api:Wiki.Plugin.Internal.Link as Wiki.Plugin.X.Link, wiki-plugin-api:Wiki.Plugin as Wiki.Plugin.X.Api, wiki-core:Wiki.Core.Id as Wiki.Plugin.X.Id\n"
+          "cabal-version: 3.0\nname: wiki-plugin-x\nversion: 0.1\n\nlibrary\n  exposed-modules: Wiki.Plugin.X\n  mixins: wiki-plugin-api (Wiki.Plugin.Internal.Ref as Wiki.Plugin.X.Ref) requires (Wiki.Plugin.Capability.Y as Wiki.Plugin.X.Sig), text (Data.Text as T)\n\nlibrary inner\n  reexported-modules: wiki-plugin-api:Wiki.Plugin.Internal.Link as Wiki.Plugin.X.Link, wiki-core:Wiki.Core.Id, text:Data.Text as Wiki.Text, containers:Data.Map as M\n"
     description <- either panic pure (parsePackage cabal)
     let aliases = concatMap (\c -> c.aliases) (components description)
     aliases
       `shouldBe` [ ("Wiki.Plugin.Internal.Ref", "Wiki.Plugin.X.Ref")
                  , ("Wiki.Plugin.Capability.Y", "Wiki.Plugin.X.Sig")
+                 , ("Data.Text", "T")
                  , ("Wiki.Plugin.Internal.Link", "Wiki.Plugin.X.Link")
-                 , ("Wiki.Plugin", "Wiki.Plugin.X.Api")
-                 , ("Wiki.Core.Id", "Wiki.Plugin.X.Id")
+                 , ("Wiki.Core.Id", "Wiki.Core.Id")
+                 , ("Data.Text", "Wiki.Text")
+                 , ("Data.Map", "M")
                  ]
-    aliasBreaks "wiki-plugin-x" aliases
-      `shouldBe` [("Wiki.Plugin.Internal.Ref", "Wiki.Plugin.X.Ref"), ("Wiki.Plugin.Capability.Y", "Wiki.Plugin.X.Sig"), ("Wiki.Plugin.Internal.Link", "Wiki.Plugin.X.Link")]
-    aliasBreaks "wiki-plugin-api" [("Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Capability.X"), ("Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Internal.Ref")]
-      `shouldBe` [("Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Capability.X")]
-    aliasBreaks "wiki-app" [("Wiki.Plugin.Internal.Ref", "Wiki.App.Plugin.Budget.Ref"), ("Wiki.Plugin.Internal.Ref", "Wiki.App.Ref")]
-      `shouldBe` [("Wiki.Plugin.Internal.Ref", "Wiki.App.Plugin.Budget.Ref")]
+    renamesWiki aliases
+      `shouldBe` [ ("Wiki.Plugin.Internal.Ref", "Wiki.Plugin.X.Ref")
+                 , ("Wiki.Plugin.Capability.Y", "Wiki.Plugin.X.Sig")
+                 , ("Wiki.Plugin.Internal.Link", "Wiki.Plugin.X.Link")
+                 , ("Wiki.Core.Id", "Wiki.Core.Id")
+                 , ("Data.Text", "Wiki.Text")
+                 ]
+    -- The case of the second review of #426: wiki-app renaming the host's
+    -- module to a name outside the plugins' namespaces.
+    renamesWiki [("Wiki.Plugin.Internal.Ref", "Wiki.Core.PluginRef")] `shouldBe` [("Wiki.Plugin.Internal.Ref", "Wiki.Core.PluginRef")]
 
   it "let only wiki-app depend on a plugin package, a plugin package only on wiki-core and the interface, and the interface only on wiki-core and wiki-api" $ do
     let locals = ["wiki-api", "wiki-app", "wiki-core", "wiki-server", "wiki-smoke", "wiki-plugin-api", "wiki-plugin-budget", "wiki-plugin-calendar"]
@@ -393,7 +396,7 @@ spec = describe "the plugins' imports" $ do
       depends <- dependsOf <$> readPackage package
       (package, dependencyBreaks packages package depends) `shouldBe` (package, [])
       aliases <- concatMap (\c -> c.aliases) . components <$> readPackage package
-      (package, aliasBreaks package aliases) `shouldBe` (package, [])
+      (package, renamesWiki aliases) `shouldBe` (package, [])
       (package, misnamed package) `shouldBe` (package, False)
       when (isPluginPackage package || package == interfacePackage) $
         (package, depends) `shouldSatisfy` (elem "wiki-core" . snd)

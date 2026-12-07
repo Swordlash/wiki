@@ -54,6 +54,7 @@ module Wiki.App.View.Server
   )
 where
 
+import Control.Monad.UUID (MonadUUID)
 import Data.Map.Strict qualified as Map
 import Data.Row (Empty)
 import Data.Text qualified as T
@@ -68,6 +69,7 @@ import Wiki.Api.Export (ExportFormat, formatLabel)
 import Wiki.Api.ServerSettings
 import Wiki.App.Backend (MonadLoad (..), Session (exports), WikiError (..))
 import Wiki.App.Backend.Admin (MonadAdmin (..))
+import Wiki.App.Editor.Browser (keepFieldText)
 import Wiki.App.View.Common
 import Wiki.Core.Url (Url (..))
 
@@ -146,6 +148,9 @@ data State = State
   -- inside means there is no server (the demo).
   , checkingEngine :: Bool
   -- ^ Whether the server is trying the TeX engine again.
+  , nameField :: H.RefLabel
+  -- ^ The provider form's name field, which 'TypedName' writes when it
+  -- turns a capital letter down.
   }
 
 data Action
@@ -190,14 +195,15 @@ data Action
   | SaveService
   | CheckEngine
 
-component :: forall query m. (MonadAdmin m, MonadLoad m) => H.Component query Input ViewOutput m
+component :: forall query m. (MonadAdmin m, MonadLoad m, MonadUUID m, MonadIO m) => H.Component query Input ViewOutput m
 component =
   H.mkComponent
     H.ComponentSpec
       { initialState = \input -> do
           read' <- atOnce ((,) <$> serverSettings <*> texEngine)
           let loaded = maybe Loading (either Failed Ready . fst) read'
-          pure State {input, loaded, editing = NotEditing, busy = False, refusal = Nothing, checks = mempty, testTo = "", tested = Nothing, engine = snd <$> read', checkingEngine = False}
+          nameField <- H.newRefLabel "provider-name"
+          pure State {input, loaded, editing = NotEditing, busy = False, refusal = Nothing, checks = mempty, testTo = "", tested = Nothing, engine = snd <$> read', checkingEngine = False, nameField}
       , render
       , eval =
           H.mkEval
@@ -594,7 +600,7 @@ component =
         <form class="server-provider-form" aria-label="A provider" {{ HE.preventingDefault (HE.onSubmit (const SaveProvider)) }}>
           <label class="field">
             <span>Name, in its addresses</span>
-            <input type="text" name="name" autocomplete="off" required pattern={{ "[a-z][a-z0-9\\-]*" :: Text }} placeholder="google" readonly={{ isJust (editedName st) }} value={{ form.typedName }} onValueInput={{ TypedName }}>
+            <input type="text" name="name" autocomplete="off" required pattern={{ "[a-z][a-z0-9\\-]*" :: Text }} placeholder="google" readonly={{ isJust (editedName st) }} value={{ form.typedName }} onValueInput={{ TypedName }} ref={{ st.nameField }}>
           </label>
           <p class="field-hint server-provider-hint-name">{{ hints.name }}</p>
           <label class="field">
@@ -713,7 +719,19 @@ component =
         for_ (find (\p -> p.name == name) s.providers) $ \p ->
           modify (\st -> st {editing = EditingProvider (Just name) (providerFormOf' p), refusal = Nothing})
       RemoveProvider name -> save (\s -> (unchanged s) {providers = filter (\p -> p.name /= name) (unchanged s).providers})
-      TypedName t -> onProvider (\f -> f {typedName = T.toLower t})
+      -- The name is kept in small letters. A capital typed over the same
+      -- small letter leaves the name the field renders as it was, and the
+      -- render, whose value is the one rendered last, does not write the
+      -- field: the field is given the name here.
+      TypedName t -> do
+        let typedNameOf st = case st.editing of
+              EditingProvider _ form -> Just form.typedName
+              _ -> Nothing
+        before <- gets typedNameOf
+        onProvider (\f -> f {typedName = T.toLower t})
+        after <- gets typedNameOf
+        for_ ((,) <$> before <*> after) $ \(b, a) ->
+          gets (\st -> st.nameField) >>= H.getRef >>= traverse_ (H.liftEffect . keepFieldText b a)
       ChoseKind t -> onProvider (\f -> f {chosenKind = fromMaybe f.chosenKind (readKind t)})
       TypedClientId t -> onProvider (\f -> f {typedClientId = t})
       TypedIssuer t -> onProvider (\f -> f {typedIssuer = t})

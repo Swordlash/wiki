@@ -102,6 +102,7 @@ module Wiki.App.Plugin.Assistant.Panel
 where
 
 import Control.Monad.UUID (MonadUUID)
+import DOM.HTML.Indexed qualified as I
 import Data.Aeson (Value)
 import Data.Map.Strict qualified as Map
 import Data.Row (Empty)
@@ -110,7 +111,9 @@ import Data.Text qualified as T
 import Data.Time (NominalDiffTime, UTCTime, defaultTimeLocale, diffUTCTime, formatTime, getCurrentTime)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import Halogen qualified as H
+import Halogen.HTML qualified as HH
 import Halogen.HTML.Events qualified as HE
+import Halogen.HTML.Properties qualified as HP
 import Halogen.JSBits (JSText, fromJSText, inBrowser)
 import Halogen.JSBits.Fields (inlineJS)
 import Halogen.Subscription qualified as HS
@@ -118,6 +121,7 @@ import Halogen.TH (hh)
 import Protolude hiding (State)
 import Web.Event.Event (Event, EventType (..))
 import Web.UIEvent.KeyboardEvent (KeyboardEvent (..))
+import Wiki.App.Plugin.Assistant.Settings (ModelOwner, modelFor, modelOwner, ownerKey)
 import Wiki.Core.Assistant
   ( AssistantError (kind)
   , ErrorKind (BadKey, Unreachable)
@@ -177,7 +181,7 @@ import Wiki.Core.Assistant.Prompt
   , userTurn
   )
 import Wiki.Core.Assistant.Prompt qualified as Prompt
-import Wiki.Plugin (Document (..), Link, LinkClick, attr, focusElement, followLink, linkProps)
+import Wiki.Plugin (Document (..), Link, LinkClick, attr, focusElement, followLink, keepFieldText, linkProps)
 import Wiki.Plugin.Capability.Assistant (Heard (..), Models (..), Opening (..), Talk)
 
 -- The time of day as the browser's language writes a short time: the one
@@ -313,6 +317,16 @@ data Note = Made Text | NotMade Text Text
 working :: Stage -> Bool
 working = (`elem` [Waiting, Writing, Editing])
 
+-- | The text of the field of another model's id: the model chosen, or
+-- nothing while the model chosen is one of the list's.
+otherModelText :: Settings -> Text
+otherModelText s = if listed then "" else chosen.text
+  where
+    ps = settingsOf s.provider s
+    choices = modelChoices s.provider ps
+    chosen = chosenModel s.provider ps
+    listed = chosen `elem` map (\m -> m.id) (choices.recommended <> choices.others)
+
 -- | How long a wait goes before the "Thinking" line counts its seconds:
 -- long enough that a quick answer shows none, short enough that a slow
 -- one shows that the panel has not hung.
@@ -370,6 +384,9 @@ data State m = State
   -- 'finish' fills. A fork waits on it ('countTurn'), so that the turn
   -- counts as the program's work for as long as the model works.
   , field :: H.RefLabel
+  , modelField :: H.RefLabel
+  -- ^ The field of another model's id, which 'TypedModel' writes when the
+  -- text it renders stays as it was.
   }
 
 data Action m
@@ -387,7 +404,7 @@ data Action m
   | Followed LinkClick
   | ChooseMode Mode
   | ChooseModel Text
-  | TypedModel Text
+  | TypedModel ModelOwner Text
   | ChooseEffort Text
   | TryAgain Provider
   | NewConversation
@@ -399,6 +416,7 @@ component =
     H.ComponentSpec
       { initialState = \input -> do
           field <- H.newRefLabel "assistant-message"
+          modelField <- H.newRefLabel "assistant-model-other"
           pure
             State
               { input
@@ -421,6 +439,7 @@ component =
               , ticker = Nothing
               , ended = Nothing
               , field
+              , modelField
               }
       , render
       , eval =
@@ -532,45 +551,76 @@ component =
                   onClick={{ const (ChooseMode md) }}
                 >{{ modeLabel md }}</button>
               |]
+            -- The field of another model's id is keyed by its owner, the
+            -- provider and its service address ('ModelOwner'): a change of
+            -- either, kept or rolled back, makes the field again, so that
+            -- what was typed for one owner is never in the field of
+            -- another. Its rendered text is often the empty text under
+            -- both, and Halogen would leave the typed text in a field it
+            -- kept.
+            owner = modelOwner s.provider s
+            otherField =
+              [hh|<input type="text" class="assistant-model-other" spellcheck="false" aria-label="The model's id" placeholder="A model's id" value={{ otherModelText s }} disabled={{ st.talking }} onValueChange={{ TypedModel owner }} ref={{ st.modelField }}>|]
+            modes =
+              [hh|
+                <div class="assistant-mode" role="group" aria-label="Mode">
+                  {% for md in [minBound .. maxBound] %}
+                    {{ modeButton md }}
+                  {% end %}
+                </div>
+              |]
+            modelChoice =
+              [hh|
+                <label class="assistant-choice">
+                  <span>Model</span>
+                  <select class="assistant-model-choice" disabled={{ st.talking }} onValueChange={{ ChooseModel }}>
+                    {% if not (null choices.recommended) %}
+                      <optgroup label="Recommended">
+                        {% for m in choices.recommended %}
+                          {{ option m }}
+                        {% end %}
+                      </optgroup>
+                    {% end %}
+                    {% if not (null choices.others) %}
+                      <optgroup label="All models">
+                        {% for m in choices.others %}
+                          {{ option m }}
+                        {% end %}
+                      </optgroup>
+                    {% end %}
+                    <option value="" selected={{ other }}>Other…</option>
+                  </select>
+                </label>
+              |]
+            effortChoice =
+              [hh|
+                <label class="assistant-choice">
+                  <span>Effort</span>
+                  <select class="assistant-effort" disabled={{ st.talking }} onValueChange={{ ChooseEffort }}>
+                    {% for e in efforts s.provider %}
+                      <option value={{ e }} selected={{ effortNow st s == e }}>{{ e }}</option>
+                    {% end %}
+                  </select>
+                </label>
+              |]
+            -- The field sits alone in a keyed slot that is always there
+            -- and takes no room of its own (@display: contents@), so that
+            -- the mode, the model and the effort are never moved when the
+            -- field is made again: a control moved in the page loses the
+            -- focus.
+            otherSlot =
+              HH.keyed
+                @I.HTMLspan
+                (HH.ElemName "span")
+                [HP.class_ "assistant-model-other-slot"]
+                [("other-" <> ownerKey owner, otherField) | other]
          in Just
               [hh|
                 <div class="assistant-choices">
-                  <div class="assistant-mode" role="group" aria-label="Mode">
-                    {% for md in [minBound .. maxBound] %}
-                      {{ modeButton md }}
-                    {% end %}
-                  </div>
-                  <label class="assistant-choice">
-                    <span>Model</span>
-                    <select class="assistant-model-choice" disabled={{ st.talking }} onValueChange={{ ChooseModel }}>
-                      {% if not (null choices.recommended) %}
-                        <optgroup label="Recommended">
-                          {% for m in choices.recommended %}
-                            {{ option m }}
-                          {% end %}
-                        </optgroup>
-                      {% end %}
-                      {% if not (null choices.others) %}
-                        <optgroup label="All models">
-                          {% for m in choices.others %}
-                            {{ option m }}
-                          {% end %}
-                        </optgroup>
-                      {% end %}
-                      <option value="" selected={{ other }}>Other…</option>
-                    </select>
-                  </label>
-                  {% if other %}
-                    <input type="text" class="assistant-model-other" spellcheck="false" aria-label="The model's id" placeholder="A model's id" value={{ if listed then "" else chosen.text }} disabled={{ st.talking }} onValueChange={{ TypedModel }}>
-                  {% end %}
-                  <label class="assistant-choice">
-                    <span>Effort</span>
-                    <select class="assistant-effort" disabled={{ st.talking }} onValueChange={{ ChooseEffort }}>
-                      {% for e in efforts s.provider %}
-                        <option value={{ e }} selected={{ effortNow st s == e }}>{{ e }}</option>
-                      {% end %}
-                    </select>
-                  </label>
+                  {{ modes }}
+                  {{ modelChoice }}
+                  {{ otherSlot }}
+                  {{ effortChoice }}
                 </div>
               |]
       _ -> Nothing
@@ -795,7 +845,29 @@ component =
       ChooseModel m -> do
         modify (\st -> st {otherModel = False})
         changeSettings (\s -> withModel s.provider m s)
-      TypedModel m -> unless (T.null (T.strip m)) $ changeSettings (\s -> withModel s.provider m s)
+      -- The field's text after the edit is worked out from the settings
+      -- as the editor keeps them with this change, which come back as the
+      -- input. A model left blank keeps the model chosen, and so does one
+      -- typed as the model chosen with spaces around it; a listed model
+      -- typed there is chosen, and the field shows nothing for it, as
+      -- before. Then the field's rendered text stays as it was, and the
+      -- render, whose value is the one rendered last, does not write the
+      -- field: the field is given its text here.
+      --
+      -- An id typed for another owner than the current one changes
+      -- nothing: its field was removed (the browser fires @change@ on a
+      -- focused field with text not yet committed as it goes), and the
+      -- ref now names the current owner's field. The check here is the
+      -- one that covers a switch of provider. The editor applies the
+      -- change only while the owner's provider is still at the owner's
+      -- address ('modelFor').
+      TypedModel owner m -> do
+        st <- get
+        for_ (rightToMaybe =<< st.input.settings) $ \s -> when (modelOwner s.provider s == owner) $ do
+          let typed = not (T.null (T.strip m))
+              kept = if typed then withModel s.provider m s else s
+          H.getRef st.modelField >>= traverse_ (H.liftEffect . keepFieldText (otherModelText s) (otherModelText kept))
+          when typed $ changeSettings (modelFor owner m)
       ChooseEffort e -> modify (\st -> st {effortChoice = Just e})
       TryAgain p -> H.raise (Retry p)
       NewConversation -> do

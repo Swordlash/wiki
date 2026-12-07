@@ -61,6 +61,7 @@ module Wiki.App.Editor.Browser
   , previewShown
   , textShown
   , clearField
+  , keepFieldText
   , clickElement
   , EditorKey (..)
   , editorKey
@@ -194,7 +195,7 @@ import Wiki.Core.Markdown.Starts (Kept (..), longerEnd, textRange)
 import Wiki.Core.SlideRows (Row (..), RowKey (..), Rows (..), rowStarts)
 import Wiki.Core.SlideRows qualified as SlideRows
 import Wiki.Core.User (Login (..), User (..))
-import Wiki.Plugin (clearField, focusElement)
+import Wiki.Plugin (clearField, focusElement, keepFieldText)
 
 -- What works on the text as CodeMirror and the textarea count it, in
 -- UTF-16 code units, and the live preview's channel between windows: logic

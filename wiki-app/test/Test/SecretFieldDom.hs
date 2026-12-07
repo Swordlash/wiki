@@ -23,19 +23,26 @@
 -- name: the settings and the editor's panel say for which address it was
 -- kept, and the providers, which record what they are asked, are asked
 -- nothing with it there.
+--
+-- The field of another model's id, in the settings and in the editor's
+-- panel, shows the model kept after an id is left blank or typed with
+-- spaces around the model chosen. Neither changes the model, so the
+-- field's value is the one rendered last, and Halogen does not write the
+-- field: the view writes it. Without that write, the field stays as typed.
 module Test.SecretFieldDom (spec) where
 
 import Control.Monad.IO.Unlift (MonadUnliftIO)
 import Control.Monad.Primitive (PrimMonad)
 import Control.Monad.Trans.Class (MonadTrans (..))
 import Control.Monad.UUID (MonadUUID (..))
-import Data.Aeson (Value)
+import Data.Aeson (Value, object)
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as T
 import Halogen.Router qualified as Router
 import Halogen.VDom.DOM.Monad (MemDOM, runMemDOM)
 import Halogen.VDom.DOM.Monad.Class (MonadAttributes, MonadBrowserDOM, MonadDOM)
+import Halogen.VDom.DOM.Monad.Native qualified as N
 import Protolude hiding (find)
 import Test.FakeVault
 import Test.Harness.MemDom
@@ -56,7 +63,7 @@ import Wiki.App.Route (Route (..), route)
 import Wiki.App.Vault (vaultSlot)
 import Wiki.App.View.Plugins.Machine qualified as PluginsMachine
 import Wiki.Core.Access (Access (..))
-import Wiki.Core.Assistant (ApiKey (..), Provider (..), Ready (..), defaultSettings, withBaseUrl)
+import Wiki.Core.Assistant (ApiKey (..), Provider (..), Ready (..), defaultSettings, withBaseUrl, withModel)
 import Wiki.Core.Assistant.Split (keptValue, optionsValue, secretOf, serviceFor)
 import Wiki.Core.Id (UserId (..))
 import Wiki.Core.Url (Url (..))
@@ -276,13 +283,265 @@ spec = describe "Wiki.App.View.SecretField" $ do
         gatewayAsks <- asked
         gatewayAsks `shouldSatisfy` any (\r -> r.baseUrl == Just gateway)
         filter (\r -> r.key == officialKey) gatewayAsks `shouldBe` []
+
+  describe "the field of another model's id" $ do
+    it "shows the model kept in the assistant's settings after a blank id, or the same id with spaces" $
+      withAssistant $ \run can -> do
+        let field = "[data-provider=anthropic] .assistant-model-name"
+        withView run AssistantOptions.component OptionsInput {user = Just alice, options = Just ownModel, refused = Nothing, adopted = True, can, reader = 0, writingOptions = False, settingsRead = True, pageSettled = True, own = Nothing, personal = Left can.optionsLink} $ \view -> do
+          settle view
+          fieldText view field `shouldReturn` Just (ScalarText "my-model")
+          committedShows view field "" "my-model"
+          committedShows view field "  my-model " "my-model"
+          -- Another model is kept, and shown.
+          committedShows view field "another-model" "another-model"
+
+    it "shows the model kept in the editor's panel after a blank id, or the same id with spaces" $
+      withAssistant $ \run can -> do
+        let editing = Editing {title = "A page", body = "Some text.", selection = Nothing, pending = 0, decisions = mempty, encrypted = False, document = Nothing}
+            field = ".assistant-model-other"
+        withView run AssistantAgent.component AgentInput {user = Just alice, options = Just ownModel, refused = Nothing, editing = Just editing, can} $ \view -> do
+          settle view
+          tell view (Press "anthropic" True)
+          settle view
+          fieldText view field `shouldReturn` Just (ScalarText "my-model")
+          committedShows view field "" "my-model"
+          committedShows view field "  my-model " "my-model"
+
+    -- Codex's first round on #420: a listed model typed in the panel's
+    -- field is chosen, and the field shows nothing for a listed model. The
+    -- field rendered the empty text before and after, so Halogen wrote
+    -- nothing, and the typed id stayed, under the next provider too.
+    it "chooses a listed model typed in the editor's panel, and empties the field" $
+      withAssistant $ \run can -> do
+        let editing = Editing {title = "A page", body = "Some text.", selection = Nothing, pending = 0, decisions = mempty, encrypted = False, document = Nothing}
+            field = ".assistant-model-other"
+        withView run AssistantAgent.component AgentInput {user = Just alice, options = Nothing, refused = Nothing, editing = Just editing, can} $ \view -> do
+          settle view
+          tell view (Press "anthropic" True)
+          settle view
+          -- "Other…" chosen while a listed model is: the field is empty.
+          choices <- element view ".assistant-model-choice"
+          atomicModifyIORef' choices.props (\ps -> (Map.insert "value" (ScalarText "") ps, ()))
+          N.dispatch "change" (object []) choices
+          settle view
+          fieldText view field `shouldReturn` Just (ScalarText "")
+          -- Another listed model typed there is the one used, and the field
+          -- is empty at once.
+          committedShows view field "claude-haiku-5-5" ""
+          textOf view ".assistant-using" >>= (`shouldSatisfy` T.isInfixOf "Haiku")
+          -- Another provider: the field is still empty.
+          tell view (Press "openai" True)
+          settle view
+          fieldText view field `shouldReturn` Just (ScalarText "")
+
+    -- Codex's third round on #420: an id typed into the panel's field,
+    -- then a switch of provider the server refused and rolled back, both
+    -- providers on a listed model. The field rendered the empty text all
+    -- along, Halogen kept the element and the typed id in it, and leaving
+    -- the field saved that id as the restored provider's model.
+    it "keeps an id typed in the editor's panel out of the field after a switch of provider is rolled back" $
+      withAssistant $ \run can -> do
+        let editing = Editing {title = "A page", body = "Some text.", selection = Nothing, pending = 0, decisions = mempty, encrypted = False, document = Nothing}
+            given refused = AgentInput {user = Just alice, options = Nothing, refused, editing = Just editing, can}
+            field = ".assistant-model-other"
+        withView run AssistantAgent.component (given Nothing) $ \view -> do
+          settle view
+          tell view (Press "anthropic" True)
+          settle view
+          choices <- element view ".assistant-model-choice"
+          atomicModifyIORef' choices.props (\ps -> (Map.insert "value" (ScalarText "") ps, ()))
+          N.dispatch "change" (object []) choices
+          settle view
+          -- An id typed, not yet kept: the field has not been left.
+          typeInto view field "claude-draft"
+          settle view
+          -- Another provider, which the server refuses: the options are
+          -- the server's again, and Anthropic is the provider.
+          tell view (Press "openai" True)
+          settle view
+          setInput view (given (Just refusal))
+          settle view
+          textOf view ".assistant-using" >>= (`shouldSatisfy` T.isInfixOf "Claude")
+          fieldText view field `shouldReturn` Just (ScalarText "")
+          -- Leaving the field keeps nothing.
+          told <- length <$> outputs view
+          element view field >>= N.dispatch "change" (object [])
+          settle view
+          (length <$> outputs view) `shouldReturn` told
+
+    -- Codex's fourth round on #420: the field of the provider switched to
+    -- is removed when the switch is rolled back, and a browser fires
+    -- @change@ on it then if it had the focus and text not yet committed.
+    -- That event was taken for an id typed for the restored provider.
+    it "keeps nothing of an id committed in the editor's panel by a field of a provider rolled back" $
+      withAssistant $ \run can -> do
+        let editing = Editing {title = "A page", body = "Some text.", selection = Nothing, pending = 0, decisions = mempty, encrypted = False, document = Nothing}
+            given refused = AgentInput {user = Just alice, options = Nothing, refused, editing = Just editing, can}
+            field = ".assistant-model-other"
+        withView run AssistantAgent.component (given Nothing) $ \view -> do
+          settle view
+          tell view (Press "anthropic" True)
+          settle view
+          chooseIn view ".assistant-model-choice" ""
+          -- Another provider, and an id typed in its field, not yet kept.
+          tell view (Press "openai" True)
+          settle view
+          typeInto view field "gpt-draft"
+          settle view
+          openai <- element view field
+          -- The switch refused: Anthropic again, in a field of its own.
+          setInput view (given (Just refusal))
+          settle view
+          textOf view ".assistant-using" >>= (`shouldSatisfy` T.isInfixOf "Claude")
+          fieldText view field `shouldReturn` Just (ScalarText "")
+          -- The removed field commits its text: nothing is kept.
+          told <- length <$> outputs view
+          N.dispatch "change" (object []) openai
+          settle view
+          (length <$> outputs view) `shouldReturn` told
+
+    -- Each provider's field in the panel is an element of its own, under
+    -- the one ref: the view still writes the field it shows after a
+    -- switch.
+    it "shows the model kept in the editor's panel after a blank id, in the field of the provider switched to" $
+      withAssistant $ \run can -> do
+        let editing = Editing {title = "A page", body = "Some text.", selection = Nothing, pending = 0, decisions = mempty, encrypted = False, document = Nothing}
+            field = ".assistant-model-other"
+            options = optionsValue (withModel OpenAI "my-gpt" (withModel Anthropic "my-model" defaultSettings))
+        withView run AssistantAgent.component AgentInput {user = Just alice, options = Just options, refused = Nothing, editing = Just editing, can} $ \view -> do
+          settle view
+          tell view (Press "anthropic" True)
+          settle view
+          fieldText view field `shouldReturn` Just (ScalarText "my-model")
+          tell view (Press "openai" True)
+          settle view
+          fieldText view field `shouldReturn` Just (ScalarText "my-gpt")
+          committedShows view field "" "my-gpt"
+
+    -- The panel's field is keyed by the address too: options from
+    -- elsewhere that move Anthropic to another gateway, whose field shows
+    -- the empty text as the first gateway's did, make the field again.
+    it "keeps an id typed in the editor's panel out of the field after the provider's address changes" $
+      withAssistant $ \run can -> do
+        let editing = Editing {title = "A page", body = "Some text.", selection = Nothing, pending = 0, decisions = mempty, encrypted = False, document = Nothing}
+            given options = AgentInput {user = Just alice, options = Just options, refused = Nothing, editing = Just editing, can}
+            field = ".assistant-model-other"
+        withView run AssistantAgent.component (given atGateway) $ \view -> do
+          settle view
+          tell view (Press "anthropic" True)
+          settle view
+          chooseIn view ".assistant-model-choice" ""
+          fieldText view field `shouldReturn` Just (ScalarText "")
+          typeInto view field "claude-draft"
+          settle view
+          setInput view (given (optionsValue (withBaseUrl Anthropic otherGateway.text defaultSettings)))
+          settle view
+          textOf view ".assistant-using" >>= (`shouldSatisfy` T.isInfixOf "other-gateway.example")
+          fieldText view field `shouldReturn` Just (ScalarText "")
+
+    -- Codex's fourth round on #420: two gateways of one provider each
+    -- showed the empty field, and an id typed for the second, whose choice
+    -- the server refused, was kept for the first. (Between the provider's
+    -- own service and a gateway, the notes above the field differ, and
+    -- the field was made again anyway.)
+    it "keeps an id typed in the assistant's settings out of the field after a change of service is rolled back" $
+      withAssistant $ \run can -> do
+        let given refused = OptionsInput {user = Just alice, options = Just atGateway, refused, adopted = True, can, reader = 0, writingOptions = False, settingsRead = True, pageSettled = True, own = Nothing, personal = Left can.optionsLink}
+            anthropic selector = "[data-provider=anthropic] " <> selector
+            field = anthropic ".assistant-model-name"
+        withView run AssistantOptions.component (given Nothing) $ \view -> do
+          settle view
+          chooseIn view (anthropic ".assistant-model-choice") ""
+          -- An id typed, not yet kept: the field has not been left.
+          typeInto view field "claude-draft"
+          settle view
+          -- Another gateway, which the server refuses: the first again.
+          chooseIn view (anthropic ".assistant-service") otherGateway.text
+          serviceShown view `shouldReturn` otherGateway
+          setInput view (given (Just refusal))
+          settle view
+          serviceShown view `shouldReturn` gateway
+          fieldText view field `shouldReturn` Just (ScalarText "")
+          -- Leaving the field keeps nothing.
+          told <- length <$> (outputs view :: IO [OptionsOutput])
+          element view field >>= N.dispatch "change" (object [])
+          settle view
+          (length <$> (outputs view :: IO [OptionsOutput])) `shouldReturn` told
+
+    it "keeps nothing of an id committed in the assistant's settings by a field of a service rolled back" $
+      withAssistant $ \run can -> do
+        let given refused = OptionsInput {user = Just alice, options = Just atGateway, refused, adopted = True, can, reader = 0, writingOptions = False, settingsRead = True, pageSettled = True, own = Nothing, personal = Left can.optionsLink}
+            anthropic selector = "[data-provider=anthropic] " <> selector
+            field = anthropic ".assistant-model-name"
+        withView run AssistantOptions.component (given Nothing) $ \view -> do
+          settle view
+          chooseIn view (anthropic ".assistant-model-choice") ""
+          -- Another gateway, and an id typed in its field, not yet kept.
+          chooseIn view (anthropic ".assistant-service") otherGateway.text
+          typeInto view field "gateway-draft"
+          settle view
+          atOther <- element view field
+          -- The other gateway refused: the first, in a field of its own.
+          setInput view (given (Just refusal))
+          settle view
+          serviceShown view `shouldReturn` gateway
+          fieldText view field `shouldReturn` Just (ScalarText "")
+          -- The removed field commits its text: nothing is kept.
+          told <- length <$> (outputs view :: IO [OptionsOutput])
+          N.dispatch "change" (object []) atOther
+          settle view
+          (length <$> (outputs view :: IO [OptionsOutput])) `shouldReturn` told
+          fieldText view field `shouldReturn` Just (ScalarText "")
+
+    it "shows the model kept in the assistant's settings after a blank id, in the field of the service chosen" $
+      withAssistant $ \run can -> do
+        let anthropic selector = "[data-provider=anthropic] " <> selector
+            field = anthropic ".assistant-model-name"
+        withView run AssistantOptions.component OptionsInput {user = Just alice, options = Just ownModel, refused = Nothing, adopted = True, can, reader = 0, writingOptions = False, settingsRead = True, pageSettled = True, own = Nothing, personal = Left can.optionsLink} $ \view -> do
+          settle view
+          chooseIn view (anthropic ".assistant-service") gateway.text
+          fieldText view field `shouldReturn` Just (ScalarText "my-model")
+          committedShows view field "" "my-model"
   where
     token selector = "[data-secret=token] " <> selector
     endpoint selector = "[data-secret=endpoint] " <> selector
+    -- Options whose Anthropic model is one no list offers, so that the
+    -- field of another model's id shows it.
+    ownModel = optionsValue (withModel Anthropic "my-model" defaultSettings)
+    fieldText :: View q i o -> Text -> IO (Maybe PropScalar)
+    fieldText view field = element view field >>= property "value"
+    -- Type a text into a field and commit it, as leaving the field does,
+    -- and check the text the field holds once the view is done.
+    committedShows :: View q i o -> Text -> Text -> Text -> Expectation
+    committedShows view field typed expected = do
+      typeInto view field typed
+      element view field >>= N.dispatch "change" (object [])
+      settle view
+      fieldText view field `shouldReturn` Just (ScalarText expected)
+    -- Choose an option of a select, as the browser does, and settle.
+    chooseIn :: View q i o -> Text -> Text -> IO ()
+    chooseIn view select value = do
+      node <- element view select
+      atomicModifyIORef' node.props (\ps -> (Map.insert "value" (ScalarText value) ps, ()))
+      N.dispatch "change" (object []) node
+      settle view
+    -- The address of the service Anthropic's select shows chosen.
+    serviceShown :: View q i o -> IO Url
+    serviceShown view = do
+      options <- findAll view "[data-provider=anthropic] .assistant-service option"
+      chosen <- filterM (fmap (== Just (ScalarBool True)) . property "selected") options
+      for chosen (property "value") >>= \case
+        [Just (ScalarText url)] -> pure (Url url)
+        other -> panic ("one service chosen, not " <> show other)
 
 -- | The gateway the options of 'withKeptElsewhere' name for Anthropic.
 gateway :: Url
 gateway = Url "https://gateway.example/anthropic"
+
+-- | Another gateway in front of Anthropic's API.
+otherGateway :: Url
+otherGateway = Url "https://other-gateway.example/anthropic"
 
 -- | Options that send Anthropic's requests to 'gateway'.
 atGateway :: Value

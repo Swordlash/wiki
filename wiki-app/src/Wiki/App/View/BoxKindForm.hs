@@ -20,6 +20,7 @@ module Wiki.App.View.BoxKindForm
   )
 where
 
+import Control.Monad.UUID (MonadUUID)
 import Data.Row (Empty)
 import Data.Text qualified as T
 import Halogen qualified as H
@@ -28,6 +29,7 @@ import Halogen.HTML.Events qualified as HE
 import Halogen.HTML.Properties qualified as HP
 import Halogen.TH (hh)
 import Protolude hiding (State)
+import Wiki.App.Editor.Browser (keepFieldText)
 import Wiki.Core.Markdown.Box (AlertKind (Custom), BoxColour (..), BoxIcon (..), BoxKind (..), colourName, iconName, kindTitle, readColour, readHexColour, readIcon, themeColours)
 import Wiki.Core.Markdown.Render qualified as Md
 
@@ -57,6 +59,9 @@ data BoxForm = BoxForm
 data State = State
   { input :: Input
   , form :: BoxForm
+  , kindField :: H.RefLabel
+  -- ^ The name's field, which 'TypedKind' writes when it turns a capital
+  -- letter down.
   }
 
 data Action
@@ -69,11 +74,13 @@ data Action
   | Submit
   | Cancel
 
-component :: forall query m. (Monad m) => H.Component query Input Output m
+component :: forall query m. (MonadUUID m, MonadIO m) => H.Component query Input Output m
 component =
   H.mkComponent
     H.ComponentSpec
-      { initialState = \input -> pure State {input, form = maybe newBox formOf input.kind}
+      { initialState = \input -> do
+          kindField <- H.newRefLabel "box-kind-name"
+          pure State {input, form = maybe newBox formOf input.kind, kindField}
       , render
       , eval = H.mkEval H.defaultEval {H.handleAction = handleAction, H.receive = Just . Receive}
       }
@@ -84,7 +91,7 @@ component =
         <form class="server-box-form" aria-label="A kind of box" {{ HE.preventingDefault (HE.onSubmit (const Submit)) }}>
           <label class="field">
             <span>Name, as written after [!</span>
-            <input type="text" name="kind" autocomplete="off" required pattern={{ "[a-z][a-z\\-]*" :: Text }} placeholder="exercise" readonly={{ isJust st.input.kind }} value={{ form.typedKind }} onValueInput={{ TypedKind }}>
+            <input type="text" name="kind" autocomplete="off" required pattern={{ "[a-z][a-z\\-]*" :: Text }} placeholder="exercise" readonly={{ isJust st.input.kind }} value={{ form.typedKind }} onValueInput={{ TypedKind }} ref={{ st.kindField }}>
           </label>
           <p class="field-hint">Lower-case letters and dashes. A page may write it in capitals: <code>{{ "> [!EXERCISE]" :: Text }}</code>.</p>
           <label class="field">
@@ -130,7 +137,15 @@ component =
     handleAction = \case
       -- What is typed stays: only whether the host is saving changes.
       Receive input -> modify (\st -> st {input})
-      TypedKind t -> onForm (\f -> f {typedKind = T.toLower t})
+      -- The name is kept in small letters. A capital typed over the same
+      -- small letter leaves the name the field renders as it was, and the
+      -- render, whose value is the one rendered last, does not write the
+      -- field: the field is given the name here.
+      TypedKind t -> do
+        before <- gets (\st -> st.form.typedKind)
+        let kind = T.toLower t
+        onForm (\f -> f {typedKind = kind})
+        gets (\st -> st.kindField) >>= H.getRef >>= traverse_ (H.liftEffect . keepFieldText before kind)
       TypedLabel t -> onForm (\f -> f {typedLabel = t})
       ChoseColour t
         | t == "custom" -> onForm (\f -> f {chosenColour = if isCustom f.chosenColour then f.chosenColour else CustomColour defaultCustomColour})

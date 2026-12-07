@@ -56,6 +56,10 @@ module Wiki.App.Plugin.Assistant.Settings
   , lockedKeys
   , listedAnswer
   , notKept
+  , ModelOwner (..)
+  , modelOwner
+  , ownerKey
+  , modelFor
   )
 where
 
@@ -65,10 +69,11 @@ import Data.Time (UTCTime)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Protolude hiding (Reader, reader)
 import Text.Show (Show (showsPrec))
-import Wiki.Core.Assistant (AssistantError (..), ErrorKind (Failed, Unreachable), Listed, Provider, Ready (..), Settings, addressOf, providers, readyFor, settingsOf, usable, withModels, withReached)
+import Wiki.Core.Assistant (AssistantError (..), ErrorKind (Failed, Unreachable), Listed, Provider, Ready (..), Settings, addressOf, baseUrlOf, providerKey, providers, readyFor, settingsOf, usable, withModel, withModels, withReached)
 import Wiki.Core.Assistant.Split (elsewhereText, fromParts, learntValue, optionsValue)
 import Wiki.Core.Assistant.Split qualified as Split
 import Wiki.Core.Id (UserId)
+import Wiki.Core.Url (Url (..))
 import Wiki.Plugin (SecretName, Unavailable)
 
 -- | 'Reader' is who the settings are read for: the session's number and
@@ -310,3 +315,30 @@ saving' :: Value -> Model -> (Model, [Effect])
 saving' v m
   | isJust m.saving = (m {toSave = Just v}, [])
   | otherwise = (m {saving = Just m.next, next = m.next + 1}, [SaveCache m.next v])
+
+-- | 'ModelOwner' is what the field of another model's id is for: a
+-- provider and the service address in use for it ('baseUrlOf'). Two
+-- gateways of one provider have model lists of their own, so a model id
+-- typed for one is not the other's. The settings page and the editor's
+-- panel key the field by it, so that a change of either, kept or rolled
+-- back, makes the field again, empty. The field's events carry the owner
+-- they were rendered with, and an event for another owner than the
+-- current one changes nothing: the browser fires @change@ on a focused
+-- field with uncommitted text when the field is removed.
+data ModelOwner = ModelOwner {provider :: Provider, baseUrl :: Maybe Url}
+  deriving stock (Eq, Ord, Show)
+
+-- | The owner of a provider's field in these settings.
+modelOwner :: Provider -> Settings -> ModelOwner
+modelOwner p s = ModelOwner {provider = p, baseUrl = baseUrlOf p (settingsOf p s)}
+
+-- | The key of an owner's field among the elements around it.
+ownerKey :: ModelOwner -> Text
+ownerKey o = providerKey o.provider <> foldMap (\u -> " " <> u.text) o.baseUrl
+
+-- | The settings with a model id typed for an owner, chosen for the
+-- owner's provider while the settings are still at the owner's address,
+-- else as they are. The change goes to a machine whose settings may have
+-- moved since the field was rendered.
+modelFor :: ModelOwner -> Text -> Settings -> Settings
+modelFor owner m s = if modelOwner owner.provider s == owner then withModel owner.provider m s else s

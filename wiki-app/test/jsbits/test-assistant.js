@@ -37,6 +37,27 @@ function wiki_test_editor_select(from, to) {
   return true;
 }
 
+// Refuse the next write of a plugin's options at an address (PUT, as
+// Test.Browser.Http's server keeps them), as the server refuses options
+// over its size limit. The handler answers before the server's own, once.
+function wiki_test_assistant_refuse_options(url) {
+  let refused = false;
+  globalThis.wikiTestHandlers = [
+    (request) => {
+      if (refused || request.method !== "PUT" || request.url !== url) return null;
+      refused = true;
+      return { status: 400, body: JSON.stringify({ error: "Invalid", message: "A plugin's options are at most 64 KiB." }) };
+    },
+    ...(globalThis.wikiTestHandlers ?? []),
+  ];
+}
+
+// Whether the element that has the focus is the first a selector finds.
+function wiki_test_assistant_has_focus(selector) {
+  const element = document.querySelector(selector);
+  return element !== null && document.activeElement === element;
+}
+
 // Choose an option of a select, as the author would: its value set, and its
 // change event, which is what the component listens for.
 function wiki_test_choose(selector, value) {

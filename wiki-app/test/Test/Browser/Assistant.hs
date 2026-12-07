@@ -71,7 +71,6 @@ import Wiki.App.Backend.Mem.State qualified as M
 import Wiki.App.Backend.Plugins (MonadPlugins (..))
 import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Islands (MonadIslands)
-import Wiki.App.Plugin (Manifest (..))
 import Wiki.App.Plugin.Host.Secrets (deviceSecretsSlot, loadLocal, localSlot, readSecrets)
 import Wiki.App.Plugin.Registry (assistantId, manifests, optionsFor)
 import Wiki.App.Route (Route (..), SettingsSection (..))
@@ -85,6 +84,7 @@ import Wiki.Core.PageKind qualified as Kind
 import Wiki.Core.Space (Space (id))
 import Wiki.Core.Url (Url (..))
 import Wiki.Core.User (Standing (..))
+import Wiki.Plugin (Manifest (..))
 
 $( browserJS
      ["jsbits/test-assistant.js"]

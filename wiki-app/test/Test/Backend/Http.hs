@@ -65,7 +65,6 @@ import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Backend.Notifications (MonadNotifications (..))
 import Wiki.App.Backend.Stars (MonadStars (..))
 import Wiki.App.Demo (demoNow, demoState)
-import Wiki.App.Plugin (PageText (..))
 import Wiki.App.Plugin.Host (childRead)
 import Wiki.App.Security (MonadSecurity (..))
 import Wiki.App.Vault (changeOwnPassword)
@@ -85,6 +84,7 @@ import Wiki.Core.Space qualified as S
 import Wiki.Core.User (Login (..), Password (..), Standing (..), User (..))
 import Wiki.Core.Vault (KeyId (..))
 import Wiki.Core.Version (Author)
+import Wiki.Plugin (PageText (..))
 
 -- | A transport that answers as the function says, and keeps every request
 -- it was given, the latest first.

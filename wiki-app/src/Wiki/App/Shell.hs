@@ -192,7 +192,6 @@ import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Islands qualified as Islands
 import Wiki.App.Live (Feed (..), Live (..))
 import Wiki.App.Offline (browserOnline, install, installAvailable, installChanges, offlineCopy)
-import Wiki.App.Plugin (KindView (..), Manifest (..), Options (..), OptionsChange (..), OptionsInput (..), OptionsOutput (..), Plugin (..), StartInput (..), StartSection (..))
 import Wiki.App.Plugin.Host (capabilities, ownPages, ownPersonal)
 import Wiki.App.Plugin.Registry (Contributed (..), assistantId, contributed, optionsFor, plugins, pluginsOn, refusalFor)
 import Wiki.App.Recent (rememberVisit)
@@ -262,6 +261,7 @@ import Wiki.Core.Slug (Slug)
 import Wiki.Core.Space (Icon (..), Space (blog, description, encryption, icon, id, name, parent, personalContainer), containerName, pageAt, pagesAt, rootPage, subspacesOf)
 import Wiki.Core.Space qualified as Space
 import Wiki.Core.User (Login (..), Standing (..), User (..))
+import Wiki.Plugin (KindView (..), Manifest (..), Options (..), OptionsChange (..), OptionsInput (..), OptionsOutput (..), Plugin (..), StartInput (..), StartSection (..))
 
 -- | The shell's input: the router; a route the home page invites a
 -- newcomer to (the demo's tour), if any; the demo's controls, on a backend
@@ -1700,7 +1700,7 @@ component =
     loading = [hh|<p class="loading">Loading…</p>|]
 
     -- The sections of the start page the plugins that are on bring
-    -- ("Wiki.App.Plugin"'s 'StartSection'), above its document: the
+    -- ("Wiki.Plugin"'s 'StartSection'), above its document: the
     -- calendar's "Today". Each reads only after the start page has settled
     -- ('settled'), and with the reader's clock.
     startSections :: State m -> H.ComponentHTML Action Slots m

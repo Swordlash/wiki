@@ -25,13 +25,13 @@ import Test.QuickCheck
 import Test.VaultServer
 import Text.Show (Show (showsPrec))
 import Wiki.Api.Plugins (PluginId (..))
-import Wiki.App.Plugin (Manifest (..), SecretName (..), SecretSpec (..), Unavailable (..), builtin)
 import Wiki.App.Plugin.Host.Secrets
 import Wiki.App.Plugin.Registry (manifests)
 import Wiki.App.Vault (vaultSlot)
 import Wiki.Core.Id (UserId (..))
 import Wiki.Core.Vault (Item (..), ItemName (..), Vault (..), itemOf, withItem)
 import Wiki.Core.Vault.Plugin (decodeSecrets, encodeSecrets, maxPluginIdForSecrets, pluginItem, pluginSealingData, secretNameOk)
+import Wiki.Plugin (Manifest (..), SecretName (..), SecretSpec (..), Unavailable (..), builtin)
 
 spec :: Spec
 spec = describe "Wiki.App.Plugin.Host.Secrets" $ do

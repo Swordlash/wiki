@@ -65,11 +65,11 @@ import Data.Time (UTCTime)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Protolude hiding (Reader, reader)
 import Text.Show (Show (showsPrec))
-import Wiki.App.Plugin (SecretName, Unavailable)
 import Wiki.Core.Assistant (AssistantError (..), ErrorKind (Failed, Unreachable), Listed, Provider, Ready (..), Settings, addressOf, providers, readyFor, settingsOf, usable, withModels, withReached)
 import Wiki.Core.Assistant.Split (elsewhereText, fromParts, learntValue, optionsValue)
 import Wiki.Core.Assistant.Split qualified as Split
 import Wiki.Core.Id (UserId)
+import Wiki.Plugin (SecretName, Unavailable)
 
 -- | 'Reader' is who the settings are read for: the session's number and
 -- the user signed in, if anyone is.

@@ -23,15 +23,23 @@
 --
 -- A built-in plugin is Haskell compiled into the application, a value of
 -- 'Plugin' in the list of "Wiki.App.Plugin.Registry". It imports this
--- module, the capabilities under "Wiki.App.Plugin.Capability", its own
+-- module, the capabilities under "Wiki.Plugin.Capability", its own
 -- modules, wiki-core and packages that are not the wiki's; nothing else of
 -- the application's inside. A test of the imports keeps that
 -- (@Test.PluginImports@). An external plugin, a later package, will
 -- implement the same names over messages, in a sandboxed frame.
 --
+-- The interface is a package of its own, wiki-plugin-api, which depends
+-- of the wiki's packages on wiki-core and wiki-api alone (WP5.143 of
+-- docs/PLAN.md), so that a plugin's package can depend on it without
+-- depending on the application. The few definitions of the application's
+-- that the interface names (the reader's clock, the state of a surface's
+-- writes, the helpers for surfaces) are defined here, and the application's
+-- modules that held them re-export them.
+--
 -- The interface changes freely while every plugin is built in. It is
 -- frozen when the first external plugin ships.
-module Wiki.App.Plugin
+module Wiki.Plugin
   ( -- * A plugin
     Plugin (..)
   , Manifest (..)
@@ -121,8 +129,9 @@ where
 
 import DOM.HTML.Indexed qualified as I
 import Data.Aeson (Value)
+import Data.Coerce (coerce)
 import Data.Row (HasType)
-import Data.Time (UTCTime)
+import Data.Time (LocalTime, NominalDiffTime, UTCTime)
 import Halogen qualified as H
 import Halogen.HTML qualified as HH
 import Halogen.HTML.Properties qualified as HP
@@ -130,12 +139,10 @@ import Halogen.Router (Follow, Router)
 import Halogen.Router qualified as Router
 import Halogen.Subscription (Emitter)
 import Protolude
+import Web.DOM.Internal.Types (Element (..), HTMLElement (..))
+import Web.HTML.HTMLElement qualified as HTMLElement
+import Web.HTML.HTMLInputElement qualified as HTMLInputElement
 import Wiki.Api.Plugins (PluginId (..))
-import Wiki.App.Browser (ReaderClock (..))
-import Wiki.App.Editor.Browser (clearField, focusElement)
-import Wiki.App.Plugin.Capability.Assistant (AssistantCapabilities)
-import Wiki.App.Plugin.Host.Ref (PageRef)
-import Wiki.App.View.Common (WritesState (..), attr, writesAtRest)
 import Wiki.Core.Assistant.Edit (Change, Decision, Edit, Refusal, Replacement)
 import Wiki.Core.Assistant.Prompt (Span)
 import Wiki.Core.Id (PageId, SpaceId, UserId)
@@ -145,6 +152,8 @@ import Wiki.Core.Page (Page, PageSummary)
 import Wiki.Core.PageKind (PageKind)
 import Wiki.Core.User (Login)
 import Wiki.Core.Vault.Plugin (SecretName (..))
+import Wiki.Plugin.Capability.Assistant (AssistantCapabilities)
+import Wiki.Plugin.Internal.Ref (PageRef)
 
 -- 'PluginId' is a plugin's name for the program, the server's type
 -- ("Wiki.Api.Plugins"): short, in lower case, and the same in every
@@ -380,6 +389,38 @@ data KindOutput
 -- a refused write's (@refused@).
 newtype OptionsChange = ChangeOptions (Maybe Value -> Either Text (Maybe Value))
 
+-- | 'WritesState' is the state of the writes a plugin's surface asked of
+-- the host ('KindInput''s @write@), as counts, each a
+-- fact of its own: the requests out ('out'), which may still be made; the
+-- writes waiting their turn, not sent ('waiting'), lost if the surface
+-- goes; and the writes refused, or whose answer did not arrive
+-- ('refused'), which the surface shows with why and which leaving loses.
+-- All 0 ('writesAtRest') when every write was made, or none was asked.
+-- The page view tells the shell each change ("Wiki.App.View.Common"'s
+-- @KindWrites@).
+data WritesState = WritesState
+  { out :: Int
+  , waiting :: Int
+  , refused :: Int
+  }
+  deriving stock (Eq, Show)
+
+-- | No write out, none waiting, none refused: the state of a surface with
+-- no write.
+writesAtRest :: WritesState
+writesAtRest = WritesState {out = 0, waiting = 0, refused = 0}
+
+-- | 'ReaderClock' is the reader's clock, as the page view reads it to mark
+-- a day's missed tasks ("Wiki.Core.Markdown.Day"'s @missed@): the present
+-- time in the reader's time zone, and how long it is from now until a
+-- moment of that time zone. The second is not the difference of the two
+-- local times across a change of summer time. The browser's clock is
+-- "Wiki.App.Browser"'s @readerClock@.
+data ReaderClock = ReaderClock
+  { readNow :: IO LocalTime
+  , waitUntil :: LocalTime -> IO NominalDiffTime
+  }
+
 -- | 'KindInput' is what the page view gives a 'KindView''s surface each
 -- time it renders: the page, the pages directly under it in the space's
 -- order ('Child'), the host's write of a page under it, who is signed in
@@ -393,8 +434,8 @@ newtype OptionsChange = ChangeOptions (Maybe Value -> Either Text (Maybe Value))
 -- it does when the versions the server sent of a page of an encrypted
 -- space were found wrong), the reader's
 -- session (the shell's number of it: the same user signed out and in again
--- is another session), and the reader's clock ("Wiki.App.Browser"'s
--- 'ReaderClock': the present time in the reader's time zone, and how long
+-- is another session), and the reader's clock ('ReaderClock', which
+-- "Wiki.App.Browser" reads: the present time in the reader's time zone, and how long
 -- it is until a moment of it; 'Nothing' where there is no reader: in the
 -- page the server renders ahead of the program, and natively). Neither of
 -- the clock's reads waits.
@@ -609,7 +650,7 @@ newtype StartSection m = StartSection {surface :: H.Component (Const Void) (Star
 --
 -- 'pageSettled' is true once the shell has shown the start page with what it
 -- loaded. Before then the section reads nothing: a read ends the keeping of
--- what the server's page carried ('Wiki.App.Backend.endPreload'), which the
+-- what the server's page carried ("Wiki.App.Backend"'s @endPreload@), which the
 -- start page's own views read from until then.
 --
 -- Two inputs are equal when their data are ('startData').
@@ -790,7 +831,7 @@ data Personal m = Personal
 -- a link to the plugin's settings ('optionsLink', a 'Link'); its secrets, in the
 -- user's vault ('secrets'); its cache in this browser ('local'); and the
 -- capabilities that only the writing assistant uses
--- ("Wiki.App.Plugin.Capability.Assistant").
+-- ("Wiki.Plugin.Capability.Assistant").
 --
 -- The host makes the record for one plugin and one reader
 -- ("Wiki.App.Plugin.Host"), and makes it again each time it renders. The
@@ -992,3 +1033,19 @@ followLink (Link router _) (LinkClick own f) = Router.follow (fromMaybe own (cas
 -- The router goes there in this step.
 openLink :: (MonadIO m) => Link -> H.HalogenM st act slots output m ()
 openLink (Link router route) = H.sync (Router.navigate router route)
+
+--------------------------------------------------------------------------------
+-- Helpers for surfaces
+
+-- | An attribute Halogen has no property for (@role@, @aria-*@).
+attr :: Text -> Text -> HH.IProp r i
+attr name = HP.attr (HH.AttrName name)
+
+-- | Give an element the focus, without scrolling to it.
+focusElement :: (MonadIO m) => Element -> m ()
+focusElement = liftIO . HTMLElement.focusWithoutScrolling . coerce
+
+-- | Empty a form field the component does not control, such as a password
+-- once it has been sent: what was typed in it would otherwise stay there.
+clearField :: (MonadIO m) => Element -> m ()
+clearField element = liftIO $ for_ (HTMLInputElement.fromElement element) (\input -> input.value_set "")

@@ -1,6 +1,6 @@
 {-# LANGUAGE QuasiQuotes #-}
 
--- | The calendar, a built-in plugin ("Wiki.App.Plugin"; WP5.93 of
+-- | The calendar, a built-in plugin ("Wiki.Plugin"; WP5.93 of
 -- docs/PLAN.md, issue #204): a kind of page, "calendar", whose page shows
 -- its days. A day is a page directly under the calendar whose title is a
 -- date ("Wiki.Core.Markdown.Day"'s 'dayOfTitle'), such as a page made
@@ -79,7 +79,6 @@ import Halogen.TH (hh)
 import Protolude hiding (State)
 import Web.DOM.Internal.Types (Element)
 import Web.Event.Event (EventType (..))
-import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindOutput (..), KindView (..), Link, LinkClick, Manifest (..), Options (..), OptionsChange (..), PageText (..), Plugin (..), PluginId, ReaderClock (..), StartSection (..), attr, builtin, followLink, kindData, linkAddress, linkProps, openLink)
 import Wiki.App.Plugin.Calendar.Brief qualified as Brief
 import Wiki.App.Plugin.Calendar.Clock (pauseUntil)
 import Wiki.App.Plugin.Calendar.Island (Marked (..), clickedDay, drawnProblem, dropMonth, foldList, showEntries, showMonth, shownRange)
@@ -89,6 +88,7 @@ import Wiki.App.Plugin.Calendar.Settings qualified as Settings
 import Wiki.Core.Markdown.Day (DayEntry, dayOfTitle)
 import Wiki.Core.Page (Page (..), PageSummary (..))
 import Wiki.Core.PageKind (calendarKind)
+import Wiki.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindOutput (..), KindView (..), Link, LinkClick, Manifest (..), Options (..), OptionsChange (..), PageText (..), Plugin (..), PluginId, ReaderClock (..), StartSection (..), attr, builtin, followLink, kindData, linkAddress, linkProps, openLink)
 
 -- | The plugin.
 calendar :: (Typeable m, MonadUUID m, MonadIO m) => Plugin m

@@ -1,7 +1,7 @@
 {-# LANGUAGE QuasiQuotes #-}
 
 -- | The start page's "Today": the calendar plugin's section of the start
--- page ("Wiki.App.Plugin"'s 'StartSection'). For a reader subscribed to
+-- page ("Wiki.Plugin"'s 'StartSection'). For a reader subscribed to
 -- calendars ("Wiki.App.Plugin.Calendar.Options"), it shows the entries of
 -- today's page of each calendar as one list, and under "Still to do" the
 -- highlighted tasks missed on the days before today
@@ -47,7 +47,6 @@ import Halogen.Machine qualified as Machine
 import Halogen.Sync qualified as Sync
 import Halogen.TH (hh)
 import Protolude hiding (State)
-import Wiki.App.Plugin (Link, LinkClick, OptionsChange (..), OwnPage (..), OwnPages (..), PageRef, PageText (..), ReaderClock (..), StartData (..), StartInput (..), TaskRefusal (..), attr, followLink, linkProps, startData)
 import Wiki.App.Plugin.Calendar.Brief.Machine qualified as M
 import Wiki.App.Plugin.Calendar.Clock (pauseUntil)
 import Wiki.App.Plugin.Calendar.Machine (Version (..), longestDay, longestPause)
@@ -57,6 +56,7 @@ import Wiki.Core.Id (PageId (..))
 import Wiki.Core.Markdown.Ast (parseMarkdown)
 import Wiki.Core.Markdown.Day (DayEntry (..), EntryTime (..), dayOfTitle, pageDayTasks)
 import Wiki.Core.Page (PageSummary (..))
+import Wiki.Plugin (Link, LinkClick, OptionsChange (..), OwnPage (..), OwnPages (..), PageRef, PageText (..), ReaderClock (..), StartData (..), StartInput (..), TaskRefusal (..), attr, followLink, linkProps, startData)
 
 data State m = State
   { input :: StartInput m

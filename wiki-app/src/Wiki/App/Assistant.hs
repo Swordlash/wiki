@@ -91,7 +91,7 @@ where
 
 import Control.Monad.IO.Unlift (MonadUnliftIO, withRunInIO)
 import Control.Monad.Trans.Class (MonadTrans)
-import Data.Aeson (FromJSON (..), Object, ToJSON (..), Value (Object), eitherDecodeStrict, encode, object, withObject, (.!=), (.:), (.:?), (.=))
+import Data.Aeson (Object, ToJSON (..), Value, eitherDecodeStrict, encode, object, withObject, (.!=), (.:), (.:?), (.=))
 import Data.Aeson.Types (Pair, Parser, parseEither)
 import Data.ByteString.Lazy qualified as BSL
 import Data.Text qualified as T
@@ -115,10 +115,11 @@ import Web.Storage.IndexedDB (Database (..), IndexedDBError (..), MonadIndexedDB
 import Web.Storage.IndexedDB qualified as IDB
 import Wiki.Api.ContentPolicy (allowsConnect, extraHosts, originOf)
 import Wiki.Api.Vault (AssertionOptions, AssertionResponse, RegistrationOptions, RegistrationResponse)
-import Wiki.Core.Assistant (AssistantError (..), ErrorKind (..), Listed, Ready (..), Usage, providerKey)
+import Wiki.Core.Assistant (AssistantError (..), ErrorKind (..), Listed, Ready (..), providerKey)
 import Wiki.Core.Assistant.Vault (Ciphertext (..), CredentialId (..), KeyId (..), Nonce (..), PublicKey (..), Salt (..), Sealed (..), WrappedKey (..), identityData, identityDataPrefix, passwordWrappingInfo, wrappingData)
 import Wiki.Core.Id (UserId (..))
 import Wiki.Core.Url (Url (..))
+import Wiki.Plugin.Internal.Assistant (Heard (..), Opening (..), Talk (..))
 
 -- The chat's bindings return immediately: a turn reports its events
 -- through the callback. "Test the key" and the model list wait for the
@@ -374,71 +375,6 @@ data PasskeyRefusal
   | -- | Anything else, in the browser's words.
     PasskeyFailed Text
   deriving stock (Eq, Show)
-
--- | 'Talk': an open chat. It holds the chat's number in the browser-side
--- code, the callback its events come back through, which closing the chat
--- frees, and the handler the events go to.
-data Talk = Talk
-  { chat :: Int
-  , callback :: Maybe Callback
-  , heard :: Heard -> IO ()
-  , blocked :: Maybe AssistantError
-  -- ^ Why no message can be sent, when the page's policy refuses the
-  -- chat's address ('blockedBy'): each message then fails with it.
-  }
-
--- | 'Opening': what a chat is opened with. The provider, the model and the
--- key to use, and the request without its conversation
--- ("Wiki.Core.Assistant.Prompt").
-data Opening = Opening
-  { ready :: Ready
-  , request :: Value
-  }
-
--- | 'Heard': an event of one turn of the model.
-data Heard
-  = -- | Text the model wrote, as it streams.
-    HeardText Text
-  | -- | A piece of the summary of its thinking, as it streams. Anthropic
-    -- and OpenAI send one when the request asks for it
-    -- ("Wiki.Core.Assistant.Prompt") and the model thought; a model that
-    -- did not think sends none.
-    HeardThinking Text
-  | -- | The model began writing a call of the tool named. The whole call
-    -- follows as 'HeardCall' once its input is written, which for a long
-    -- edit takes a while.
-    HeardToolStart Text
-  | -- | A tool call, by its number in the chat: the tool's name and its
-    -- input. The turn waits for 'answerCall'.
-    HeardCall Int Text Value
-  | -- | The tokens of one request of the turn, once it finished: one per
-    -- round of its tool loop, when the service reports them.
-    HeardUsage Usage
-  | -- | No conversation took the message: the provider's chat could not be
-    -- made (its script did not load), and the next message starts a new
-    -- one, empty. 'HeardFailed' or 'HeardStopped' follows.
-    HeardUnsent
-  | -- | The turn ended.
-    HeardDone
-  | -- | The turn was stopped.
-    HeardStopped
-  | -- | The turn failed.
-    HeardFailed AssistantError
-  deriving stock (Eq, Show)
-
-instance FromJSON Heard where
-  parseJSON = withObject "Heard" $ \o ->
-    o .: "type" >>= \case
-      "text" -> HeardText <$> o .: "text"
-      "thinking" -> HeardThinking <$> o .: "text"
-      "tool-start" -> HeardToolStart <$> o .: "name"
-      "tool" -> HeardCall <$> o .: "call" <*> o .: "name" <*> o .: "input"
-      "usage" -> HeardUsage <$> parseJSON (Object o)
-      "unsent" -> pure HeardUnsent
-      "done" -> pure HeardDone
-      "stopped" -> pure HeardStopped
-      "error" -> HeardFailed <$> parseJSON (Object o)
-      other -> pure (HeardFailed (AssistantError Failed Nothing ("An event of a kind not known: " <> other)))
 
 -- | The writing assistant, in the monad a component runs in.
 --

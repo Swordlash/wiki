@@ -23,14 +23,14 @@ import Wiki.Api.Plugins.External (Contribution (..), ExternalManifest (..), Exte
 import Wiki.App.Backend.Http.Cache (emptyCache)
 import Wiki.App.Backend.Http.Cache qualified as Cache
 import Wiki.App.Backend.Http.Preload (decodePreload, encodePreload)
-import Wiki.App.Plugin (Drawn (..))
-import Wiki.App.Plugin qualified as Plugin
 import Wiki.App.Plugin.External (Heard (..), diagnosticsOf, runnable)
 import Wiki.App.Plugin.External.Frame (FrameSaid (..), saidOf)
 import Wiki.App.Plugin.External.Machine (Effect (..), Event (..), Frame (..), Input (..), Model (..), Out (..), Phase (..), Stopped (..), initial, step, wanted)
 import Wiki.App.Plugin.External.Protocol (FromPlugin (..), Reported (..), fromPlugin, maxFrameMessage, maxMessageLength, maxProblems, problemsIn, utf16Length)
 import Wiki.App.Plugin.Registry (builtinIds, externalOn)
 import Wiki.Core.Markdown.Problems (Problem (..), ProblemKind (..), Severity (..))
+import Wiki.Plugin (Drawn (..))
+import Wiki.Plugin qualified as Plugin
 
 spec :: Spec
 spec = describe "Wiki.App.Plugin.External" $ do

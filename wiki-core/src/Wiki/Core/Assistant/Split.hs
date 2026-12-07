@@ -100,7 +100,7 @@ data Service = Service {provider :: Provider, address :: Url}
 serviceFor :: Provider -> Settings -> Service
 serviceFor p s = Service {provider = p, address = addressOf p (settingsOf p s)}
 
--- | The text a key's field binds its check to ('Wiki.App.Plugin''s
+-- | The text a key's field binds its check to ('Wiki.Plugin''s
 -- @binding@): the service, as one text. Two services give two texts.
 serviceText :: Service -> Text
 serviceText svc = providerKey svc.provider <> " " <> svc.address.text

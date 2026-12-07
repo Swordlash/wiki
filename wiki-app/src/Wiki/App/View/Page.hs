@@ -187,9 +187,7 @@ import Wiki.App.Editor.Browser (focusInView, guardUnload)
 import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Live (Feed (..), Heard)
 import Wiki.App.Live qualified as Live
-import Wiki.App.Plugin (Child (..), KindInput (..), KindOutput (..), KindView (..), Manifest (..), OptionsChange (..), PluginId, WriteFailure (..), linkTo)
 import Wiki.App.Plugin.Host (childRead, ownWrite)
-import Wiki.App.Plugin.Host.Ref (PageRef (..))
 import Wiki.App.Plugin.Registry (Contributed (..), contributed, optionsFor, plugins, pluginsOn, refusalFor)
 import Wiki.App.Route (Against (..), Route (..), pageRoute)
 import Wiki.App.Route qualified as Route
@@ -226,6 +224,8 @@ import Wiki.Core.Slug (Slug)
 import Wiki.Core.Space (Space (encryption, homePage, id, name), pagePath, rootPage)
 import Wiki.Core.User (Avatar, User (displayName, id, login))
 import Wiki.Core.Version (Author (..), Version (..))
+import Wiki.Plugin (Child (..), KindInput (..), KindOutput (..), KindView (..), Manifest (..), OptionsChange (..), PluginId, WriteFailure (..), linkTo)
+import Wiki.Plugin.Internal.Ref (PageRef (..))
 
 -- | The page view's input: the page at a path in a space the shell has
 -- loaded, with the space's pages (for the links between them).

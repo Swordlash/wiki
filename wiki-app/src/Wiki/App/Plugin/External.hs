@@ -39,8 +39,8 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Protolude
 import Wiki.Api.Plugins.External (ExternalManifest (..), ExternalPlugin (..), ExternalPlugins (..), ExternalPolicy (..), reservedPluginIds)
-import Wiki.App.Plugin (Diagnostics (..), Drawn (..), Manifest (..))
 import Wiki.Core.Markdown.Problems (Problem)
+import Wiki.Plugin (Diagnostics (..), Drawn (..), Manifest (..))
 
 -- | The manifest of an external plugin, as the registry reads manifests:
 -- its id, name and description. An external plugin is on for a user who

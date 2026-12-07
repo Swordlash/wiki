@@ -1,5 +1,5 @@
 -- | The registry of plugins: every plugin built into the wiki, and what
--- the plugins that are on contribute ("Wiki.App.Plugin").
+-- the plugins that are on contribute ("Wiki.Plugin").
 --
 -- A built-in plugin is added by one line in 'plugins', as a step of the
 -- schema written in Haskell is ("Wiki.Server.Storage.Migrate.Code").
@@ -37,7 +37,6 @@ import Protolude
 import Wiki.Api.Plugins (PluginChoice (..), PluginState (..), Plugins (..))
 import Wiki.Api.Plugins.External (ExternalPlugin, ExternalPlugins)
 import Wiki.App.Backend (WikiError (..))
-import Wiki.App.Plugin (Agent, Diagnostics, KindView (..), Manifest (..), Options, Plugin (..), PluginId, StartSection)
 import Wiki.App.Plugin.Assistant (assistant, assistantId)
 import Wiki.App.Plugin.Budget (budget)
 import Wiki.App.Plugin.Calendar (calendar)
@@ -45,6 +44,7 @@ import Wiki.App.Plugin.Errors (errors)
 import Wiki.App.Plugin.External (manifestOf, runnable)
 import Wiki.App.View.Common (Context (..), errorMessage)
 import Wiki.Core.PageKind (PageKind)
+import Wiki.Plugin (Agent, Diagnostics, KindView (..), Manifest (..), Options, Plugin (..), PluginId, StartSection)
 
 -- | Every plugin built into the wiki, in the order their contributions are
 -- shown.
@@ -94,7 +94,7 @@ externalOn known installed = [p | p <- runnable installed, isOn known (manifestO
 -- what "New page" offers after a document and a presentation, and what the
 -- page view shows a page of the kind with. The sections of the start page
 -- come in the plugins' order, each with the plugin's own kind of page, the
--- pages it may read there ("Wiki.App.Plugin"'s @OwnPages@). A plugin's options
+-- pages it may read there ("Wiki.Plugin"'s @OwnPages@). A plugin's options
 -- are not here: they are reachable whether the plugin is on or off
 -- ('optionsOf').
 data Contributed m = Contributed

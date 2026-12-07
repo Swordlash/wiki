@@ -174,7 +174,7 @@ instance (MonadPlugins m) => MonadPlugins (HalogenM st act slots output m) where
   removeExternal o = H.async . removeExternal o
 
 -- | An edit of a user's options for a plugin, made on the options the
--- server keeps (the calendar's "Subscribe", "Wiki.App.Plugin"'s
+-- server keeps (the calendar's "Subscribe", "Wiki.Plugin"'s
 -- @OptionsChange@): read them fresh with their tag ('pluginOptionsRead'),
 -- apply the edit, and write the result only while they are still those
 -- ('setPluginOptionsIfMatch'). When the server refuses the write because

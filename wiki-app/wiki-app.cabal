@@ -109,7 +109,6 @@ library
       Wiki.App.Islands
       Wiki.App.Islands.Monad
       Wiki.App.Live
-      Wiki.App.Plugin
       Wiki.App.Plugin.Assistant
       Wiki.App.Plugin.Assistant.Agent
       Wiki.App.Plugin.Assistant.Icons
@@ -127,7 +126,6 @@ library
       Wiki.App.Plugin.Calendar.Rows
       Wiki.App.Plugin.Calendar.Settings
       Wiki.App.Plugin.Calendar.Settings.Machine
-      Wiki.App.Plugin.Capability.Assistant
       Wiki.App.Plugin.Errors
       Wiki.App.Plugin.External
       Wiki.App.Plugin.External.Frame
@@ -135,7 +133,6 @@ library
       Wiki.App.Plugin.External.Machine
       Wiki.App.Plugin.External.Protocol
       Wiki.App.Plugin.Host
-      Wiki.App.Plugin.Host.Ref
       Wiki.App.Plugin.Host.Secrets
       Wiki.App.Plugin.Registry
       Wiki.App.Offline
@@ -276,6 +273,7 @@ library
       opaque-hs,
       wiki-api,
       wiki-core,
+      wiki-plugin-api,
       wiki-plugin-budget
 
   -- The views are written as HTML through haskell-halogen-th's hh quoter.
@@ -498,6 +496,7 @@ test-suite wiki-app-test
         wiki-app,
         wiki-app:contract,
         wiki-core,
+        wiki-plugin-api,
         wiki-plugin-budget
 
 -- The islands in headless Chromium, with the page's islands.js and
@@ -596,6 +595,7 @@ test-suite wiki-app-browser-test
       wiki-api,
       wiki-app,
       wiki-core,
+      wiki-plugin-api,
       wiki-plugin-budget
 
   if arch(wasm32) && !flag(interactive)

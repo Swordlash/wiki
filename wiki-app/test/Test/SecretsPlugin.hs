@@ -1,5 +1,5 @@
 -- | A plugin of the tests, which keeps two secrets, a token and an
--- endpoint, with the plugins' capability of secrets ("Wiki.App.Plugin"'s
+-- endpoint, with the plugins' capability of secrets ("Wiki.Plugin"'s
 -- 'Secrets'). It is
 -- written as a built-in plugin is: it imports the plugins' interface,
 -- Halogen and wiki-core, and nothing else of the application's. It is in
@@ -24,7 +24,7 @@ import Halogen qualified as H
 import Halogen.HTML qualified as HH
 import Halogen.HTML.Properties qualified as HP
 import Protolude hiding (State)
-import Wiki.App.Plugin
+import Wiki.Plugin
 
 -- | The names of the plugin's two secrets.
 tokenName, endpointName :: SecretName

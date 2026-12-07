@@ -3,7 +3,7 @@
 -- 'Effect's it carries out. Nothing of Halogen is imported here, so the
 -- rules are tested over any order of events and answers
 -- ("Test.CalendarBriefMachine"). The machine is polymorphic in @ref@, the
--- host's reference of a page ("Wiki.App.Plugin"'s @PageRef@), which it
+-- host's reference of a page ("Wiki.Plugin"'s @PageRef@), which it
 -- only keeps and hands back.
 --
 -- "Today" shows, for the calendars the reader subscribed to, the entries

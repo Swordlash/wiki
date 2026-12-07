@@ -131,11 +131,11 @@ import Wiki.Api.Vault (StoredVault (..))
 import Wiki.App.Assistant (KeyRef, MonadAssistant (..), holdingAcrossTabs, holdingDeviceRecords)
 import Wiki.App.Assistant.Sync (MonadVault (..))
 import Wiki.App.Backend (WikiError (..))
-import Wiki.App.Plugin (Manifest (..), PluginId (..), SecretName (..), SecretSpec (..), Unavailable (..))
 import Wiki.App.Vault (Step, fetched, forgetting, vaultKeyHere, vaultSlot, wikiText)
 import Wiki.Core.Id (UserId (..))
 import Wiki.Core.Vault (Item (..), ItemName (..), Sealed, itemOf, withItem)
 import Wiki.Core.Vault.Plugin (Contents (..), decodeContents, encodeContents, foldContents, foldIn, noContents, pluginItem, pluginSealingData)
+import Wiki.Plugin (Manifest (..), PluginId (..), SecretName (..), SecretSpec (..), Unavailable (..))
 
 --------------------------------------------------------------------------------
 -- Secrets

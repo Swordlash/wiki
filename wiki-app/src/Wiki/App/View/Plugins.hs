@@ -54,13 +54,13 @@ import Web.Event.Event qualified as Web
 import Wiki.Api.Plugins (PluginChoice (..), PluginId (..), PluginState (..), Plugins (..))
 import Wiki.Api.Plugins.External (ExternalManifest (..), ExternalPlugin (..), ExternalPlugins (..), ExternalPolicy (..), Owner (..), ownerOf)
 import Wiki.App.Islands.Monad (MonadIslands (..))
-import Wiki.App.Plugin (Manifest (..))
 import Wiki.App.Plugin.External (manifestOf, reservedById, runnable)
 import Wiki.App.Plugin.Registry (assistantId, isOn, manifests)
 import Wiki.App.Route (Route (UserSettings), SettingsSection (AssistantSection))
 import Wiki.App.View.Common (attr, errorMessage)
 import Wiki.App.View.PluginUpload (changeText, hostsText, ownerText, permissionText, readPluginFiles, refusalText, warning)
 import Wiki.App.View.Plugins.Machine (Event (..), Model (..), Picked (..), shownState)
+import Wiki.Plugin (Manifest (..))
 
 -- | 'Input' is what the section is given.
 data Input = Input

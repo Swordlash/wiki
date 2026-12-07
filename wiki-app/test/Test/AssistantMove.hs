@@ -27,7 +27,6 @@ import Wiki.App.Assistant (KeyOwner (..), pageKeys)
 import Wiki.App.Assistant.Keys (recordSource)
 import Wiki.App.Assistant.Migrate (Outcome (..), migrateAssistant, migrateAssistantHeld)
 import Wiki.App.Assistant.Sync (owned)
-import Wiki.App.Plugin (Manifest (..), Unavailable (..))
 import Wiki.App.Plugin.Host.Secrets (DeviceEntry (..), deviceSecretsSlot, heldSlot, localSlot, putSecret, readSecrets, removeSecret)
 import Wiki.App.Plugin.Registry (assistantId, manifests)
 import Wiki.App.Vault (VaultDevice (..), vaultSlot)
@@ -37,6 +36,7 @@ import Wiki.Core.Assistant.Vault (DeviceRecord (..), ServerCopy (..), assistantI
 import Wiki.Core.Id (UserId (..))
 import Wiki.Core.Vault (Item (..), ItemName (..), Sealed, Vault (..), VaultTag (..), itemOf, withItem)
 import Wiki.Core.Vault.Plugin (Contents (..), SecretName (..), decodeSecrets, pluginItem, pluginSealingData)
+import Wiki.Plugin (Manifest (..), Unavailable (..))
 
 spec :: Spec
 spec = describe "Wiki.App.Assistant.Migrate" $ do

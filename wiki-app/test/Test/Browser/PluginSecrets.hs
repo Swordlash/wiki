@@ -24,12 +24,12 @@ import Test.Hspec.Halogen
 import Test.VaultServer
 import Wiki.App.Assistant (MonadAssistant (..), NewIdentity (..))
 import Wiki.App.Assistant.Sync (MonadVault)
-import Wiki.App.Plugin (Manifest (..), SecretName (..), SecretSpec (..), Unavailable (..), builtin)
 import Wiki.App.Plugin.Host.Secrets (putSecret, readSecrets)
 import Wiki.App.Vault (vaultSlot)
 import Wiki.Core.Id (UserId (..))
 import Wiki.Core.Vault (Ciphertext (..), Item (..), ItemName (..), Sealed (..), Vault (..), identityItem, itemOf, vaultFormat, withItem)
 import Wiki.Core.Vault.Plugin (paddingBlock, pluginSealingData)
+import Wiki.Plugin (Manifest (..), SecretName (..), SecretSpec (..), Unavailable (..), builtin)
 
 -- The test plays another tab that holds a lock: test/jsbits/test-locks.js.
 $( browserJS

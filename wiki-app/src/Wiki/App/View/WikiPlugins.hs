@@ -45,12 +45,12 @@ import Web.Event.Event qualified as Web
 import Wiki.Api.Plugins (PluginId (..))
 import Wiki.Api.Plugins.External (ExternalManifest (..), ExternalPlugin (..), ExternalPlugins (..), ExternalPolicy (..), Owner (..))
 import Wiki.App.Islands.Monad (MonadIslands (..))
-import Wiki.App.Plugin (Manifest (..))
 import Wiki.App.Plugin.External (reservedById)
 import Wiki.App.Plugin.Registry (manifests)
 import Wiki.App.View.Common (attr, errorMessage)
 import Wiki.App.View.PluginUpload (changeText, hostsText, permissionText, readPluginFiles, refusalText, warning)
 import Wiki.App.View.Plugins.Machine (Event (..), Model (..), Picked (..), shownOff, shownPolicy)
+import Wiki.Plugin (Manifest (..))
 
 -- | 'Input' is what the view is given.
 data Input = Input

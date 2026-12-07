@@ -1,7 +1,7 @@
 {-# LANGUAGE QuasiQuotes #-}
 {-# LANGUAGE TemplateHaskell #-}
 
--- | Budgets, a built-in plugin ("Wiki.App.Plugin"; WP5.142 of
+-- | Budgets, a built-in plugin ("Wiki.Plugin"; WP5.142 of
 -- docs/PLAN.md, issue #399): a kind of page, "budget", whose page is a
 -- sheet of expenses. The sheet's months are the pages directly under it
 -- titled with a month (@2026-11@), each holding a table of expenses
@@ -145,7 +145,6 @@ import Web.DOM.Element qualified as Element
 import Web.DOM.Internal.Types (Element (..))
 import Web.HTML.HTMLElement qualified as HTMLElement
 import Web.HTML.HTMLInputElement qualified as HTMLInputElement
-import Wiki.App.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindOutput (..), KindView (..), Link, LinkClick, Manifest (..), PageText (..), PageWrite (..), Plugin (..), PluginId, ReaderClock (..), Target (..), WriteFailure (..), WritesState (..), attr, builtin, followLink, kindData, linkAddress, linkProps)
 import Wiki.Core.Id (PageId (..))
 import Wiki.Core.Markdown.Ast (Block (..), Inline (..), classes, mentionsWhole, plainText)
 import Wiki.Core.Markdown.Html qualified as Html
@@ -154,6 +153,7 @@ import Wiki.Core.Page (Page (..), PageSummary (..))
 import Wiki.Core.PageKind (budgetKind)
 import Wiki.Core.User qualified as User
 import Wiki.Core.Version (Author (..))
+import Wiki.Plugin (Child (..), ChildData (..), KindData (..), KindInput (..), KindOutput (..), KindView (..), Link, LinkClick, Manifest (..), PageText (..), PageWrite (..), Plugin (..), PluginId, ReaderClock (..), Target (..), WriteFailure (..), WritesState (..), attr, builtin, followLink, kindData, linkAddress, linkProps)
 import Wiki.Plugin.Budget.Amount (currencyCode, minorDigits, readAmount, writeAmount)
 import Wiki.Plugin.Budget.Format (Category (..), Expense (..), Payer (..), Row (..), RowKey (..), Settings (..), YearMonth, appendExpense, categoryOf, monthName, readSettings, rowKey, rowProblemText, writeErrorText)
 import Wiki.Plugin.Budget.Machine qualified as M

@@ -8,9 +8,9 @@
 -- ("Wiki.App.Assistant"), which still does the work. A later package
 -- replaces them by a network capability that reaches the hosts a plugin
 -- names. The assistant's keys are its secrets and the rest of its
--- settings its options, as for any plugin ("Wiki.App.Plugin"). Nothing
+-- settings its options, as for any plugin ("Wiki.Plugin"). Nothing
 -- outside the assistant's plugin should come to depend on this module.
-module Wiki.App.Plugin.Capability.Assistant
+module Wiki.Plugin.Capability.Assistant
   ( AssistantCapabilities (..)
 
     -- * The providers
@@ -26,8 +26,8 @@ where
 import Data.Aeson (Value)
 import Protolude
 import Wiki.Api.ServerSettings (AssistantApi (..), AssistantService (..))
-import Wiki.App.Assistant (Heard (..), Opening (..), Talk)
 import Wiki.Core.Assistant (AssistantError, Listed, Ready)
+import Wiki.Plugin.Internal.Assistant (Heard (..), Opening (..), Talk)
 
 -- | 'AssistantCapabilities' is what the writing assistant may ask of the
 -- host beside what every plugin may: its chats ('models'), and the
@@ -39,7 +39,7 @@ data AssistantCapabilities m = AssistantCapabilities
   }
 
 -- | 'Models' is the chats with the model providers, through the host's
--- bridge to their SDKs ("Wiki.App.Assistant"'s 'Wiki.App.Assistant.MonadAssistant').
+-- bridge to their SDKs ("Wiki.App.Assistant"'s @MonadAssistant@).
 -- The host checks each address against the page's Content Security
 -- Policy before a request is made. 'scripted' says a test installed the
 -- scripted provider; 'prepare' starts fetching the providers' code; a

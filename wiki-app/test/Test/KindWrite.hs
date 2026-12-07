@@ -34,9 +34,7 @@ import Wiki.App.Backend (MonadLoad (..), MonadWiki (..), Session (..), WikiError
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki, switchUser)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
-import Wiki.App.Plugin (Child (..), KindInput (..), PageText (..), PageWrite (..), Target (..), WriteFailure (..), linkTo)
 import Wiki.App.Plugin.Host (ownWrite, writeTries)
-import Wiki.App.Plugin.Host.Ref (PageRef (..))
 import Wiki.App.Route (Route (..), pageRoute, route)
 import Wiki.App.View.Common (Context, errorMessage, spacePathOf)
 import Wiki.App.View.Page qualified as Page
@@ -48,8 +46,10 @@ import Wiki.Core.PageKind (PageKind (..), budgetKind)
 import Wiki.Core.Slug (Slug, mkSlug)
 import Wiki.Core.Space (Space (..), pagePath)
 import Wiki.Core.User (Login (..), Standing (..))
+import Wiki.Plugin (Child (..), KindInput (..), PageText (..), PageWrite (..), Target (..), WriteFailure (..), linkTo)
 import Wiki.Plugin.Budget.Format qualified as Budget
 import Wiki.Plugin.Budget.Machine qualified as M
+import Wiki.Plugin.Internal.Ref (PageRef (..))
 
 slugs :: [Text] -> [Slug]
 slugs = mapMaybe (rightToMaybe . mkSlug)

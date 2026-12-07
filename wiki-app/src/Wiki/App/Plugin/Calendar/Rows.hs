@@ -15,9 +15,9 @@ where
 import Halogen.HTML qualified as HH
 import Halogen.TH (hh)
 import Protolude
-import Wiki.App.Plugin (Link, LinkClick, Unreached (..), attr, linkProps)
 import Wiki.App.Plugin.Calendar.Brief.Machine qualified as M
 import Wiki.Core.Id (PageId)
+import Wiki.Plugin (Link, LinkClick, Unreached (..), attr, linkProps)
 
 -- | Why the host gave no calendar, as the brief's machine knows it.
 unlistedOf :: Unreached -> M.Unlisted

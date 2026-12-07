@@ -42,7 +42,6 @@ import Halogen.Router qualified as Router
 import Halogen.TH (hh)
 import Protolude hiding (State)
 import Wiki.App.Backend (MonadWiki (..), Session (..), WikiError (..))
-import Wiki.App.Plugin (KindView (..))
 import Wiki.App.Plugin.Registry (Contributed (..), contributed, plugins, pluginsOn)
 import Wiki.App.Route (Route (..), pageRoute)
 import Wiki.App.View.Common
@@ -55,6 +54,7 @@ import Wiki.Core.Space (Space (id, name), pageAt)
 import Wiki.Core.Template (Placeholders (Placeholders), builtinTemplates, fillTemplate)
 import Wiki.Core.Template qualified as Template
 import Wiki.Core.User (User (displayName))
+import Wiki.Plugin (KindView (..))
 
 -- | The form's input: the space the shell has loaded, with its pages, and
 -- where in it the page goes.

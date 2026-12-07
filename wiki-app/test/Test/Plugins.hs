@@ -17,7 +17,6 @@ import Protolude
 import Test.Hspec
 import Test.QuickCheck
 import Wiki.Api.Plugins (PluginChoice (..), PluginState (..), Plugins (..), noPlugins)
-import Wiki.App.Plugin (AgentButton (..), Child (..), Diagnostics (..), Drawn (..), Face (..), KindView (..), Manifest (..), PageText, Plugin (..), PluginId (..), builtin, linkTo)
 import Wiki.App.Plugin.Assistant.Agent (buttonsOf)
 import Wiki.App.Plugin.Calendar (dayName, days, marked)
 import Wiki.App.Plugin.Calendar.Island (Marked (..))
@@ -31,6 +30,7 @@ import Wiki.Core.Markdown.Render (IslandKey (..))
 import Wiki.Core.Page (PageSummary (..))
 import Wiki.Core.PageKind (PageKind (..), budgetKind, calendarKind, knownKinds)
 import Wiki.Core.Slug (mkSlug)
+import Wiki.Plugin (AgentButton (..), Child (..), Diagnostics (..), Drawn (..), Face (..), KindView (..), Manifest (..), PageText, Plugin (..), PluginId (..), builtin, linkTo)
 
 -- | A plugin of the tests, whose diagnostics are one warning naming it.
 saying :: Text -> Plugin IO

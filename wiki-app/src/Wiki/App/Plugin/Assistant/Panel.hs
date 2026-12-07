@@ -118,8 +118,6 @@ import Halogen.TH (hh)
 import Protolude hiding (State)
 import Web.Event.Event (Event, EventType (..))
 import Web.UIEvent.KeyboardEvent (KeyboardEvent (..))
-import Wiki.App.Plugin (Document (..), Link, LinkClick, attr, focusElement, followLink, linkProps)
-import Wiki.App.Plugin.Capability.Assistant (Heard (..), Models (..), Opening (..), Talk)
 import Wiki.Core.Assistant
   ( AssistantError (kind)
   , ErrorKind (BadKey, Unreachable)
@@ -179,6 +177,8 @@ import Wiki.Core.Assistant.Prompt
   , userTurn
   )
 import Wiki.Core.Assistant.Prompt qualified as Prompt
+import Wiki.Plugin (Document (..), Link, LinkClick, attr, focusElement, followLink, linkProps)
+import Wiki.Plugin.Capability.Assistant (Heard (..), Models (..), Opening (..), Talk)
 
 -- The time of day as the browser's language writes a short time: the one
 -- call with an options object, which no field takes.

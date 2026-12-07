@@ -30,7 +30,8 @@ import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, r
 import Distribution.Types.Benchmark (benchmarkBuildInfo)
 import Distribution.Types.BuildInfo (BuildInfo (..))
 import Distribution.Types.CondTree (CondBranch (..), CondTree (..))
-import Distribution.Types.Dependency (Dependency, depPkgName)
+import Distribution.Compat.NonEmptySet qualified as NonEmptySet
+import Distribution.Types.Dependency (Dependency, depLibraries, depPkgName)
 import Distribution.Types.ExeDependency (ExeDependency (..))
 import Distribution.Types.Executable (buildInfo)
 import Distribution.Types.ForeignLib (foreignLibBuildInfo)
@@ -39,6 +40,7 @@ import Distribution.Types.GenericPackageDescription.Lens (allCondTrees)
 import Distribution.Types.IncludeRenaming (IncludeRenaming (..))
 import Distribution.Types.LegacyExeDependency (LegacyExeDependency (..))
 import Distribution.Types.Library (Library, exposedModules, libBuildInfo, reexportedModules)
+import Distribution.Types.LibraryName (LibraryName (..))
 import Distribution.Types.Mixin (Mixin (..))
 import Distribution.Types.ModuleReexport (ModuleReexport (..))
 import Distribution.Types.ModuleRenaming (ModuleRenaming (..))
@@ -108,7 +110,8 @@ isLibrary kind = kind `elem` [MainLibrary, SubLibrary]
 -- | A component of a package, as the parser gives it, with what each
 -- branch of its @if@ blocks adds to it: the packages it depends on (by
 -- name, @wiki-app@ for @wiki-app:contract@, and the packages of the
--- programs its @build-tool-depends@ runs), the modules it lists (exposed,
+-- programs its @build-tool-depends@ runs), the sub-libraries of those
+-- packages it names ('subLibraries'), the modules it lists (exposed,
 -- other, and the names a library re-exports), its source directories, the
 -- modules it names under another name ('aliases'), and the programs of its
 -- legacy @build-tools@ field ('legacyTools').
@@ -116,6 +119,12 @@ data Component = Component
   { kind :: Kind
   , name :: Text
   , depends :: [Text]
+  , subLibraries :: [(Text, Text)]
+  -- ^ The sub-libraries the component depends on, as the package and the
+  -- library: @wiki-app:contract@ gives @(wiki-app, contract)@, and
+  -- @wiki-plugin-api:{wiki-plugin-api, host}@ gives
+  -- @(wiki-plugin-api, host)@. A package's main library is not listed:
+  -- 'depends' names its package.
   , modules :: [Text]
   , sourceDirs :: [FilePath]
   -- ^ The directories Cabal looks for the component's modules in,
@@ -169,6 +178,7 @@ component kind name exposed renamed info tree =
     { kind
     , name
     , depends = ordNub ([dependencyName d | (_, ds) <- nodes, d <- ds] <> [t | (a, _) <- nodes, t <- toolsOf (info a)])
+    , subLibraries = ordNub [(dependencyName d, toS (unUnqualComponentName l)) | (_, ds) <- nodes, d <- ds, LSubLibName l <- NonEmptySet.toList (depLibraries d)]
     , modules = ordNub [dotted m | (a, _) <- nodes, m <- exposed a <> otherModules (info a)]
     , sourceDirs = ordNub (map tidy (defaultDir <> [getSymbolicPath d | (a, _) <- nodes, d <- hsSourceDirs (info a)]))
     , aliases = ordNub [(dotted original, dotted new) | (a, _) <- nodes, (original, new) <- renamed a <> concatMap mixinRenamings (mixins (info a))]

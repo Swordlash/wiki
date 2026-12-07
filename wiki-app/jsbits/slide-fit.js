@@ -211,13 +211,16 @@ function wiki_slides_follow(root) {
   const shownNow = () => root.getClientRects().length > 0 && getComputedStyle(root).visibility === "visible";
   let followed = wantedNow();
   let shown = shownNow();
+  // Whether the card was brought into view: not when it is not drawn yet,
+  // or not shown yet (a render that changes the number in one step and the
+  // card's class in a later one).
   const bringIntoView = () => {
     const number = root.dataset.cursorSlide ?? "";
-    if (number === "") return;
+    if (number === "") return false;
     // The deck's own cards, the element's children: a slide's own HTML may
     // hold an element of that class.
     const card = [...root.children].find((child) => child.classList.contains("slide-frame") && child.dataset.slide === number);
-    if (!card || getComputedStyle(card).visibility !== "visible") return;
+    if (!card || getComputedStyle(card).visibility !== "visible") return false;
     if (wikiFitScaled.has(root)) wikiFitScale(root);
     // The element the cards scroll in (the editor's pane beside the text),
     // whether or not it has anything to scroll now; with none, the window
@@ -230,18 +233,33 @@ function wiki_slides_follow(root) {
     else card.scrollIntoView({ block: "start" });
     // For the browser tests: told of each scroll, with the card's number.
     globalThis.wikiSlidesFollowed?.(Number(number));
+    return true;
   };
+  // What is wanted taken as followed while the cards are not shown, and
+  // when its card has been brought into view while they are: a card not
+  // drawn yet is brought into view at the next change of the cards.
   const look = () => {
     if (!root.isConnected) return;
-    const now = shownNow();
     const wanted = wantedNow();
-    if (now && (!shown || wanted !== followed)) bringIntoView();
-    shown = now;
-    followed = wanted;
+    if (!shownNow()) {
+      shown = false;
+      followed = wanted;
+      return;
+    }
+    if (shown && wanted === followed) return;
+    if (bringIntoView()) {
+      shown = true;
+      followed = wanted;
+    }
   };
   const slides = new MutationObserver(look);
   slides.observe(root, { subtree: true, attributes: true, attributeFilter: ["class", "data-cursor-slide", "data-cursor-shows"] });
-  const inPage = new IntersectionObserver(look, { root: document.body });
+  // A callback late enough to tell both a hiding and a showing again: the
+  // hiding counts, so that the showing brings the card into view.
+  const inPage = new IntersectionObserver((entries) => {
+    if (entries.some((entry) => !entry.isIntersecting)) shown = false;
+    look();
+  }, { root: document.body });
   inPage.observe(root);
   wikiSlideFollows.set(id, () => {
     slides.disconnect();

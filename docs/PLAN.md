@@ -3846,18 +3846,18 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   with the whole deck shown nothing scrolls to the caret's slide. The
   last three go with WP5.145, which replaces the window's own scroll
   with the rule for both previews.
-- **The nightly's search of machines found a fault in the deck
-  viewer's (2026-12-06, run 47633316979, seed 1400651191, after 91,689
-  cases).** `Wiki.App.View.DeckViewer.Machine`, "shows the answer to a
-  read made for its reading once everything has come back"
-  (`wiki-app/test/Test/Deck.hs:495`), shrunk to: reload, input, a page
-  made private, a sign-out, input, two renders each followed by a tell
-  and a fetch, the server reading the page for the second read, a save
-  of the page, the server reading the list, the answer delivered. The
-  next night's run on the same commit passed, so it is rare. Not yet
-  looked at: reproduce with the seed (`--match` that name, `--seed
-  1400651191`, the nightly's count of cases), find whether the machine
-  or the model is wrong, as for the budget's (#421).
+- **The deck viewer's machine gives a reading one watch and one read
+  (#427).** The nightly's search of machines found it (2026-12-06, run
+  47633316979, seed 1400651191): two changes of reading in a row queued
+  two tellings that the link was rendered, both arrived in the later
+  reading, each started a watch and so a read, and the viewer showed
+  whichever answered last. `WhenRendered` and `Rendered` carry the
+  generation they were asked in, and one from an earlier generation
+  starts nothing; the property has the rule "has one read out at a time
+  for a reading", and the nightly's case is kept as an example. Not
+  established: whether the real component's loop ever lets the faulty
+  order happen. The model's server was right: the read is two requests
+  (`getPage`, then `listPages`), and a save can fall between them.
 - **Merged by the owner on 2026-12-03 and 2026-12-04, while the
   session was out of its limit of use, with review rounds not clean;
   what each leaves.** *#416, the bootstrap and the local deploy say why

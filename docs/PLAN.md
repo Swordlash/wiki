@@ -3522,8 +3522,11 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   one: the preview keeps the cursor's slide in sight, in the editor's
   pane and in the detached window, through one mechanism. It scrolls
   when the number of the cursor's slide changes, when what is shown
-  changes between the whole deck and one slide, and when the pane
-  comes to be shown with a scroll still owed; the card's top goes to
+  changes between the whole deck and one slide, and every time the
+  preview comes to be shown (changed 2026-12-07 after #428's first
+  review, from "with a scroll still owed": while the preview is not
+  shown nothing is scrolled and nothing is remembered, so no order of
+  moves made while it was hidden can lose the scroll); the card's top goes to
   the top of the view where the content is long enough to allow it,
   and as near as the scroll can go otherwise (no room is added after
   the last card). The preview works out the cursor's slide itself from

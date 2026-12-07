@@ -473,6 +473,7 @@ test-suite wiki-app-test
         case-insensitive,
         containers,
         directory,
+        filepath,
         hspec >= 2,
         http-media,
         http-types,

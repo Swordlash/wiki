@@ -73,6 +73,7 @@ import Data.Char (isAsciiUpper)
 import Data.Text qualified as T
 import Protolude
 import System.Directory (doesDirectoryExist, listDirectory)
+import System.FilePath (normalise, (</>))
 import Test.Cabal (Component (..), Kind (..), components, dependsOf, isLibrary, packagesOf, parsePackage, projectPackages, readPackage, root, treeCount)
 import Test.Hspec
 
@@ -161,9 +162,11 @@ forbidden name = filter (not . allowed)
         | name == "Wiki.App.Plugin.Registry" -> True
         | otherwise -> not (isPlugin imported)
 
--- | The imports of a source: for each line that starts with the word
--- @import@, the module's name (@Right@), or the line's number and text
--- (@Left@) when the check cannot read the name. After @import@ and an
+-- | The imports of a source: for each line whose first word, after any
+-- spaces, is @import@ or starts with @import@ and a character that cannot
+-- go on a name (@import{- x -}@), the module's name (@Right@), or the
+-- line's number and text (@Left@) when the check cannot read the name.
+-- The lines are found loosely and read strictly. After @import@ and an
 -- optional @qualified@, the next word must be a module's name
 -- ('isModuleName'). Anything else there (a comment, a package's name in
 -- quotes, a pragma, the name on the next line) is an import this check
@@ -174,10 +177,11 @@ importsOf :: Text -> [Either (Int, Text) Text]
 importsOf source =
   [ maybe (Left (number, line)) Right (moduleOf (T.words rest))
   | (number, line) <- zip [1 ..] (T.lines source)
-  , Just rest <- [T.stripPrefix "import" line]
-  , maybe True (isSpace . fst) (T.uncons rest)
+  , Just rest <- [T.stripPrefix "import" (T.stripStart line)]
+  , maybe True (not . identifier . fst) (T.uncons rest)
   ]
   where
+    identifier c = isAlphaNum c || c `elem` ['_', '\'']
     moduleOf = \case
       "qualified" : name : _ | isModuleName name -> Just name
       name : _ | isModuleName name -> Just name
@@ -194,18 +198,21 @@ isModuleName = all part . T.splitOn "."
 
 -- | Every Haskell source under a directory of sources (@src@), given by
 -- the module names it holds (@["Wiki"]@, or @[]@ for all of it), with its
--- module's name and its path.
+-- module's name and its path. Only a directory and a file whose name can
+-- be part of a module's name are read, as Cabal finds a module: the
+-- package's directory, a library's default source directory, holds
+-- @test/@ and @dist-newstyle/@, which hold none of the library's modules.
 modulesUnder :: FilePath -> [Text] -> IO [(Text, FilePath)]
 modulesUnder dir0 parts = do
-  let dir = toS (T.intercalate "/" (toS dir0 : parts))
+  let dir = normalise (foldl (</>) dir0 (map toS parts))
   entries <- sort <$> listDirectory dir
   fmap concat . for entries $ \entry -> do
-    let path = dir <> "/" <> entry
+    let path = dir </> entry
     isDir <- doesDirectoryExist path
     case T.stripSuffix ".hs" (toS entry) of
-      _ | isDir -> modulesUnder dir0 (parts <> [toS entry])
-      Just name -> pure [(T.intercalate "." (parts <> [name]), path)]
-      Nothing -> pure []
+      _ | isDir -> if isModuleName (toS entry) then modulesUnder dir0 (parts <> [toS entry]) else pure []
+      Just name | isModuleName name -> pure [(T.intercalate "." (parts <> [name]), path)]
+      _ -> pure []
 
 -- | Whether a package is a plugin package: @wiki-plugin-\<name\>@, but
 -- the interface's.
@@ -274,15 +281,21 @@ dependencyBreaks locals package = filter breaks
 
 -- | The library modules of the interface's package or of a plugin
 -- package: each module its libraries list, and each source under their
--- source directories, with its path. A source directory two libraries
--- share is read once. A module outside the package's namespace fails the
--- test, naming its library.
+-- source directories (the package's directory when a library gives none),
+-- with its path. A source directory two libraries share is read once:
+-- "Test.Cabal" spells each directory one way. A module outside the
+-- package's namespace fails the test, naming its library, and so does a
+-- module the library lists whose source the scan did not find (its
+-- imports would not be read).
 packageModules :: Text -> IO [(Text, FilePath)]
 packageModules package = do
   description <- readPackage package
   files <- fmap concat . for (filter (\c -> isLibrary c.kind) (components description)) $ \library -> do
-    files <- concat <$> for library.sourceDirs (\dir -> modulesUnder (root <> "/" <> toS package <> "/" <> dir) [])
+    files <- concat <$> for library.sourceDirs (\dir -> modulesUnder (root </> toS package </> dir) [])
     (package, library.name, outsideNamespace package (ordNub (library.modules <> map fst files))) `shouldBe` (package, library.name, [])
+    let reexported = map snd library.aliases
+        unfound = [m | m <- library.modules, m `notElem` reexported, m `notElem` map fst files]
+    (package, library.name, unfound) `shouldBe` (package, library.name, [])
     pure files
   pure (ordNub files)
 
@@ -337,6 +350,14 @@ spec = describe "the plugins' imports" $ do
                  , Left (8, "import qualified {- x -} Wiki.App.Other")
                  , Left (9, "import Wiki.App.Route(Route)")
                  ]
+    -- The case of the fourth review of #426: a comment right after the
+    -- word, with no space, hid the line from the check.
+    importsOf "module A where\n\nimport{- x -} Wiki.Plugin.Internal.Ref\n  import{-x-}Wiki.Plugin.Internal.Link\n  import Data.Text\nimportSummary :: [Text]\nimport_x = 1\nimport'd = 2\nimport\"wiki-app\" Wiki.App.Route\n"
+      `shouldBe` [ Left (3, "import{- x -} Wiki.Plugin.Internal.Ref")
+                 , Left (4, "  import{-x-}Wiki.Plugin.Internal.Link")
+                 , Right "Data.Text"
+                 , Left (9, "import\"wiki-app\" Wiki.App.Route")
+                 ]
     map isModuleName ["Wiki.Plugin", "A", "Data.Char'", "Wiki.App_X.Y2", "{-", "wiki.App", "Wiki..App", "Wiki.", "\"text\"", "Wiki.App.Route(Route)"]
       `shouldBe` [True, True, True, True, False, False, False, False, False, False]
 
@@ -364,6 +385,19 @@ spec = describe "the plugins' imports" $ do
     legacyToolsOf (components description) `shouldBe` [("", ["wiki-server", "happy"])]
     dependsOf description `shouldBe` ["wiki-smoke"]
     parsePackage ("cabal-version: 3.0" <> BS.drop (BS.length "cabal-version: 2.4") cabal) `shouldSatisfy` isLeft
+
+  it "take a library's source directories as Cabal does: the package's directory by default, each spelt one way" $ do
+    let cabal =
+          "cabal-version: 3.0\nname: wiki-plugin-x\nversion: 0.1\n\nlibrary\n  exposed-modules: Wiki.Plugin.X\n\nlibrary a\n  hs-source-dirs: ./src/\n\nlibrary b\n  hs-source-dirs: src, src/, ./lib\n\nlibrary c\n  if !arch(wasm32)\n    hs-source-dirs: native\n"
+    description <- either panic pure (parsePackage cabal)
+    [(c.name, c.sourceDirs) | c <- components description] `shouldBe` [("", ["."]), ("a", ["src"]), ("b", ["src", "lib"]), ("c", [".", "native"])]
+    -- The scan of a directory reads only what can hold a module: in the
+    -- package's directory, neither src/ nor test/. Two spellings of one
+    -- directory give the same paths.
+    modulesUnder (root </> "wiki-plugin-budget") [] `shouldReturn` []
+    budget <- modulesUnder (root </> "wiki-plugin-budget" </> "src") []
+    budget `shouldSatisfy` elem "Wiki.Plugin.Budget.Machine" . map fst
+    modulesUnder (root </> "wiki-plugin-budget" </> "./src/") [] `shouldReturn` budget
 
   it "read cabal.project's packages past a comment inside the list" $
     packagesOf "-- The packages.\npackages:\n  wiki-core\n-- a comment at the margin\n  wiki-plugin-api\n    -- an indented comment\n  wiki-app\n\njobs: $ncpus\n\npackage wiki-core\n  optimization: False\n"

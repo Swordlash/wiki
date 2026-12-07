@@ -50,6 +50,7 @@ import Distribution.Types.UnqualComponentName (unUnqualComponentName)
 import Distribution.Utils.Path (getSymbolicPath)
 import Protolude
 import System.Directory (doesFileExist, listDirectory)
+import System.FilePath (dropTrailingPathSeparator, normalise)
 
 -- | The repository's root, from the package's directory, where the suite
 -- runs.
@@ -117,6 +118,10 @@ data Component = Component
   , depends :: [Text]
   , modules :: [Text]
   , sourceDirs :: [FilePath]
+  -- ^ The directories Cabal looks for the component's modules in,
+  -- relative to the package's directory, each spelt one way (@./src/@ is
+  -- @src@): @.@, the package's directory, when the component gives none
+  -- outside its conditions.
   , aliases :: [(Text, Text)]
   -- ^ Each module the component reaches under another name, as the
   -- original module and the name: a library's re-export
@@ -165,12 +170,20 @@ component kind name exposed renamed info tree =
     , name
     , depends = ordNub ([dependencyName d | (_, ds) <- nodes, d <- ds] <> [t | (a, _) <- nodes, t <- toolsOf (info a)])
     , modules = ordNub [dotted m | (a, _) <- nodes, m <- exposed a <> otherModules (info a)]
-    , sourceDirs = ordNub [getSymbolicPath d | (a, _) <- nodes, d <- hsSourceDirs (info a)]
+    , sourceDirs = ordNub (map tidy (defaultDir <> [getSymbolicPath d | (a, _) <- nodes, d <- hsSourceDirs (info a)]))
     , aliases = ordNub [(dotted original, dotted new) | (a, _) <- nodes, (original, new) <- renamed a <> concatMap mixinRenamings (mixins (info a))]
     , legacyTools = ordNub [toS program | (a, _) <- nodes, LegacyExeDependency program _ <- buildTools (info a)]
     }
   where
     nodes = nodesWith tree
+    -- Cabal looks for the modules in the package's directory when no
+    -- hs-source-dirs is given. Without one outside the conditions, some
+    -- choice of the conditions may give none, so the package's directory
+    -- is taken too.
+    defaultDir = ["." | null (hsSourceDirs (info (condTreeData tree)))]
+    -- One spelling of a directory, relative to the package's directory:
+    -- @./src/@ is @src@, so that two libraries over one directory share it.
+    tidy = dropTrailingPathSeparator . normalise
     dotted = T.intercalate "." . map toS . ModuleName.components
 
 -- | How many components the package has, as Cabal's own traversal of

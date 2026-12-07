@@ -91,7 +91,7 @@ COPY wiki-server/wiki-server.cabal wiki-server/
 # The smoke suites are not built here, but cabal.project lists the package,
 # and cabal reads every package the project lists.
 COPY wiki-smoke/wiki-smoke.cabal wiki-smoke/
-ARG LIBRARIES="wiki-core:lib:wiki-core wiki-plugin-budget:lib:wiki-plugin-budget wiki-api:lib:wiki-api wiki-plugin-api:lib:wiki-plugin-api wiki-app:lib:wiki-app"
+ARG LIBRARIES="wiki-core:lib:wiki-core wiki-plugin-budget:lib:wiki-plugin-budget wiki-api:lib:wiki-api wiki-plugin-api:lib:wiki-plugin-api wiki-plugin-api:lib:host wiki-app:lib:wiki-app"
 RUN --mount=type=cache,id=wiki-dist-newstyle,target=/src/dist-newstyle,sharing=locked \
     cabal update \
  && cabal build --only-dependencies --builddir=dist-newstyle/native \

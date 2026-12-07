@@ -8,7 +8,8 @@
 -- capabilities made for one plugin (today's shape, which no other plugin
 -- is to come to depend on), and @Wiki.Plugin.Internal.*@, the host's half
 -- of the interface (a reference to a page, an open chat, the making of a
--- link), whose constructors no plugin may use. These names are the
+-- link), whose constructors no plugin may use. Those are in the
+-- sub-library @wiki-plugin-api:host@ ('hostLibrary'). These names are the
 -- interface's, so no plugin may be named @Capability@ or @Internal@.
 --
 -- A plugin's code is in a package of its own, @wiki-plugin-\<name\>@
@@ -32,7 +33,8 @@
 -- * Who may depend on whom ('dependencyBreaks'), from the dependencies of
 --   every component under every condition, @build-tool-depends@ included:
 --   a plugin package depends, of the repository's packages, on wiki-core,
---   the interface's package and itself alone; the interface's package on
+--   the interface's package and itself alone, and not on the interface's
+--   host library ('hostBreaks'); the interface's package on
 --   wiki-core, wiki-api and itself alone; of the other packages only
 --   wiki-app depends on a plugin package (wiki-server reaches the plugins
 --   through wiki-app). A module can be imported only from a package
@@ -66,6 +68,12 @@
 -- as fourmolu writes them: one import a line, starting with @import@ and
 -- the module's name ('importsOf'). An import line the check cannot read
 -- fails the test, with its file and line.
+--
+-- For a plugin package the compiler keeps @Wiki.Plugin.Internal.*@ out:
+-- the package does not list the host library, so GHC hides its modules.
+-- The scan of the imports is still needed for the plugins inside wiki-app,
+-- which share wiki-app's dependencies, until they move to packages of
+-- their own.
 module Test.PluginImports (spec) where
 
 import Data.ByteString qualified as BS
@@ -86,6 +94,13 @@ sources = "src"
 -- package's does, and it is not one.
 interfacePackage :: Text
 interfacePackage = "wiki-plugin-api"
+
+-- | The interface's sub-library that holds the host's half of the
+-- interface, @Wiki.Plugin.Internal.*@: @wiki-plugin-api:host@. wiki-app
+-- lists it; a plugin package does not ('hostBreaks'), so GHC hides those
+-- modules from a plugin's code.
+hostLibrary :: Text
+hostLibrary = "host"
 
 -- | The names under @Wiki.Plugin@ that are the interface's, not a
 -- plugin's: @Wiki.Plugin.Capability.*@ and @Wiki.Plugin.Internal.*@.
@@ -279,6 +294,16 @@ dependencyBreaks locals package = filter breaks
       | package == "wiki-app" = False
       | otherwise = isPluginPackage d
 
+-- | The components of a package that depend on the interface's host
+-- library ('hostLibrary'), by name (@""@ for the main library), when the
+-- package is a plugin package: each is refused. Cabal's parser reads
+-- @wiki-plugin-api:host@ and @wiki-plugin-api:{wiki-plugin-api, host}@
+-- alike ("Test.Cabal"'s @subLibraries@).
+hostBreaks :: Text -> [Component] -> [Text]
+hostBreaks package cs
+  | isPluginPackage package = [c.name | c <- cs, (interfacePackage, hostLibrary) `elem` c.subLibraries]
+  | otherwise = []
+
 -- | The library modules of the interface's package or of a plugin
 -- package: each module its libraries list, and each source under their
 -- source directories (the package's directory when a library gives none),
@@ -376,6 +401,20 @@ spec = describe "the plugins' imports" $ do
     sort depends `shouldBe` sort ["base", "text", "wiki-core", "wiki-api", "wiki-server", "wiki-plugin-z", "hspec", "wiki-plugin-x", "wiki-app", "wiki-plugin-y", "wiki-smoke"]
     let locals = ["wiki-api", "wiki-app", "wiki-core", "wiki-server", "wiki-smoke", "wiki-plugin-x", "wiki-plugin-y", "wiki-plugin-z"]
     sort (dependencyBreaks locals "wiki-plugin-x" depends) `shouldBe` ["wiki-api", "wiki-app", "wiki-plugin-y", "wiki-plugin-z", "wiki-server", "wiki-smoke"]
+
+  it "refuse a plugin package the interface's host library, in either spelling and in any component" $ do
+    let cabal =
+          "cabal-version: 3.0\nname: wiki-plugin-x\nversion: 0.1\n\nlibrary\n  exposed-modules: Wiki.Plugin.X\n  build-depends: base, wiki-plugin-api:host\n\nlibrary inner\n  build-depends: wiki-plugin-api, wiki-app:contract\n\ntest-suite t\n  type: exitcode-stdio-1.0\n  main-is: T.hs\n  if !arch(wasm32)\n    build-depends: wiki-plugin-api:{wiki-plugin-api, host}\n"
+    description <- either panic pure (parsePackage cabal)
+    let visited = components description
+    [(c.name, c.subLibraries) | c <- visited]
+      `shouldBe` [("", [("wiki-plugin-api", "host")]), ("inner", [("wiki-app", "contract")]), ("t", [("wiki-plugin-api", "host")])]
+    hostBreaks "wiki-plugin-x" visited `shouldBe` ["", "t"]
+    -- The interface's main library alone, or another package's
+    -- sub-library, passes; so does the host library in a package that is
+    -- not a plugin's.
+    hostBreaks "wiki-plugin-x" [c | c <- visited, c.name == "inner"] `shouldBe` []
+    hostBreaks "wiki-app" visited `shouldBe` []
 
   it "refuse the legacy build-tools field, and read no package from it" $ do
     -- Cabal reads the field up to cabal-version 2.4 and refuses it from
@@ -503,5 +542,11 @@ spec = describe "the plugins' imports" $ do
       (package, misnamed package) `shouldBe` (package, False)
       legacy <- legacyToolsOf . components <$> readPackage package
       (package, legacy) `shouldBe` (package, [])
+      host <- hostBreaks package . components <$> readPackage package
+      (package, host) `shouldBe` (package, [])
       when (isPluginPackage package || package == interfacePackage) $
         (package, depends) `shouldSatisfy` (elem "wiki-core" . snd)
+    -- wiki-app's library lists the host library: the reading of
+    -- sub-libraries finds it where it is.
+    app <- components <$> readPackage "wiki-app"
+    [c.name | c <- app, (interfacePackage, hostLibrary) `elem` c.subLibraries] `shouldSatisfy` elem ""

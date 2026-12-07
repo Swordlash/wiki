@@ -274,6 +274,7 @@ library
       wiki-api,
       wiki-core,
       wiki-plugin-api,
+      wiki-plugin-api:host,
       wiki-plugin-budget
 
   -- The views are written as HTML through haskell-halogen-th's hh quoter.
@@ -499,6 +500,7 @@ test-suite wiki-app-test
         wiki-app:contract,
         wiki-core,
         wiki-plugin-api,
+        wiki-plugin-api:host,
         wiki-plugin-budget
 
 -- The islands in headless Chromium, with the page's islands.js and
@@ -598,6 +600,7 @@ test-suite wiki-app-browser-test
       wiki-app,
       wiki-core,
       wiki-plugin-api,
+      wiki-plugin-api:host,
       wiki-plugin-budget
 
   if arch(wasm32) && !flag(interactive)

@@ -2,8 +2,10 @@
 -- @OwnPages@): where the page is, so that the host can read it and link to
 -- it. Only the host makes one, in "Wiki.App.Plugin.Host", from a list of
 -- the pages of a kind the plugin brings. A plugin cannot import this
--- module ("Test.PluginImports"), so it cannot make a reference to a page
--- it was not handed, and read that page.
+-- module, so it cannot make a reference to a page it was not handed, and
+-- read that page. The module is in the host's library,
+-- wiki-plugin-api:host, which a plugin package does not list; for the
+-- plugins still inside wiki-app, "Test.PluginImports" refuses the import.
 module Wiki.Plugin.Internal.Ref
   ( PageRef (..)
   )

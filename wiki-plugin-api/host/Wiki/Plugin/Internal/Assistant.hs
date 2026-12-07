@@ -6,9 +6,10 @@
 -- package, because the capability names them, and the capability cannot
 -- import the application.
 --
--- A plugin does not import this module ("Test.PluginImports"): a 'Talk'
--- holds the browser's callback and the chat's number, which only the host
--- may make.
+-- A plugin does not import this module: a 'Talk' holds the browser's
+-- callback and the chat's number, which only the host may make. The
+-- module is in the host's library, wiki-plugin-api:host, which a plugin
+-- package does not list ("Test.PluginImports").
 module Wiki.Plugin.Internal.Assistant
   ( Talk (..)
   , Opening (..)

@@ -14,3 +14,7 @@ title: The preview of a presentation follows the cursor from slide to slide
   as it can. Before, the preview beside the slides could stay scrolled as
   far down as the notes of the slide before, showing only the foot of the
   new slide, and the whole deck did not follow the cursor at all.
+- In a presentation edited slide by slide, Undo Selection (Ctrl+U) after
+  an arrow key and a quick click in a slide's text first takes the cursor
+  back to where the arrow key left it, then to where it was before.
+  Before, it went back past both at once.

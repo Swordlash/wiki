@@ -301,6 +301,32 @@ function wiki_test_cm_double_click(selector, word) {
   return true;
 }
 
+// A key pressed in the text of the row at an index, then at once a click
+// of the mouse at position `at` of the row's text, in one call: the two
+// come within CodeMirror's history's grouping delay (500 ms) however busy
+// the machine is, which the driver's keyboard and pointer, one round trip
+// each, cannot promise. The key is a keydown of `key` on the row's text,
+// which has the focus; the click is a press and a release at the left of
+// the character at `at`. Where the row's cursor is after the key and
+// after the click, as JSON [head, head] (UTF-16 units: the tests use
+// ASCII); [] without the row or when `at` is not in sight.
+function wiki_test_slide_row_key_then_click(index, key, at) {
+  const view = wikiTestSlideRow(index)?.view;
+  const box = view?.coordsAtPos(at);
+  if (!box) return "[]";
+  const x = box.left + 1;
+  const y = (box.top + box.bottom) / 2;
+  const target = document.elementFromPoint(x, y);
+  if (!target || !view.contentDOM.contains(target)) return "[]";
+  view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key, code: key, bubbles: true, cancelable: true, composed: true }));
+  const afterKey = view.state.selection.main.head;
+  const init = (buttons) => ({ bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, button: 0, buttons, detail: 1 });
+  target.dispatchEvent(new MouseEvent("mousedown", init(1)));
+  target.dispatchEvent(new MouseEvent("mouseup", init(0)));
+  target.dispatchEvent(new MouseEvent("click", init(0)));
+  return JSON.stringify([afterKey, view.state.selection.main.head]);
+}
+
 // What the slide mode must always hold, checked in the page once it is
 // quiet: "" when it holds, else what does not. The rows' ranges tile the
 // master's text with a line break between each two; every open row's

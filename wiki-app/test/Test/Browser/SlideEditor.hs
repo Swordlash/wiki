@@ -60,7 +60,9 @@ $( browserJS
      , ("js_cm_drag", "wiki_test_cm_drag", Safe, [t|JSText -> Int -> Int -> Int -> IO JSText|])
      , ("js_cm_double_click", "wiki_test_cm_double_click", Safe, [t|JSText -> JSText -> IO Bool|])
      , ("js_preview_to_end", "wiki_test_preview_to_end", Safe, [t|IO Double|])
-     , ("js_preview_pane", "wiki_test_preview_pane", Safe, [t|Int -> IO JSText|])     , ("js_drop_filePromise", "wiki_test_drop_file", Safe, [t|JSText -> JSText -> JSText -> JSText -> IO (Promise ())|])
+     , ("js_preview_pane", "wiki_test_preview_pane", Safe, [t|Int -> IO JSText|])
+     , ("js_row_key_then_click", "wiki_test_slide_row_key_then_click", Safe, [t|Int -> JSText -> Int -> IO JSText|])
+     , ("js_drop_filePromise", "wiki_test_drop_file", Safe, [t|JSText -> JSText -> JSText -> JSText -> IO (Promise ())|])
      , ("js_pastePromise", "wiki_test_paste", Safe, [t|JSText -> JSText -> JSText -> JSText -> JSText -> IO (Promise Bool)|])
      , ("js_row_text", "wiki_test_slide_row_text", Safe, [t|Int -> IO JSText|])
      , ("js_row_completion_ready", "wiki_test_slide_row_completion_ready", Safe, [t|Int -> IO Bool|])
@@ -1444,6 +1446,30 @@ spec m = readsOnce Idle $ do
     pane.shown `shouldBe` [1, 2, 3, 4, 5]
     pane.top `shouldSatisfy` (\t -> t >= -1 && t <= 1)
 
+  -- The history of selections that Undo Selection (Ctrl+U) walks back is
+  -- the hidden editor's, which groups two moves of the cursor made within
+  -- half a second when they are marked alike. A row marked its clicks as
+  -- arrow keys are marked, so an arrow key and a click right after it were
+  -- one move to undo, and Undo Selection went back past the arrow key's
+  -- move. The key and the click are made in one call, so that they come
+  -- within the half second however busy the machine is.
+  it "undoes the selection of a click in a row's text, and then of an arrow key just before it, one at a time" $ runPage $ do
+    (ui, _) <- openDeck deck
+    rowHeader ui "Two" >>= click
+    waitQuiet
+    middle <- rowMiddle 2
+    rowContent ui "Two" >>= click
+    rowCaret 2 `shouldReturn` Caret {focus = True, head = middle, faults = []}
+    -- The click goes to "##| Two", away from where the arrow key leaves
+    -- the cursor.
+    let clicked = 2
+    middle - 1 `shouldNotBe` clicked
+    rowKeyThenClick 2 "ArrowLeft" clicked `shouldReturn` [middle - 1, clicked]
+    press "Control+u"
+    rowCaret 2 `shouldReturn` Caret {focus = True, head = middle - 1, faults = []}
+    press "Control+u"
+    rowCaret 2 `shouldReturn` Caret {focus = True, head = middle, faults = []}
+
   -- The editor's search over the whole text (WP5.103b), slide by slide.
   it "searches the whole presentation from a row with Ctrl+F: the closed rows' headers count their matches, Enter opens the closed row of the next with it selected and in sight, the rows open before stay open, and Escape gives the focus to the match, past an emoji" $ runPage $ do
     (ui, _) <- openDeck searchDeck
@@ -2641,6 +2667,15 @@ data Pane = Pane {shown :: [Int], top :: Double, past :: Double, margin :: Doubl
 
 instance FromJSON Pane where
   parseJSON = withObject "Pane" $ \o -> Pane <$> o .: "shown" <*> o .: "top" <*> o .: "past" <*> o .: "margin" <*> o .: "gutter" <*> o .: "height" <*> o .: "end"
+
+-- | A key pressed in the row at an index and at once a click at a position
+-- of its text (test-slides.js's wiki_test_slide_row_key_then_click), and
+-- where the row's cursor was after each: [] when there was no row or the
+-- position was not in sight.
+rowKeyThenClick :: Int -> Text -> Int -> PageM s [Int]
+rowKeyThenClick i key at = do
+  json <- perform (fromJSText <$> js_row_key_then_click i (toJSText key) at)
+  maybe (expectationFailure ("no heads: " <> toS json)) pure (decodeStrict (encodeUtf8 json))
 
 previewPane :: Int -> PageM s Pane
 previewPane slide = do

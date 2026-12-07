@@ -292,10 +292,10 @@ component =
         modify (\s -> s {owners = Map.delete f s.owners})
       -- The element the ref holds until this action ends is the viewer's,
       -- being removed: the link is watched in an action of its own.
-      M.WhenRendered -> Machine.Now $ do
+      M.WhenRendered g -> Machine.Now $ do
         channel <- Sync.sync (liftIO HS.create)
         void (Sync.subscribe channel.emitter)
-        Sync.sync (liftIO (HS.notify channel.listener (Happen M.Rendered)))
+        Sync.sync (liftIO (HS.notify channel.listener (Happen (M.Rendered g))))
 
     -- Which of the viewer's keys a keydown is: the arrows, Home and End,
     -- without a modifier. Any other key is left to the browser.

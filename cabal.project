@@ -46,6 +46,8 @@ package wiki-plugin-budget
   optimization: False
 package wiki-api
   optimization: False
+package wiki-plugin-api
+  optimization: False
 package wiki-app
   optimization: False
 package wiki-server

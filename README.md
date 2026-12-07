@@ -1988,7 +1988,7 @@ sh toolchain/deploy-local.sh --server --port 8080
 
 It builds the application as above and `wiki-server` natively with this
 repository's packages at `-O2` (`cabal-native-opt.project`, into
-`dist-newstyle/native-opt`; the first time compiles only those five packages, the
+`dist-newstyle/native-opt`; the first time compiles only those six packages, the
 dependencies come from the cabal store), and installs into the deployment's
 directory. Before the build, `toolchain/check-semaphore.sh` checks that GHC can
 open a build semaphore made the way cabal makes one (on some machines it cannot),
@@ -4433,6 +4433,7 @@ To run CI on a machine of your own (x86_64 Linux, Debian or Ubuntu):
 | [wiki-core/](wiki-core/) | `wiki-core` | The domain: types, Markdown rendering, permission rules. Native and wasm. |
 | [wiki-plugin-budget/](wiki-plugin-budget/) | `wiki-plugin-budget` | The plugin "budget" without its surface: a budget's written format, its amounts and sums, and the machine of a sheet's reads and writes, over `wiki-core` alone. `wiki-plugin-budget-test` runs natively and on wasm, `wiki-plugin-budget-machine-test` (the machine's properties) natively. The sheet's surface is still in `wiki-app`. |
 | [wiki-api/](wiki-api/) | `wiki-api` | Request and response types (aeson), shared by the client and the server. |
+| [wiki-plugin-api/](wiki-plugin-api/) | `wiki-plugin-api` | The plugins' interface, over `wiki-core` and `wiki-api` alone: `Wiki.Plugin`, which a plugin imports (what a plugin is, its contributions, the capabilities it may ask of the host, the links it draws), the capabilities made for one plugin (`Wiki.Plugin.Capability.*`), and the host's half (`Wiki.Plugin.Internal.*`: a reference to a page, an open chat), which only the host imports. The host and the registry stay in `wiki-app`. |
 | [wiki-app/](wiki-app/) | `wiki-app` | The Halogen application: `wiki-app` (the wasm program) and `wiki-app-prerender` (native: writes the page with the application already rendered into it). |
 | [wiki-server/](wiki-server/) | `wiki-server` | The server, native only: servant over PostgreSQL or SQLite (Beam), rendering each page per request, with pandoc for the exports. |
 | [wiki-smoke/](wiki-smoke/) | `wiki-smoke` | The smoke suites in Haskell, native only: the built page driven in headless Chromium through haskell-halogen-playwright, which waits on the page's program. `wiki-smoke-screenshots` takes the README's screenshots; `wiki-smoke-waits` checks that the waits hold on the wiki; `wiki-smoke-demo` is the demo's smoke test, `wiki-smoke-passkeys` the vault's passkeys and the assistant's keys in it, with real passkeys against a real wiki-server, and `wiki-smoke-server` the server's smoke test, with the encrypted spaces' walk and their canary (`npm run smoke-test` runs the three), the demo's and the server's also run weekly with the processor four times slower. |

@@ -309,8 +309,10 @@ spec = describe "Wiki.App.View.SecretField" $ do
           committedShows view field "  my-model " "my-model"
 
     -- Codex's first round on #420: a listed model typed in the panel's
-    -- field stayed in it, and was still shown under the next provider.
-    it "shows a listed model typed in the editor's panel, as the settings do, and only under its provider" $
+    -- field is chosen, and the field shows nothing for a listed model. The
+    -- field rendered the empty text before and after, so Halogen wrote
+    -- nothing, and the typed id stayed, under the next provider too.
+    it "chooses a listed model typed in the editor's panel, and empties the field" $
       withAssistant $ \run can -> do
         let editing = Editing {title = "A page", body = "Some text.", selection = Nothing, pending = 0, decisions = mempty, encrypted = False, document = Nothing}
             field = ".assistant-model-other"
@@ -325,10 +327,10 @@ spec = describe "Wiki.App.View.SecretField" $ do
           settle view
           fieldText view field `shouldReturn` Just (ScalarText "")
           -- Another listed model typed there is the one used, and the field
-          -- shows it, as the assistant's settings do.
-          committedShows view field "claude-haiku-5-5" "claude-haiku-5-5"
+          -- is empty at once.
+          committedShows view field "claude-haiku-5-5" ""
           textOf view ".assistant-using" >>= (`shouldSatisfy` T.isInfixOf "Haiku")
-          -- Another provider: the field shows what was typed for it, nothing.
+          -- Another provider: the field is still empty.
           tell view (Press "openai" True)
           settle view
           fieldText view field `shouldReturn` Just (ScalarText "")

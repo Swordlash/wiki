@@ -313,11 +313,10 @@ data Note = Made Text | NotMade Text Text
 working :: Stage -> Bool
 working = (`elem` [Waiting, Writing, Editing])
 
--- | The text of the field of another model's id: the model chosen, or,
--- while the model chosen is one of the list's, the text typed in the field
--- last for the provider, as the assistant's settings show it.
-otherModelText :: Map Provider Text -> Settings -> Text
-otherModelText typed s = if listed then Map.findWithDefault "" s.provider typed else chosen.text
+-- | The text of the field of another model's id: the model chosen, or
+-- nothing while the model chosen is one of the list's.
+otherModelText :: Settings -> Text
+otherModelText s = if listed then "" else chosen.text
   where
     ps = settingsOf s.provider s
     choices = modelChoices s.provider ps
@@ -384,9 +383,6 @@ data State m = State
   , modelField :: H.RefLabel
   -- ^ The field of another model's id, which 'TypedModel' writes when the
   -- text it renders stays as it was.
-  , typedModels :: Map Provider Text
-  -- ^ The text typed in the field of another model's id, for each
-  -- provider, which the field shows while a listed model is chosen.
   }
 
 data Action m
@@ -440,7 +436,6 @@ component =
               , ended = Nothing
               , field
               , modelField
-              , typedModels = mempty
               }
       , render
       , eval =
@@ -581,7 +576,7 @@ component =
                     </select>
                   </label>
                   {% if other %}
-                    <input type="text" class="assistant-model-other" spellcheck="false" aria-label="The model's id" placeholder="A model's id" value={{ otherModelText st.typedModels s }} disabled={{ st.talking }} onValueChange={{ TypedModel }} ref={{ st.modelField }}>
+                    <input type="text" class="assistant-model-other" spellcheck="false" aria-label="The model's id" placeholder="A model's id" value={{ otherModelText s }} disabled={{ st.talking }} onValueChange={{ TypedModel }} ref={{ st.modelField }}>
                   {% end %}
                   <label class="assistant-choice">
                     <span>Effort</span>
@@ -818,17 +813,16 @@ component =
       -- The field's text after the edit is worked out from the settings
       -- as the editor keeps them with this change, which come back as the
       -- input. A model left blank keeps the model chosen, and so does one
-      -- typed as the model chosen with spaces around it. Then the field's
-      -- rendered text stays as it was, and the render, whose value is the
-      -- one rendered last, does not write the field: the field is given
-      -- its text here.
+      -- typed as the model chosen with spaces around it; a listed model
+      -- typed there is chosen, and the field shows nothing for it, as
+      -- before. Then the field's rendered text stays as it was, and the
+      -- render, whose value is the one rendered last, does not write the
+      -- field: the field is given its text here.
       TypedModel m -> do
         st <- get
         for_ (rightToMaybe =<< st.input.settings) $ \s -> do
-          let typed = Map.insert s.provider m st.typedModels
-              kept = if T.null (T.strip m) then s else withModel s.provider m s
-          modify (\st' -> st' {typedModels = typed})
-          H.getRef st.modelField >>= traverse_ (H.liftEffect . keepFieldText (otherModelText st.typedModels s) (otherModelText typed kept))
+          let kept = if T.null (T.strip m) then s else withModel s.provider m s
+          H.getRef st.modelField >>= traverse_ (H.liftEffect . keepFieldText (otherModelText s) (otherModelText kept))
         unless (T.null (T.strip m)) $ changeSettings (\s -> withModel s.provider m s)
       ChooseEffort e -> modify (\st -> st {effortChoice = Just e})
       TryAgain p -> H.raise (Retry p)

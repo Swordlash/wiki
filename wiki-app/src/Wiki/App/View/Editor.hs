@@ -489,6 +489,14 @@ data Work = Work
   , shownTitle :: Text
   , shownBody :: Text
   -- ^ What the preview shows: the work as it was when the typing stopped.
+  , shownLine :: Int
+  -- ^ The cursor's line in 'shownBody', kept while the text typed is not
+  -- shown yet ('previewLine'). The cursor's own line is of the text typed:
+  -- a line break typed just before the next slide's heading puts the
+  -- cursor on the line that heading has in the text shown, and the
+  -- preview went to the next slide until the text caught up. Set by the
+  -- first change typed after the text shown was taken, from the cursor's
+  -- line before that change.
   , attachments :: [Attachment]
   , addresses :: Body.Addresses
   }
@@ -1097,6 +1105,25 @@ previewSlides st work
   | work.page.kind /= Kind.Presentation = Nothing
   | slidesShown st || st.oneSlide = Just Preview.CursorSlide
   | otherwise = Just Preview.WholeDeck
+
+-- | The cursor's line the preview is given with the text it shows, from
+-- the cursor's line now: the line itself while the text shown is the text
+-- typed, and the line kept with the text shown ('shownLine') while the
+-- text typed waits to be shown. The preview finds the cursor's slide in
+-- the text it is given, so the line must be of that text.
+previewLine :: Int -> Work -> Int
+previewLine cursor w
+  | w.body == w.shownBody = cursor
+  | otherwise = w.shownLine
+
+-- | The work about to take a change typed, with the cursor's line kept
+-- for the text shown ('shownLine') when that change is the first since
+-- the text shown was taken. The cursor has not moved for the change yet:
+-- CodeMirror tells the change before the cursor's new line.
+keepShownLine :: Int -> Work -> Work
+keepShownLine cursor w
+  | w.body == w.shownBody = w {shownLine = cursor}
+  | otherwise = w
 
 -- | The title a new slide gets, selected so that typing replaces it.
 newSlideTitle :: Text
@@ -1729,7 +1756,7 @@ component =
           Just
             [hh|
               <div class="editor-preview" aria-label="Preview">
-                {{ HH.slot "preview" () Preview.component Preview.Input {place = placeOf st.input work, title = work.shownTitle, body = work.shownBody, titled = True, slides = previewSlides st work, measureFits = True, cursorLine = st.cursorAt} FromPreview }}
+                {{ HH.slot "preview" () Preview.component Preview.Input {place = placeOf st.input work, title = work.shownTitle, body = work.shownBody, titled = True, slides = previewSlides st work, measureFits = True, cursorLine = previewLine st.cursorAt work} FromPreview }}
               </div>
             |]
       | otherwise = Nothing
@@ -2906,7 +2933,7 @@ component =
     edit :: (Work -> Work) -> H.HalogenM State Action Slots ViewOutput m ()
     edit f = do
       modify $ \st -> case st.loaded of
-        Ready w -> st {loaded = Ready (f w), edits = st.edits + 1, draftNews = NoNews}
+        Ready w -> st {loaded = Ready (f (keepShownLine st.cursorAt w)), edits = st.edits + 1, draftNews = NoNews}
         _ -> st
       syncGuard
       -- Typing has started, past the question about others editing.
@@ -3550,6 +3577,7 @@ workOf page addresses =
     , loadedBody = body
     , shownTitle = title
     , shownBody = body
+    , shownLine = 1
     , attachments = page.attachments
     , addresses
     }

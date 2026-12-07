@@ -58,6 +58,7 @@ import Wiki.App.View.Editor qualified as Editor
 import Wiki.Core.Draft (Draft)
 import Wiki.Core.Id (PageId, UserId (..))
 import Wiki.Core.Page (Page (..))
+import Wiki.Core.PageKind (PageKind (Presentation))
 import Wiki.Core.PageMatch (TitleHit, TitleQuery (..))
 import Wiki.Core.Slug (Slug, mkSlug)
 import Wiki.Core.Space (Space (id))
@@ -96,6 +97,56 @@ spec = describe "Wiki.App.View.Editor, mounted on the in-memory DOM" $ do
         advance clock Editor.previewDelay
         valueOf field `shouldReturn` original <> "QZ"
         textOf view ".editor-preview" >>= (`shouldSatisfy` T.isInfixOf "QZ")
+      Router.stop router
+
+  -- Round 1 of #428's review: the preview finds the cursor's slide in the
+  -- text it shows, which is the text typed as it was when the typing
+  -- paused. A line break typed just before the next slide's heading puts
+  -- the cursor on the line that heading still has in the text shown, and
+  -- the preview, given the cursor's line of the text typed, named the next
+  -- slide until the text caught up. (Seen failing so: "3", then "2".)
+  it "names the cursor's slide in the preview while a line break typed before the next slide's heading waits to be shown" $
+    withTestClock $ \clock -> do
+      wiki <- newMemWiki ((demoState demoNow) {current = Just (UserId "user-editor")})
+      let run :: MemWiki MemDOM a -> MemDOM a
+          run = runMemWiki wiki
+          idle = advance clock 0.001
+      (router, input) <- editorInput run
+      -- The blog's first post made a presentation.
+      _ <- runMemDOM . run $ do
+        blog <- either (panic . show) identity <$> getSpace (slugs ["blog"])
+        hello <- either (panic . show) identity <$> getPage blog.id (slugs ["hello-world"])
+        setPageKind hello.id Presentation
+      withView run Editor.component input $ \view -> do
+        settle view
+        field <- find view ".editor-text" >>= maybe (panic "the editor has no textarea") pure
+        host <- find view ".editor-cm" >>= maybe (panic "the editor has no element for CodeMirror") pure
+        -- Two slides after the title's, shown.
+        let original = "# Hello, world\n\n## One\n\nFirst.\n\n## Two\n\nSecond.\n"
+        typeIntoNode field original
+        idle
+        advance clock Editor.previewDelay
+        let cursorOn line = N.dispatch "wiki-cursor-line" (object ["detail" .= line]) host >> idle
+            named = find view ".editor-preview .slides-preview" >>= fmap join . traverse (N.attribute "data-cursor-slide")
+            -- The line, from 1, of the second slide's heading.
+            two = 1 + T.count "\n" (fst (T.breakOn "## Two" original))
+            (upTo, rest) = T.breakOn "## Two" original
+        -- The cursor on the blank line before the heading: the first
+        -- slide after the title's, the second of the deck.
+        cursorOn (two - 1)
+        named `shouldReturn` Just "2"
+        -- A line break typed there, the cursor on the new line, which is
+        -- the heading's line in the text shown.
+        typeIntoNode field (upTo <> "\n" <> rest)
+        idle
+        cursorOn two
+        named `shouldReturn` Just "2"
+        -- The text typed shown: the same slide.
+        advance clock Editor.previewDelay
+        named `shouldReturn` Just "2"
+        -- The cursor moved with nothing typed: at once.
+        cursorOn (two + 1)
+        named `shouldReturn` Just "3"
       Router.stop router
 
   it "looks up other spaces' pages one at a time: a question asked while a lookup is out is looked up once it answers" $

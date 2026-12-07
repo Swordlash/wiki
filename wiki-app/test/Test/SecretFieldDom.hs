@@ -334,6 +334,41 @@ spec = describe "Wiki.App.View.SecretField" $ do
           tell view (Press "openai" True)
           settle view
           fieldText view field `shouldReturn` Just (ScalarText "")
+
+    -- Codex's third round on #420: an id typed into the panel's field,
+    -- then a switch of provider the server refused and rolled back, both
+    -- providers on a listed model. The field rendered the empty text all
+    -- along, Halogen kept the element and the typed id in it, and leaving
+    -- the field saved that id as the restored provider's model.
+    it "keeps an id typed in the editor's panel out of the field after a switch of provider is rolled back" $
+      withAssistant $ \run can -> do
+        let editing = Editing {title = "A page", body = "Some text.", selection = Nothing, pending = 0, decisions = mempty, encrypted = False, document = Nothing}
+            given refused = AgentInput {user = Just alice, options = Nothing, refused, editing = Just editing, can}
+            field = ".assistant-model-other"
+        withView run AssistantAgent.component (given Nothing) $ \view -> do
+          settle view
+          tell view (Press "anthropic" True)
+          settle view
+          choices <- element view ".assistant-model-choice"
+          atomicModifyIORef' choices.props (\ps -> (Map.insert "value" (ScalarText "") ps, ()))
+          N.dispatch "change" (object []) choices
+          settle view
+          -- An id typed, not yet kept: the field has not been left.
+          typeInto view field "claude-draft"
+          settle view
+          -- Another provider, which the server refuses: the options are
+          -- the server's again, and Anthropic is the provider.
+          tell view (Press "openai" True)
+          settle view
+          setInput view (given (Just refusal))
+          settle view
+          textOf view ".assistant-using" >>= (`shouldSatisfy` T.isInfixOf "Claude")
+          fieldText view field `shouldReturn` Just (ScalarText "")
+          -- Leaving the field keeps nothing.
+          told <- length <$> outputs view
+          element view field >>= N.dispatch "change" (object [])
+          settle view
+          (length <$> outputs view) `shouldReturn` told
   where
     token selector = "[data-secret=token] " <> selector
     endpoint selector = "[data-secret=endpoint] " <> selector

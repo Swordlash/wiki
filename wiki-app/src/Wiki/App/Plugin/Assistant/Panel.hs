@@ -102,6 +102,7 @@ module Wiki.App.Plugin.Assistant.Panel
 where
 
 import Control.Monad.UUID (MonadUUID)
+import DOM.HTML.Indexed qualified as I
 import Data.Aeson (Value)
 import Data.Map.Strict qualified as Map
 import Data.Row (Empty)
@@ -110,7 +111,9 @@ import Data.Text qualified as T
 import Data.Time (NominalDiffTime, UTCTime, defaultTimeLocale, diffUTCTime, formatTime, getCurrentTime)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import Halogen qualified as H
+import Halogen.HTML qualified as HH
 import Halogen.HTML.Events qualified as HE
+import Halogen.HTML.Properties qualified as HP
 import Halogen.JSBits (JSText, fromJSText, inBrowser)
 import Halogen.JSBits.Fields (inlineJS)
 import Halogen.Subscription qualified as HS
@@ -143,6 +146,7 @@ import Wiki.Core.Assistant
   , modelChoices
   , modelLabel
   , pageCapOf
+  , providerKey
   , providerLabel
   , ready
   , serviceName
@@ -547,47 +551,66 @@ component =
                   onClick={{ const (ChooseMode md) }}
                 >{{ modeLabel md }}</button>
               |]
-         in Just
+            -- The field of another model's id is keyed by the provider: a
+            -- switch of provider, kept or rolled back, makes the field
+            -- again, so that what was typed for one provider is never in
+            -- the field of another. Its rendered text is often the empty
+            -- text under both, and Halogen would leave the typed text in a
+            -- field it kept.
+            otherField =
+              [hh|<input type="text" class="assistant-model-other" spellcheck="false" aria-label="The model's id" placeholder="A model's id" value={{ otherModelText s }} disabled={{ st.talking }} onValueChange={{ TypedModel }} ref={{ st.modelField }}>|]
+            modes =
               [hh|
-                <div class="assistant-choices">
-                  <div class="assistant-mode" role="group" aria-label="Mode">
-                    {% for md in [minBound .. maxBound] %}
-                      {{ modeButton md }}
-                    {% end %}
-                  </div>
-                  <label class="assistant-choice">
-                    <span>Model</span>
-                    <select class="assistant-model-choice" disabled={{ st.talking }} onValueChange={{ ChooseModel }}>
-                      {% if not (null choices.recommended) %}
-                        <optgroup label="Recommended">
-                          {% for m in choices.recommended %}
-                            {{ option m }}
-                          {% end %}
-                        </optgroup>
-                      {% end %}
-                      {% if not (null choices.others) %}
-                        <optgroup label="All models">
-                          {% for m in choices.others %}
-                            {{ option m }}
-                          {% end %}
-                        </optgroup>
-                      {% end %}
-                      <option value="" selected={{ other }}>Other…</option>
-                    </select>
-                  </label>
-                  {% if other %}
-                    <input type="text" class="assistant-model-other" spellcheck="false" aria-label="The model's id" placeholder="A model's id" value={{ otherModelText s }} disabled={{ st.talking }} onValueChange={{ TypedModel }} ref={{ st.modelField }}>
+                <div class="assistant-mode" role="group" aria-label="Mode">
+                  {% for md in [minBound .. maxBound] %}
+                    {{ modeButton md }}
                   {% end %}
-                  <label class="assistant-choice">
-                    <span>Effort</span>
-                    <select class="assistant-effort" disabled={{ st.talking }} onValueChange={{ ChooseEffort }}>
-                      {% for e in efforts s.provider %}
-                        <option value={{ e }} selected={{ effortNow st s == e }}>{{ e }}</option>
-                      {% end %}
-                    </select>
-                  </label>
                 </div>
               |]
+            modelChoice =
+              [hh|
+                <label class="assistant-choice">
+                  <span>Model</span>
+                  <select class="assistant-model-choice" disabled={{ st.talking }} onValueChange={{ ChooseModel }}>
+                    {% if not (null choices.recommended) %}
+                      <optgroup label="Recommended">
+                        {% for m in choices.recommended %}
+                          {{ option m }}
+                        {% end %}
+                      </optgroup>
+                    {% end %}
+                    {% if not (null choices.others) %}
+                      <optgroup label="All models">
+                        {% for m in choices.others %}
+                          {{ option m }}
+                        {% end %}
+                      </optgroup>
+                    {% end %}
+                    <option value="" selected={{ other }}>Other…</option>
+                  </select>
+                </label>
+              |]
+            effortChoice =
+              [hh|
+                <label class="assistant-choice">
+                  <span>Effort</span>
+                  <select class="assistant-effort" disabled={{ st.talking }} onValueChange={{ ChooseEffort }}>
+                    {% for e in efforts s.provider %}
+                      <option value={{ e }} selected={{ effortNow st s == e }}>{{ e }}</option>
+                    {% end %}
+                  </select>
+                </label>
+              |]
+         in Just
+              ( HH.keyed
+                  @I.HTMLdiv
+                  (HH.ElemName "div")
+                  [HP.class_ "assistant-choices"]
+                  ( [("mode", modes), ("model", modelChoice)]
+                      <> [("other-" <> providerKey s.provider, otherField) | other]
+                      <> [("effort", effortChoice)]
+                  )
+              )
       _ -> Nothing
 
     -- Enter sends and Escape closes the panel; any other key goes to the

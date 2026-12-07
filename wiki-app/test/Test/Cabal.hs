@@ -9,6 +9,7 @@ module Test.Cabal
   ( root
   , cabalPackages
   , projectPackages
+  , packagesOf
   , parsePackage
   , readPackage
   , Kind (..)
@@ -22,6 +23,7 @@ where
 
 import Data.ByteString qualified as BS
 import Data.Text qualified as T
+import Distribution.Fields (Field (..), FieldLine (..), Name (..), readFields)
 import Distribution.ModuleName (ModuleName)
 import Distribution.ModuleName qualified as ModuleName
 import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, runParseResult)
@@ -29,11 +31,14 @@ import Distribution.Types.Benchmark (benchmarkBuildInfo)
 import Distribution.Types.BuildInfo (BuildInfo (..))
 import Distribution.Types.CondTree (CondBranch (..), CondTree (..))
 import Distribution.Types.Dependency (Dependency, depPkgName)
+import Distribution.Types.ExeDependency (ExeDependency (..))
 import Distribution.Types.Executable (buildInfo)
 import Distribution.Types.ForeignLib (foreignLibBuildInfo)
 import Distribution.Types.GenericPackageDescription (GenericPackageDescription (..))
 import Distribution.Types.GenericPackageDescription.Lens (allCondTrees)
-import Distribution.Types.Library (exposedModules, libBuildInfo)
+import Distribution.Types.LegacyExeDependency (LegacyExeDependency (..))
+import Distribution.Types.Library (Library, exposedModules, libBuildInfo, reexportedModules)
+import Distribution.Types.ModuleReexport (ModuleReexport (..))
 import Distribution.Types.PackageDescription (setupBuildInfo)
 import Distribution.Types.PackageName (unPackageName)
 import Distribution.Types.SetupBuildInfo (setupDepends)
@@ -59,17 +64,19 @@ cabalPackages = do
 -- build. The maker (@maker/@) is not among them: it has a project of its
 -- own and is no part of the wiki.
 projectPackages :: IO [Text]
-projectPackages = do
-  project <- decodeUtf8 <$> BS.readFile (root <> "/cabal.project")
-  pure (packagesField project)
+projectPackages = packagesOf <$> BS.readFile (root <> "/cabal.project")
+
+-- | The packages a project file's top-level @packages:@ field names, each
+-- a directory. The file is read with Cabal's own reader of fields
+-- ('readFields'), which cabal-install reads project files with too: a
+-- comment line inside the field, at the margin or indented, does not end
+-- it. A file the reader refuses stops the test.
+packagesOf :: ByteString -> [Text]
+packagesOf bytes = case readFields bytes of
+  Right fields -> concat [concatMap (T.words . decodeUtf8 . fieldLineText) ls | Field (Name _ name) ls <- fields, name == "packages"]
+  Left e -> panic ("cabal.project: " <> show e)
   where
-    -- The field's first line and the lines indented under it, each a
-    -- directory, until the next line that is not indented.
-    packagesField text = case break ("packages:" `T.isPrefixOf`) (T.lines text) of
-      (_, fieldLine : rest) ->
-        concatMap T.words (T.drop (T.length "packages:") fieldLine : takeWhile indented rest)
-      _ -> []
-    indented l = " " `T.isPrefixOf` l || T.null l
+    fieldLineText (FieldLine _ text) = text
 
 -- | A package's @.cabal@ file, parsed. A file cabal refuses stops the
 -- test with cabal's errors.
@@ -96,8 +103,9 @@ isLibrary kind = kind `elem` [MainLibrary, SubLibrary]
 
 -- | A component of a package, as the parser gives it, with what each
 -- branch of its @if@ blocks adds to it: the packages it depends on (by
--- name, @wiki-app@ for @wiki-app:contract@), the modules it lists
--- (exposed and other), and its source directories.
+-- name, @wiki-app@ for @wiki-app:contract@, and the packages of the
+-- programs its build runs), the modules it lists (exposed, other, and the
+-- names a library re-exports), and its source directories.
 data Component = Component
   { kind :: Kind
   , name :: Text
@@ -112,8 +120,8 @@ data Component = Component
 -- none is left out.
 components :: GenericPackageDescription -> [Component]
 components description =
-  [component MainLibrary "" exposedModules libBuildInfo t | Just t <- [condLibrary description]]
-    <> [component SubLibrary (named n) exposedModules libBuildInfo t | (n, t) <- condSubLibraries description]
+  [component MainLibrary "" libraryModules libBuildInfo t | Just t <- [condLibrary description]]
+    <> [component SubLibrary (named n) libraryModules libBuildInfo t | (n, t) <- condSubLibraries description]
     <> [component ForeignLibrary (named n) none foreignLibBuildInfo t | (n, t) <- condForeignLibs description]
     <> [component Executable (named n) none buildInfo t | (n, t) <- condExecutables description]
     <> [component TestSuite (named n) none testBuildInfo t | (n, t) <- condTestSuites description]
@@ -122,6 +130,12 @@ components description =
     named = toS . unUnqualComponentName
     none = const []
 
+-- | The modules a library exposes: those it lists, and the names it
+-- re-exports other packages' modules under (@reexported-modules: A as B@
+-- gives @B@), which its users import as its own.
+libraryModules :: Library -> [ModuleName]
+libraryModules library = exposedModules library <> map moduleReexportName (reexportedModules library)
+
 -- | A component from its tree of conditions: the fields of every node, the
 -- one outside any @if@ and each branch's.
 component :: Kind -> Text -> (a -> [ModuleName]) -> (a -> BuildInfo) -> CondTree v [Dependency] a -> Component
@@ -129,7 +143,7 @@ component kind name exposed info tree =
   Component
     { kind
     , name
-    , depends = ordNub [dependencyName d | (_, ds) <- nodes, d <- ds]
+    , depends = ordNub ([dependencyName d | (_, ds) <- nodes, d <- ds] <> [t | (a, _) <- nodes, t <- toolsOf (info a)])
     , modules = ordNub [dotted m | (a, _) <- nodes, m <- exposed a <> otherModules (info a)]
     , sourceDirs = ordNub [getSymbolicPath d | (a, _) <- nodes, d <- hsSourceDirs (info a)]
     }
@@ -150,6 +164,15 @@ dependsOf description =
     ( concatMap (\c -> c.depends) (components description)
         <> maybe [] (map dependencyName . setupDepends) (setupBuildInfo (packageDescription description))
     )
+
+-- | The packages whose programs a component's build runs: its
+-- @build-tool-depends@ (@wiki-smoke:wiki-smoke-waits@ gives @wiki-smoke@),
+-- and its older @build-tools@ by the program's name. A local package named
+-- there is built before the component, as a dependency is.
+toolsOf :: BuildInfo -> [Text]
+toolsOf info =
+  [toS (unPackageName package) | ExeDependency package _ _ <- buildToolDepends info]
+    <> [toS name | LegacyExeDependency name _ <- buildTools info]
 
 -- | A dependency's package, by name.
 dependencyName :: Dependency -> Text

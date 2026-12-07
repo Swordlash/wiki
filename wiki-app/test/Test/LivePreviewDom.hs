@@ -157,8 +157,8 @@ messages = describe "Wiki.App.View.LivePreview's messages" $ do
     slidesIn (object ["text" .= ("x" :: Text), "slides" .= ("deck" :: Text)]) `shouldBe` Right (Just LivePreview.AllSlides)
     slidesIn (object ["text" .= ("x" :: Text), "slides" .= ("slide" :: Text)]) `shouldBe` Right (Just LivePreview.CursorSlide)
     -- What the editor puts on its host is what the window reads back, and
-    -- the same for every slide the cursor is on.
-    for_ [(Nothing, Nothing), (Just Preview.WholeDeck, Just LivePreview.AllSlides), (Just (Preview.SlideAt 0), Just LivePreview.CursorSlide), (Just (Preview.SlideAt 12), Just LivePreview.CursorSlide)] $ \(s, read') ->
+    -- the preview's slide is found from the line sent with the text.
+    for_ [(Nothing, Nothing), (Just Preview.WholeDeck, Just LivePreview.AllSlides), (Just Preview.CursorSlide, Just LivePreview.CursorSlide)] $ \(s, read') ->
       (\h -> h.slides) <$> LivePreview.heardOf ("{\"text\":\"x\"" <> (if T.null (LivePreview.liveSlides s) then "" else ",\"slides\":" <> LivePreview.liveSlides s) <> "}")
         `shouldBe` Right read'
 
@@ -173,18 +173,20 @@ messages = describe "Wiki.App.View.LivePreview's messages" $ do
     caretIn (object ["line" .= (12 :: Int), "caret" .= (3 :: Int)]) `shouldBe` Right (Just 12, Just 3)
     caretIn (object ["line" .= (12 :: Int)]) `shouldBe` Right (Just 12, Nothing)
 
-  it "takes a message that changes nothing drawn for nothing: a scroll of a document, a caret moved within the slide shown" $ do
+  it "takes a message that changes nothing drawn for nothing: a scroll of a document, a scroll of slides with the caret on the same line" $ do
     let deckShown = taken (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (7 :: Int), "caret" .= (7 :: Int), "slides" .= ("slide" :: Text)]) (LivePreview.draftOf LivePreview.Loading)
         documentShown = taken (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (7 :: Int), "caret" .= (7 :: Int)]) (LivePreview.draftOf LivePreview.Loading)
         heardOn d message = LivePreview.heardIn False (heard message) d
-    LivePreview.shownSlidesIn False deckShown `shouldBe` Just (Preview.SlideAt 1)
-    -- The caret within the slide, the text scrolled: nothing.
-    isJust (heardOn deckShown (object ["line" .= (6 :: Int), "caret" .= (5 :: Int)])) `shouldBe` False
+    LivePreview.shownSlidesIn False deckShown `shouldBe` Just Preview.CursorSlide
+    -- The text scrolled, the caret on the same line: nothing.
     isJust (heardOn deckShown (object ["line" .= (14 :: Int), "caret" .= (7 :: Int)])) `shouldBe` False
-    -- The same text again, the same slide: nothing.
-    isJust (heardOn deckShown (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (7 :: Int), "caret" .= (6 :: Int), "slides" .= ("slide" :: Text)])) `shouldBe` False
-    -- The caret on another slide: that slide.
-    (LivePreview.shownSlidesIn False <$> heardOn deckShown (object ["line" .= (10 :: Int), "caret" .= (10 :: Int)])) `shouldBe` Just (Just (Preview.SlideAt 2))
+    -- The same text again, the caret on the same line: nothing.
+    isJust (heardOn deckShown (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (7 :: Int), "caret" .= (7 :: Int), "slides" .= ("slide" :: Text)])) `shouldBe` False
+    -- The caret on another line, in the slide or not: the window does not
+    -- parse the text to tell, and gives its preview the line, which finds
+    -- the slide ("renders the caret's slide alone…" below).
+    ((\d -> d.caretLine) <$> heardOn deckShown (object ["line" .= (6 :: Int), "caret" .= (5 :: Int)])) `shouldBe` Just (Just 5)
+    ((\d -> d.caretLine) <$> heardOn deckShown (object ["line" .= (10 :: Int), "caret" .= (10 :: Int)])) `shouldBe` Just (Just 10)
     -- A document's lines, the text the same: nothing.
     isJust (heardOn documentShown (object ["line" .= (14 :: Int), "caret" .= (14 :: Int)])) `shouldBe` False
     -- Another text: the text.
@@ -197,14 +199,14 @@ messages = describe "Wiki.App.View.LivePreview's messages" $ do
           taken (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (9 :: Int), "caret" .= (7 :: Int)])
             . taken (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (9 :: Int), "caret" .= (7 :: Int), "slides" .= ("slide" :: Text)])
             $ LivePreview.draftOf LivePreview.Loading
-        textHeld (d :: LivePreview.Draft) = (case d.shown of LivePreview.Shows {} -> True; _ -> False, isJust d.said, d.caretLine /= 1, isJust d.entries, isJust d.spans)
+        textHeld (d :: LivePreview.Draft) = (case d.shown of LivePreview.Shows {} -> True; _ -> False, isJust d.said, isJust d.caretLine, isJust d.entries)
         closed = LivePreview.closedIn full
     -- Each field holds the text, or what was made from it, before.
-    textHeld full `shouldBe` (True, True, True, True, True)
+    textHeld full `shouldBe` (True, True, True, True)
     case closed.shown of
       LivePreview.Closed -> pass
       _ -> expectationFailure "the text is still shown"
-    textHeld closed `shouldBe` (False, False, False, False, False)
+    textHeld closed `shouldBe` (False, False, False, False)
 
   it "refuses a message whose field is neither \"deck\" nor \"slide\"" $ do
     isLeft (slidesIn (object ["text" .= ("x" :: Text), "slides" .= ("all" :: Text)])) `shouldBe` True
@@ -218,17 +220,20 @@ messages = describe "Wiki.App.View.LivePreview's messages" $ do
     LivePreview.shownMode True (Just Nothing) `shouldBe` Nothing
     LivePreview.shownMode True (Just (Just LivePreview.AllSlides)) `shouldBe` Just LivePreview.AllSlides
 
-  it "shows the slide of the line in the text it was sent with" $ do
-    let spans = Slides.slideSpans (T.unlines deck)
-    LivePreview.slidesWith Nothing spans 7 `shouldBe` Nothing
-    LivePreview.slidesWith (Just LivePreview.AllSlides) spans 7 `shouldBe` Just Preview.WholeDeck
+  it "shows the slide of the line in the text it was sent with, which the preview finds in its own parse" $ do
+    LivePreview.slidesWith Nothing `shouldBe` Nothing
+    LivePreview.slidesWith (Just LivePreview.AllSlides) `shouldBe` Just Preview.WholeDeck
+    LivePreview.slidesWith (Just LivePreview.CursorSlide) `shouldBe` Just Preview.CursorSlide
     -- The title's slide, "One" from its heading to its text, and "Three"
-    -- to the end and past it.
-    [LivePreview.slidesWith (Just LivePreview.CursorSlide) spans n | n <- [1, 5, 7, 13, 40]]
-      `shouldBe` map (Just . Preview.SlideAt) [0, 1, 1, 3, 3]
+    -- to the end and past it, numbered from 1.
+    [Preview.slideOfLine (Preview.parse (T.unlines deck)) n | n <- [1, 5, 7, 13, 40]] `shouldBe` [1, 2, 2, 4, 4]
     -- A heading typed on the line opens a slide there: the same line is on
     -- the new slide, found in the new text.
-    LivePreview.slidesWith (Just LivePreview.CursorSlide) (Slides.slideSpans (T.unlines split)) 7 `shouldBe` Just (Preview.SlideAt 2)
+    Preview.slideOfLine (Preview.parse (T.unlines split)) 7 `shouldBe` 3
+    -- The slides' lines from the preview's one parse are the editor's,
+    -- carriage returns and all.
+    for_ [T.unlines deck, T.unlines split, T.intercalate "\r\n" deck, ""] $ \text ->
+      (Preview.parse text).spans `shouldBe` Slides.slideSpans text
   where
     slidesIn message = (\h -> h.slides) <$> LivePreview.heardOf (decodeUtf8 (toS (encode message)))
     caretIn message = (\h -> (h.line, h.caret)) <$> LivePreview.heardOf (decodeUtf8 (toS (encode message)))
@@ -347,9 +352,7 @@ mounted = describe "Wiki.App.View.LivePreview, mounted on the in-memory DOM" $ d
       settle rig.view
       cardsShown rig.view `shouldReturn` ["3"]
       -- The whole deck shown in the editor. The window shows every card,
-      -- and does not scroll to the cursor's: the cards have no markers of
-      -- their lines, and the editor's own preview does not scroll to it
-      -- either.
+      -- and keeps the caret's in view (the next example).
       speak rig.editor (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (14 :: Int), "slides" .= ("deck" :: Text)])
       settle rig.view
       cardsShown rig.view `shouldReturn` ["1", "2", "3", "4"]
@@ -368,46 +371,81 @@ mounted = describe "Wiki.App.View.LivePreview, mounted on the in-memory DOM" $ d
       present rig.view ".slides-preview" `shouldReturn` False
       panelEntries rig.view `shouldReturn` ["Deck", "One", "Two", "Three"]
 
-  it "renders nothing for a message that changes nothing drawn, and brings the card of a new slide into view" $ do
+  it "renders the preview only when what it draws changes: a text, the way it is shown, the caret's slide; not for a caret moved within its slide" $ do
     events <- newIORef []
     bracket (Trace.subscribe (\e -> atomicModifyIORef' events (\es -> (e : es, ())))) identity $ \_ ->
       withWindowOf False Presentation (Just deck) $ \rig -> do
         root <- headMay <$> N.childNodes rig.view.container
-        let -- How many times a component of the window changed its state.
+        let -- How many times the window, and its preview (its child),
+            -- changed their state: each change is a render. Each is told
+            -- by its state's type, among the components on the window's
+            -- element and those inside them.
             changes = do
               es <- readIORef events
               mine <- filterM (\i -> (\n -> isJust root && (N.toNative <$> n) == root) <$> Trace.rootNode i) (ordNub [e.tag.id | e <- es])
-              pure (length [() | e <- es, e.tag.id `elem` mine, Trace.StateChanged {} <- [e.what]])
-            -- How many times a slide's card was scrolled into view.
-            scrolls n = element rig.view (".slides-preview .slide-frame[data-slide='" <> n <> "']") >>= N.performedOn <&> \ps -> length [() | N.Called "scrollIntoView" <- ps]
+              let inside t = t.id `elem` mine || maybe False (`elem` mine) t.parent
+                  count label = length [() | e <- es, inside e.tag, e.tag.label == label, Trace.StateChanged {} <- [e.what]]
+              pure (count "Wiki.App.View.LivePreview.State", count "Wiki.App.View.Preview.State")
+            -- The slide the preview keeps in view, and what it shows: its
+            -- cards' element names them, and jsbits/slide-fit.js, which
+            -- the browser runs, scrolls to that slide's card when either
+            -- changes.
+            kept = element rig.view ".slides-preview" >>= \e -> (,) <$> N.attribute "data-cursor-slide" e <*> N.attribute "data-cursor-shows" e
             said message = speak rig.editor message >> settle rig.view
-        -- One slide shown where the whole deck was: its card brought into
-        -- view.
-        said (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (10 :: Int), "caret" .= (10 :: Int), "slides" .= ("slide" :: Text)])
+            -- What a message rendered: how many more times the window and
+            -- the preview changed their state.
+            rendered message = do
+              (w, p) <- changes
+              said message
+              (w', p') <- changes
+              pure (w' - w, p' - p)
+        -- A text, one slide shown where the whole deck was: both rendered,
+        -- the caret's slide alone, kept in view.
+        rendered (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (10 :: Int), "caret" .= (10 :: Int), "slides" .= ("slide" :: Text)]) >>= (`shouldSatisfy` (\(w, p) -> w >= 1 && p >= 1))
         cardsShown rig.view `shouldReturn` ["3"]
-        scrolls "3" `shouldReturn` 1
-        -- The caret within that slide: nothing rendered, nothing scrolled.
-        oneSlide <- changes
-        said (object ["line" .= (11 :: Int), "caret" .= (11 :: Int)])
-        changes `shouldReturn` oneSlide
-        scrolls "3" `shouldReturn` 1
-        -- The caret on another slide: rendered, and that card brought into
-        -- view, once.
-        said (object ["line" .= (14 :: Int), "caret" .= (14 :: Int)])
+        kept `shouldReturn` (Just "3", Just "slide")
+        -- The caret on another line of that slide: the window renders,
+        -- since it does not parse the text to tell the slide, and gives the
+        -- preview the line; the preview finds the same slide and renders
+        -- nothing.
+        rendered (object ["line" .= (11 :: Int), "caret" .= (11 :: Int)]) `shouldReturn` (1, 0)
+        kept `shouldReturn` (Just "3", Just "slide")
+        -- The text scrolled, the caret on the same line: nothing.
+        rendered (object ["line" .= (2 :: Int), "caret" .= (11 :: Int)]) `shouldReturn` (0, 0)
+        -- The caret on another slide: both render, and that card is shown
+        -- and kept in view.
+        rendered (object ["line" .= (14 :: Int), "caret" .= (14 :: Int)]) `shouldReturn` (1, 1)
         cardsShown rig.view `shouldReturn` ["4"]
-        changes >>= (`shouldSatisfy` (> oneSlide))
-        scrolls "4" `shouldReturn` 1
+        kept `shouldReturn` (Just "4", Just "slide")
+        -- The whole deck, the caret on the same line: both render, and the
+        -- way of showing is named with the slide.
+        rendered (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (14 :: Int), "caret" .= (14 :: Int), "slides" .= ("deck" :: Text)]) `shouldReturn` (1, 1)
+        cardsShown rig.view `shouldReturn` ["1", "2", "3", "4"]
+        kept `shouldReturn` (Just "4", Just "deck")
+        -- Within the slide, then to another slide, in the whole deck.
+        rendered (object ["line" .= (15 :: Int), "caret" .= (15 :: Int)]) `shouldReturn` (1, 0)
+        rendered (object ["line" .= (10 :: Int), "caret" .= (10 :: Int)]) `shouldReturn` (1, 1)
+        kept `shouldReturn` (Just "3", Just "deck")
+        -- A text changed, the caret in the same slide: both render, and
+        -- the slide kept in view is the same, so nothing scrolls (a
+        -- slide's title renamed here).
+        let renamed = map (\l -> if l == "## Two" then "## Two, renamed" else l) deck
+        rendered (object ["text" .= T.unlines renamed, "title" .= ("Deck" :: Text), "line" .= (10 :: Int), "caret" .= (10 :: Int), "slides" .= ("deck" :: Text)]) `shouldReturn` (1, 1)
+        kept `shouldReturn` (Just "3", Just "deck")
         -- A document, then its lines alone: nothing rendered.
         said (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (14 :: Int), "caret" .= (14 :: Int)])
         present rig.view ".slides-preview" `shouldReturn` False
-        shownDocument <- changes
-        said (object ["line" .= (3 :: Int), "caret" .= (3 :: Int)])
-        changes `shouldReturn` shownDocument
+        rendered (object ["line" .= (3 :: Int), "caret" .= (3 :: Int)]) `shouldReturn` (0, 0)
 
+  -- A slide after the first, so that the slide kept is told from the
+  -- deck's first, which a preview given no caret shows. (Seen failing so,
+  -- with no caret for the editor gone: "1".)
   it "keeps the slide shown when the editor goes" $
     withWindowOf False Presentation (Just deck) $ \rig -> do
-      speak rig.editor (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (1 :: Int), "slides" .= ("slide" :: Text)])
+      speak rig.editor (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (14 :: Int), "caret" .= (14 :: Int), "slides" .= ("slide" :: Text)])
+      settle rig.view
+      cardsShown rig.view `shouldReturn` ["4"]
       speak rig.editor (object ["closed" .= True])
       settle rig.view
       textOf rig.view ".live-preview-state" >>= (`shouldSatisfy` (T.isInfixOf "The editor was closed"))
-      cardsShown rig.view `shouldReturn` ["1"]
+      cardsShown rig.view `shouldReturn` ["4"]

@@ -40,6 +40,8 @@ $( browserJS
      , ("js_live_send_slides", "wiki_test_live_send_slides", Safe, [t|JSText -> JSText -> Int -> JSText -> IO ()|])
      , ("js_live_caret", "wiki_test_live_caret", Safe, [t|Int -> IO ()|])
      , ("js_live_close", "wiki_test_live_close", Safe, [t|IO ()|])
+     , ("js_live_to_end", "wiki_test_live_to_end", Safe, [t|IO Double|])
+     , ("js_live_card_top", "wiki_test_live_card_top", Safe, [t|Int -> IO Double|])
      , ("js_live_cursor", "wiki_test_live_cursor", Safe, [t|Int -> IO ()|])
      , ("js_history_back", "wiki_test_history_back", Safe, [t|IO ()|])
      , ("js_scrolled", "wiki_test_live_scrolled", Safe, [t|JSText -> IO Double|])
@@ -324,6 +326,8 @@ spec m = do
     makePresentation wiki deckText
     deck <- startOn m wiki helloWindow
     eventually $ length <$> findAll deck ".live-preview .slides-preview .slide-frame" `shouldReturn` 3
+    -- No editor has spoken: the deck as saved has no caret's slide.
+    find deck ".live-preview .slides-preview" >>= (`getAttribute` "data-cursor-slide") >>= (`shouldBe` Just "")
     length <$> findAll deck ".live-preview .slide-offstage" `shouldReturn` 0
     length <$> findAll deck ".live-preview .page-contents" `shouldReturn` 0
     unsafeIOToPageM js_fit_watches `shouldReturn` watching
@@ -360,7 +364,73 @@ spec m = do
     box ".live-preview .slide-frame[data-slide='3']" >>= \case
       [cardTop, cardBottom, windowSize] -> (cardTop, cardBottom, windowSize) `shouldSatisfy` (\(t, b, h) -> b > t && t >= (0 :: Double) && t < h)
       found -> expectationFailure ("no card of the third slide: " <> show found)
+    -- The same with the whole deck shown: the window, scrolled down to the
+    -- notes of the caret's slide, goes to the top of the next slide when
+    -- the caret goes there.
+    unsafeIOToPageM (js_live_send_slides (toJSText notesDeck) (toJSText "Deck") (lineOf "[[/notes]]") (toJSText "\"deck\""))
+    -- The new text shown this way, the caret in the second slide.
+    eventually $ do
+      length <$> findAll deck ".live-preview .slide-notes" `shouldReturn` 2
+      length <$> findAll deck ".live-preview .slide-offstage" `shouldReturn` 0
+      find deck ".live-preview .slides-preview" >>= (`getAttribute` "data-cursor-slide") >>= (`shouldBe` Just "2")
+    settle
+    unsafeIOToPageM js_live_to_end >>= (`shouldSatisfy` (> 0))
+    -- Scrolled past the top of the cursor's slide.
+    unsafeIOToPageM (js_live_card_top 2) >>= (`shouldSatisfy` (< 0))
+    unsafeIOToPageM (js_live_send_slides (toJSText notesDeck) (toJSText "Deck") (lineOf "## Two") (toJSText "\"deck\""))
+    -- The message is heard outside the program: once the preview has
+    -- rendered the caret's new slide, the card is read once, which a
+    -- render's own changes to the cards bring into sight.
+    eventually $ find deck ".live-preview .slides-preview" >>= (`getAttribute` "data-cursor-slide") >>= (`shouldBe` Just "3")
+    settle
+    unsafeIOToPageM (js_live_card_top 3) >>= (`shouldSatisfy` (\t -> t >= -1 && t < 360))
+    -- The caret in that slide's notes, the window scrolled down to them,
+    -- and the slide's title renamed: the same slide, so the window stays
+    -- where it is.
+    let lastLine = 1 + T.count "\n" notesDeck
+        renamed = T.replace "## Two" "## Two, renamed" notesDeck
+    unsafeIOToPageM (js_live_caret lastLine)
+    settle
+    unsafeIOToPageM js_live_to_end >>= (`shouldSatisfy` (> 0))
+    inNotes <- unsafeIOToPageM (js_live_card_top 3)
+    inNotes `shouldSatisfy` (< 0)
+    unsafeIOToPageM (js_live_send_slides (toJSText renamed) (toJSText "Deck") lastLine (toJSText "\"deck\""))
+    eventually $ find deck ".live-preview .slide-frame[data-slide='3'] .slide-title" >>= (`shouldHaveText` "Two, renamed")
+    settle
+    unsafeIOToPageM (js_live_card_top 3) >>= (`shouldSatisfy` (\t -> abs (t - inNotes) < 1))
+    -- The editor turns to one slide, the caret where it was: the slide's
+    -- number is the same, and its card is brought to the top.
+    unsafeIOToPageM (js_live_send_slides (toJSText renamed) (toJSText "Deck") lastLine (toJSText "\"slide\""))
+    eventually $ length <$> findAll deck ".live-preview .slide-offstage" `shouldReturn` 2
+    settle
+    unsafeIOToPageM (js_live_card_top 3) >>= (`shouldSatisfy` (\t -> t >= -1 && t < 360))
+    -- And back to the whole deck, scrolled down to the notes again.
+    unsafeIOToPageM js_live_to_end >>= (`shouldSatisfy` (> 0))
+    unsafeIOToPageM (js_live_card_top 3) >>= (`shouldSatisfy` (< 0))
+    unsafeIOToPageM (js_live_send_slides (toJSText renamed) (toJSText "Deck") lastLine (toJSText "\"deck\""))
+    eventually $ length <$> findAll deck ".live-preview .slide-offstage" `shouldReturn` 0
+    settle
+    unsafeIOToPageM (js_live_card_top 3) >>= (`shouldSatisfy` (\t -> t >= -1 && t < 360))
     unmount deck
+    unsafeIOToPageM js_live_stop
+
+  -- Round 2 of #428's review: the first slides the window draws from an
+  -- editor's text, the caret already on a slide far down. The follow of
+  -- the caret's slide took the slides it started with as followed, and
+  -- the window stayed at the first slide until the caret moved. The text
+  -- here replaces the page as saved, a document; the editor's first message
+  -- reaching a window that has not drawn the page yet starts the follow on
+  -- such slides in the same way. (Seen failing so.)
+  it "brings the caret's slide into view in a window of its own when the first slides it draws come from the editor" $ runPage $ do
+    unsafeIOToPageM js_live_start
+    (ui, _) <- startWith m (Just "user-editor") helloWindow
+    find ui ".live-preview .page-body h1" >>= (`shouldHaveText` "Hello, world")
+    eventually $ unsafeIOToPageM (fromJSText <$> js_live_hello) >>= (`shouldSatisfy` T.isSuffixOf "/hello-world")
+    unsafeIOToPageM (js_live_send_slides (toJSText notesDeck) (toJSText "Deck") (lineOf "## Two") (toJSText "\"deck\""))
+    eventually $ find ui ".live-preview .slides-preview" >>= (`getAttribute` "data-cursor-slide") >>= (`shouldBe` Just "3")
+    settle
+    unsafeIOToPageM (js_live_card_top 3) >>= (`shouldSatisfy` (\t -> t >= -1 && t < 360))
+    unmount ui
     unsafeIOToPageM js_live_stop
   where
     hello = Page (slugs ["blog"]) (slugs ["hello-world"])
@@ -372,6 +442,12 @@ spec m = do
     noted = T.intercalate "\n" (["# Deck", "", "By me.", ""] <> concat [["## " <> t, "", body, "", "[[!notes]]", ""] <> concat [["Note " <> show n <> " of " <> t <> ".", ""] | n <- [1 .. 40 :: Int]] <> ["[[/notes]]", ""] | (t, body) <- [("One", "First."), ("Two", "Second."), ("Three", "Third.")]])
     -- The number of the first line of a text that is this one.
     lineIn text l = 1 + length (takeWhile (/= l) (T.splitOn "\n" text))
+    -- A presentation of three slides whose second and third have notes
+    -- taller than the window.
+    notesDeck = T.intercalate "\n" (["# Deck", "", "## One", "", "First."] <> notes <> ["", "## Two", "", "Second."] <> notes)
+    -- The line, from 1, a text starts on in 'notesDeck', the first time.
+    lineOf line = 1 + T.count "\n" (fst (T.breakOn line notesDeck))
+    notes = ["", "[[!notes]]"] <> intersperse "" (replicate 24 "Two paths that end at the same price can pay very different amounts, depending on where the price was along the way.") <> ["[[/notes]]"]
     -- Sixty sections, each a heading and a paragraph: four lines each.
     long = T.concat ["## Section " <> show n <> "\n\nSome text of section " <> show n <> ".\n\n" | n <- [1 .. 60 :: Int]]
     -- The same under the page's title line, which the editor keeps.

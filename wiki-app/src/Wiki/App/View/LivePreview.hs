@@ -33,20 +33,25 @@
 -- changing the kind ('shownMode'). An editor's tab loaded before the field
 -- existed sends none, and its text is shown as a document, as it was then.
 --
--- With one slide shown, the window works out which slide from the text and
--- the caret's line it was sent, with that very text's slides
--- ('slidesWith'): an index worked out by the editor could be of an older
--- draft than the text. The caret's line is sent apart from the line the
--- editor follows, which is the top one while its text is scrolled: a
--- scroll moves a document shown, not the slide shown. A message with only
--- the lines (the caret moved, the text did not) shows the caret's line's
--- slide. When the slide shown changes, its card is brought to the top of
--- the window; a caret moved within the slide scrolls nothing. With the
--- whole deck shown, the window does not scroll to the caret's slide: the
--- slides carry no markers of their lines for 'followLine' to find, and the
--- editor's own preview does not scroll to it either. The window does not measure whether a slide fits: its cards are
--- sized by the stylesheet alone ('Preview.measureFits'). It has no
--- viewer's keys or full screen.
+-- The window gives its preview the text and the caret's line it was sent
+-- together, and the preview finds the caret's slide in the text it draws
+-- ('Preview.cursorLine'): an index worked out by the editor could be of an
+-- older draft than the text, and the window does not parse the text for
+-- it. The caret's line is sent apart from the line the editor follows,
+-- which is the top one while its text is scrolled: a scroll moves a
+-- document shown, not the slide shown. A message with only the lines (the
+-- caret moved, the text did not) shows the caret's line's slide. The
+-- slides carry no markers of their lines for 'followLine' to find: the
+-- preview keeps the caret's slide in sight instead, going to its top when
+-- the caret goes to another slide, or the editor turns from the whole deck
+-- to one slide or back, as the editor's own preview does; a caret moved
+-- within the slide scrolls nothing. The first slides drawn from an
+-- editor's text are followed too, whether they come with the window's first
+-- message or replace a text shown as a document: the caret's card is
+-- brought to the top. The page as saved has no caret ('editorsCaret'),
+-- and its deck opens at its top. The window does not measure whether a
+-- slide fits: its cards are sized by the stylesheet alone
+-- ('Preview.measureFits'). It has no viewer's keys or full screen.
 --
 -- = Laid out as the page
 --
@@ -102,7 +107,6 @@ import Halogen.Router qualified as Router
 import Halogen.Subscription qualified as HS
 import Halogen.TH (hh)
 import Protolude hiding (State)
-import Web.DOM.Element qualified as Element
 import Wiki.App.Backend (MonadLoad (..), MonadWiki (..), UrlOwner, WikiError, noUrlOwner)
 import Wiki.App.Backend.Notifications (MonadNotifications)
 import Wiki.App.Browser (ArticleLink, followArticleLink)
@@ -118,7 +122,6 @@ import Wiki.Core.Id (PageId, SpaceId (..))
 import Wiki.Core.Markdown qualified as Md
 import Wiki.Core.Page (Page (..), PageSummary)
 import Wiki.Core.PageKind (isPresentation)
-import Wiki.Core.Slides (SlideSpan, slideAtLine, slideSpans)
 import Wiki.Core.Slug (Slug, slugText)
 import Wiki.Core.Space (Space (encryption, id))
 
@@ -223,23 +226,21 @@ data Draft = Draft
   -- with its last text ('Nothing' inside for a document). 'Nothing' until
   -- the editor sends a text: the saved kind decides until then
   -- ('shownMode').
-  , caretLine :: Int
-  -- ^ The line of the editor's caret last heard: the one slide shown is
-  -- that line's.
+  , caretLine :: Maybe Int
+  -- ^ The line of the editor's caret last heard: the preview shows that
+  -- line's slide alone, or keeps it in sight in the whole deck. 'Nothing'
+  -- until an editor has spoken, and kept when the editor goes, so that
+  -- the text as last typed is shown at the slide it was at.
   , entries :: Maybe (Text, Maybe [Md.Entry])
   -- ^ The "Contents" panel's entries of a text, and the text. Worked out
   -- when the text is shown as a document ('derivedIn'), not at each
   -- render, and not for a text shown as slides, which has no panel.
-  , spans :: Maybe (Text, [SlideSpan])
-  -- ^ The slides of a text, and the text: where each starts and ends.
-  -- Worked out when one slide of the text is shown ('derivedIn'), to find
-  -- the slide of the caret's line.
   }
 
 -- | A draft that shows this, with nothing heard from the editor and
 -- nothing made from a text yet.
 draftOf :: Shown -> Draft
-draftOf shown = Draft {shown, said = Nothing, caretLine = 1, entries = Nothing, spans = Nothing}
+draftOf shown = Draft {shown, said = Nothing, caretLine = Nothing, entries = Nothing}
 
 -- | How the text shown is shown: as slides, and which, or as a document;
 -- the page saved as a presentation or not.
@@ -248,48 +249,61 @@ modeIn savedDeck d = shownMode savedDeck d.said
 
 -- | The draft with what a render reads of the text shown worked out for
 -- that text, if it was not yet: the "Contents" panel's entries for a
--- document, the slides for one slide shown. Each is kept with its text,
--- so that the same text shown again, or shown another way and back, is
--- not parsed again for it.
+-- document, kept with its text, so that the same text shown again, or
+-- shown as slides and back, is not parsed again for it. A text shown as
+-- slides is parsed by the preview alone, which finds the caret's slide in
+-- its own parse.
 derivedIn :: Bool -> Draft -> Draft
 derivedIn savedDeck d = case (d.shown, modeIn savedDeck d) of
   (Shows _ _ body, Nothing)
     | fmap fst d.entries /= Just body ->
         d {entries = Just (body, either (const Nothing) Md.contentsPanel (Md.parseMarkdown body))}
-  (Shows _ _ body, Just CursorSlide)
-    | fmap fst d.spans /= Just body -> d {spans = Just (body, slideSpans body)}
   _ -> d
 
 -- | The draft after a message of the editor with a text, lines or both,
 -- the page saved as a presentation or not; 'Nothing' when the message
 -- changes nothing the window draws: the same text under the same title,
--- shown the same way, and with one slide shown the same slide. A line
--- that only scrolls a document, or a caret that moves within the slide
--- shown, then leaves the window's state as it was, and the window is not
--- rendered again for it. The text and the caret's line of one message are
--- taken together, so that the slide shown is that line's in that text.
+-- shown the same way, and, for a text shown as slides, the caret on the
+-- same line. A line that only scrolls a document then leaves the window's
+-- state as it was, and the window is not rendered again for it. A caret
+-- moved to another line of a text shown as slides renders the window: the
+-- window does not parse the text to tell whether the line is in another
+-- slide. The preview does, and a line in the same slide renders nothing
+-- of it. The text and the caret's line of one message are taken together,
+-- so that the slide shown is that line's in that text.
 heardIn :: Bool -> Heard -> Draft -> Maybe Draft
 heardIn savedDeck heard d =
   let -- An editor loaded before the caret's line was sent sends only the
       -- line it follows, which is the caret's unless its text is scrolled.
-      withLine = d {caretLine = fromMaybe d.caretLine (heard.caret <|> heard.line)}
+      withLine = d {caretLine = heard.caret <|> heard.line <|> d.caretLine}
       kept = case d.shown of
         Shows _ t _ -> t
         _ -> ""
       withText body = withLine {shown = Shows Editor (fromMaybe kept (mfilter (not . T.null) heard.title)) body, said = Just heard.slides}
       new = derivedIn savedDeck (maybe withLine withText heard.text)
-      drawn x = (textOf x.shown, shownSlidesIn savedDeck x)
+      drawn x =
+        let slides = shownSlidesIn savedDeck x
+         in (textOf x.shown, slides, x.caretLine <$ slides)
       textOf = \case
         Shows source title body -> Just (source, title, body)
         _ -> Nothing
    in if drawn new == drawn d then Nothing else Just new
+
+-- | The line of the editor's caret in the text shown, for the preview to
+-- keep its slide in sight: none before an editor has spoken, so that the
+-- deck of the page as saved opens where the page puts it. The editor gone,
+-- the text as last typed keeps the caret's line last heard.
+editorsCaret :: Draft -> Maybe Int
+editorsCaret d = case d.shown of
+  Shows {} -> d.caretLine
+  _ -> Nothing
 
 -- | What the window's preview shows of the draft's text, the page saved as
 -- a presentation or not: nothing of slides for a document, the whole deck,
 -- or the slide of the caret's line.
 shownSlidesIn :: Bool -> Draft -> Maybe Preview.Slides
 shownSlidesIn savedDeck d = case d.shown of
-  Shows _ _ body -> slidesWith (modeIn savedDeck d) (maybe [] snd (mfilter ((== body) . fst) d.spans)) d.caretLine
+  Shows {} -> slidesWith (modeIn savedDeck d)
   _ -> Nothing
 
 -- | The draft once the editor of a page of an encrypted space has gone:
@@ -359,7 +373,7 @@ liveSlides :: Maybe Preview.Slides -> Text
 liveSlides = \case
   Nothing -> ""
   Just Preview.WholeDeck -> "\"deck\""
-  Just (Preview.SlideAt _) -> "\"slide\""
+  Just Preview.CursorSlide -> "\"slide\""
 
 -- | How the window shows a presentation: as the editor said with its last
 -- text, once it has sent one; until then the whole deck when the page is
@@ -367,14 +381,13 @@ liveSlides = \case
 shownMode :: Bool -> Maybe (Maybe DeckShown) -> Maybe DeckShown
 shownMode savedDeck = fromMaybe (if savedDeck then Just AllSlides else Nothing)
 
--- | What the window's preview shows of a text, shown this way, with the
--- text's slides and the line of the editor's caret: the slide of that
--- line, as the editor's preview finds it ("Wiki.App.View.Editor"'s @previewSlides@).
-slidesWith :: Maybe DeckShown -> [SlideSpan] -> Int -> Maybe Preview.Slides
-slidesWith mode spans line = case mode of
-  Nothing -> Nothing
-  Just AllSlides -> Just Preview.WholeDeck
-  Just CursorSlide -> Just (Preview.SlideAt (fromMaybe 0 (slideAtLine spans line)))
+-- | What the window's preview shows of a text shown this way: nothing of
+-- slides for a document, the whole deck, or the slide of the caret's
+-- line, which the preview finds in the text, as the editor's preview does.
+slidesWith :: Maybe DeckShown -> Maybe Preview.Slides
+slidesWith = fmap $ \case
+  AllSlides -> Preview.WholeDeck
+  CursorSlide -> Preview.CursorSlide
 
 -- | The page as saved: what the window shows until the editor speaks, its
 -- facts, and the attachments its links resolve to, with their addresses.
@@ -466,7 +479,7 @@ component =
     -- outputs are left: an island's failure is marked in the editor's
     -- text, and whether a slide fits is measured by the editor's preview.
     previewOf :: State -> Text -> Text -> Maybe Preview.Slides -> H.ComponentHTML Action Slots m
-    previewOf st title text slides = HH.slot_ "preview" () Preview.component Preview.Input {place = place st, title, body = text, titled = False, slides, measureFits = False}
+    previewOf st title text slides = HH.slot_ "preview" () Preview.component Preview.Input {place = place st, title, body = text, titled = False, slides, measureFits = False, cursorLine = editorsCaret st.draft}
 
     stateText :: Shown -> Text
     stateText = \case
@@ -540,28 +553,15 @@ component =
                 -- Not fetched: the attachments as they were.
                 _ -> pass
           | otherwise -> do
-              -- One step decides whether the slide shown changes: with one
-              -- slide shown, another slide, or one slide where there was
-              -- none. A message that changes nothing drawn hands the state
-              -- back as it was, and nothing is rendered.
-              revealed <- state $ \st ->
-                let deck = savedDeck st.facts
-                 in case heardIn deck heard st.draft of
-                      Nothing -> (False, st)
-                      Just d ->
-                        let now = shownSlidesIn deck d
-                         in (isSlideAt now && now /= shownSlidesIn deck st.draft, st {draft = d})
-              -- The new slide's card is brought to the top of the window,
-              -- under its bars, wherever the window was scrolled (down to
-              -- the notes or the attachments, say). The preview, a child,
-              -- has drawn it by now: its Receive runs during this
-              -- component's render in the step above, up to its first
-              -- wait, and it renders the new slide before any wait. A caret
-              -- moved within the slide scrolls nothing.
-              when revealed $
-                gets (\st -> st.article)
-                  >>= H.getRef
-                  >>= traverse_ (\text -> H.liftEffect (liftIO (text.querySelector ".slide-frame:not(.slide-offstage)" >>= traverse_ (`Element.scrollIntoViewBlock` Element.ToStart))))
+              -- A message that changes nothing drawn hands the state back
+              -- as it was, and nothing is rendered. The caret's slide,
+              -- when it changes, is brought into view by the preview
+              -- ('Preview.cursorLine'). The state handed back is the one
+              -- given, not a new value that equals it: the library renders
+              -- again for any other.
+              state $ \st -> case heardIn (savedDeck st.facts) heard st.draft of
+                Nothing -> ((), st)
+                Just d -> ((), st {draft = d})
               for_ heard.line $ \n ->
                 gets (\st -> st.article) >>= H.getRef >>= traverse_ (H.liftEffect . (`followLine` n))
       -- The same choice as on a page: the shell keeps it, and gives it back
@@ -578,11 +578,6 @@ component =
     -- Whether the page as saved is a presentation.
     savedDeck :: Maybe Facts -> Bool
     savedDeck = maybe False (\f -> f.deck)
-
-    isSlideAt :: Maybe Preview.Slides -> Bool
-    isSlideAt = \case
-      Just (Preview.SlideAt _) -> True
-      _ -> False
 
     -- Change the state with what was read for a page, if the window still
     -- shows that page.

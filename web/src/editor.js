@@ -22,10 +22,15 @@
 // move. From then on:
 //
 // - each change of the text is told to the component by a "wiki-input"
-//   event on the host whose detail is the whole text, dispatched while the
-//   transaction is being applied, so a change made from Haskell (a toolbar
-//   command) is in the component before the call that made it returns, as
-//   the textarea's input event was;
+//   event on the host whose detail is the whole text, a string, and whose
+//   own property cursorLine is the line, from 1, the cursor is on in that
+//   text, told together so that the component never pairs a text with the
+//   line of another. The detail keeps its shape for a program of an older
+//   release, which a tab opened before the release runs under this
+//   script, and which reads the detail as the text. The event is
+//   dispatched while the transaction is being applied, so a change made
+//   from Haskell (a toolbar command) is in the component before the call
+//   that made it returns, as the textarea's input event was;
 // - the host carries an object, wikiEditor, that the application's
 //   jsbits/editor.js reads the text and the selection from and writes
 //   through, rather than the textarea's own;
@@ -93,7 +98,8 @@
 //   event tells the component the matches there are.
 // - each change of the cursor's line is told by a "wiki-cursor-line"
 //   event, whose detail is the line, from 1, so that the preview of a
-//   presentation shows the cursor's slide.
+//   presentation shows the cursor's slide. After a change of the text it
+//   tells the line "wiki-input" told already, which changes nothing.
 // - once CodeMirror is in place, a "wiki-ready" event on the host says so:
 //   the component gives a presentation's rows to it then, which it cannot
 //   do before. Its detail is 1 when the text had the focus as CodeMirror
@@ -2064,14 +2070,21 @@ const rowAtPosition = (state, at) => {
 // The master's transaction for a row's: the same changes, selection, user
 // event and history boundary, moved to where the row starts in the master.
 //
-// A click's selection ("select.pointer") goes to the master as a plain
-// "select". CodeMirror writes the page's selection into a view that is
-// told of a click's selection, even a view without the focus, since a
-// click means that view is where the caret goes. In the master, which is
-// hidden slide by slide, that took the page's selection away from the
-// row that was clicked: the row kept the focus, but no caret was drawn
-// in it, and a key typed went where the master had put the selection.
-// "select" is still a selection to the master's history.
+// A click's selection ("select.pointer") goes to the master as
+// "select.row-pointer", which is neither "select.pointer" nor "select".
+// Not "select.pointer": CodeMirror writes the page's selection into a
+// view that is told of a click's selection, even a view without the
+// focus, since a click means that view is where the caret goes. In the
+// master, which is hidden slide by slide, that took the page's selection
+// away from the row that was clicked: the row kept the focus, but no
+// caret was drawn in it, and a key typed went where the master had put
+// the selection. The view tests for "select.pointer" with isUserEvent,
+// which "select.row-pointer" does not match. Not "select": the history
+// joins two selections made within its delay when their user events are
+// equal, and "select" is what an arrow key's move is, so that an arrow
+// key and a click right after it were one step for Undo Selection.
+// "select.row-pointer" is still a selection to the history, so the
+// moves of one drag are joined as before.
 const forwarded = (key, offset, tr) => {
   const changes = [];
   tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
@@ -2079,7 +2092,7 @@ const forwarded = (key, offset, tr) => {
   });
   const annotations = [rowOf.of(key)];
   const userEvent = tr.annotation(Transaction.userEvent);
-  if (userEvent !== undefined) annotations.push(Transaction.userEvent.of(tr.isUserEvent("select.pointer") ? "select" : userEvent));
+  if (userEvent !== undefined) annotations.push(Transaction.userEvent.of(tr.isUserEvent("select.pointer") ? "select.row-pointer" : userEvent));
   const isolated = tr.annotation(isolateHistory);
   if (isolated !== undefined) annotations.push(isolateHistory.of(isolated));
   if (tr.annotation(Transaction.addToHistory) === false) annotations.push(Transaction.addToHistory.of(false));
@@ -3399,7 +3412,9 @@ export function attach(textarea, host, original, codeTokens) {
           follow.moved(head, update.docChanged, head);
         }
         if (update.docChanged) {
-          host.dispatchEvent(new CustomEvent("wiki-input", { detail: update.state.doc.toString() }));
+          const input = new CustomEvent("wiki-input", { detail: update.state.doc.toString() });
+          input.cursorLine = update.state.doc.lineAt(update.state.selection.main.head).number;
+          host.dispatchEvent(input);
         }
         // The cursor's line, when it is another: the slide the preview
         // shows follows it (WP5.97).

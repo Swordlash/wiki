@@ -299,6 +299,23 @@ $( jsFields
      ]
  )
 
+-- | A @wiki-input@ event, for the property CodeMirror sets on it beside
+-- its detail: @cursorLine@, the line, from 1, the cursor is on in the text
+-- the detail has ('typedText').
+newtype InputEvent = InputEvent JSVal
+  deriving newtype (Inert)
+
+-- | The cursor's line of an input event made from JSON, as a native test
+-- dispatches the event ('readProp'): 'Nothing' when it has none.
+nativeCursorLine :: InputEvent -> Maybe JSVal
+nativeCursorLine (InputEvent value) = readProp "cursorLine" Just value
+
+$( jsFields
+     ''InputEvent
+     [ Natively [|nativeCursorLine|] (Fixed "cursorLine" [t|Maybe JSVal|])
+     ]
+ )
+
 -- | The detail of a @wiki-selection@ event: the selection, in characters.
 newtype SelectionDetail = SelectionDetail JSVal
   deriving newtype (Inert)
@@ -596,10 +613,20 @@ detachEditor host = liftIO $ codeMirror host >>= traverse_ (.destroy)
 editorAvailable :: (MonadIO m) => m Bool
 editorAvailable = liftIO js_available
 
--- | The whole text a @wiki-input@ event says the editor now has. Pure,
--- since the event does not change.
-typedText :: Event -> Text
-typedText = maybe "" jsValText . detailOf
+-- | The whole text a @wiki-input@ event says the editor now has, and the
+-- line the cursor is on in that text, told in the same event so that the
+-- two are of one revision. Pure, since the event does not change.
+--
+-- The detail is the text alone, a string, and the line is a property of
+-- the event of its own (@cursorLine@), not a field of the detail: a tab
+-- opened before a release can load the editor's script of the new release
+-- under the program of the old one, which reads the detail as the text.
+-- A detail of another shape would be read as an empty text, and saved as
+-- the page. The old program does not read @cursorLine@; this one, under
+-- an old script, finds none and takes 'Nothing', as for the textarea.
+typedText :: Event -> (Text, Maybe Int)
+typedText event@(Event value) =
+  (maybe "" foreignToString (detailOf event), foreignToInt <$> (InputEvent value).cursorLine)
 
 -- | Apply a toolbar command to the editor's text: read its text and
 -- selection, make the change ("Wiki.Core.Markdown.Edit"), and write the

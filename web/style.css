@@ -3304,8 +3304,13 @@ body:has(.slides-view) {
   margin-bottom: 1.5rem;
 }
 
+/* A card not shown is placed against the window, not the pane: laid out
+   and measured as before, but outside what the pane scrolls over. Placed
+   absolutely from the pane's top, its slide and notes made the pane taller
+   than the card shown, and the pane could stay scrolled below that card,
+   showing nothing. */
 .slides-preview .slide-frame.slide-offstage {
-  position: absolute;
+  position: fixed;
   top: 0;
   left: -40000px;
   width: 1024px;
@@ -9863,10 +9868,10 @@ a.mention {
 }
 
 /* In the preview's own window the page scrolls, under the sticky header and
-   the window's line: a block followed there, or the card of a slide
-   brought into view, stops below both. */
-.live-preview .source-line,
-.live-preview .slide-frame {
+   the window's line: a block followed there stops below both. The card of
+   a slide brought into view is placed below them by
+   wiki-app/jsbits/slide-fit.js, which reads the bars as they are then. */
+.live-preview .source-line {
   scroll-margin-top: calc(var(--header-height) + var(--page-actions-height) + 0.75rem);
 }
 

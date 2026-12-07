@@ -32,10 +32,10 @@ shared: True
 -- that -Werror makes an error. So the modules of this repository's own
 -- packages are built in parallel by GHC's own -j instead; cabal still builds
 -- packages in parallel, and the two overlap only where two local packages
--- build at once (wiki-app and wiki-server), which is mild. The local
--- libraries the application needs build one after another: wiki-core,
--- wiki-api, wiki-plugin-api, wiki-plugin-budget (which needs the plugins'
--- interface since its surface moved there), wiki-app.
+-- build at once (wiki-api and wiki-plugin-api's host library, which both
+-- need only wiki-core; wiki-app and wiki-server), which is mild.
+-- wiki-plugin-budget builds alone between wiki-plugin-api and wiki-app,
+-- since its surface needs the plugins' interface.
 semaphore: False
 program-options
   ghc-options: -j

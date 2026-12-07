@@ -226,9 +226,11 @@ data Draft = Draft
   -- with its last text ('Nothing' inside for a document). 'Nothing' until
   -- the editor sends a text: the saved kind decides until then
   -- ('shownMode').
-  , caretLine :: Int
+  , caretLine :: Maybe Int
   -- ^ The line of the editor's caret last heard: the preview shows that
-  -- line's slide alone, or keeps it in sight in the whole deck.
+  -- line's slide alone, or keeps it in sight in the whole deck. 'Nothing'
+  -- until an editor has spoken, and kept when the editor goes, so that
+  -- the text as last typed is shown at the slide it was at.
   , entries :: Maybe (Text, Maybe [Md.Entry])
   -- ^ The "Contents" panel's entries of a text, and the text. Worked out
   -- when the text is shown as a document ('derivedIn'), not at each
@@ -238,7 +240,7 @@ data Draft = Draft
 -- | A draft that shows this, with nothing heard from the editor and
 -- nothing made from a text yet.
 draftOf :: Shown -> Draft
-draftOf shown = Draft {shown, said = Nothing, caretLine = 1, entries = Nothing}
+draftOf shown = Draft {shown, said = Nothing, caretLine = Nothing, entries = Nothing}
 
 -- | How the text shown is shown: as slides, and which, or as a document;
 -- the page saved as a presentation or not.
@@ -273,7 +275,7 @@ heardIn :: Bool -> Heard -> Draft -> Maybe Draft
 heardIn savedDeck heard d =
   let -- An editor loaded before the caret's line was sent sends only the
       -- line it follows, which is the caret's unless its text is scrolled.
-      withLine = d {caretLine = fromMaybe d.caretLine (heard.caret <|> heard.line)}
+      withLine = d {caretLine = heard.caret <|> heard.line <|> d.caretLine}
       kept = case d.shown of
         Shows _ t _ -> t
         _ -> ""
@@ -288,11 +290,12 @@ heardIn savedDeck heard d =
    in if drawn new == drawn d then Nothing else Just new
 
 -- | The line of the editor's caret in the text shown, for the preview to
--- keep its slide in sight: none for the page as saved, which no editor
--- has spoken about yet, so that its deck opens where the page puts it.
+-- keep its slide in sight: none before an editor has spoken, so that the
+-- deck of the page as saved opens where the page puts it. The editor gone,
+-- the text as last typed keeps the caret's line last heard.
 editorsCaret :: Draft -> Maybe Int
 editorsCaret d = case d.shown of
-  Shows Editor _ _ -> Just d.caretLine
+  Shows {} -> d.caretLine
   _ -> Nothing
 
 -- | What the window's preview shows of the draft's text, the page saved as

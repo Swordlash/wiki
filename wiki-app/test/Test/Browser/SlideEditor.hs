@@ -67,6 +67,10 @@ $( browserJS
      , ("js_preview_followed_last", "wiki_test_preview_followed_last", Safe, [t|IO Int|])
      , ("js_cursor_slides_start", "wiki_test_cursor_slides_start", Safe, [t|IO ()|])
      , ("js_cursor_slides", "wiki_test_cursor_slides", Safe, [t|IO JSText|])
+     , ("js_input_shapes_start", "wiki_test_input_shapes_start", Safe, [t|IO ()|])
+     , ("js_resize_loops_start", "wiki_test_resize_loops_start", Safe, [t|IO ()|])
+     , ("js_resize_loops", "wiki_test_resize_loops", Safe, [t|IO Int|])
+     , ("js_input_shapes", "wiki_test_input_shapes", Safe, [t|IO JSText|])
      , ("js_insert_then_click", "wiki_test_insert_then_click", Safe, [t|Int -> JSText -> Int -> JSText -> IO ()|])
      , ("js_preview_closed_width", "wiki_test_preview_closed_width", Safe, [t|IO Int|])
      , ("js_preview_no_anchoring", "wiki_test_preview_no_anchoring", Safe, [t|IO ()|])
@@ -1548,6 +1552,11 @@ spec m = readsOnce Idle $ do
   -- way of showing stay the same, but what scrolls them changes from the
   -- pane to the window, and the card was left where the pane had it, below
   -- the window's view. (Seen failing so: no card was brought into view.)
+  --
+  -- Round 4: the cards' element changes size then, and the follow scaled
+  -- the cards in its ResizeObserver's callback, which changed the size of
+  -- the element observed again: Chromium reported a ResizeObserver loop
+  -- as an error of the window. (Seen failing so: one error.)
   it "shows the cursor's slide below the bars at the top of the window when the preview beside the text gives way to the preview alone" $ runPage $ do
     let lineAt line = T.length (fst (T.breakOn line notesDeck))
     (ui, _) <- openDeck notesDeck
@@ -1558,8 +1567,10 @@ spec m = readsOnce Idle $ do
     followedAfter (find ui ".editor-side-by-side" >>= click) `shouldReturn` 2
     followedAfter (selectText ui (lineAt "## Four") (lineAt "## Four")) `shouldReturn` 4
     (\p -> p.top) <$> previewPane 4 >>= (`shouldSatisfy` (\t -> t >= -1 && t <= 1))
+    unsafeIOToPageM js_resize_loops_start
     followedAfter (find ui ".editor-show-preview" >>= click) `shouldReturn` 4
     belowBars 4
+    unsafeIOToPageM js_resize_loops `shouldReturn` 0
 
   -- Round 2 of #428's review: "Show preview" with text typed but not shown
   -- yet, whose cursor is in another slide. The render that shows the text
@@ -1593,10 +1604,15 @@ spec m = readsOnce Idle $ do
     selectText ui beforeTwo beforeTwo
     waitQuiet
     unsafeIOToPageM js_cursor_slides_start
+    unsafeIOToPageM js_input_shapes_start
     insertText ui beforeTwo "\n"
     waitQuiet
     json <- unsafeIOToPageM (fromJSText <$> js_cursor_slides)
     (decodeStrict (encodeUtf8 json) :: Maybe [Text]) `shouldSatisfy` maybe False (\seen -> not (null seen) && all (== "2") seen)
+    -- The text typed came as wiki-input's detail, a string, as a program
+    -- of an older release reads it, and the cursor's line beside it.
+    shapes <- unsafeIOToPageM (fromJSText <$> js_input_shapes)
+    (decodeStrict (encodeUtf8 shapes) :: Maybe [Text]) `shouldSatisfy` maybe False (\seen -> not (null seen) && all (== "string number") seen)
 
   -- The history of selections that Undo Selection (Ctrl+U) walks back is
   -- the hidden editor's, which groups two moves of the cursor made within

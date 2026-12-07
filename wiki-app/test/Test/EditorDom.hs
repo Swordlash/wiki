@@ -26,7 +26,8 @@ import Control.Monad.IO.Unlift (MonadUnliftIO)
 import Control.Monad.Primitive (PrimMonad)
 import Control.Monad.Trans.Class (MonadTrans (..))
 import Control.Monad.UUID (MonadUUID (..))
-import Data.Aeson (ToJSON, encode, object, (.=))
+import Data.Aeson (ToJSON, Value, encode, object, (.=))
+import Data.Foreign (toForeign)
 import Data.IORef (atomicModifyIORef', newIORef, readIORef)
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as T
@@ -39,6 +40,7 @@ import Servant.Client.Core (Response)
 import Test.Harness.MemDom
 import Test.Hspec
 import Test.Scripted (jsonResponse, methodOf)
+import Web.Event.Event (Event (..))
 import Wiki.Api (PagesApi (..), SpacesApi (..), WikiApi (..))
 import Wiki.Api.Error qualified as ApiError
 import Wiki.App.Assistant (MonadAssistant)
@@ -52,6 +54,7 @@ import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Backend.Notifications (MonadNotifications)
 import Wiki.App.Demo (demoNow, demoState)
+import Wiki.App.Editor.Browser (typedText)
 import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Route (Route (..), route)
 import Wiki.App.View.Editor qualified as Editor
@@ -98,6 +101,16 @@ spec = describe "Wiki.App.View.Editor, mounted on the in-memory DOM" $ do
         valueOf field `shouldReturn` original <> "QZ"
         textOf view ".editor-preview" >>= (`shouldSatisfy` T.isInfixOf "QZ")
       Router.stop router
+
+  -- A wiki-input event's detail is the text, a string, as a program of an
+  -- older release reads it under this release's editor script; the
+  -- cursor's line is a property of the event beside it. An event without
+  -- one, as an older script dispatches it, is the text and no line.
+  it "reads a wiki-input event as its detail's text, with the cursor's line beside it when there is one" $ do
+    let event :: Value -> Event
+        event = Event . toForeign
+    typedText (event (object ["detail" .= ("# Hello" :: Text)])) `shouldBe` ("# Hello", Nothing)
+    typedText (event (object ["detail" .= ("# Hello" :: Text), "cursorLine" .= (3 :: Int)])) `shouldBe` ("# Hello", Just 3)
 
   -- Round 1 of #428's review: the preview finds the cursor's slide in the
   -- text it shows, which is the text typed as it was when the typing
@@ -159,7 +172,7 @@ spec = describe "Wiki.App.View.Editor, mounted on the in-memory DOM" $ do
         let shown = upTo <> "\n" <> rest
             (upTo', rest') = T.breakOn "## Two" shown
             broken = upTo' <> "\n" <> rest'
-            input' text line = N.dispatch "wiki-input" (object ["detail" .= object ["text" .= text, "line" .= line]]) host >> idle
+            input' text line = N.dispatch "wiki-input" (object ["detail" .= text, "cursorLine" .= line]) host >> idle
         cursorOn two
         named `shouldReturn` Just "2"
         input' broken (two + 1)

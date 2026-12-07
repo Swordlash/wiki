@@ -196,15 +196,15 @@ function wiki_fit_again(id) {
 // MutationObserver); a change of the cards' element's size, which a change
 // of what they scroll in brings (the pane beside the text, half the
 // editor's width, gives way to the preview alone, as wide as the editor:
-// a ResizeObserver); and the cards coming to be shown or going (an
-// IntersectionObserver against the page's body). The editor's pane of a
-// presentation, closed, is laid out off the screen to be measured,
-// invisible (web/style.css), so it has a box all the same, and its width
-// may be the open pane's: no change of size tells that it opened. The
-// pane closed is placed against the window (position: fixed), outside the
-// body, and a pane not laid out has no box, so the element of cards
-// intersects the body exactly while the pane is in the page, wherever the
-// window is scrolled. The observers only say when to look again: what is
+// a ResizeObserver, whose look waits for the next frame); and the cards
+// coming to be shown or going (an IntersectionObserver against the page's
+// body). The editor's pane of a presentation, closed, is laid out off the
+// screen to be measured, invisible (web/style.css), so it has a box all
+// the same, and its width may be the open pane's: no change of size tells
+// that it opened. The pane closed is placed against the window (position:
+// fixed), outside the body, and a pane not laid out has no box, so the
+// element of cards intersects the body exactly while the pane is in the
+// page, wherever the window is scrolled. The observers only say when to look again: what is
 // shown, and what scrolls, is read from the elements then.
 // Left as it is: the pane closed and opened again within one frame, which
 // no observer sees, scrolls nothing.
@@ -302,7 +302,22 @@ function wiki_slides_follow(root) {
   };
   const slides = new MutationObserver(look);
   slides.observe(root, { subtree: true, attributes: true, attributeFilter: ["class", "data-cursor-slide", "data-cursor-shows"] });
-  const sizes = new ResizeObserver(look);
+  // A change of size is looked at in the next frame, not in the
+  // ResizeObserver's callback: the look writes the cards' scale, which
+  // changes the height of the element observed, and a change of size made
+  // in the callback is reported by the browser as a ResizeObserver loop.
+  // One frame is asked at a time, and the look reads the elements as they
+  // are when it runs. The frame is the follow's own: a deck whose cards
+  // are not measured (the preview in a window of its own) has no
+  // measure's frame.
+  let frame = 0;
+  const lookInFrame = () => {
+    frame = 0;
+    look();
+  };
+  const sizes = new ResizeObserver(() => {
+    if (frame === 0) frame = requestAnimationFrame(lookInFrame);
+  });
   sizes.observe(root);
   // A callback late enough to tell both a hiding and a showing again: the
   // hiding counts, so that the showing brings the card into view.
@@ -312,6 +327,7 @@ function wiki_slides_follow(root) {
   }, { root: document.body });
   inPage.observe(root);
   wikiSlideFollows.set(id, () => {
+    cancelAnimationFrame(frame);
     slides.disconnect();
     sizes.disconnect();
     inPage.disconnect();

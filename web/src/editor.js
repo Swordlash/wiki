@@ -22,9 +22,12 @@
 // move. From then on:
 //
 // - each change of the text is told to the component by a "wiki-input"
-//   event on the host whose detail is {text, line}: the whole text, and
-//   the line, from 1, the cursor is on in it, told together so that the
-//   component never pairs a text with the line of another. It is
+//   event on the host whose detail is the whole text, a string, and whose
+//   own property cursorLine is the line, from 1, the cursor is on in that
+//   text, told together so that the component never pairs a text with the
+//   line of another. The detail keeps its shape for a program of an older
+//   release, which a tab opened before the release runs under this
+//   script, and which reads the detail as the text. The event is
 //   dispatched while the transaction is being applied, so a change made
 //   from Haskell (a toolbar command) is in the component before the call
 //   that made it returns, as the textarea's input event was;
@@ -3409,7 +3412,9 @@ export function attach(textarea, host, original, codeTokens) {
           follow.moved(head, update.docChanged, head);
         }
         if (update.docChanged) {
-          host.dispatchEvent(new CustomEvent("wiki-input", { detail: { text: update.state.doc.toString(), line: update.state.doc.lineAt(update.state.selection.main.head).number } }));
+          const input = new CustomEvent("wiki-input", { detail: update.state.doc.toString() });
+          input.cursorLine = update.state.doc.lineAt(update.state.selection.main.head).number;
+          host.dispatchEvent(input);
         }
         // The cursor's line, when it is another: the slide the preview
         // shows follows it (WP5.97).

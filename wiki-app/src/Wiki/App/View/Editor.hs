@@ -2129,7 +2129,7 @@ component =
     -- CodeMirror's text after a change, taken in the event's listener,
     -- with the cursor's line in that text.
     typed :: Event -> Maybe Action
-    typed ev = let (text, line) = typedText ev in Just $! Typed text (Just line)
+    typed ev = let (text, line) = typedText ev in Just $! Typed text line
 
     problemView :: State -> Maybe (H.ComponentHTML Action Slots m)
     problemView st = case st.problem of

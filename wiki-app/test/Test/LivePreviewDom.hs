@@ -185,8 +185,8 @@ messages = describe "Wiki.App.View.LivePreview's messages" $ do
     -- The caret on another line, in the slide or not: the window does not
     -- parse the text to tell, and gives its preview the line, which finds
     -- the slide ("renders the caret's slide alone…" below).
-    ((\d -> d.caretLine) <$> heardOn deckShown (object ["line" .= (6 :: Int), "caret" .= (5 :: Int)])) `shouldBe` Just 5
-    ((\d -> d.caretLine) <$> heardOn deckShown (object ["line" .= (10 :: Int), "caret" .= (10 :: Int)])) `shouldBe` Just 10
+    ((\d -> d.caretLine) <$> heardOn deckShown (object ["line" .= (6 :: Int), "caret" .= (5 :: Int)])) `shouldBe` Just (Just 5)
+    ((\d -> d.caretLine) <$> heardOn deckShown (object ["line" .= (10 :: Int), "caret" .= (10 :: Int)])) `shouldBe` Just (Just 10)
     -- A document's lines, the text the same: nothing.
     isJust (heardOn documentShown (object ["line" .= (14 :: Int), "caret" .= (14 :: Int)])) `shouldBe` False
     -- Another text: the text.
@@ -199,7 +199,7 @@ messages = describe "Wiki.App.View.LivePreview's messages" $ do
           taken (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (9 :: Int), "caret" .= (7 :: Int)])
             . taken (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (9 :: Int), "caret" .= (7 :: Int), "slides" .= ("slide" :: Text)])
             $ LivePreview.draftOf LivePreview.Loading
-        textHeld (d :: LivePreview.Draft) = (case d.shown of LivePreview.Shows {} -> True; _ -> False, isJust d.said, d.caretLine /= 1, isJust d.entries)
+        textHeld (d :: LivePreview.Draft) = (case d.shown of LivePreview.Shows {} -> True; _ -> False, isJust d.said, isJust d.caretLine, isJust d.entries)
         closed = LivePreview.closedIn full
     -- Each field holds the text, or what was made from it, before.
     textHeld full `shouldBe` (True, True, True, True)
@@ -437,10 +437,15 @@ mounted = describe "Wiki.App.View.LivePreview, mounted on the in-memory DOM" $ d
         present rig.view ".slides-preview" `shouldReturn` False
         rendered (object ["line" .= (3 :: Int), "caret" .= (3 :: Int)]) `shouldReturn` (0, 0)
 
+  -- A slide after the first, so that the slide kept is told from the
+  -- deck's first, which a preview given no caret shows. (Seen failing so,
+  -- with no caret for the editor gone: "1".)
   it "keeps the slide shown when the editor goes" $
     withWindowOf False Presentation (Just deck) $ \rig -> do
-      speak rig.editor (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (1 :: Int), "slides" .= ("slide" :: Text)])
+      speak rig.editor (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (14 :: Int), "caret" .= (14 :: Int), "slides" .= ("slide" :: Text)])
+      settle rig.view
+      cardsShown rig.view `shouldReturn` ["4"]
       speak rig.editor (object ["closed" .= True])
       settle rig.view
       textOf rig.view ".live-preview-state" >>= (`shouldSatisfy` (T.isInfixOf "The editor was closed"))
-      cardsShown rig.view `shouldReturn` ["1"]
+      cardsShown rig.view `shouldReturn` ["4"]

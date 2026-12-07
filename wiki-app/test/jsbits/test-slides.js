@@ -234,6 +234,27 @@ function wiki_test_cursor_slides_start() {
   globalThis.wikiTestCursorWatch.observe(root, { attributes: true, attributeOldValue: true, attributeFilter: ["data-cursor-slide"] });
 }
 
+// The shape of each "wiki-input" event of the open editor from now on, as
+// "<typeof detail> <typeof cursorLine>" (wiki_test_input_shapes). The
+// detail stays a string, which a program of an older release reads as the
+// text (web/src/editor.js).
+function wiki_test_input_shapes_start() {
+  const host = document.querySelector(".editor-cm");
+  const shapes = [];
+  globalThis.wikiTestInputShapes = shapes;
+  if (globalThis.wikiTestInputShapesOff) globalThis.wikiTestInputShapesOff();
+  globalThis.wikiTestInputShapesOff = null;
+  if (!host) return;
+  const listener = (event) => shapes.push(typeof event.detail + " " + typeof event.cursorLine);
+  host.addEventListener("wiki-input", listener);
+  globalThis.wikiTestInputShapesOff = () => host.removeEventListener("wiki-input", listener);
+}
+
+// The shapes kept since wiki_test_input_shapes_start, as JSON.
+function wiki_test_input_shapes() {
+  return JSON.stringify(globalThis.wikiTestInputShapes ?? []);
+}
+
 // The numbers named since wiki_test_cursor_slides_start, in order, the
 // one named now last, as JSON.
 function wiki_test_cursor_slides() {
@@ -287,6 +308,26 @@ function wiki_test_preview_alone(slide) {
   const card = document.querySelector(`.editor-preview .slides-preview > .slide-frame[data-slide="${slide}"]`);
   const bars = [".wiki-header", ".editor-top"].map((s) => document.querySelector(s)?.getBoundingClientRect().bottom ?? 0);
   return JSON.stringify({ top: card ? card.getBoundingClientRect().top : NaN, bars: Math.max(...bars), scrolled: window.scrollY });
+}
+
+// Keep, from now on, the messages of the window's errors that say a
+// ResizeObserver's callback changed the size of what it observes, which
+// Chromium reports as "ResizeObserver loop completed with undelivered
+// notifications" (wiki_test_resize_loops).
+function wiki_test_resize_loops_start() {
+  const seen = [];
+  globalThis.wikiTestResizeLoops = seen;
+  if (globalThis.wikiTestResizeLoopsOff) globalThis.wikiTestResizeLoopsOff();
+  const listener = (event) => {
+    if (String(event.message ?? "").includes("ResizeObserver loop")) seen.push(event.message);
+  };
+  window.addEventListener("error", listener);
+  globalThis.wikiTestResizeLoopsOff = () => window.removeEventListener("error", listener);
+}
+
+// How many such errors were kept since wiki_test_resize_loops_start.
+function wiki_test_resize_loops() {
+  return globalThis.wikiTestResizeLoops?.length ?? 0;
 }
 
 // The editor's preview pane scrolled to its end, as an author scrolls it

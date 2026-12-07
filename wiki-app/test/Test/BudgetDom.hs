@@ -54,7 +54,6 @@ import Wiki.App.Backend (MonadWiki (..), Session, session)
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
-import Wiki.Plugin.Budget.Surface (Typed (..), correctedExpense, expenseWrite, noteShown, openedWith, paidByDefault, payerKept, payerOfField, surface)
 import Wiki.App.Plugin.Host (ownWrite)
 import Wiki.App.Route (Route (..), route)
 import Wiki.App.View.Common (Context (..), pageRouteOf, spacePathOf)
@@ -72,6 +71,7 @@ import Wiki.Plugin (Child (..), KindInput (..), KindOutput (..), PageText (..), 
 import Wiki.Plugin.Budget.Format (Expense (..), writtenExpense)
 import Wiki.Plugin.Budget.Format qualified as Budget
 import Wiki.Plugin.Budget.Machine qualified as M
+import Wiki.Plugin.Budget.Surface (Typed (..), correctedExpense, expenseWrite, noteShown, openedWith, paidByDefault, payerKept, payerOfField, surface)
 import Wiki.Plugin.Internal.Link (linkTo)
 import Wiki.Plugin.Internal.Ref (PageRef (..))
 

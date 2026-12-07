@@ -1,8 +1,8 @@
 -- | The budget sheet's reads of its months' pages, as a machine: a pure
--- 'step' over 'Event's, which the sheet's surface ("Wiki.App.Plugin.Budget")
--- runs and whose 'Effect's it carries out. Nothing of Halogen is imported
--- here, so the rules are tested over any order of events and answers
--- ("Test.BudgetMachine").
+-- 'step' over 'Event's, which the sheet's surface
+-- ("Wiki.Plugin.Budget.Surface") runs and whose 'Effect's it carries out.
+-- Nothing of Halogen is imported here, so the rules are tested over any
+-- order of events and answers ("Test.BudgetMachine").
 --
 -- A sheet's months are the pages directly under it titled with a month
 -- ("Wiki.Plugin.Budget.Sums"'s 'monthOfTitle'), each holding a table of

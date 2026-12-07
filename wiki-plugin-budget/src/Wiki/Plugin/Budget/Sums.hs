@@ -9,8 +9,8 @@
 -- the pages of the months the period covers ('monthsOf'), so a week from
 -- Monday 28 December 2026 to Sunday 3 January 2027 reads two months.
 --
--- Everything here is pure: the sheet's surface ("Wiki.App.Plugin.Budget")
--- calls it as it renders.
+-- Everything here is pure: the sheet's surface
+-- ("Wiki.Plugin.Budget.Surface") calls it as it renders.
 module Wiki.Plugin.Budget.Sums
   ( -- * Periods
     View (..)

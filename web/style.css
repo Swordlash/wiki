@@ -2384,7 +2384,7 @@ pre.numbered > code {
 }
 
 /* A budget's sheet, after its text (the plugin "budget",
-   Wiki.App.Plugin.Budget): the switches of the period, the order and the
+   Wiki.Plugin.Budget.Surface): the switches of the period, the order and the
    summary, the period's expenses, what could not be counted, the summary,
    the months and the settings. Colours are the wiki's tokens, so the dark
    theme needs nothing of its own. The tables scroll sideways in their own

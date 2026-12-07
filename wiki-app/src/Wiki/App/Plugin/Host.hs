@@ -356,7 +356,7 @@ ownWrite context kind at w = writeUnder kind at w <&> fmap childOf
 --
 -- The pages a write may target are the pages directly under the kind's
 -- page that are not templates. The budget's sheet lists its months from
--- the same pages ("Wiki.App.Plugin.Budget"'s @machineInput@), of any
+-- the same pages ("Wiki.Plugin.Budget.Surface"'s @machineInput@), of any
 -- kind, and keeps those whose title names a month. That last test
 -- is the plugin's own: the plugin asks for a title its list reads as a
 -- month. The host compares a page's title trimmed with the write's title

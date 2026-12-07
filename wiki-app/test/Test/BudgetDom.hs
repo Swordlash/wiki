@@ -1,4 +1,4 @@
--- | A budget's sheet ("Wiki.App.Plugin.Budget"), on the in-memory DOM
+-- | A budget's sheet ("Wiki.Plugin.Budget.Surface"), on the in-memory DOM
 -- ("Test.Harness.MemDom"): the real surface, given the pages under a
 -- sheet whose reads are held in a gate until the test answers them with a
 -- text of its own; and the page view and "New page" with the plugin on
@@ -54,7 +54,6 @@ import Wiki.App.Backend (MonadWiki (..), Session, session)
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
-import Wiki.App.Plugin.Budget (Typed (..), correctedExpense, expenseWrite, noteShown, openedWith, paidByDefault, payerKept, payerOfField, surface)
 import Wiki.App.Plugin.Host (ownWrite)
 import Wiki.App.Route (Route (..), route)
 import Wiki.App.View.Common (Context (..), pageRouteOf, spacePathOf)
@@ -72,6 +71,7 @@ import Wiki.Plugin (Child (..), KindInput (..), KindOutput (..), PageText (..), 
 import Wiki.Plugin.Budget.Format (Expense (..), writtenExpense)
 import Wiki.Plugin.Budget.Format qualified as Budget
 import Wiki.Plugin.Budget.Machine qualified as M
+import Wiki.Plugin.Budget.Surface (Typed (..), correctedExpense, expenseWrite, noteShown, openedWith, paidByDefault, payerKept, payerOfField, surface)
 import Wiki.Plugin.Internal.Link (linkTo)
 import Wiki.Plugin.Internal.Ref (PageRef (..))
 

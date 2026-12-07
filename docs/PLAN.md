@@ -3925,6 +3925,22 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   classification; a `textarea` whose child text changes under an
   unchanged `value`; remote's order of a type given as property and as
   attribute. The wiki's pin to it is #420.
+- **The pin to haskell-halogen 25b140a (#420, merged 2026-12-07; six
+  rounds, the last with one trifle left).** The library no longer puts
+  back a text it did not render, so a field that turns an edit down
+  without a change of its rendered value writes the field itself:
+  `keepFieldText before after`, in `Wiki.Plugin`, used by the server's
+  provider name, the box kind's name and the assistant's "other model"
+  field in the settings and in the editor's panel. **The "other model"
+  field belongs to an owner, the provider together with its service
+  address:** it sits alone in a keyed wrapper (`display: contents`) and
+  is made again, empty, when either changes, taken or rolled back; its
+  event carries the owner, and one from a field of another owner writes
+  nothing (Chromium fires `change` on a focused field as it is
+  removed). A field that keeps its state on every keystroke needs none
+  of this. Left: `keepFieldText` does nothing on a `<textarea>` (its
+  callers are all `<input>`s); the first plugin that gives it one adds
+  the case.
 - **A slide's footnotes in steps (#417, WP5.146, merged 2026-12-02 on
   the owner's word, three rounds, the last with one finding left).**
   Each footnote of a slide is shown from the step its first drawn

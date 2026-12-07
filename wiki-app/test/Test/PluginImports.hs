@@ -39,7 +39,9 @@
 --   depended on, so this rule alone keeps @Wiki.Plugin.\<Name\>.*@ out of
 --   wiki-core, wiki-api, wiki-server and wiki-smoke, and the application
 --   out of a plugin package and out of the interface; their imports need
---   no scan of their own.
+--   no scan of their own. The legacy @build-tools@ field is refused
+--   ('legacyTools' of "Test.Cabal"): Cabal resolves its names to packages
+--   by rules of its own, which this rule does not follow.
 --
 -- * Where the modules live: every module a library of a plugin package
 --   lists (its main library and each named sub-library, the names it
@@ -61,10 +63,13 @@
 --
 -- The @.cabal@ files and @cabal.project@ are read with Cabal's parser
 -- ("Test.Cabal"). The rule of the imports reads the sources' import lines,
--- as fourmolu writes them: one import a line, starting with @import@.
+-- as fourmolu writes them: one import a line, starting with @import@ and
+-- the module's name ('importsOf'). An import line the check cannot read
+-- fails the test, with its file and line.
 module Test.PluginImports (spec) where
 
 import Data.ByteString qualified as BS
+import Data.Char (isAsciiUpper)
 import Data.Text qualified as T
 import Protolude
 import System.Directory (doesDirectoryExist, listDirectory)
@@ -108,6 +113,15 @@ appPluginOf name = case T.splitOn "." <$> T.stripPrefix "Wiki.App.Plugin." name 
   Just (plugin : _) | plugin `notElem` hostModules -> Just plugin
   _ -> Nothing
 
+-- | Whether a module of the application is under a name of the
+-- interface's: @Wiki.App.Plugin.Internal@, @Wiki.App.Plugin.Capability@
+-- or a module under either. A plugin in the application is never named
+-- @Internal@ or @Capability@, as a plugin package is not ('misnamed').
+misnamedModule :: Text -> Bool
+misnamedModule name = case T.splitOn "." <$> T.stripPrefix "Wiki.App.Plugin." name of
+  Just (part : _) -> part `elem` interfaceParts
+  _ -> False
+
 -- | The plugin a module of a plugin package belongs to: @Budget@ for
 -- @Wiki.Plugin.Budget@ and the modules under it. The interface's modules
 -- belong to no plugin.
@@ -126,11 +140,13 @@ forbidden :: Text -> [Text] -> [Text]
 forbidden name = filter (not . allowed)
   where
     isPlugin imported = isJust (appPluginOf imported) || isJust (packagePluginOf imported)
-    -- What a plugin's module may import, wherever the module is.
+    -- What a plugin's module may import, wherever the module is. A
+    -- module under a name of the interface's ('misnamedModule') has no
+    -- package and no capability of its own: as its own it would import
+    -- the interface's inside, or every capability.
     pluginMay plugin imported =
       imported == "Wiki.Plugin"
-        || imported == "Wiki.Plugin.Capability." <> plugin
-        || ofPluginPackage plugin imported
+        || (plugin `notElem` interfaceParts && (imported == "Wiki.Plugin.Capability." <> plugin || ofPluginPackage plugin imported))
         || "Wiki.Core." `T.isPrefixOf` imported
         || not ("Wiki." `T.isPrefixOf` imported)
     allowed imported = case (appPluginOf name, packagePluginOf name) of
@@ -145,21 +161,36 @@ forbidden name = filter (not . allowed)
         | name == "Wiki.App.Plugin.Registry" -> True
         | otherwise -> not (isPlugin imported)
 
--- | The modules a source imports. A package's name before the module
--- (@import "wiki-app" Wiki.App.Route@) and a pragma (@{-# SOURCE #-}@)
--- are left out, so that the module's name is read.
-importsOf :: Text -> [Text]
+-- | The imports of a source: for each line that starts with the word
+-- @import@, the module's name (@Right@), or the line's number and text
+-- (@Left@) when the check cannot read the name. After @import@ and an
+-- optional @qualified@, the next word must be a module's name
+-- ('isModuleName'). Anything else there (a comment, a package's name in
+-- quotes, a pragma, the name on the next line) is an import this check
+-- cannot read, and fails the test: this is no parser of Haskell, and an
+-- import it read wrongly could get round the rule. The repository's
+-- sources use neither package-qualified imports nor @{-# SOURCE #-}@.
+importsOf :: Text -> [Either (Int, Text) Text]
 importsOf source =
-  [ name
-  | line <- T.lines source
-  , Just rest <- [T.stripPrefix "import " line]
-  , name : _ <- [filter (\w -> w `notElem` ["qualified", "safe"] && not ("\"" `T.isPrefixOf` w)) (T.words (withoutPragmas rest))]
+  [ maybe (Left (number, line)) Right (moduleOf (T.words rest))
+  | (number, line) <- zip [1 ..] (T.lines source)
+  , Just rest <- [T.stripPrefix "import" line]
+  , maybe True (isSpace . fst) (T.uncons rest)
   ]
   where
-    withoutPragmas text = case T.breakOn "{-#" text of
-      (outside, pragma)
-        | T.null pragma -> text
-        | otherwise -> outside <> withoutPragmas (T.drop 3 (snd (T.breakOn "#-}" pragma)))
+    moduleOf = \case
+      "qualified" : name : _ | isModuleName name -> Just name
+      name : _ | isModuleName name -> Just name
+      _ -> Nothing
+
+-- | Whether a word is a module's name: words that start with a capital
+-- letter and hold letters, digits, @_@ and @'@, joined by dots.
+isModuleName :: Text -> Bool
+isModuleName = all part . T.splitOn "."
+  where
+    part p = case T.uncons p of
+      Just (c, cs) -> isAsciiUpper c && T.all (\x -> isAscii x && (isAlphaNum x || x `elem` ['_', '\''])) cs
+      Nothing -> False
 
 -- | Every Haskell source under a directory of sources (@src@), given by
 -- the module names it holds (@["Wiki"]@, or @[]@ for all of it), with its
@@ -219,6 +250,12 @@ renamesWiki :: [(Text, Text)] -> [(Text, Text)]
 renamesWiki = filter (\(original, alias) -> wiki original || wiki alias)
   where
     wiki m = "Wiki." `T.isPrefixOf` m
+
+-- | The components of a package that use the legacy @build-tools@ field,
+-- by name, with the programs it names: each is refused. Use
+-- @build-tool-depends@.
+legacyToolsOf :: [Component] -> [(Text, [Text])]
+legacyToolsOf cs = [(c.name, c.legacyTools) | c <- cs, not (null c.legacyTools)]
 
 -- | The dependencies of a package that the first rule forbids it, given
 -- the repository's packages. A plugin package may depend, of them, on
@@ -287,9 +324,29 @@ spec = describe "the plugins' imports" $ do
     forbidden "Wiki.App.Plugin.Registry" ["Wiki.App.Plugin.Errors", "Wiki.App.View.Common", "Wiki.Plugin.Budget.Format"] `shouldBe` []
     forbidden "Wiki.App.Plugin.Host" ["Wiki.Plugin", "Wiki.Plugin.Internal.Ref", "Wiki.App.Plugin.Assistant"] `shouldBe` ["Wiki.App.Plugin.Assistant"]
 
-  it "read a module's imports from its source, with a package's name or a pragma before the module" $
-    importsOf "module A where\n\nimport Data.Text qualified as T\nimport qualified Data.Map as M\nimport Protolude hiding (State)\n-- import Not.This\nimport \"wiki-app\" Wiki.App.Route (Route)\nimport qualified \"text\" Data.Text.IO as T\nimport {-# SOURCE #-} Wiki.App.Loop\nimport {-# SOURCE #-} qualified Wiki.App.Other as O\n"
-      `shouldBe` ["Data.Text", "Data.Map", "Protolude", "Wiki.App.Route", "Data.Text.IO", "Wiki.App.Loop", "Wiki.App.Other"]
+  it "read a module's imports from its source, and report an import it cannot read" $ do
+    importsOf "module A where\n\nimport Data.Text qualified as T\nimport qualified Data.Map as M\nimport Protolude hiding (State)\nimport Data.Char' (ord)\n-- import Not.This\nimportant :: Int\nimport\tWiki.Core.Id\n"
+      `shouldBe` [Right "Data.Text", Right "Data.Map", Right "Protolude", Right "Data.Char'", Right "Wiki.Core.Id"]
+    -- The case of the third review of #426: a comment before the module's
+    -- name was read as the name, and the import passed.
+    importsOf "module A where\n\nimport {- x -} Wiki.Plugin.Internal.Ref\nimport\n  Wiki.Plugin.Internal.Link\nimport \"wiki-app\" Wiki.App.Route\nimport {-# SOURCE #-} Wiki.App.Loop\nimport qualified {- x -} Wiki.App.Other\nimport Wiki.App.Route(Route)\n"
+      `shouldBe` [ Left (3, "import {- x -} Wiki.Plugin.Internal.Ref")
+                 , Left (4, "import")
+                 , Left (6, "import \"wiki-app\" Wiki.App.Route")
+                 , Left (7, "import {-# SOURCE #-} Wiki.App.Loop")
+                 , Left (8, "import qualified {- x -} Wiki.App.Other")
+                 , Left (9, "import Wiki.App.Route(Route)")
+                 ]
+    map isModuleName ["Wiki.Plugin", "A", "Data.Char'", "Wiki.App_X.Y2", "{-", "wiki.App", "Wiki..App", "Wiki.", "\"text\"", "Wiki.App.Route(Route)"]
+      `shouldBe` [True, True, True, True, False, False, False, False, False, False]
+
+  it "refuse a plugin in the application under a name of the interface's" $ do
+    map misnamedModule ["Wiki.App.Plugin.Internal", "Wiki.App.Plugin.Internal.Ref", "Wiki.App.Plugin.Capability.Budget", "Wiki.App.Plugin.Budget", "Wiki.App.Plugin.InternalX", "Wiki.App.Plugin", "Wiki.Plugin.Internal.Ref"]
+      `shouldBe` [True, True, True, False, False, False, False]
+    -- Taken for a plugin named Internal or Capability, such a module could
+    -- import the interface's inside, or every capability, as its own.
+    forbidden "Wiki.App.Plugin.Internal.X" ["Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Capability.Assistant"] `shouldBe` ["Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Capability.Assistant"]
+    forbidden "Wiki.App.Plugin.Capability.X" ["Wiki.Plugin.Capability.Assistant", "Wiki.Plugin.Capability.Budget"] `shouldBe` ["Wiki.Plugin.Capability.Assistant", "Wiki.Plugin.Capability.Budget"]
 
   it "read a package's dependencies from its .cabal file, with versions, sub-libraries, conditions, common stanzas and build tools" $ do
     let cabal =
@@ -298,6 +355,15 @@ spec = describe "the plugins' imports" $ do
     sort depends `shouldBe` sort ["base", "text", "wiki-core", "wiki-api", "wiki-server", "wiki-plugin-z", "hspec", "wiki-plugin-x", "wiki-app", "wiki-plugin-y", "wiki-smoke"]
     let locals = ["wiki-api", "wiki-app", "wiki-core", "wiki-server", "wiki-smoke", "wiki-plugin-x", "wiki-plugin-y", "wiki-plugin-z"]
     sort (dependencyBreaks locals "wiki-plugin-x" depends) `shouldBe` ["wiki-api", "wiki-app", "wiki-plugin-y", "wiki-plugin-z", "wiki-server", "wiki-smoke"]
+
+  it "refuse the legacy build-tools field, and read no package from it" $ do
+    -- Cabal reads the field up to cabal-version 2.4 and refuses it from
+    -- 3.0 on.
+    let cabal = "cabal-version: 2.4\nname: wiki-plugin-x\nversion: 0.1\n\nlibrary\n  exposed-modules: Wiki.Plugin.X\n  build-tools: wiki-server, happy\n  build-tool-depends: wiki-smoke:wiki-smoke-waits\n"
+    description <- either panic pure (parsePackage cabal)
+    legacyToolsOf (components description) `shouldBe` [("", ["wiki-server", "happy"])]
+    dependsOf description `shouldBe` ["wiki-smoke"]
+    parsePackage ("cabal-version: 3.0" <> BS.drop (BS.length "cabal-version: 2.4") cabal) `shouldSatisfy` isLeft
 
   it "read cabal.project's packages past a comment inside the list" $
     packagesOf "-- The packages.\npackages:\n  wiki-core\n-- a comment at the margin\n  wiki-plugin-api\n    -- an indented comment\n  wiki-app\n\njobs: $ncpus\n\npackage wiki-core\n  optimization: False\n"
@@ -385,10 +451,13 @@ spec = describe "the plugins' imports" $ do
     -- empty directory.
     let expected = ["Wiki.App.Plugin.Assistant", "Wiki.App.Plugin.Assistant.Agent", "Wiki.App.Plugin.Assistant.Icons", "Wiki.App.Plugin.Assistant.Options", "Wiki.App.Plugin.Assistant.Panel", "Wiki.App.Plugin.Budget", "Wiki.App.Plugin.Calendar", "Wiki.App.Plugin.Calendar.Brief", "Wiki.App.Plugin.Calendar.Brief.Machine", "Wiki.App.Plugin.Calendar.Options", "Wiki.App.Plugin.Errors", "Wiki.App.Plugin.Host", "Wiki.App.Plugin.Registry", "Wiki.Plugin", "Wiki.Plugin.Capability.Assistant", "Wiki.Plugin.Internal.Assistant", "Wiki.Plugin.Internal.Link", "Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Budget.Amount", "Wiki.Plugin.Budget.Format", "Wiki.Plugin.Budget.Machine", "Wiki.Plugin.Budget.Sums"]
     sort [name | (name, _) <- modules, name `elem` expected] `shouldBe` sort expected
-    broken <- for modules $ \(name, path) -> do
+    filter misnamedModule (map fst modules) `shouldBe` []
+    scanned <- for modules $ \(name, path) -> do
       source <- decodeUtf8 <$> BS.readFile path
-      pure [(name, imported) | imported <- forbidden name (importsOf source)]
-    concat broken `shouldBe` []
+      pure (name, path, importsOf source)
+    -- An import this check cannot read, with its file and line.
+    [(path, number, line) | (_, path, imports) <- scanned, Left (number, line) <- imports] `shouldBe` []
+    [(name, imported) | (name, _, imports) <- scanned, imported <- forbidden name (rights imports)] `shouldBe` []
 
   it "hold for the dependencies, the renamed modules and the names of every package of the project" $ do
     packages <- projectPackages
@@ -398,5 +467,7 @@ spec = describe "the plugins' imports" $ do
       aliases <- concatMap (\c -> c.aliases) . components <$> readPackage package
       (package, renamesWiki aliases) `shouldBe` (package, [])
       (package, misnamed package) `shouldBe` (package, False)
+      legacy <- legacyToolsOf . components <$> readPackage package
+      (package, legacy) `shouldBe` (package, [])
       when (isPluginPackage package || package == interfacePackage) $
         (package, depends) `shouldSatisfy` (elem "wiki-core" . snd)

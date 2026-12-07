@@ -107,9 +107,10 @@ isLibrary kind = kind `elem` [MainLibrary, SubLibrary]
 -- | A component of a package, as the parser gives it, with what each
 -- branch of its @if@ blocks adds to it: the packages it depends on (by
 -- name, @wiki-app@ for @wiki-app:contract@, and the packages of the
--- programs its build runs), the modules it lists (exposed, other, and the
--- names a library re-exports), its source directories, and the modules it
--- names under another name ('aliases').
+-- programs its @build-tool-depends@ runs), the modules it lists (exposed,
+-- other, and the names a library re-exports), its source directories, the
+-- modules it names under another name ('aliases'), and the programs of its
+-- legacy @build-tools@ field ('legacyTools').
 data Component = Component
   { kind :: Kind
   , name :: Text
@@ -123,6 +124,13 @@ data Component = Component
   -- @mixins:@ line, of the modules a package provides and of those it
   -- requires (@mixins: p (A as B) requires (C as D)@). An import of the
   -- name is an import of the original module.
+  , legacyTools :: [Text]
+  -- ^ The programs of the component's @build-tools@ field, by name. Cabal
+  -- resolves such a name to a package by rules of its own (a program of
+  -- the same package, a known tool), so the name is not read as a
+  -- package: the field is refused in the project's packages, which use
+  -- @build-tool-depends@ instead. Cabal itself refuses the field from
+  -- @cabal-version: 3.0@ on.
   }
   deriving stock (Eq, Show)
 
@@ -159,6 +167,7 @@ component kind name exposed renamed info tree =
     , modules = ordNub [dotted m | (a, _) <- nodes, m <- exposed a <> otherModules (info a)]
     , sourceDirs = ordNub [getSymbolicPath d | (a, _) <- nodes, d <- hsSourceDirs (info a)]
     , aliases = ordNub [(dotted original, dotted new) | (a, _) <- nodes, (original, new) <- renamed a <> concatMap mixinRenamings (mixins (info a))]
+    , legacyTools = ordNub [toS program | (a, _) <- nodes, LegacyExeDependency program _ <- buildTools (info a)]
     }
   where
     nodes = nodesWith tree
@@ -191,14 +200,13 @@ mixinRenamings mixin = renamings (includeProvidesRn rn) <> renamings (includeReq
       DefaultRenaming -> []
       HidingRenaming _ -> []
 
--- | The packages whose programs a component's build runs: its
--- @build-tool-depends@ (@wiki-smoke:wiki-smoke-waits@ gives @wiki-smoke@),
--- and its older @build-tools@ by the program's name. A local package named
--- there is built before the component, as a dependency is.
+-- | The packages whose programs a component's build runs, from its
+-- @build-tool-depends@ (@wiki-smoke:wiki-smoke-waits@ gives @wiki-smoke@).
+-- A local package named there is built before the component, as a
+-- dependency is. The older @build-tools@ field is not read here: it is
+-- refused ('legacyTools').
 toolsOf :: BuildInfo -> [Text]
-toolsOf info =
-  [toS (unPackageName package) | ExeDependency package _ _ <- buildToolDepends info]
-    <> [toS name | LegacyExeDependency name _ <- buildTools info]
+toolsOf info = [toS (unPackageName package) | ExeDependency package _ _ <- buildToolDepends info]
 
 -- | A dependency's package, by name.
 dependencyName :: Dependency -> Text

@@ -496,7 +496,7 @@ data Work = Work
   -- cursor on the line that heading has in the text shown, and the
   -- preview went to the next slide until the text caught up. Set by the
   -- first change typed after the text shown was taken, from the cursor's
-  -- line before that change.
+  -- line before that change ('keepShownLine').
   , attachments :: [Attachment]
   , addresses :: Body.Addresses
   }
@@ -788,7 +788,7 @@ data Action
   | Followed (Follow Route)
   | TypedTitle Text
   | GoToTitle
-  | Typed Text
+  | Typed Text (Maybe Int)
   | Key EditorKey
   | Submit
   | SaveAndClose
@@ -1110,7 +1110,11 @@ previewSlides st work
 -- the cursor's line now: the line itself while the text shown is the text
 -- typed, and the line kept with the text shown ('shownLine') while the
 -- text typed waits to be shown. The preview finds the cursor's slide in
--- the text it is given, so the line must be of that text.
+-- the text it is given, so the line must be of that text. The cursor's
+-- line is always of the text typed: a change of the text comes with its
+-- line, taken in the same step ('edit'), so the two texts being equal
+-- makes the line the text shown's too, also when a change was typed and
+-- taken back before the text shown caught up.
 previewLine :: Int -> Work -> Int
 previewLine cursor w
   | w.body == w.shownBody = cursor
@@ -1118,8 +1122,9 @@ previewLine cursor w
 
 -- | The work about to take a change typed, with the cursor's line kept
 -- for the text shown ('shownLine') when that change is the first since
--- the text shown was taken. The cursor has not moved for the change yet:
--- CodeMirror tells the change before the cursor's new line.
+-- the text shown was taken: the cursor's line before that change, the
+-- last one of the text shown. Cursor moves since the text shown was taken
+-- count, which a line set when that text was taken would miss.
 keepShownLine :: Int -> Work -> Work
 keepShownLine cursor w
   | w.body == w.shownBody = w {shownLine = cursor}
@@ -2028,7 +2033,7 @@ component =
                      (HH.ElemName "textarea")
                      [ HP.class_ "editor-text"
                      , attr "aria-label" "The page's Markdown"
-                     , HE.onValueInput Typed
+                     , HE.onValueInput (`Typed` Nothing)
                      , HP.autofocus True
                      ]
                      [HH.text work.loadedBody]
@@ -2121,9 +2126,10 @@ component =
       Ready w -> w.title
       _ -> ""
 
-    -- CodeMirror's text after a change, taken in the event's listener.
+    -- CodeMirror's text after a change, taken in the event's listener,
+    -- with the cursor's line in that text.
     typed :: Event -> Maybe Action
-    typed ev = Just $! Typed (typedText ev)
+    typed ev = let (text, line) = typedText ev in Just $! Typed text (Just line)
 
     problemView :: State -> Maybe (H.ComponentHTML Action Slots m)
     problemView st = case st.problem of
@@ -2249,10 +2255,10 @@ component =
           False -> Router.follow router f
       -- A template's title is its name, typed in the title field; its first
       -- line is the heading of the pages made from it, @# {{title}}@.
-      TypedTitle t -> edit (\w -> if w.page.template then w {title = t} else w)
+      TypedTitle t -> edit Nothing (\w -> if w.page.template then w {title = t} else w)
       -- In the text's first line, whose text the title is.
       GoToTitle -> gets (\st -> st.host) >>= H.getRef >>= traverse_ (H.liftEffect . goToTitleLine)
-      Typed t -> edit (\w -> w {body = t, title = if w.page.template then w.title else fromMaybe w.title (titleLine t)})
+      Typed t line -> edit line (\w -> w {body = t, title = if w.page.template then w.title else fromMaybe w.title (titleLine t)})
       Key key -> case key of
         SaveKey -> save Stay
         IndentKey -> insert "  "
@@ -2929,11 +2935,13 @@ component =
 
     -- Apply a typed change to the work and count it for the autosave's
     -- wait, in one state change, since each state change is a render and
-    -- this runs on every keystroke.
-    edit :: (Work -> Work) -> H.HalogenM State Action Slots ViewOutput m ()
-    edit f = do
+    -- this runs on every keystroke. The cursor's line CodeMirror tells
+    -- with the text is taken in the same change, so that the text and the
+    -- line are always of one revision ('previewLine').
+    edit :: Maybe Int -> (Work -> Work) -> H.HalogenM State Action Slots ViewOutput m ()
+    edit line f = do
       modify $ \st -> case st.loaded of
-        Ready w -> st {loaded = Ready (f (keepShownLine st.cursorAt w)), edits = st.edits + 1, draftNews = NoNews}
+        Ready w -> st {loaded = Ready (f (keepShownLine st.cursorAt w)), cursorAt = fromMaybe st.cursorAt line, edits = st.edits + 1, draftNews = NoNews}
         _ -> st
       syncGuard
       -- Typing has started, past the question about others editing.

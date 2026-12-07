@@ -218,23 +218,30 @@ function wiki_test_preview_followed_last() {
 }
 
 // Every number of the cursor's slide the editor's preview names
-// (data-cursor-slide) from now on, the first included: the values a render
-// gives and the next takes back are kept too (wiki_test_cursor_slides).
+// (data-cursor-slide) from now on (wiki_test_cursor_slides). Each change is
+// kept by the value it replaced (attributeOldValue), since a value a render
+// gives and the next takes back before the observer is told is no longer
+// on the element then; the value now is added when they are read.
 function wiki_test_cursor_slides_start() {
   const root = document.querySelector(".editor-preview .slides-preview");
-  const seen = [root?.dataset.cursorSlide ?? ""];
-  globalThis.wikiTestCursorSlides = seen;
+  const seen = [];
+  globalThis.wikiTestCursorSlides = { root, seen };
   globalThis.wikiTestCursorWatch?.disconnect();
   if (!root) return;
   globalThis.wikiTestCursorWatch = new MutationObserver((records) => {
-    for (const record of records) seen.push(record.target.dataset.cursorSlide ?? "");
+    for (const record of records) seen.push(record.oldValue ?? "");
   });
-  globalThis.wikiTestCursorWatch.observe(root, { attributes: true, attributeFilter: ["data-cursor-slide"] });
+  globalThis.wikiTestCursorWatch.observe(root, { attributes: true, attributeOldValue: true, attributeFilter: ["data-cursor-slide"] });
 }
 
-// The numbers named since wiki_test_cursor_slides_start, as JSON.
+// The numbers named since wiki_test_cursor_slides_start, in order, the
+// one named now last, as JSON.
 function wiki_test_cursor_slides() {
-  return JSON.stringify(globalThis.wikiTestCursorSlides ?? []);
+  const kept = globalThis.wikiTestCursorSlides;
+  if (!kept) return "[]";
+  const records = globalThis.wikiTestCursorWatch?.takeRecords() ?? [];
+  for (const record of records) kept.seen.push(record.oldValue ?? "");
+  return JSON.stringify([...kept.seen, kept.root?.dataset.cursorSlide ?? ""]);
 }
 
 // Text put in the editor's text at `at`, the cursor at `cursor`, and at once

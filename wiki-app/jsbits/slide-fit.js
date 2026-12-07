@@ -206,6 +206,8 @@ function wiki_fit_again(id) {
 // intersects the body exactly while the pane is in the page, wherever the
 // window is scrolled. The observers only say when to look again: what is
 // shown, and what scrolls, is read from the elements then.
+// Left as it is: the pane closed and opened again within one frame, which
+// no observer sees, scrolls nothing.
 //
 // Before a scroll, the cards' scale is written for the width they are
 // shown at (wikiFitScale), since a pane just opened is measured a frame

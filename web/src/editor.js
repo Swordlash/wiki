@@ -22,10 +22,12 @@
 // move. From then on:
 //
 // - each change of the text is told to the component by a "wiki-input"
-//   event on the host whose detail is the whole text, dispatched while the
-//   transaction is being applied, so a change made from Haskell (a toolbar
-//   command) is in the component before the call that made it returns, as
-//   the textarea's input event was;
+//   event on the host whose detail is {text, line}: the whole text, and
+//   the line, from 1, the cursor is on in it, told together so that the
+//   component never pairs a text with the line of another. It is
+//   dispatched while the transaction is being applied, so a change made
+//   from Haskell (a toolbar command) is in the component before the call
+//   that made it returns, as the textarea's input event was;
 // - the host carries an object, wikiEditor, that the application's
 //   jsbits/editor.js reads the text and the selection from and writes
 //   through, rather than the textarea's own;
@@ -93,7 +95,8 @@
 //   event tells the component the matches there are.
 // - each change of the cursor's line is told by a "wiki-cursor-line"
 //   event, whose detail is the line, from 1, so that the preview of a
-//   presentation shows the cursor's slide.
+//   presentation shows the cursor's slide. After a change of the text it
+//   tells the line "wiki-input" told already, which changes nothing.
 // - once CodeMirror is in place, a "wiki-ready" event on the host says so:
 //   the component gives a presentation's rows to it then, which it cannot
 //   do before. Its detail is 1 when the text had the focus as CodeMirror
@@ -3406,7 +3409,7 @@ export function attach(textarea, host, original, codeTokens) {
           follow.moved(head, update.docChanged, head);
         }
         if (update.docChanged) {
-          host.dispatchEvent(new CustomEvent("wiki-input", { detail: update.state.doc.toString() }));
+          host.dispatchEvent(new CustomEvent("wiki-input", { detail: { text: update.state.doc.toString(), line: update.state.doc.lineAt(update.state.selection.main.head).number } }));
         }
         // The cursor's line, when it is another: the slide the preview
         // shows follows it (WP5.97).

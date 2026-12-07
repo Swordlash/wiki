@@ -147,6 +147,31 @@ spec = describe "Wiki.App.View.Editor, mounted on the in-memory DOM" $ do
         -- The cursor moved with nothing typed: at once.
         cursorOn (two + 1)
         named `shouldReturn` Just "3"
+        -- Round 3 of #428's review: a line break typed before the heading
+        -- and taken back before the text shown catches up, as CodeMirror
+        -- tells it: each change with the cursor's line in its text
+        -- (wiki-input), then the line again (wiki-cursor-line). Taken back,
+        -- the text typed is the text shown again; when the line came only
+        -- after the text, the line of the text with the break was taken
+        -- with it, the heading's, and the preview named the next slide.
+        -- (Seen failing so, with the line told with the text not taken:
+        -- "3".)
+        let shown = upTo <> "\n" <> rest
+            (upTo', rest') = T.breakOn "## Two" shown
+            broken = upTo' <> "\n" <> rest'
+            input' text line = N.dispatch "wiki-input" (object ["detail" .= object ["text" .= text, "line" .= line]]) host >> idle
+        cursorOn two
+        named `shouldReturn` Just "2"
+        input' broken (two + 1)
+        named `shouldReturn` Just "2"
+        cursorOn (two + 1)
+        named `shouldReturn` Just "2"
+        input' shown two
+        named `shouldReturn` Just "2"
+        cursorOn two
+        named `shouldReturn` Just "2"
+        advance clock Editor.previewDelay
+        named `shouldReturn` Just "2"
       Router.stop router
 
   it "looks up other spaces' pages one at a time: a question asked while a lookup is out is looked up once it answers" $

@@ -23,8 +23,8 @@ title: The speaker's notes in a window of their own, to read on another screen
   [[/notes]]
   ```
 
-  the notes window shows "Slide 2 / 9", "Plan" and the sentence of the
-  notes, large enough to read from a step away, while the projector
+  the notes window shows the slide's number out of the deck's, its title
+  "Plan" and the sentence of the notes, large enough to read from a step away, while the projector
   shows only the list.
 
   The two windows move together. When the slides move on, the notes

@@ -186,6 +186,31 @@ spec = describe "Wiki.Core.Markdown.Problems" $ do
         `shouldBe` [(3, "Only the first [[")]
       -- In a document the look is warned of as doing nothing, its size with it.
       map (\(l, _, m) -> (l, T.take 17 m)) (warned Document "[[!style]]{size=huge}\n") `shouldBe` [(1, "[[!style]] sets a")]
+    it "warns in a presentation of a size a slide's heading or a [[!div]] does not know, on its line" $ do
+      let source = "# T {size=tiny}\n\n## One {size=Huge}\n\n[[!div]]{.x size=big}\nText.\n\n> [[!div]]{size=wee}\n> Quoted.\n> [[/div]]\n[[/div]]\n\n## Two {size=small}\n\n[[!div]]{size=large}\nFine.\n[[/div]]\n"
+      warned Presentation source
+        `shouldBe` [ (1, Warning, "“tiny” is not a size of a slide, which is small, normal or large: the slide keeps the deck's size")
+                   , (3, Warning, "“Huge” is not a size of a slide, which is small, normal or large: the slide keeps the deck's size")
+                   , (5, Warning, "“big” is not a size of a box, which is small, normal or large: its content keeps the size around it")
+                   , (8, Warning, "“wee” is not a size of a box, which is small, normal or large: its content keeps the size around it")
+                   ]
+      -- A heading that opens no slide takes no size, and the notes' own
+      -- size is not read: neither is warned of. An incremental box takes
+      -- one, as any box does.
+      map (\(l, _, _) -> l) (warned Presentation "## A\n\n### B {size=huge}\n\n[[!incremental]]{size=huge}\n- a\n[[/incremental]]\n\n[[!notes]]{size=huge}\nN.\n[[/notes]]\n") `shouldBe` [5]
+      -- A document shows nothing for a size, and warns of none.
+      warned Document "## A {size=huge}\n\n[[!div]]{size=huge}\nText.\n[[/div]]\n" `shouldBe` []
+    it "warns of a size only where the slides read one: not in the speaker's notes, a footnote or a line of attributes alone" $ do
+      warned Presentation "## A\n\nText.[^1]\n\n[[!notes]]\n[[!div]]{size=huge}\nN.\n[[/div]]\n[[/notes]]\n\n[^1]: Note.\n\n    [[!div]]{size=huge}\n    F.\n    [[/div]]\n\n{size=huge}\n[[!div]]\nX.\n[[/div]]\n" `shouldBe` []
+      -- A box inside a box in the notes on the slide is on the slide.
+      map (\(l, _, _) -> l) (warned Presentation "## A\n\n[[!div]]\n[[!notes]]\n[[!div]]{size=huge}\nN.\n[[/div]]\n[[/notes]]\n[[/div]]\n") `shouldBe` [5]
+      -- The speaker's notes in a heading spoiler's section are not on the
+      -- slide either.
+      warned Presentation "## A\n\n## [[!spoiler]] Q\n\nText.\n\n[[!notes]]\n[[!div]]{size=huge}\nN.\n[[/div]]\n[[/notes]]\n" `shouldBe` []
+      -- A box after a footnote's definition is on its slide.
+      map (\(l, _, _) -> l) (warned Presentation "## A\n\nT.[^1]\n\n[^1]: Note.\n\n## B\n\n[[!div]]{size=huge}\nX.\n[[/div]]\n") `shouldBe` [9]
+      -- A name not written exactly is not a size.
+      map (\(l, _, _) -> l) (warned Presentation "## A {size=\" Small \"}\n\n[[!div]]{size=Large}\nX.\n[[/div]]\n") `shouldBe` [1, 3]
     it "reads the look after a heading spoiler as the slides read it: applied, so not warned of" $ do
       let source = "# [[!spoiler]] Title\n\n[[!style]]{theme=dark}\n\n## One\n"
       warned Presentation source `shouldBe` []

@@ -103,7 +103,7 @@ import Wiki.App.View.Common
 import Wiki.Core.Markdown (parseMarkdown)
 import Wiki.Core.Page (Page (attachments, body, kind, title), PageSummary)
 import Wiki.Core.PageKind (isPresentation)
-import Wiki.Core.Slides (Aspect (..), Deck (..), DeckOptions (..), Fit (..), RenderedSlide (..), Slide (..), SlideTitle (..), deckOf, fitName, showingStep, sizeName, themeName)
+import Wiki.Core.Slides (Aspect (..), Deck (..), DeckOptions (..), Fit (..), RenderedSlide (..), Slide (..), SlideTitle (..), deckOf, fitName, showingStep, sizeClass, themeName)
 import Wiki.Core.Slug (Slug)
 import Wiki.Core.Space (Space (id))
 import Wiki.Core.Version (Author)
@@ -237,7 +237,7 @@ component =
             -- rendered, so that the slides' islands keep their keys when
             -- the copies come and go.
             shown = [showingStep (if n == st.current && not st.overview then st.step else s.steps) s | (n, s) <- zip [1 ..] deck.slides]
-            copies = [(n, k, showingStep k Slide {title = s.title, body = s.body, notes = [], steps = s.steps}) | st.printSteps, (n, s) <- zip [1 ..] deck.slides, k <- [1 .. s.steps - 1]]
+            copies = [(n, k, showingStep k Slide {title = s.title, body = s.body, notes = [], steps = s.steps, size = s.size}) | st.printSteps, (n, s) <- zip [1 ..] deck.slides, k <- [1 .. s.steps - 1]]
             (rendered, renderedCopies) = splitAt count (Body.slides place deck {slides = shown <> [c | (_, _, c) <- copies]})
             frames = zip3 [1 ..] deck.slides rendered
             copiesOf n = [(k, c, html) | ((m, k, c), html) <- zip copies renderedCopies, m == n]
@@ -551,11 +551,14 @@ fetch owner input =
 
 -- | A slide as the page shows it: its title in a bar, its body, and a
 -- footer with the presentation's title and the slide's number out of the
--- total, labelled for a screen reader.
+-- total, labelled for a screen reader. A slide whose heading names a size
+-- of text has the size's class, which sets the size on the slide in place
+-- of the deck's ('deckClasses'). Every place a slide is drawn draws it
+-- here.
 slideSection :: Text -> Int -> Int -> Text -> Slide -> RenderedSlide w i -> HH.HTML w i
 slideSection pageTitle count n label s html =
   [hh|
-    <section class="slide{% if titlePage %} slide-title-page{% end %}{% if isNothing s.title %} slide-untitled{% end %}" {{ [attr "aria-label" label] }}>
+    <section class="slide{% if titlePage %} slide-title-page{% end %}{% if isNothing s.title %} slide-untitled{% end %}{{ sized }}" {{ [attr "aria-label" label] }}>
       {% if isJust s.title %}
         <header class="slide-title">{{ html.title }}</header>
       {% end %}
@@ -565,6 +568,7 @@ slideSection pageTitle count n label s html =
   |]
   where
     titlePage = maybe False (\t -> t.level == 1) s.title
+    sized = maybe "" ((" " <>) . sizeClass) s.size
 
 -- | 'slideCard' is a slide shown as a card, as the editor's preview shows
 -- it (WP5.97 of docs/PLAN.md): the slide laid out 1024 CSS pixels wide, of
@@ -604,7 +608,7 @@ deckClasses deck =
     , case deck.options.aspect of
         Wide -> "slides-wide"
         Standard -> "slides-standard"
-    , "slides-size-" <> sizeName deck.options.size
+    , sizeClass deck.options.size
     ]
 
 -- | A slide's number out of the total, as the footer and the controls

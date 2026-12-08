@@ -494,6 +494,25 @@ A presentation is a kind of page: "New page" offers a document, a presentation o
 [[!style]]{theme=dark aspect=4:3 size=small}
 ```
 
+One slide can have a size of its own, and so can a part of a slide:
+
+- `size=small`, `normal` or `large` in the braces of a slide's heading, `## Plan {size=small}` (a `#` title slide's too, and a setext heading's), is that slide's size in place of the deck's: everything on it is smaller or larger, as for the deck's size, and the other slides keep the deck's. The slide before the first heading has the deck's size.
+- `[[!div]]{size=large}` … `[[/div]]` on a slide shows what is between at that size. A box takes a size in its marker's braces, whatever its kind: `[[!incremental]]{size=small}` shows its items one at a time at that size. A box inside the speaker's notes or a footnote takes none, and neither do the notes themselves, `[[!notes]]{size=small}`, which show at the size of the notes. A spoiler and a quotation have no braces for one.
+- The size is written exactly so, `small`, `normal` or `large` in lower case, and only in the braces of the heading or of the box's marker itself: a `size` on a line of attributes alone before a heading, a box or a list gives none, and the line's other attributes still count. (The deck's size in `[[!style]]` may be written in any case.)
+- A size is the same wherever it is written, not a size relative to the text around it: `small` is 9/11 and `large` 12/11 of the normal size, and `normal` in a box on a small slide is the normal size. The innermost size counts.
+- The editor marks a size it does not know in yellow, on the heading's line or the box's, and the slide or the box keeps the size around it; `size=Small` and `size=" small"` are not sizes. On a document page, and in the document under a presentation's viewer, a size on a heading or a box does nothing.
+- In the Beamer PDF a slide's size is the class's 9pt, 11pt or 12pt for the text of its frame, and a box's for the box; the frame's title, which the theme sets, keeps the deck's size, and so do the parts LaTeX sets in a size of their own, such as footnotes and the items of a nested list. The PowerPoint export keeps its own size of text.
+
+```markdown
+## Plan {size=small}
+
+A long list fits on this slide.
+
+[[!div]]{size=large}
+The one thing to remember.
+[[/div]]
+```
+
 A slide can show its content in steps:
 
 - `[[!pause]]`, a line of its own, is a pause: what follows it on the slide is shown one step later. A pause is read on the slide itself, in a box, a spoiler, a quotation and a list item, and what comes after the box, the quotation or the list waits for it too, as after Beamer's `\pause` in an environment. It is read among the words of a paragraph or of a list item's text too, `First [[!pause]] then`, as Beamer's `\pause` is in running text: the rest of the paragraph, and what follows it, waits. A line that starts with `[[!pause]]` and has words after it is such a paragraph, not a pause on a line of its own. The export puts the pause exactly where the marker was, adding no space around it. In a footnote, a table, a heading, a box's title, emphasis or a link's text it shows in red, with the reason. Beamer's manual allows `\pause` almost anywhere in a frame (not in amsmath's environments such as `align`); not reading it in those places is the wiki's own rule: each of them is an argument of a command in the Beamer export, where Beamer's pause does not work, and the wiki shows a table and a footnote whole, so that the steps the Beamer export makes are the steps "Present" shows. Three dots, `. . .`, are text.

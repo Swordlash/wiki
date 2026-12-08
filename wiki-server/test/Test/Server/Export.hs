@@ -721,6 +721,90 @@ slides = describe "a deck, as pandoc's slide writers read it" $ do
     classLine SmallText `shouldReturn` Right "\\documentclass[\n  9pt,\n  ignorenonframetext,\n  aspectratio=169,\n]{beamer"
     classLine LargeText `shouldReturn` Right "\\documentclass[\n  12pt,\n  ignorenonframetext,\n  aspectratio=169,\n]{beamer"
 
+  it "sets a slide's size of text for its frame's body, and a box's in a group around it, in Beamer's points" $ do
+    let source = "# Talk {size=small}\n\nBy me.\n\n## Plan {size=large}\n\nText.\n\n[[!div]]{size=small}\nIn the box.\n\n[[!pause]]\n\n[[!div]]{size=normal}\nInner.\n[[/div]]\n[[/div]]\n\nAfter.\n\n## Rest {size=huge}\n\n[[!div]]{size=huge}\nPlain.\n[[/div]]\n\n[[!notes]]\n[[!div]]{size=small}\nSaid.\n[[/div]]\n[[/notes]]\n"
+    bs <- blocksOf ToBeamer place source
+    written <- writeDocument Nothing BeamerTex mempty False (slidesDocument "Deck" (beamerLook DeckOptions {theme = Beamer, aspect = Wide, size = NormalText}) bs)
+    let tex = either (panic . show) decodeUtf8 written
+        frames = drop 1 (T.splitOn "\\begin{frame}" (snd (T.breakOn "\\begin{document}" tex)))
+    -- The title slide's text, in the frame under its title; a slide and
+    -- a box in it, the pause inside the box; a size the export does not
+    -- know, on a slide and on a box, which sets nothing; and a box in the
+    -- notes, which is not read.
+    map (T.strip . fst . T.breakOn "\\end{frame}") frames
+      `shouldBe` [ "{}\n\\fontsize{9}{10.95}\\selectfont\n\nBy me."
+                 , "{Plan}\n\\protect\\phantomsection\\label{plan}\n\\fontsize{12}{14.5}\\selectfont\n\nText.\n\n\\begingroup\\fontsize{9}{10.95}\\selectfont\n\nIn the box.\n\n\\pause\n\n\\begingroup\\fontsize{10.95}{13.6}\\selectfont\n\nInner.\n\n\\par\\endgroup\n\n\\par\\endgroup\n\nAfter."
+                 , "{Rest}\n\\protect\\phantomsection\\label{rest}\nPlain.\n\n\\note{Said.}"
+                 ]
+    -- Neither a heading's nor a box's size is written as an attribute.
+    tex `shouldNotSatisfy` T.isInfixOf "size="
+
+  it "reads a size for Beamer where and as the slides read it, and nowhere else" $ do
+    let raws source = do
+          bs <- blocksOf ToBeamer place source
+          pure (query (\case P.RawBlock _ t -> [t]; _ -> []) bs)
+    -- A name not written exactly, and a size on a line of attributes
+    -- alone before a heading, a box or a list: none, as on the slides.
+    raws "## Plan {size=\" Small \"}\n\nText.\n\n## Two {size=Large}\n\nText.\n" `shouldReturn` []
+    raws "{size=large}\n## Plan\n\nText.\n\n{size=large}\n[[!div]]\nX.\n[[/div]]\n\n{size=large}\n- a\n" `shouldReturn` []
+    -- A box in a box of notes inside another box is on the slide.
+    raws "## Plan\n\n[[!div]]\n[[!notes]]\n[[!div]]{size=small}\nN.\n[[/div]]\n[[/notes]]\n[[/div]]\n"
+      `shouldReturn` ["\\begingroup\\fontsize{9}{10.95}\\selectfont", "\\par\\endgroup"]
+
+  it "keeps every slide's size when a slide holds a heading of HTML" $ do
+    bs <- blocksOf ToBeamer place "## A {size=small}\n\nText.\n\n<h2>Example</h2>\n\n## B {size=large}\n\nMore.\n"
+    [t | P.RawBlock _ t <- bs] `shouldBe` ["\\fontsize{9}{10.95}\\selectfont", "\\fontsize{12}{14.5}\\selectfont"]
+
+  it "sets an incremental box with a size in a group of its font, its items still one at a time" $ do
+    bs <- blocksOf ToBeamer place "## A\n\n[[!incremental]]{size=small}\n- one\n- two\n[[/incremental]]\n"
+    written <- writeDocument Nothing BeamerTex mempty False (slidesDocument "Deck" (beamerLook DeckOptions {theme = Beamer, aspect = Wide, size = NormalText}) bs)
+    let tex = either (panic . show) decodeUtf8 written
+        frame = fst (T.breakOn "\\end{frame}" (snd (T.breakOn "\\begin{frame}" (snd (T.breakOn "\\begin{document}" tex)))))
+    frame `shouldSatisfy` T.isInfixOf "\\begingroup\\fontsize{9}{10.95}\\selectfont\n\n\\begin{itemize}[<+->]"
+    frame `shouldSatisfy` T.isInfixOf "\\end{itemize}\n\n\\par\\endgroup"
+
+  it "gives each slide's heading, however its size is written, the same size on the slides and in Beamer"
+    $
+    -- Pandoc's reader reads some braces otherwise than the wiki's: it
+    -- reads @'small'@, and no braces holding a quoted value that starts
+    -- with a space. Beamer takes the sizes the wiki reads.
+    for_
+      [ "## Plan {size=small}\n\nText.\n"
+      , "## Plan {size=\"small\"}\n\nText.\n"
+      , "## Plan {size='small'}\n\nText.\n"
+      , "## Plan { size=small }\n\nText.\n"
+      , "## Plan {size=\"small \"}\n\nText.\n"
+      , "## Plan {size=\" small\"}\n\nText.\n"
+      , "## Plan {size=Small}\n\nText.\n"
+      , "## Plan {size=small size=large}\n\nText.\n"
+      , "## Plan {size=small} ##\n\nText.\n"
+      , "## Plan ## {size=small}\n\nText.\n"
+      , "Plan {size=small}\n----\n\nText.\n"
+      , "# Talk {size=large}\n\nBy me.\n"
+      , "{size=small}\n## Plan\n\nText.\n"
+      , "## Plan {title=\" y\" size=small}\n\nText.\n"
+      , "## One {size=large}\n\nA.\n\n## [[!spoiler]] Two {size=small}\n\nB.\n"
+      ]
+    $ \source -> do
+      let read' = either (const []) (map (\s -> s.size) . (\d -> d.slides) . deckOf) (parseMarkdown source)
+      bs <- blocksOf ToBeamer place source
+      -- Each frame's font, the block after its heading.
+      let fonts = [listToMaybe [t | P.RawBlock _ t <- take 1 rest, "\\fontsize" `T.isPrefixOf` t] | P.Header l _ _ : rest <- tails bs, l <= 2]
+      (source, map (fmap beamerFontSize) read') `shouldBe` (source, fonts)
+
+  it "leaves PowerPoint's slides as they are without the sizes" $ do
+    let slidesOf source = do
+          bs <- blocksOf ToPowerPoint place source
+          written <- writeDocument Nothing Pptx mempty False (slidesDocument "Deck" (beamerLook DeckOptions {theme = Beamer, aspect = Wide, size = NormalText}) bs)
+          files <- zipped (either (panic . show) identity written)
+          pure (Map.filterWithKey (\n _ -> "ppt/slides/" `T.isPrefixOf` n) files)
+        deckWith plan box text = "## Plan" <> plan <> "\n\n[[!div]]" <> box <> "\n" <> text <> "\n[[/div]]\n"
+    plain <- slidesOf (deckWith "" "" "Text.")
+    Map.size plain `shouldSatisfy` (> 0)
+    slidesOf (deckWith " {size=small}" "{size=large}" "Text.") `shouldReturn` plain
+    -- The comparison sees a change of the slides' text.
+    slidesOf (deckWith "" "" "Other.") >>= (`shouldNotBe` plain)
+
 -- | A deck with steps: pauses (one in the notes, one in a quotation, one
 -- among a paragraph's words), an
 -- incremental box, three dots, which are text wherever they are (alone in

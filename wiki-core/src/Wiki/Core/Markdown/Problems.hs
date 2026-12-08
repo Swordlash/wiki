@@ -267,8 +267,13 @@ problemsParsed (located, markers) = sort (markerLines <> spoilerHeads <> boxes <
 --   line is that of the block of the top level it is in, since the parser
 --   gives no line to the blocks inside another); a @[[!style]]@ not at
 --   the top level, which is not read; each @[[!style]]@ after the
---   first, which is not read either; and, on the first, a size it does
---   not know ('Slides.unknownOptions'), which leaves the normal size.
+--   first, which is not read either; on the first, a size it does not
+--   know ('Slides.unknownOptions'), which leaves the normal size; and a
+--   size not known on a slide's heading or a box where the slides
+--   read one ('Slides.unknownSize', 'Slides.readsSizes'), which leaves
+--   the size around it. A document
+--   shows nothing for a size on a heading or a box, and is not warned of
+--   it.
 kindProblems :: PageKind -> Text -> [Problem]
 kindProblems pageKind source = kindProblemsParsed pageKind (either (const ([], [])) (\(_, ms, deck, _) -> (deck, ms)) (A.parseWithLinesMarkersAndDeck source))
 
@@ -279,7 +284,7 @@ kindProblems pageKind source = kindProblemsParsed pageKind (either (const ([], [
 -- warnings about a presentation and its slides never disagree.
 kindProblemsParsed :: PageKind -> ([(Maybe Int, A.Block)], [A.MarkerLine]) -> [Problem]
 kindProblemsParsed pageKind (deck, markers) = case pageKind of
-  Presentation -> sort (nestedOpeners <> laterStyles <> unknownLook)
+  Presentation -> sort (nestedOpeners <> laterStyles <> unknownLook <> unknownSizes)
   _ -> sort documentMarkers
   where
     warn line message = Problem {from = line, to = line, kind = Marker, severity = Warning, message}
@@ -314,6 +319,24 @@ kindProblemsParsed pageKind (deck, markers) = case pageKind of
       | (Just line, A.Div attrs []) <- take 1 (filter (Slides.isLook . snd) located)
       , (key, value, names, fallback) <- Slides.unknownOptions attrs
       ]
+    -- A size not known on a slide's opener, whose line is the top level's,
+    -- and on a box, whose line is its marker's: the parser
+    -- gives no line to a box inside another block. A box's size is read
+    -- where the slides read it: in a block of the top level whose sizes
+    -- are read ('Slides.readsSizes'), the last that starts on or before
+    -- the marker's line.
+    unknownSizes =
+      [ warn line ("“" <> value <> "” is not a size of a slide, which is " <> sizes <> ": the slide keeps the deck's size")
+      | (Just line, b@(A.Heading _ attrs _)) <- located
+      , Slides.isOpener b
+      , Just value <- [Slides.unknownSize attrs]
+      ]
+        <> [ warn line ("“" <> value <> "” is not a size of a box, which is " <> sizes <> ": its content keeps the size around it")
+           | A.MarkerLine line _ (A.Opens attrs) <- markers
+           , Just value <- [Slides.unknownSize attrs]
+           , maybe False (Slides.readsSizes . snd) (lastMay (sortOn fst [(l, b) | (Just l, b) <- located, l <= line]))
+           ]
+    sizes = oneOf (map Slides.sizeName [minBound .. maxBound])
     oneOf names = case unsnoc names of
       Just (start@(_ : _), final) -> T.intercalate ", " start <> " or " <> final
       _ -> T.concat names

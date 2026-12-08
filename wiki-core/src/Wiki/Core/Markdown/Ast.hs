@@ -2247,6 +2247,14 @@ attributeLineBlockSpec =
       CM.blockContinue = try . CM.blockContinue CM.attributeSpec
     , CM.blockConstructor = \node ->
         pure (Blocks Seq.empty (Markers [] [MarkerLine (Parsec.sourceLine p) (Parsec.sourceColumn p) SetsAttributes | p <- CM.blockStartPos (rootLabel node)] [] [] []) Nothing)
+    , -- A line of attributes alone gives the next block no size of text:
+      -- a slide's heading and a box take one only in their own braces
+      -- ("Wiki.Core.Slides"' @sizeOf@), because pandoc's reader drops such
+      -- a line for the Beamer export. The line's other attributes are
+      -- given as they are.
+      CM.blockFinalize = \node parent ->
+        let given = filter ((/= "size") . fst) (fromDyn (CM.blockData (rootLabel node)) ([] :: CM.Attributes))
+         in CM.blockFinalize CM.attributeSpec node {rootLabel = (rootLabel node) {CM.blockData = toDyn given}} parent
     }
 
 listKind :: CM.ListType -> ListKind

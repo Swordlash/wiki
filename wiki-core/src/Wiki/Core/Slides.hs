@@ -44,6 +44,17 @@
 -- a slide. The first one counts; the editor warns of any other, and of a
 -- size it does not know ("Wiki.Core.Markdown.Problems").
 --
+-- One slide can have a size of its own, in the braces of its opener
+-- (@## Plan {size=small}@), and so can a box on a slide
+-- (@[[!div]]{size=large}@ … @[[/div]]@). A size names the same size
+-- wherever it is written, not one relative to the size around it, and the
+-- innermost wins: @normal@ in a box on a small slide is the normal size
+-- (the @size@ of a 'Slide', and 'sizedBox'). A box takes a size in its
+-- marker's braces, whatever its kind (@[[!incremental]]{size=small}@ too);
+-- a spoiler, an alert and a quotation have no braces for one. Boxes in
+-- the speaker's notes and in footnotes are not read ('readsSizes'). On a
+-- document page none of this does anything.
+--
 -- Steps are counted as Beamer counts them, so that a Beamer PDF has one
 -- page for each step the browser shows. Each block is shown from the step
 -- of the last pause before it. The items of an incremental list take the
@@ -115,7 +126,12 @@ module Wiki.Core.Slides
   , themeName
   , aspectName
   , sizeName
+  , sizeClass
   , unknownOptions
+  , sizeOf
+  , unknownSize
+  , readsSizes
+  , openerSizes
 
     -- * Rendering
   , RenderedSlide (..)
@@ -163,21 +179,28 @@ data Deck = Deck
   deriving stock (Eq, Show)
 
 -- | 'Slide': its title, if it has a heading, its body, the speaker's
--- notes for it, and the number of steps it is shown in.
+-- notes for it, the number of steps it is shown in, and its own size of
+-- text, if its heading names one.
 data Slide = Slide
   { title :: Maybe SlideTitle
   , body :: [Block]
   -- ^ Everything the slide shows, at its last step. The pieces shown from
   -- a later step are marked ('stepMark', 'itemMark'), and the pauses are
-  -- gone.
+  -- gone. A box with a size has the size's class ('sizedBox').
   , notes :: [Block]
   , steps :: Int
   -- ^ How many steps the slide is shown in: at least 1.
+  , size :: Maybe TextSize
+  -- ^ The size the @size@ attribute of the slide's heading names
+  -- (@## Plan {size=small}@), shown in place of the deck's. 'Nothing'
+  -- when the heading names none, or a size this program does not know:
+  -- the slide has the deck's size.
   }
   deriving stock (Eq, Show)
 
 -- | 'SlideTitle': the heading a slide's title comes from, as written: its
--- level, its attributes (including its @id@) and its text.
+-- level, its attributes (including its @id@, but not its @size@, which is
+-- the slide's) and its text.
 data SlideTitle = SlideTitle
   { level :: Int
   , attributes :: Attributes
@@ -213,10 +236,11 @@ data Aspect
     Standard
   deriving stock (Eq, Show, Enum, Bounded)
 
--- | 'TextSize': the size of a deck's text, the same on every slide. In
--- the browser it is a factor of every font size on a slide; in Beamer's
--- PDF it is the document class's size in points (WP5.147 of
--- docs/PLAN.md).
+-- | 'TextSize': the size of the text of a deck, of one slide or of a box
+-- on a slide. In the browser it is a factor of every font size on a
+-- slide, or in the box; in Beamer's PDF the deck's is the document
+-- class's size in points, and a slide's or a box's a font size of those
+-- points (WP5.147 of docs/PLAN.md).
 data TextSize
   = SmallText
   | -- | The size every deck had before the attribute existed. The default.
@@ -249,6 +273,61 @@ sizeName = \case
   NormalText -> "normal"
   LargeText -> "large"
 
+-- | The stylesheet's class of a size (@slides-size-small@): on the
+-- element around a deck's slides for the deck's size, on a slide for its
+-- own, and on a box for the box's ('sizedBox').
+sizeClass :: TextSize -> Text
+sizeClass s = "slides-size-" <> sizeName s
+
+-- | The size the @size@ attribute of a slide's heading or of a box names:
+-- one of the three names ('sizeName') written exactly, in lower case and
+-- with nothing around it. A slide's size is read again from pandoc's
+-- reading of the heading for Beamer ("Wiki.Server.Export.Document"),
+-- which reads no braces whose quoted value starts with a space: with
+-- the names exactly, the two readings agree, and anything else is a size
+-- the editor warns of ('unknownSize'). The deck's own size, in
+-- @[[!style]]@, is read more loosely ('optionsOf'), since only the wiki's
+-- reader reads it.
+sizeOf :: Attributes -> Maybe TextSize
+sizeOf attrs = do
+  value <- attribute "size" attrs
+  find (\s -> sizeName s == value) [minBound .. maxBound]
+
+-- | The value of the @size@ attribute, as written, when it names no size
+-- ('sizeOf'): the editor warns of it, and the size around it stays.
+unknownSize :: Attributes -> Maybe Text
+unknownSize attrs = case attribute "size" attrs of
+  Just value | isNothing (sizeOf attrs) -> Just value
+  _ -> Nothing
+
+-- | The size of each slide's heading ('sizeOf'), the slides' openers
+-- ('isOpener') in the order of the page. The Beamer export gives these to
+-- its frames ("Wiki.Server.Export.Document"), because pandoc's reader
+-- reads a heading's braces otherwise than the wiki's: it reads
+-- @{size='small'}@, and no braces that hold a quoted value starting with
+-- a space.
+openerSizes :: [Block] -> [Maybe TextSize]
+openerSizes page = [sizeOf attrs | (_, b@(Heading _ attrs _)) <- deckLevel (map ((),) page), isOpener b]
+
+-- | Whether the sizes of the boxes inside a block of a presentation's top
+-- level ('deckLevel') are read: in every block of a slide, but not in its
+-- speaker's notes (a @[[!notes]]@ at the top level, which are not on the
+-- slide) nor in the footnotes. A @[[!notes]]@ at the top level with a
+-- size of its own is not read either: its notes are shown at the size of
+-- the notes. The slides ('deckOf'), the editor's
+-- warnings ("Wiki.Core.Markdown.Problems") and the Beamer export
+-- ("Wiki.Server.Export.Document") all ask this, so that they read sizes
+-- in the same places.
+readsSizes :: Block -> Bool
+readsSizes = \case
+  Div attrs _ -> not (isNotes attrs)
+  Footnotes _ -> False
+  _ -> True
+
+-- | Attributes without their @size@, which is read and not shown.
+withoutSize :: Attributes -> Attributes
+withoutSize = filter ((/= "size") . fst)
+
 -- | The page's blocks as a deck.
 deckOf :: [Block] -> Deck
 deckOf page =
@@ -258,15 +337,39 @@ deckOf page =
     }
   where
     notes = concat [ns | Footnotes ns <- doc]
-    content = filter keep doc
+    content = [if readsSizes b then sizedBox b else b | b <- doc, keep b]
     keep = \case
       Footnotes _ -> False
       b -> not (isLook b)
     -- A page with nothing but breaks is still one slide, an empty one.
     nonEmpty' = \case
-      [] -> [Slide Nothing [] [] 1]
+      [] -> [Slide Nothing [] [] 1 Nothing]
       ss -> ss
     doc = map snd (deckLevel (map ((),) page))
+
+-- | A slide with another body, the rest of it as it is.
+withBody :: [Block] -> Slide -> Slide
+withBody body s = Slide {title = s.title, body, notes = s.notes, steps = s.steps, size = s.size}
+
+-- | A block of a slide with each box in it that has a size it knows
+-- ('sizeOf') given the size's class ('sizeClass'), which the stylesheet
+-- sizes its content by. Any box takes one, whatever its classes: a
+-- @size@ comes only from its marker's braces, since the parser drops one
+-- from a line of attributes alone ("Wiki.Core.Markdown.Ast"), which
+-- pandoc's reader drops whole for Beamer. The @size@ attribute itself is
+-- taken off every box that has one. Boxes are found inside boxes,
+-- alerts, spoilers, quotations and list items. 'deckOf' sizes the blocks
+-- of the top level whose sizes are read ('readsSizes').
+sizedBox :: Block -> Block
+sizedBox = \case
+  Div attrs bs
+    | isJust (attribute "size" attrs) -> Div (withoutSize attrs <> [("class", sizeClass s) | Just s <- [sizeOf attrs]]) (map sizedBox bs)
+    | otherwise -> Div attrs (map sizedBox bs)
+  Alert kind title bs -> Alert kind title (map sizedBox bs)
+  BlockQuote bs -> BlockQuote (map sizedBox bs)
+  Spoiler h bs -> Spoiler h (map sizedBox bs)
+  List kind items -> List kind [ListItem task (map sizedBox bs) | ListItem task bs <- items]
+  other -> other
 
 -- | 'deckLevel' is the page's top level as a presentation reads it: its
 -- blocks, with each heading spoiler among them (not those inside a
@@ -319,14 +422,15 @@ isOpener = \case
   _ -> False
 
 -- | A slide of its blocks: its opener the title, and none for the blocks
--- before the first opener.
+-- before the first opener. The opener's @size@ is the slide's, and not
+-- the title's.
 slideOf :: [Block] -> Slide
-slideOf bs = Slide {title, body, notes = concat [inner | Div attrs inner <- bs, isNotes attrs], steps = 1}
+slideOf bs = Slide {title, body, notes = concat [inner | Div attrs inner <- bs, isNotes attrs], steps = 1, size}
   where
     shown = filter (not . notesDiv) bs
-    (title, body) = case shown of
-      Heading level attributes text : rest | level <= 2 -> (Just SlideTitle {level, attributes, text}, rest)
-      _ -> (Nothing, shown)
+    (title, size, body) = case shown of
+      Heading level attributes text : rest | level <= 2 -> (Just SlideTitle {level, attributes = withoutSize attributes, text}, sizeOf attributes, rest)
+      _ -> (Nothing, Nothing, shown)
     notesDiv = \case
       Div attrs _ -> isNotes attrs
       _ -> False
@@ -385,7 +489,7 @@ withFootnotes notes slides = case go IntSet.empty slides of
             here = [n | n@(Footnote k _ _) <- notes, k `elem` refs, not (IntSet.member k placed)]
             placed' = IntSet.union placed (IntSet.fromList [k | Footnote k _ _ <- here])
          in second (addNotes here s :) (go placed' rest)
-    addNotes here s@Slide {title, body, notes = speaker, steps} = if null here then s else Slide {title, body = body <> [Footnotes here], notes = speaker, steps}
+    addNotes here s = if null here then s else withBody (s.body <> [Footnotes here]) s
 
 -- | The numbers of the footnotes some blocks refer to, in order.
 footnoteRefs :: [Block] -> [Int]
@@ -703,7 +807,7 @@ atStep k s = blocks s.body
 -- stylesheet hides. The structure does not change from step to step, only
 -- the classes, so moving between steps redraws nothing.
 showingStep :: Int -> Slide -> Slide
-showingStep k s = Slide {title = s.title, body = map block s.body, notes = s.notes, steps = s.steps}
+showingStep k s = withBody (map block s.body) s
   where
     block = \case
       Div attrs bs | Just (item, at) <- markOf attrs -> Div [("class", T.unwords ((if item then "slide-step-item" else "slide-step") : ["slide-step-later" | at > k])), ("data-step", show at)] (map block bs)

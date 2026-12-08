@@ -114,6 +114,9 @@ module Wiki.Server.Export.Document
   , tikzPreamble
   , slideBlocks
   , slideSteps
+  , beamerSizes
+  , headingSizes
+  , beamerFontSize
   , withoutPauses
   , isPause
   , htmlBlocks
@@ -147,6 +150,7 @@ import Wiki.Core.Markdown.Link (Destination (..), classifyDestination)
 import Wiki.Core.Markdown.Tikz (TikzDocument (..), tikzDocument)
 import Wiki.Core.Math (Macros (..))
 import Wiki.Core.Page (Page (title))
+import Wiki.Core.Slides (TextSize (..), openerSizes, readsSizes, sizeName, sizeOf)
 import Wiki.Core.Slug (Slug, freshName, headingSlug)
 import Wiki.Core.Space (Space (..))
 import Wiki.Core.Url (Url (..))
@@ -256,6 +260,7 @@ pageBlocks :: Output -> Place -> PageRead -> Either PandocError [P.Block]
 pageBlocks output place page = do
   read' <- withBoxesRead place.boxes place.numbering page
   pure
+    . (if output == ToBeamer then beamerSizes else identity)
     . expandMacros place.macros
     . walk (resolveInlines place)
     . walk (concatMap (islands output))
@@ -263,6 +268,7 @@ pageBlocks output place page = do
     . walk (concatMap dropOptions)
     . walk htmlInlines
     . walk (concatMap htmlBlock)
+    . (if output == ToBeamer then headingSizes (either (const []) openerSizes page.blocks) else identity)
     $ steps read'
   where
     steps = case output of
@@ -1258,6 +1264,97 @@ ruleOnSlide :: P.Block -> P.Block
 ruleOnSlide = \case
   P.HorizontalRule -> P.RawBlock (P.Format "latex") "\\par\\noindent\\rule{\\linewidth}{0.4pt}\\par"
   b -> b
+
+-- | Pandoc's headings of level one and two at the top level, each with the
+-- size of the slide it opens as the wiki's reader reads it
+-- ('Wiki.Core.Slides.openerSizes') in its @size@ attribute, in place of
+-- the one pandoc read: pandoc's reader reads a heading's braces otherwise
+-- (it reads @{size='small'}@, and no braces that hold a quoted value
+-- starting with a space). 'beamerSizes' then reads the attribute.
+--
+-- The sizes are paired with the headings in order. This runs before the
+-- raw HTML is read ('htmlBlock'), so every heading here is one pandoc read
+-- in the Markdown, not one of HTML; the HTML's headings never get a size,
+-- since the allowlist keeps no @size@ attribute. When the two readers
+-- still do not find as many headings, no heading gets a size, so that no
+-- frame takes another slide's. That happens where the two read the
+-- Markdown into other blocks: a block of raw HTML that holds blank lines
+-- (@<div>@, a blank line, @## Plan@), which CommonMark ends at the blank
+-- line and pandoc reads whole, so the heading is raw HTML to pandoc.
+headingSizes :: [Maybe TextSize] -> [P.Block] -> [P.Block]
+headingSizes sizes blocks
+  | length sizes == length (filter isSlideHeading blocks) = go sizes blocks
+  | otherwise = go [] blocks
+  where
+    go given = \case
+      [] -> []
+      P.Header level (i, cls, kv) xs : rest
+        | level <= 2 ->
+            P.Header level (i, cls, filter ((/= "size") . fst) kv <> [("size", sizeName s) | Just s <- [join (head given)]]) xs : go (drop 1 given) rest
+      b : rest -> b : go given rest
+
+-- | Whether a block is a heading of level one or two, which opens a slide
+-- at the top level.
+isSlideHeading :: P.Block -> Bool
+isSlideHeading = \case
+  P.Header l _ _ -> l <= 2
+  _ -> False
+
+-- | A deck's sizes of text in Beamer ("Wiki.Core.Slides"). A slide whose
+-- heading names a size (put there by 'headingSizes') gets that size's
+-- font ('beamerFontSize') first in its frame's body, which the frame keeps
+-- to itself; a slide with nothing under its heading gets none, since a
+-- body would make a frame of a title slide that has none. The frame's
+-- title keeps the deck's size: the theme sets it before the body. A box
+-- that names a size, whatever its kind, is set in a group with that
+-- size's font, which a pause inside it does not leave: Beamer's overlays
+-- are counted across the group, and an incremental box's lists keep their
+-- steps. Sizes are read where the slides read them
+-- ('Wiki.Core.Slides.readsSizes'): not in the speaker's notes nor in
+-- footnotes. A box's attributes are the wiki reader's already
+-- ('OpenDiv'). The @size@ attribute is taken off every heading and box.
+beamerSizes :: [P.Block] -> [P.Block]
+beamerSizes = slides
+  where
+    slides = \case
+      [] -> []
+      P.Header level attr xs : rest
+        | level <= 2 ->
+            let (body, after) = break isSlideHeading rest
+                font = [latex (beamerFontSize s) | Just s <- [sizeOf (attributesOf attr)], not (null body)]
+             in P.Header level (withoutSize attr) xs : font <> concatMap topLevel body <> slides after
+      b : rest -> topLevel b <> slides rest
+    -- A block of the top level, its boxes sized where the slides read
+    -- sizes ('readsSizes'): not in the speaker's notes. (Footnotes are
+    -- inside the text in pandoc's blocks, and 'boxes' does not look there.)
+    topLevel b = case b of
+      P.Div attr _ | not (readsSizes (Ast.Div (attributesOf attr) [])) -> [b]
+      _ -> boxes [b]
+    boxes = concatMap $ \case
+      P.Div attr bs
+        | Just s <- sizeOf (attributesOf attr) ->
+            [latex ("\\begingroup" <> beamerFontSize s), P.Div (withoutSize attr) (boxes bs), latex "\\par\\endgroup"]
+        | otherwise -> [P.Div (withoutSize attr) (boxes bs)]
+      P.BlockQuote bs -> [P.BlockQuote (boxes bs)]
+      P.BulletList items -> [P.BulletList (map boxes items)]
+      P.OrderedList attrs items -> [P.OrderedList attrs (map boxes items)]
+      b -> [b]
+    latex = P.RawBlock (P.Format "latex")
+    withoutSize (i, cls, kv) = (i, cls, filter ((/= "size") . fst) kv)
+    attributesOf (i, cls, kv) = [("id", i) | not (T.null i)] <> [("class", T.unwords cls) | not (null cls)] <> kv
+
+-- | The font of a size of text in Beamer: the size in points of the
+-- document class of that size, with its baseline skip, as the class's own
+-- @\\normalsize@ sets them (@size9.clo@, @size11.clo@, @size12.clo@:
+-- 9pt on 10.95pt, 10.95pt on 13.6pt, 12pt on 14.5pt). The normal size is
+-- the class's own normal size ('Wiki.Server.Export.beamerPoints'), so a
+-- @normal@ slide in a small deck is the size of a deck of the normal
+-- size, not of the deck around it.
+beamerFontSize :: TextSize -> Text
+beamerFontSize = \case
+  SmallText -> "\\fontsize{9}{10.95}\\selectfont"
+  NormalText -> "\\fontsize{10.95}{13.6}\\selectfont"
+  LargeText -> "\\fontsize{12}{14.5}\\selectfont"
 
 -- | Whether a block is a pause, as pandoc's slide writers recognise one:
 -- a paragraph of three dots and the spaces between them. Only the wiki's

@@ -19,9 +19,10 @@
 -- * for a presentation ("Wiki.Core.PageKind", "Wiki.Core.Slides"): PowerPoint, and Beamer's LaTeX or its
 --   PDF. The deck's aspect ratio becomes Beamer's @aspectratio@, its
 --   theme a Beamer theme, and the size of its text the class's size in
---   points ('beamerLook'). PowerPoint gets pandoc's own reference
---   presentation, which is 16:9 and of one size of text, whatever the
---   deck says.
+--   points ('beamerLook'); a slide's or a box's own size is a font size
+--   of those points ("Wiki.Server.Export.Document"'s @beamerSizes@).
+--   PowerPoint gets pandoc's own reference presentation, which is 16:9
+--   and of one size of text, whatever the deck says.
 --
 -- A space is one document of its pages in its order, under a title page
 -- (its name, its description, when it was exported) and a table of

@@ -3396,10 +3396,23 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   owner, 2026-12-02: "dobrze by było granularne").** The first step is
   merged (#422): `[[!style]]{size=small|normal|large}` for the whole
   deck, a factor on the slide's base size (9/11, 1, 12/11) that a value
-  on one slide can override, Beamer's 9pt and 12pt in the PDF. Not cut
-  yet: Beamer sets the base size for the whole document, so a slide's
-  own size is a scale there, and a piece of text is a box as `\small`
-  is.
+  on one slide can override, Beamer's 9pt and 12pt in the PDF. **As
+  cut (2026-12-08), with syntax the reader already has:** (a) `size=`
+  with the deck's three names in the braces of a slide's heading,
+  `## Plan {size=small}` (a `#` title slide's too), is that slide's
+  size in place of the deck's, for everything the deck's size
+  changes; (b) `[[!div]]{size=small}` … `[[/div]]` on a slide shows
+  its content at that size. A name means the same size wherever it is
+  written (9/11, 1, 12/11 of the normal size, not of the size around
+  it), and the innermost wins. An unknown name is marked in yellow as
+  the deck's is and changes nothing. Not in this step: a size for
+  words inside a paragraph; any box but `div`; the slide before the
+  first heading; documents, where both do nothing, as `[[!style]]`
+  does. In the Beamer export a slide's and a box's size are a font
+  size set in a group, the class's points for that name; where the
+  theme sets a frame's title itself, the title may keep the deck's
+  size. PowerPoint keeps its own size. The editor's mark of fit
+  follows by itself: it measures the slide as laid out.
 - **WP5.140 What a load may show while a sign-out is out (found by
   #407, 2026-12-01; on `main` before it).** `sealScreen` drops the
   reads out at that moment only. A `reload` asked while the

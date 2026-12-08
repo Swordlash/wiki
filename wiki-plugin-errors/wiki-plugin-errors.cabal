@@ -1,0 +1,93 @@
+cabal-version:      3.0
+name:               wiki-plugin-errors
+version:            0.1.0.0
+synopsis:           The errors plugin: the formulas, diagrams and TikZ pictures that cannot be drawn, as problems in the editor's text
+license:            MIT
+license-file:       LICENSE
+author:             Mateusz Goślinowski
+maintainer:         mateusz.goslinowski@gmail.com
+category:           Web
+build-type:         Simple
+
+-- haskell-halogen's examples' stanza: the warnings every package here is built
+-- with (cabal.project makes them errors) and the extensions its code assumes.
+common shared
+  default-language: GHC2021
+  ghc-options: -Wall -Wextra -Wcompat -Wno-partial-type-signatures -Wterm-variable-capture -Wredundant-constraints -Wunused-packages
+
+  default-extensions:
+      RankNTypes
+      GeneralizedNewtypeDeriving
+      MultiParamTypeClasses
+      FunctionalDependencies
+      FlexibleContexts
+      FlexibleInstances
+      UndecidableInstances
+      GADTs
+      DeriveFunctor
+      DerivingStrategies
+      NoImplicitPrelude
+      KindSignatures
+      DataKinds
+      OverloadedStrings
+      TypeOperators
+      LambdaCase
+      TypeFamilies
+      OverloadedRecordDot
+      RecordWildCards
+      NamedFieldPuns
+      DuplicateRecordFields
+      PartialTypeSignatures
+      DefaultSignatures
+      StandaloneKindSignatures
+      NoFieldSelectors
+      DerivingVia
+      CPP
+      StrictData
+      RequiredTypeArguments
+      ExplicitNamespaces
+
+-- The plugin "errors" (WP5.143 of docs/PLAN.md): its diagnostics turn the
+-- failures of the libraries that draw the preview's islands (KaTeX,
+-- Mermaid, TeX) into problems on the lines of the editor's text
+-- (Wiki.Plugin.Errors.Surface). Of the repository's packages this depends
+-- on wiki-core and the plugins' interface (wiki-plugin-api, its main
+-- library, never wiki-plugin-api:host) alone; wiki-app's
+-- Test.PluginImports checks it. The problems and the islands' places
+-- (Wiki.Core.Markdown.Problems) stay in wiki-core: the editor and the
+-- renderer use them. The check that the plugin's problems reach the
+-- editor through the registry is in wiki-app-test's Test.Plugins.
+library
+  import:           shared
+  hs-source-dirs:   src
+  exposed-modules:
+      Wiki.Plugin.Errors.Surface
+  build-depends:
+      containers,
+      protolude,
+      wiki-core,
+      wiki-plugin-api
+
+-- The pure tests: the problems the plugin gives for the islands' failures.
+-- Runs natively, and under Node on wasm, as wiki-core-test does.
+test-suite wiki-plugin-errors-test
+  import:           shared
+  type:             exitcode-stdio-1.0
+  hs-source-dirs:   test
+  main-is:          Test.hs
+
+  if !arch(wasm32)
+    ghc-options: -threaded -rtsopts "-with-rtsopts=-N"
+
+  other-modules:
+      Test.Cases
+      Test.Errors
+  build-depends:
+      QuickCheck,
+      containers,
+      hspec >= 2,
+      protolude,
+      text,
+      wiki-core,
+      wiki-plugin-api,
+      wiki-plugin-errors

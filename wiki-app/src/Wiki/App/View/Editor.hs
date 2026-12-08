@@ -1011,7 +1011,7 @@ swallowedOf st text rows = case st.checked.openers of
 
 -- | The problems the editor marks: the last check's, those the plugins
 -- that are on find in its text ('Diagnostics': the failed islands', from
--- "Wiki.App.Plugin.Errors"), the slides that do not fit, and the rows a
+-- "Wiki.Plugin.Errors.Surface"), the slides that do not fit, and the rows a
 -- block left open takes into the slide above (given by 'swallowedOf' of
 -- the rows, which are read only when the rows hold the text checked).
 problemsOf :: State -> Maybe [(Int, Int)] -> [Problems.Problem]

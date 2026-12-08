@@ -46,6 +46,10 @@ package wiki-plugin-calendar
   optimization: True
   ghc-options: -O2
 
+package wiki-plugin-errors
+  optimization: True
+  ghc-options: -O2
+
 package wiki-api
   optimization: True
   ghc-options: -O2

@@ -9,7 +9,7 @@
 -- problems. With the plugin off, the editor neither marks nor counts them.
 -- The island still shows its error in place, in the preview and on the
 -- page.
-module Wiki.App.Plugin.Errors
+module Wiki.Plugin.Errors.Surface
   ( errors
   , islandFailures
   )

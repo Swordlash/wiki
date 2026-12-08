@@ -361,8 +361,8 @@ spec = describe "the plugins' imports" $ do
       `shouldBe` ["Wiki.App.Route", "Wiki.App.Plugin.Assistant", "Wiki.Plugin.Budget.Format", "Wiki.Server.Api"]
 
   it "forbid the host a plugin, but the registry" $ do
-    forbidden "Wiki.App.View.Editor" ["Wiki.Plugin", "Wiki.Plugin.Internal.Ref", "Wiki.App.Plugin.Registry", "Wiki.App.Plugin.Assistant", "Wiki.Plugin.Errors.Surface"] `shouldBe` ["Wiki.App.Plugin.Assistant", "Wiki.Plugin.Errors.Surface"]
-    forbidden "Wiki.App.Plugin.Registry" ["Wiki.App.Plugin.Assistant", "Wiki.App.View.Common", "Wiki.Plugin.Errors.Surface"] `shouldBe` []
+    forbidden "Wiki.App.View.Editor" ["Wiki.Plugin", "Wiki.Plugin.Internal.Ref", "Wiki.App.Plugin.Registry", "Wiki.App.Plugin.Assistant", "Wiki.Plugin.Budget.Machine"] `shouldBe` ["Wiki.App.Plugin.Assistant", "Wiki.Plugin.Budget.Machine"]
+    forbidden "Wiki.App.Plugin.Registry" ["Wiki.App.Plugin.Assistant", "Wiki.App.View.Common", "Wiki.Plugin.Budget.Format"] `shouldBe` []
     forbidden "Wiki.App.Plugin.Host" ["Wiki.Plugin", "Wiki.Plugin.Internal.Ref", "Wiki.App.Plugin.Assistant"] `shouldBe` ["Wiki.App.Plugin.Assistant"]
 
   it "read a module's imports from its source, and report an import it cannot read" $ do

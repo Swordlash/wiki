@@ -55,7 +55,7 @@ common shared
 -- library, never wiki-plugin-api:host) alone; wiki-app's
 -- Test.PluginImports checks it. The problems and the islands' places
 -- (Wiki.Core.Markdown.Problems) stay in wiki-core: the editor and the
--- renderer use them. The check that the plugin's problems reach the
+-- plugins' interface use them. The check that the plugin's problems reach the
 -- editor through the registry is in wiki-app-test's Test.Plugins.
 library
   import:           shared

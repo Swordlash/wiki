@@ -481,7 +481,7 @@ component =
       OpenNotes -> do
         input <- gets (\st -> st.input)
         let address = Router.href input.context.router (documentRoute input.context input.space.id (SpeakerNotes (spacePathOf input.context.spaces input.space.id) input.path))
-        H.liftEffect (liftIO (input.link.openWindow address (notesKey input.space.id input.path)))
+        H.liftEffect (liftIO (input.link.openWindow address (notesKeyOf input)))
 
     -- Show a slide at a step, and put them in the address, replacing the
     -- ones there. The address is written on the loop, without a wait, in
@@ -509,7 +509,7 @@ component =
       input <- gets (\st -> st.input)
       channel <- H.liftEffect (liftIO HS.create)
       subscription <- H.subscribe (Heard <$> channel.emitter)
-      joined <- H.liftEffect (liftIO (input.link.join (notesKey input.space.id input.path) (encodeMessage Closed) (HS.notify channel.listener)))
+      joined <- H.liftEffect (liftIO (input.link.join (notesKeyOf input) (encodeMessage Closed) (HS.notify channel.listener)))
       modify (\st -> st {joined = Just (joined, subscription)})
 
     -- Say on the channel that the view has closed, and leave it.
@@ -760,6 +760,12 @@ keyOf = \case
   Notes.Previous -> Previous
   Notes.First -> ToFirst
   Notes.Last -> ToLast
+
+-- | The name of the channel to the notes window of the page shown, which
+-- is also the window's name ('notesKey'): under the wiki's own address,
+-- its front page's.
+notesKeyOf :: Input -> Text
+notesKeyOf input = notesKey (Router.href input.context.router Home) input.space.id input.path
 
 -- | The view's classes besides its own: the deck's theme and shape, and
 -- which panels are open.

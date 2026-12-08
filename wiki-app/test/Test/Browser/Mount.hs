@@ -23,6 +23,7 @@ module Test.Browser.Mount
   , showSection
   , signOut
   , startNotes
+  , newWiki
   , slugs
   , testRouter
   , forgetStorage
@@ -91,7 +92,7 @@ makePresentation wiki text = unsafeIOToPageM . runMemWiki wiki $ do
 -- would give it, for whoever the wiki says is signed in.
 startNotes
   :: forall m
-  ->(MonadBrowserTest m, MonadIslands m, MonadUUID m)
+  ->(MonadBrowserTest m, MonadBrowserDOM m, MonadIslands m, MonadUUID m)
   => IORef MemState
   -> [Slug]
   -> [Slug]
@@ -106,6 +107,13 @@ startNotes m wiki spacePath path = do
     pure (me, spaces, space, pages)
   let ctx = Context {router, session = me, sessionNumber = 0, spaces, icons = mempty, revision = 0, pageWidth = Compact, plugins = noPlugins, external = noExternalPlugins, optionsRefused = mempty, optionsWriting = mempty, pluginsRead = True, settingsRead = True}
   mount m (H.hoist (NT (runMemWiki wiki)) SpeakerNotes.component) SpeakerNotes.Input {context = ctx, space, pages, path, link = browserLink}
+
+-- | A fresh demo, as someone (by user id, or nobody), with nothing in the
+-- browser's local storage, and nothing mounted over it yet: for a test
+-- that mounts a view beside the shell ('startNotes') before the shell
+-- ('startOn').
+newWiki :: Maybe Text -> PageM s (IORef MemState)
+newWiki who = fst <$> prepare who Home
 
 -- | The shell, mounted over a fresh demo as someone (by user id, or nobody),
 -- at a route, with nothing in the browser's local storage.

@@ -173,6 +173,43 @@ spec site = do
     pdfPages <$> pdf page `shouldReturn` 13
     nothingWrong page
 
+  -- The speaker's notes in a window of their own (WP5.150): "Notes window"
+  -- opens a pop-up at the slides' address with ?notes, where the wiki's
+  -- program reads the page and follows the slides; its keys move them. A
+  -- move made in one window reaches the other on the browser's channel
+  -- between them, which no program's settle covers: each window's change
+  -- is a condition, waited for with 'eventually'.
+  it "opens the speaker's notes in a window of their own, which follows the slides and moves them" $ onDemoPage demoContext $ \page -> do
+    gate <- hold page adoptionOptions.program
+    let slides = "/s/docs/p/markdown-guide/presentations/slides/"
+        position = textContent (locator page "#app .slides-position")
+        number notes = textContent (locator notes "#app .speaker-notes-number")
+    _ <- load site gate page slides
+    ((), notes) <- waitForPopup page (click (locator page "#app .slides-notes-window"))
+    waitStarted notes
+    waitQuiet notes
+    url notes `shouldReturn` address site.demo (slides <> "?notes")
+    eventually notes (number notes `shouldReturn` "Slide 1 / 9")
+    textContent (locator notes "#app .speaker-notes-title") `shouldReturn` "Presentations"
+    press notes "ArrowRight"
+    eventually page (position >>= (`shouldSatisfy` Text.isInfixOf "2 / 9"))
+    eventually notes (number notes `shouldReturn` "Slide 2 / 9")
+    press notes "ArrowLeft"
+    eventually page (position >>= (`shouldSatisfy` Text.isInfixOf "1 / 9"))
+    eventually notes (number notes `shouldReturn` "Slide 1 / 9")
+    -- The speaker went to another page in the notes window (a link in
+    -- the notes): the button sends the window back to the notes, rather
+    -- than only bringing that page forward.
+    visit notes (address site.demo "/s/docs/")
+    waitQuiet notes
+    click (locator page "#app .slides-notes-window")
+    waitForURL notes (address site.demo (slides <> "?notes"))
+    waitStarted notes
+    waitQuiet notes
+    eventually notes (number notes `shouldReturn` "Slide 1 / 9")
+    nothingWrong notes
+    nothingWrong page
+
   -- Copy puts the Markdown on the clipboard, as written. Headless Chromium
   -- lets a page at it only with the permissions granted.
   it "puts a page's source on the clipboard with Copy" $ onDemoPage demoContext {permissions = clipboard} $ \page -> do

@@ -17,16 +17,20 @@
 -- are "Wiki.App.View.SpeakerNotes.Machine"'s: the component runs 'step' in
 -- one step of its program and posts what it says to post. The keys that
 -- move "Present" move it from here too: the arrows, Space, PageUp,
--- PageDown, Home and End, heard on the window's own element, which takes
--- the focus when the page is loaded and covers the window. Its buttons are
--- marked unavailable (@aria-disabled@) where they would move nothing, but
--- not disabled: a disabled button loses the focus, and the keys would go
--- unheard until the next click.
+-- PageDown, Home and End, heard at the window while the view is shown, so
+-- that they still move the slides when the element that had the focus is
+-- gone (a link in the notes of the slide before). Its buttons are
+-- available whenever a presentation is followed, and marked unavailable
+-- (@aria-disabled@) when none is, but never disabled, which would take the
+-- focus from them. Whether a move moves anything is the presentation's to
+-- decide: the window's copy of the deck may differ from it.
 --
 -- When the presentation closes, or leaves the page, the window says so and
 -- keeps the notes it showed last; when "Present" opens again on the page,
 -- the window follows it again. The window reads the page once, and again
--- when the shell's revision moves, as "Present" does: an edit of the page
+-- when the shell's revision moves, as "Present" does, one read at a time,
+-- each numbered so that only the latest is shown (the machine's header
+-- says how): an edit of the page
 -- made meanwhile elsewhere shows in either window when it reads the page
 -- again. Where the two read different decks, the number the presentation
 -- says is brought within the window's own deck.
@@ -37,27 +41,33 @@ module Wiki.App.View.SpeakerNotes
   )
 where
 
+import Control.Monad.IO.Unlift (MonadUnliftIO)
 import Control.Monad.UUID (MonadUUID)
 import Data.Coerce (coerce)
+import Data.Map.Strict qualified as Map
 import Halogen qualified as H
-import Halogen.HTML.Events qualified as HE
+import Halogen.Query.Event.Window qualified as Window
+import Halogen.Router qualified as Router
+import Halogen.Subscription (Emitter)
 import Halogen.Subscription qualified as HS
 import Halogen.TH (hh)
+import Halogen.VDom.DOM.Monad.Class (MonadBrowserDOM)
 import Protolude hiding (First, Last, State)
 import Web.DOM.Internal.Types (Element (..), HTMLElement (..))
-import Web.Event.Event (Event, EventType (..))
+import Web.Event.Event (preventDefault)
 import Web.HTML.HTMLElement qualified as HTMLElement
-import Web.UIEvent.KeyboardEvent (KeyboardEvent (..))
-import Wiki.App.Backend (MonadLoad (..), noUrlOwner)
+import Web.UIEvent.KeyboardEvent qualified as KeyboardEvent
+import Wiki.App.Backend (MonadLoad (..), UrlOwner, noUrlOwner)
 import Wiki.App.Backend.Notifications (MonadNotifications)
 import Wiki.App.Browser (ArticleLink, followArticleLink)
 import Wiki.App.Islands (MonadIslands)
 import Wiki.App.NotesChannel (Joined (..), NotesLink (..))
+import Wiki.App.Route (Route (Home))
 import Wiki.App.View.Body qualified as Body
 import Wiki.App.View.Common
 import Wiki.App.View.Slides (Loaded (..), commandOf, fetch, position, shapeOf)
 import Wiki.App.View.Slides qualified as Slides
-import Wiki.App.View.SpeakerNotes.Machine (Effect (..), Go (..), Model, Presenter (..), decodeMessage, encodeMessage, notesKey, within)
+import Wiki.App.View.SpeakerNotes.Machine (Effect (..), Go (..), Model, Presenter (..), decodeMessage, encodeMessage, notesKey, withNotesFootnotes, within)
 import Wiki.App.View.SpeakerNotes.Machine qualified as Machine
 import Wiki.Core.Page (Page (attachments, title), PageSummary)
 import Wiki.Core.Slides (Deck (..), RenderedSlide (..), Slide (..))
@@ -79,19 +89,24 @@ type Slots = Body.IslandSlots
 
 data State = State
   { input :: Input
-  , loaded :: Loaded
-  , model :: Model
-  -- ^ What the window knows of the presentation
+  , model :: Model Loaded
+  -- ^ What the window knows of the presentation, and the page as read
   -- ("Wiki.App.View.SpeakerNotes.Machine").
   , joined :: Maybe (Joined, H.SubscriptionId)
   -- ^ The window's place on the page's channel, and the subscription its
   -- messages come through: joined when the window starts, and left when it
   -- closes or shows another page.
+  , keys :: Maybe H.SubscriptionId
+  -- ^ The subscription to the keys pressed in the window: made when the
+  -- window starts, and let go when it closes.
+  , reading :: Map Int UrlOwner
+  -- ^ The owner of the addresses each read out makes, by the read's
+  -- number (the machine's 'Fetch'), until the read answers.
   , view :: H.RefLabel
   , owners :: Body.Owners
   -- ^ Who holds the addresses of the page's attachments, which the notes
-  -- may show ("Wiki.App.View.Body"'s 'Body.Owners'): let go when the
-  -- window shows another page or closes.
+  -- may show ("Wiki.App.View.Body"'s 'Body.Owners'): those of the read
+  -- shown, and of the reads out; all let go when the window closes.
   }
 
 data Action
@@ -103,7 +118,7 @@ data Action
   | Pressed Go
   | FollowLink ArticleLink
 
-component :: forall query m. (MonadLoad m, MonadNotifications m, MonadIslands m, MonadUUID m, MonadIO m) => H.Component query Input ViewOutput m
+component :: forall query m. (MonadLoad m, MonadNotifications m, MonadIslands m, MonadUUID m, MonadBrowserDOM m, MonadUnliftIO m) => H.Component query Input ViewOutput m
 component =
   H.mkComponent
     H.ComponentSpec
@@ -112,8 +127,8 @@ component =
         -- 'Initialize'.
         initialState = \input -> do
           view <- H.newRefLabel "speaker-notes"
-          loaded <- fromMaybe Loading <$> atOnce (fetch noUrlOwner input.space input.path)
-          pure State {input, loaded, model = Machine.initial, joined = Nothing, view, owners = Body.ownersOf noUrlOwner}
+          loaded <- atOnce (fetch noUrlOwner input.space input.path)
+          pure State {input, model = Machine.initial loaded, joined = Nothing, keys = Nothing, reading = mempty, view, owners = Body.ownersOf noUrlOwner}
       , render
       , eval =
           H.mkEval
@@ -126,7 +141,7 @@ component =
       }
   where
     render :: State -> H.ComponentHTML Action Slots m
-    render st = case st.loaded of
+    render st = case fromMaybe Loading st.model.page of
       Loading -> [hh|<p class="loading">Loading…</p>|]
       Failed e -> failureView e Retry
       NotPresentation page ->
@@ -137,20 +152,19 @@ component =
         |]
       Ready page addresses deck people ->
         let place = Body.Place {context = st.input.context, space = st.input.space, pages = st.input.pages, path = st.input.path, attachments = page.attachments, urls = addresses.urls, downloads = addresses.downloads, frames = addresses.frames, people}
-            shape = shapeOf st.loaded
+            shape = shapeOf (Ready page addresses deck people)
             count = max 1 (length shape)
             shown = within shape <$> st.model.at
             -- The deck rendered as "Present" renders it, so that the notes
             -- show what earlier slides give them (a footnote's number, a
             -- formula's macros); only the slide shown is put in the page.
-            slide = shown >>= \(n, _) -> (n,,) <$> atMay deck.slides (n - 1) <*> atMay (Body.slides place deck) (n - 1)
+            slide = shown >>= \(n, _) -> (n,,) <$> atMay deck.slides (n - 1) <*> atMay (Body.slides place (withNotesFootnotes deck)) (n - 1)
             following = st.model.presenter == Following
          in [hh|
               <div
                 ref={{ st.view }}
                 class="speaker-notes"
                 {{ [attr "tabindex" "-1", attr "role" "region", attr "aria-label" ("Speaker's notes: " <> page.title)] }}
-                {{ HE.preventingDefault (HE.handler' (EventType "keydown") keyAction) }}
               >
                 <p class="speaker-notes-page">{{ page.title }}</p>
                 {% for status in maybeToList (statusText st.model.presenter) %}
@@ -170,46 +184,49 @@ component =
                   {% end %}
                 {% end %}
                 <nav class="speaker-notes-controls" aria-label="Slides">
-                  <button type="button" class="speaker-notes-previous" {{ [attr "aria-disabled" (ariaBool (not following || maybe True (<= (1, 1)) shown))] }} title="Back (←)" onClick={{ const (Pressed Previous) }}>‹ Back</button>
+                  <button type="button" class="speaker-notes-previous" {{ [attr "aria-disabled" (ariaBool (not following))] }} title="Back (←)" onClick={{ const (Pressed Previous) }}>‹ Back</button>
                   <span class="speaker-notes-step">{{ stepText shape shown }}</span>
-                  <button type="button" class="speaker-notes-next" {{ [attr "aria-disabled" (ariaBool (not following || maybe True (\at -> Machine.forward shape at == at) shown))] }} title="Next (→)" onClick={{ const (Pressed Next) }}>Next ›</button>
+                  <button type="button" class="speaker-notes-next" {{ [attr "aria-disabled" (ariaBool (not following))] }} title="Next (→)" onClick={{ const (Pressed Next) }}>Next ›</button>
                 </nav>
               </div>
             |]
 
     handleAction :: Action -> H.HalogenM State Action Slots ViewOutput m ()
     handleAction = \case
-      -- The channel first, on the loop and without a wait, so that the
-      -- window cannot close between joining and keeping its place; then
+      -- The keys, and the channel, on the loop and without a wait, so that
+      -- the window cannot close between making each and keeping it; then
       -- the question to the presentation, which may answer before the
       -- page has loaded: the place it says is kept, and brought within
       -- the deck once there is one.
       Initialize -> do
+        keys <- H.liftEffect notesKeys
+        subscription <- H.subscribe (Pressed <$> keys)
+        modify (\st -> st {keys = Just subscription})
         joinChannel
-        gets (\st -> st.loaded) >>= \case
-          Loading -> load
-          _ -> do
+        gets (\st -> st.model.page) >>= \case
+          Nothing -> run Machine.Reread
+          Just _ -> do
             focusView
             H.raise Loaded
       Finalize -> do
+        gets (\st -> st.keys) >>= traverse_ H.unsubscribe
+        modify (\st -> st {keys = Nothing, reading = mempty})
         Body.releaseOwned (\st -> st.owners) (\owners st -> st {owners})
         leaveChannel
-      Retry -> do
-        modify (\st -> st {loaded = Loading})
-        load
+      Retry -> run Machine.Retried
       Receive input -> do
         old <- gets (\st -> st.input)
         modify (\st -> st {input})
         case () of
           _
             | old.space.id /= input.space.id || old.path /= input.path -> do
-                -- Another page: its own channel, its own presentation.
-                Body.releaseOwned (\st -> st.owners) (\owners st -> st {owners})
+                -- Another page: its own channel, its own presentation, and
+                -- a read of it, which the old page's read out, if any,
+                -- does not overwrite.
                 leaveChannel
-                modify (\st -> st {loaded = Loading, model = Machine.initial})
+                run Machine.Elsewhere
                 joinChannel
-                load
-            | old.context.revision /= input.context.revision -> load
+            | old.context.revision /= input.context.revision -> run Machine.Reread
             | otherwise -> pass
       Heard raw -> traverse_ (run . Machine.Heard) (decodeMessage raw)
       Pressed go -> run (Machine.Pressed go)
@@ -218,12 +235,31 @@ component =
         H.liftEffect (followArticleLink router target)
 
     -- The machine's step, in one step of the program, and its effects
-    -- carried out at once, with no wait between them.
-    run :: Machine.Event -> H.HalogenM State Action Slots ViewOutput m ()
+    -- carried out at once, with no wait between them: a read is forked,
+    -- and its answer comes back as an event.
+    run :: Machine.Event Loaded -> H.HalogenM State Action Slots ViewOutput m ()
     run event = do
       effects <- state $ \st -> let (model, effects) = Machine.step event st.model in (effects, st {model})
-      for_ effects $ \(Post message) ->
-        gets (\st -> st.joined) >>= traverse_ (\(joined, _) -> H.liftEffect (liftIO (joined.post (encodeMessage message))))
+      for_ effects $ \case
+        Post message -> gets (\st -> st.joined) >>= traverse_ (\(joined, _) -> H.liftEffect (liftIO (joined.post (encodeMessage message))))
+        Fetch n -> do
+          input <- gets (\st -> st.input)
+          owner <- Body.beginOwned (\st -> st.owners) (\owners st -> st {owners})
+          modify (\st -> st {reading = Map.insert n owner st.reading})
+          void . H.fork $ do
+            loaded <- fetch owner input.space input.path
+            run (Machine.Answered n loaded)
+        Adopt n -> do
+          settle n True
+          focusView
+          H.raise Loaded
+        Drop n -> settle n False
+
+    -- The owner of a read's addresses, settled: shown, or let go.
+    settle :: Int -> Bool -> H.HalogenM State Action Slots ViewOutput m ()
+    settle n taken = do
+      owner <- state (\st -> (Map.lookup n st.reading, st {reading = Map.delete n st.reading}))
+      for_ owner $ \o -> Body.settleOwned (\st -> st.owners) (\owners st -> st {owners}) o taken
 
     -- Join the page's channel, keep the place, and ask where the
     -- presentation is. A notes window says no farewell: nothing waits for
@@ -233,7 +269,8 @@ component =
       input <- gets (\st -> st.input)
       channel <- H.liftEffect (liftIO HS.create)
       subscription <- H.subscribe (Heard <$> channel.emitter)
-      joined <- H.liftEffect (liftIO (input.link.join (notesKey input.space.id input.path) "" (HS.notify channel.listener)))
+      let name = notesKey (Router.href input.context.router Home) input.space.id input.path
+      joined <- H.liftEffect (liftIO (input.link.join name "" (HS.notify channel.listener)))
       modify (\st -> st {joined = Just (joined, subscription)})
       run Machine.Joined
 
@@ -247,40 +284,36 @@ component =
               H.liftEffect (liftIO joined.leave)
           )
 
-    load :: H.HalogenM State Action Slots ViewOutput m ()
-    load = do
-      input <- gets (\st -> st.input)
-      owner <- Body.beginOwned (\st -> st.owners) (\owners st -> st {owners})
-      loaded <- fetch owner input.space input.path
-      -- Only if the page is still the one to show: another may have
-      -- overtaken this load, whose addresses are then let go.
-      now <- gets (\st -> st.input)
-      if now.space.id /= input.space.id || now.path /= input.path
-        then Body.settleOwned (\st -> st.owners) (\owners st -> st {owners}) owner False
-        else do
-          Body.settleOwned (\st -> st.owners) (\owners st -> st {owners}) owner True
-          modify (\st -> st {loaded})
-          focusView
-          H.raise Loaded
-
-    -- Focus the window's element, where its keys are heard.
+    -- Focus the window's element, so that a screen reader starts there.
     focusView :: H.HalogenM State Action Slots ViewOutput m ()
     focusView = gets (\st -> st.view) >>= H.getRef >>= traverse_ (H.liftEffect . liftIO . HTMLElement.focusWithoutScrolling . coerce)
 
--- | A move a key pressed in the window asks for: the keys that move
--- "Present" ("Wiki.App.View.Slides"'s 'commandOf'), read while the browser
--- dispatches the key, which is kept from the browser (and from
--- "Present"'s own listener, in a page where both are) only when it is one
--- of them. Enter goes on, as it does in "Present" outside its overview.
-keyAction :: Event -> Maybe Action
-keyAction event =
-  commandOf (KeyboardEvent event) >>= \case
-    Slides.Next -> Just (Pressed Next)
-    Slides.Choose -> Just (Pressed Next)
-    Slides.Previous -> Just (Pressed Previous)
-    Slides.ToFirst -> Just (Pressed First)
-    Slides.ToLast -> Just (Pressed Last)
-    _ -> Nothing
+-- | The moves the keys pressed in the window ask for: the keys that move
+-- "Present" ("Wiki.App.View.Slides"'s 'commandOf'), with its exceptions
+-- (a key with Ctrl, Alt or Cmd held, one typed in a field, Space or Enter
+-- on a button or a link). Heard at the window, after every element's own
+-- listener, so that a key is heard wherever the focus is, or when the
+-- element that had it is gone. A key that is a move is kept from the
+-- browser, and from "Present"'s own listener in a page where both are,
+-- while the browser dispatches it. Enter goes on, as it does in "Present"
+-- outside its overview.
+notesKeys :: (MonadBrowserDOM n, MonadUnliftIO n) => n (Emitter IO Go)
+notesKeys = do
+  HS.Emitter register <- Window.keyDown
+  pure . HS.makeEmitter $ \push -> do
+    HS.Subscription stop <- register $ \pressed -> do
+      for_ (moveOf =<< commandOf pressed) $ \go -> do
+        preventDefault (KeyboardEvent.toEvent pressed)
+        push go
+    pure stop
+  where
+    moveOf = \case
+      Slides.Next -> Just Next
+      Slides.Choose -> Just Next
+      Slides.Previous -> Just Previous
+      Slides.ToFirst -> Just First
+      Slides.ToLast -> Just Last
+      _ -> Nothing
 
 -- | What the window says of the presentation, when it follows none.
 statusText :: Presenter -> Maybe Text

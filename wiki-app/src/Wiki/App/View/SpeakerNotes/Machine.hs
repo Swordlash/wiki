@@ -27,6 +27,19 @@
 -- ('decodeMessage'): anything that is not exactly one of these, a version
 -- other than 1 included, is ignored. A newer version of the program that
 -- changes a message's meaning gives it another @v@.
+--
+-- = The notes window's reads of the page
+--
+-- The window reads the page when it opens, again when the shell's
+-- revision moves, and anew when it is sent to another page or retries
+-- after a failure. Each of these is a new reading, numbered. One read is
+-- out at a time: a reading wanted while a read is out is read when that
+-- read answers. Each read is numbered too, and its answer is shown only if
+-- it was made for the reading current when it answers; otherwise it is
+-- dropped, with the addresses made for it, and the current reading is
+-- read. So a slow read never overwrites a later one, after a move from
+-- page A to B and back to A included: the second reading of A is another
+-- number than the first.
 module Wiki.App.View.SpeakerNotes.Machine
   ( -- * Stepping through a deck
     Shape
@@ -35,6 +48,7 @@ module Wiki.App.View.SpeakerNotes.Machine
   , forward
   , backward
   , goes
+  , withNotesFootnotes
 
     -- * The messages
   , Go (..)
@@ -63,6 +77,8 @@ import Data.Aeson.Types (Parser, parseFail, parseMaybe)
 import Data.Text qualified as T
 import Protolude hiding (First, Last)
 import Wiki.Core.Id (SpaceId (..))
+import Wiki.Core.Markdown.Ast (Block (Footnotes), Footnote (..))
+import Wiki.Core.Slides (Deck (..), Slide (..), drawnFootnoteRefs)
 import Wiki.Core.Slug (Slug, slugText)
 
 -- | 'Shape' is a deck as stepping sees it: how many steps each slide has,
@@ -109,6 +125,22 @@ goes = \case
   Previous -> backward
   First -> \_ _ -> (1, 1)
   Last -> \shape _ -> let n = slideCount shape in (n, stepsAt shape n)
+
+-- | A deck whose slides' notes end with the footnotes they refer to, for
+-- the notes window, which shows a slide's notes without its body. The
+-- deck places each footnote at the end of the body of the first slide that
+-- refers to it, in its text or its notes ("Wiki.Core.Slides"): a footnote
+-- referred to only in the notes is defined in the body, which the window
+-- does not show, and one referred to on an earlier slide too is defined
+-- on that slide. Here each slide's notes get a copy of the definitions
+-- they refer to, wherever the deck placed them.
+withNotesFootnotes :: Deck -> Deck
+withNotesFootnotes deck = deck {slides = map withDefinitions deck.slides}
+  where
+    defined = [f | s <- deck.slides, Footnotes fs <- s.body, f <- fs]
+    withDefinitions s = case [f | f@(Footnote k _ _) <- defined, k `elem` drawnFootnoteRefs s.notes] of
+      [] -> s
+      fs -> s {notes = s.notes <> [Footnotes fs]}
 
 -- | 'Go' is a move a notes window asks the presentation for.
 data Go = Next | Previous | First | Last
@@ -164,11 +196,13 @@ goName = \case
   Last -> "last"
 
 -- | The name of the channel between the presentations of a page and its
--- notes window, which is also the notes window's own name: the page's
--- space's id and its path. So each page has one notes window, and the
--- windows of two pages do not hear each other.
-notesKey :: SpaceId -> [Slug] -> Text
-notesKey (SpaceId sid) path = "wiki-speaker-notes/" <> sid <> "/" <> T.intercalate "/" (map slugText path)
+-- notes window, which is also the notes window's own name: the wiki's own
+-- address (its front page's, with the base path it is served under), the
+-- page's space's id and its path. So each page has one notes window, the
+-- windows of two pages do not hear each other, and neither do those of two
+-- wikis served from one origin under two base paths.
+notesKey :: Text -> SpaceId -> [Slug] -> Text
+notesKey wiki (SpaceId sid) path = "wiki-speaker-notes:" <> wiki <> ":" <> sid <> "/" <> T.intercalate "/" (map slugText path)
 
 -- | 'Asked' is what a notes window asks of a presentation.
 data Asked
@@ -209,32 +243,62 @@ data Presenter
     Gone
   deriving stock (Eq, Show)
 
--- | 'Model' is what a notes window knows of the presentation: where it
--- was last heard to be, as it said it (the window's own deck brings it
--- within range when it is drawn, so that a position heard before the page
--- has loaded is not lost), and whether it is still there.
-data Model = Model
+-- | 'Model' is what a notes window knows: where the presentation was last
+-- heard to be, as it said it (the window's own deck brings it within range
+-- when it is drawn, so that a position heard before the page has loaded is
+-- not lost), whether it is still there, and the page as read (@x@), with
+-- the reads of it (the module's header says how they go).
+data Model x = Model
   { at :: Maybe (Int, Int)
   , presenter :: Presenter
+  , page :: Maybe x
+  -- ^ The page as read for the current reading, or for the one before
+  -- while it is read again; 'Nothing' while the first read of a page is
+  -- out.
+  , reading :: Int
+  -- ^ The number of the current reading: moved on at each new one.
+  , out :: Maybe (Int, Int)
+  -- ^ The read out, by its number, with the reading it was made for.
+  , reads :: Int
+  -- ^ How many reads were made: the number of the latest.
   }
   deriving stock (Eq, Show)
 
 -- | 'Event' is what happens to a notes window: it has joined the channel,
--- it has heard a message, or its reader asked for a move (a key or a
--- button).
-data Event
+-- it has heard a message, its reader asked for a move (a key or a
+-- button), it was sent to another page, the page is to be read again
+-- (the window opened, or the shell's revision moved), the reader asked to
+-- try again after a failure, or a read answered.
+data Event x
   = Joined
   | Heard Message
   | Pressed Go
+  | Elsewhere
+  | Reread
+  | Retried
+  | Answered Int x
   deriving stock (Eq, Show)
 
--- | 'Effect' is what a notes window does: post a message on the channel.
-newtype Effect = Post Message
+-- | 'Effect' is what a notes window does. None of them waits.
+data Effect
+  = -- | Post a message on the channel.
+    Post Message
+  | -- | Read the page the window is for, now, under this number, with an
+    -- owner of its own for the addresses the read makes; the answer comes
+    -- back as 'Answered'.
+    Fetch Int
+  | -- | The read under this number is the page shown: its addresses are
+    -- the ones shown, and those shown before are let go.
+    Adopt Int
+  | -- | The read under this number was for an earlier reading: let go of
+    -- its addresses.
+    Drop Int
   deriving stock (Eq, Show)
 
--- | A notes window that has heard nothing.
-initial :: Model
-initial = Model {at = Nothing, presenter = Waiting}
+-- | A notes window that has heard nothing, with the page read already
+-- (by a backend that answers at once), or not.
+initial :: Maybe x -> Model x
+initial page = Model {at = Nothing, presenter = Waiting, page, reading = 0, out = Nothing, reads = 0}
 
 -- | The notes window's one rule. Joined, it asks where the presentation
 -- is. Told where it is, it follows. Told that it closed, it says so, and
@@ -242,8 +306,11 @@ initial = Model {at = Nothing, presenter = Waiting}
 -- still be open, and answers. A move asked by the reader goes to the
 -- presentation only while there is one to follow; the window moves when
 -- the presentation says where it went, not before. Questions and commands
--- of other notes windows are not for it.
-step :: Event -> Model -> (Model, [Effect])
+-- of other notes windows are not for it. Sent to another page, it forgets
+-- the presentation and the page, and reads the new one; the component
+-- joins the new page's channel, which 'Joined' then asks on. The reads go
+-- as the module's header says.
+step :: Event x -> Model x -> (Model x, [Effect])
 step event m = case event of
   Joined -> (m, [Post Hello])
   Heard (At n k) -> (m {at = Just (n, k), presenter = Following}, [])
@@ -253,3 +320,28 @@ step event m = case event of
   Pressed go
     | m.presenter == Following -> (m, [Post (Command go)])
     | otherwise -> (m, [])
+  Elsewhere -> want m {at = Nothing, presenter = Waiting, page = Nothing}
+  Reread -> want m
+  Retried -> want m {page = Nothing}
+  Answered n x -> case m.out of
+    Just (o, r)
+      | o == n ->
+          let answered = m {out = Nothing}
+           in if r == m.reading
+                then (answered {page = Just x}, [Adopt n])
+                else second (Drop n :) (readNow answered)
+    _ -> (m, [Drop n])
+
+-- | A new reading: read now, or when the read out answers.
+want :: Model x -> (Model x, [Effect])
+want m
+  | isJust m.out = (next, [])
+  | otherwise = readNow next
+  where
+    next = m {reading = m.reading + 1}
+
+-- | A read of the current reading, under a new number.
+readNow :: Model x -> (Model x, [Effect])
+readNow m = (m {reads = n, out = Just (n, m.reading)}, [Fetch n])
+  where
+    n = m.reads + 1

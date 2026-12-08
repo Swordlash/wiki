@@ -15,7 +15,7 @@ import Data.Text qualified as T
 import Halogen.JSBits (JSText, Safety (..), browserJS, fromJSText, toJSText)
 import Halogen.VDom.DOM.Monad.Class (MonadBrowserDOM)
 import Protolude hiding (find)
-import Test.Browser.Mount (slugs, start, startChanged, startNotes, startWith)
+import Test.Browser.Mount (makePresentation, newWiki, slugs, start, startChanged, startNotes, startOn)
 import Test.Hspec.Halogen
 import Wiki.App.Assistant (MonadAssistant)
 import Wiki.App.Backend.Mem.State (MemState (..), insertPageOf)
@@ -293,38 +293,51 @@ spec m = do
   -- test has one page, so the notes window is mounted beside the shell
   -- ('startNotes') rather than opened by "Notes window", whose window
   -- would load the test's page. Two channels of one name in one page hear
-  -- each other as two windows do. What a channel carries arrives when the
-  -- browser delivers it, which the program does not wait for: each wait is
-  -- for the view that hears it to show it.
-  it "keeps a notes window and Present together: the notes follow the slides, and the notes window's keys and buttons move them" $ runPage $ do
-    (ui, wiki) <- startWith m Nothing (PageSlides docs presentations 1 1)
-    _ <- find ui ".slides-view"
-    notes <- startNotes m wiki docs presentations
+  -- each other as two windows do. The notes window is mounted first, so
+  -- that its listener of keys at the window hears a key before "Present"'s
+  -- and keeps it from it: every key goes through the channel, as from
+  -- another window. What a channel carries arrives when the browser
+  -- delivers it, which the program does not wait for: each wait is for the
+  -- view that hears it to show it.
+  it "keeps a notes window and Present together: the notes follow the slides, and the notes window's keys move them, after the focused link in the notes is gone too" $ runPage $ do
+    wiki <- newWiki (Just "user-editor")
+    makePresentation wiki . T.unlines $
+      [ "# Deck"
+      , ""
+      , "[[!notes]]"
+      , "Begin with [the guide](https://example.com/guide)."
+      , "[[/notes]]"
+      ]
+        <> concat [["", "## Slide " <> show n, "", "Text " <> show n <> "."] | n <- [2 .. 5 :: Int]]
+    notes <- startNotes m wiki blog hello
+    ui <- startOn m wiki (PageSlides blog hello 1 1)
     -- The window asked where the presentation is, and was told.
-    find notes ".speaker-notes-number" >>= (`shouldHaveText` "Slide 1 / 9")
-    find notes ".speaker-notes-title" >>= (`shouldHaveText` "Presentations")
-    find notes ".speaker-notes-text" >>= textContent >>= (`shouldSatisfy` T.isInfixOf "These are the speaker's notes")
-    -- "Present" steps on with its own key: the notes follow.
-    find ui ".slides-view" >>= focus
+    find notes ".speaker-notes-number" >>= (`shouldHaveText` "Slide 1 / 5")
+    find notes ".speaker-notes-title" >>= (`shouldHaveText` "Deck")
+    -- The focus on the link in the notes. The next slide has no notes:
+    -- the link goes, and the focus with it, and the keys still move the
+    -- slides.
+    find notes ".speaker-notes-text a" >>= focus
     press "ArrowRight"
-    find ui ".slides-position" >>= (`shouldHaveText` "2 / 9")
-    find notes ".speaker-notes-number" >>= (`shouldHaveText` "Slide 2 / 9")
-    find notes ".speaker-notes-text" >>= textContent >>= (`shouldSatisfy` T.isInfixOf "a presentation with no")
-    -- The same key in the notes window moves "Present" once, through the
-    -- channel: "Present" does not take a key the notes window took.
-    find notes ".speaker-notes" >>= focus
+    find ui ".slides-position" >>= (`shouldHaveText` "2 / 5")
+    find notes ".speaker-notes-empty" >>= (`shouldHaveText` "No notes for this slide")
     press "ArrowRight"
-    find ui ".slides-position" >>= (`shouldHaveText` "3 / 9")
-    find notes ".speaker-notes-number" >>= (`shouldHaveText` "Slide 3 / 9")
-    -- Back, with the button. Had the key moved "Present" twice, it would
-    -- be at the fourth slide, and come back to the third.
-    find notes ".speaker-notes-previous" >>= click
-    find ui ".slides-position" >>= (`shouldHaveText` "2 / 9")
-    find notes ".speaker-notes-number" >>= (`shouldHaveText` "Slide 2 / 9")
+    find ui ".slides-position" >>= (`shouldHaveText` "3 / 5")
+    find notes ".speaker-notes-number" >>= (`shouldHaveText` "Slide 3 / 5")
+    -- Back, with the button. Had a key moved "Present" twice (by its own
+    -- listener and through the channel), it would be at the fifth slide
+    -- now, and come back to the fourth. In this page "Present" covers the
+    -- notes window (each fills the window), so the button is pressed from
+    -- the keyboard: Enter on a focused button presses it, and is no move
+    -- of either view's keys.
+    find notes ".speaker-notes-previous" >>= focus
+    press "Enter"
+    find ui ".slides-position" >>= (`shouldHaveText` "2 / 5")
+    find notes ".speaker-notes-number" >>= (`shouldHaveText` "Slide 2 / 5")
     -- "Present" closes: the window says so, and keeps its notes.
     unmount ui
     find notes ".speaker-notes-status" >>= textContent >>= (`shouldSatisfy` T.isPrefixOf "The presentation was closed")
-    find notes ".speaker-notes-number" >>= (`shouldHaveText` "Slide 2 / 9")
+    find notes ".speaker-notes-number" >>= (`shouldHaveText` "Slide 2 / 5")
 
   it "says a page the reader may not read is not there, with no slides" $ runPage $ do
     ui <- start m (Just "user-reader") (PageSlides (slugs ["team"]) (slugs ["team-handbook"]) 1 1)
@@ -333,6 +346,8 @@ spec m = do
   where
     docs = slugs ["docs"]
     presentations = slugs ["markdown-guide", "presentations"]
+    blog = slugs ["blog"]
+    hello = slugs ["hello-world"]
     location = unsafeIOToPageM (fromJSText <$> js_location_hash)
     -- A presentation in the demo's Projects space, of lists after
     -- paragraphs and after a heading, shown at once, item by item, and

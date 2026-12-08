@@ -50,19 +50,24 @@ function wiki_notes_leave(handle) {
 
 // Open the notes window, a small window of its own, by its name, or bring
 // it forward if it is open: window.open with an empty address finds the
-// window of that name without loading it again, or opens a blank one,
-// which is then sent to the address. Run from the click on the button, so
-// that the browser allows it. Whether a window is there now (a browser
+// window of that name without loading it again, or opens a blank one.
+// Unless the window shows the notes' address already, it is sent there:
+// a blank window just opened, and one where the speaker followed a link
+// in the notes to another page. A window that went to another origin
+// cannot be read, and is sent back too. Run from the click on the button,
+// so that the browser allows it. Whether a window is there now (a browser
 // that blocks pop-ups answers null).
 function wiki_notes_open(address, name) {
   const opened = window.open("", name, "popup,width=480,height=640");
   if (opened === null) return false;
+  const target = new URL(address, document.baseURI).href;
+  let there = false;
   try {
-    if (opened.location.href === "about:blank") opened.location.replace(new URL(address, document.baseURI).href);
+    there = opened.location.href === target;
   } catch {
-    // A window of that name on another origin: not the wiki's to read.
-    return false;
+    there = false;
   }
+  if (!there) opened.location.replace(target);
   opened.focus();
   return true;
 }

@@ -19,6 +19,7 @@
 module Test.SpeakerNotesDom (spec) where
 
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
+import Data.Map.Strict qualified as Map
 import Data.Text qualified as T
 import Halogen.Router qualified as Router
 import Halogen.VDom.DOM.Monad (MemDOM, runMemDOM)
@@ -114,18 +115,21 @@ rules = describe "Wiki.App.View.SpeakerNotes.Machine" $ do
     -- word of another presentation of the page is not for it.
     map presentationHears [Hello, Command Next, At 2 1, Closed] `shouldBe` [Just WhereAreYou, Just (Move Next), Nothing, Nothing]
 
-  it "names one channel and one window for each page" $ do
-    notesKey (SpaceId "s1") (slugs ["a", "b"]) `shouldBe` "wiki-speaker-notes/s1/a/b"
-    notesKey (SpaceId "s1") (slugs ["a", "b"]) `shouldNotBe` notesKey (SpaceId "s2") (slugs ["a", "b"])
-    notesKey (SpaceId "s1") [] `shouldNotBe` notesKey (SpaceId "s1") (slugs ["a"])
+  it "names one channel and one window for each page of each wiki" $ do
+    notesKey "/" (SpaceId "s1") (slugs ["a", "b"]) `shouldBe` "wiki-speaker-notes:/:s1/a/b"
+    notesKey "/" (SpaceId "s1") (slugs ["a", "b"]) `shouldNotBe` notesKey "/" (SpaceId "s2") (slugs ["a", "b"])
+    notesKey "/" (SpaceId "s1") [] `shouldNotBe` notesKey "/" (SpaceId "s1") (slugs ["a"])
+    -- Two wikis on one origin, under two base paths.
+    notesKey "/one/" (SpaceId "s1") (slugs ["a"]) `shouldNotBe` notesKey "/two/" (SpaceId "s1") (slugs ["a"])
 
   it "has the notes window ask where the presentation is, follow it, say when it has closed and ask again" $ do
-    let (m0, e0) = step Joined initial
-    (m0, e0) `shouldBe` (initial, [Post Hello])
+    let start = initial (Just "page") :: Model Text
+        (m0, e0) = step Joined start
+    (m0, e0) `shouldBe` (start, [Post Hello])
     -- Nothing to follow yet: a move asked goes nowhere.
     step (Pressed Next) m0 `shouldBe` (m0, [])
     let (m1, e1) = step (Heard (At 3 2)) m0
-    (m1, e1) `shouldBe` (Model {at = Just (3, 2), presenter = Following}, [])
+    ((m1.at, m1.presenter), e1) `shouldBe` ((Just (3, 2), Following), [])
     -- The window asks; it moves only when the presentation says so.
     step (Pressed Next) m1 `shouldBe` (m1, [Post (Command Next)])
     step (Pressed First) m1 `shouldBe` (m1, [Post (Command First)])
@@ -135,20 +139,70 @@ rules = describe "Wiki.App.View.SpeakerNotes.Machine" $ do
     -- Closed: the last place is kept, and the window asks whether another
     -- presentation of the page is still there.
     let (m2, e2) = step (Heard Closed) m1
-    (m2, e2) `shouldBe` (Model {at = Just (3, 2), presenter = Gone}, [Post Hello])
+    ((m2.at, m2.presenter), e2) `shouldBe` ((Just (3, 2), Gone), [Post Hello])
     step (Pressed Next) m2 `shouldBe` (m2, [])
     -- Present opened again: followed again.
-    fst (step (Heard (At 1 1)) m2) `shouldBe` Model {at = Just (1, 1), presenter = Following}
+    let m3 = fst (step (Heard (At 1 1)) m2)
+    (m3.at, m3.presenter) `shouldBe` (Just (1, 1), Following)
+    -- Sent to another page: the presentation and the page are forgotten,
+    -- and the new page is read.
+    let (m4, e4) = step Elsewhere m3
+    ((m4.at, m4.presenter, m4.page), e4) `shouldBe` ((Nothing, Waiting, Nothing), [Fetch 1])
 
   it "follows the last presentation heard, and posts only what a move asked for, whatever comes in between" $
     forAll (listOf genEvent) $ \events ->
       let run' (m, sent) e = let (m', es) = step e m in (m', sent <> es)
-          (final, posted) = foldl' run' (initial, []) events
+          (final, posted) = foldl' run' (initial (Just ()), []) events
           lastAt = lastMay [(n, k) | Heard (At n k) <- events]
        in (final.at === lastAt)
-            .&&. (all (\(Post m) -> m `elem` (Hello : map Command [minBound .. maxBound])) posted === True)
+            .&&. (all (`elem` (Post Hello : map (Post . Command) [minBound .. maxBound])) posted === True)
+
+  it "reads a page again while showing the last read, and shows a read only if no later one was wanted" $ do
+    let m0 = initial (Just "first") :: Model Text
+        (m1, e1) = step Reread m0
+    e1 `shouldBe` [Fetch 1]
+    m1.page `shouldBe` Just "first"
+    -- Wanted again while the first read is out: no second read yet.
+    let (m2, e2) = step Reread m1
+    e2 `shouldBe` []
+    -- The first read answers: it is dropped, older than what is wanted,
+    -- and the read wanted goes out.
+    let (m3, e3) = step (Answered 1 "slow") m2
+    e3 `shouldBe` [Drop 1, Fetch 2]
+    m3.page `shouldBe` Just "first"
+    let (m4, e4) = step (Answered 2 "second") m3
+    e4 `shouldBe` [Adopt 2]
+    m4.page `shouldBe` Just "second"
+    -- A failed page tried again shows nothing until the read answers.
+    let (m5, e5) = step Retried m4
+    (m5.page, e5) `shouldBe` (Nothing, [Fetch 3])
+
+  it "does not show page A's first read after a move from A to B and back to A" $ do
+    let m0 = initial Nothing :: Model Text
+        (m1, e1) = step Reread m0
+    e1 `shouldBe` [Fetch 1]
+    -- To B, back to A, while A's first read is out: no read until it
+    -- answers.
+    let (m2, e2) = step Elsewhere m1
+        (m3, e3) = step Elsewhere m2
+    (e2, e3) `shouldBe` ([], [])
+    -- A's first read answers with an equal page: still another reading,
+    -- so it is dropped, and A is read again.
+    let (m4, e4) = step (Answered 1 "A, as first read") m3
+    e4 `shouldBe` [Drop 1, Fetch 2]
+    m4.page `shouldBe` Nothing
+    let (m5, e5) = step (Answered 2 "A") m4
+    (m5.page, e5) `shouldBe` (Just "A", [Adopt 2])
+
+  it "has one read out at a time, settles each read once, and shows the read of the last reading wanted, in any order of wants and answers" $
+    forAll (listOf genRead) $ \acts ->
+      let outcome = simulate acts
+       in (outcome.broken === [])
+            .&&. (sort outcome.settled === sort outcome.fetched)
+            .&&. (outcome.final.page === (if outcome.wants == 0 then Nothing else Just outcome.wants))
+            .&&. (outcome.final.out === Nothing)
   where
-    genEvent :: Gen Event
+    genEvent :: Gen (Event ())
     genEvent =
       oneof
         [ pure Joined
@@ -156,6 +210,53 @@ rules = describe "Wiki.App.View.SpeakerNotes.Machine" $ do
         , Heard <$> (At <$> chooseInt (1, 9) <*> chooseInt (1, 4))
         , Pressed <$> elements [minBound .. maxBound]
         ]
+    genRead :: Gen ReadAct
+    genRead = elements [Want Elsewhere, Want Reread, Want Retried, Answer]
+
+-- | What happens to the notes window's reads in 'simulate': a new reading
+-- wanted, or the server answering the read out, if one is.
+data ReadAct = Want (Event Int) | Answer
+  deriving stock (Show)
+
+-- | What 'simulate' saw: the reads asked, the reads settled (adopted or
+-- dropped), what broke the rules (a read asked while one was out, a read
+-- settled that was not the one answered), the readings wanted, and the
+-- model once every read out has answered.
+data Simulated = Simulated
+  { fetched :: [Int]
+  , settled :: [Int]
+  , broken :: [Text]
+  , wants :: Int
+  , final :: Model Int
+  }
+
+-- | Run the notes window's machine through some wants and answers, with a
+-- server that answers a read with the number of readings wanted when the
+-- read was asked: the page as it is then. Every read out answers at the
+-- end.
+simulate :: [ReadAct] -> Simulated
+simulate acts = finish (foldl' act begin acts)
+  where
+    begin = (Simulated {fetched = [], settled = [], broken = [], wants = 0, final = initial Nothing}, Nothing, Map.empty)
+    act (sim, out, asked) = \case
+      Want e -> effects (sim {wants = sim.wants + 1}) out asked (step e sim.final)
+      Answer -> case out of
+        Nothing -> (sim, out, asked)
+        Just n -> answerRead sim n asked
+    answerRead sim n asked =
+      let page = Map.findWithDefault (-1) n asked
+          (sim', out', asked') = effects sim Nothing asked (step (Answered n page) sim.final)
+          settledHere = drop (length sim.settled) sim'.settled
+       in (sim' {broken = sim'.broken <> ["settled " <> show settledHere <> " for read " <> show n | settledHere /= [n]]}, out', asked')
+    effects sim out asked (model, es) = foldl' effect (sim {final = model}, out, asked) es
+    effect (sim, out, asked) = \case
+      Fetch n -> (sim {fetched = sim.fetched <> [n], broken = sim.broken <> ["read " <> show n <> " asked while " <> show out <> " was out" | isJust out]}, Just n, Map.insert n sim.wants asked)
+      Adopt n -> (sim {settled = sim.settled <> [n]}, out, asked)
+      Drop n -> (sim {settled = sim.settled <> [n]}, out, asked)
+      Post _ -> (sim, out, asked)
+    finish (sim, out, asked) = case out of
+      Nothing -> sim
+      Just n -> finish (answerRead sim n asked)
 
 -- | The other window, as the view under test hears it: the handler the
 -- view joined the channel with, while it is joined, what it posted, the
@@ -196,7 +297,7 @@ say wire raw =
     Just heard -> heard raw
 
 -- | A deck with notes: a title slide with notes, a slide of two steps
--- with notes, and a slide with none.
+-- with notes, which refer to a footnote, and a slide with none.
 deck :: [Text]
 deck =
   [ "# Deck"
@@ -214,12 +315,14 @@ deck =
   , "More."
   , ""
   , "[[!notes]]"
-  , "Say *one* thing."
+  , "Say *one* thing.[^date]"
   , "[[/notes]]"
   , ""
   , "## Two"
   , ""
   , "Second."
+  , ""
+  , "[^date]: Note the date."
   ]
 
 -- | What the views are given: the blog's post "Hello, world", saved as
@@ -276,7 +379,10 @@ presenting = describe "Wiki.App.View.Slides, with its notes window, on the in-me
       readIORef wire.opened >>= \case
         [(address, name)] -> do
           address `shouldSatisfy` T.isSuffixOf "/s/blog/p/hello-world/slides/?notes"
-          name `shouldSatisfy` T.isPrefixOf "wiki-speaker-notes/"
+          -- The window's name is the channel's: the page's, under the
+          -- wiki's own address.
+          name `shouldSatisfy` T.isPrefixOf "wiki-speaker-notes:/:"
+          map fst <$> readIORef wire.joins `shouldReturn` [name]
         other -> expectationFailure ("opened " <> show other)
       -- The box still opens the notes under the slide.
       click view ".slides-notes-toggle"
@@ -287,7 +393,7 @@ presenting = describe "Wiki.App.View.Slides, with its notes window, on the in-me
     withPresenting 1 $ \wire view -> do
       readIORef wire.joins >>= \case
         [(name, farewell)] -> do
-          name `shouldSatisfy` T.isPrefixOf "wiki-speaker-notes/"
+          name `shouldSatisfy` T.isPrefixOf "wiki-speaker-notes:/:"
           decodeMessage farewell `shouldBe` Just Closed
         other -> expectationFailure ("joined " <> show other)
       takePosted wire `shouldReturn` [Just (At 1 1)]
@@ -370,6 +476,9 @@ notesWindow = describe "Wiki.App.View.SpeakerNotes, on the in-memory DOM" $ do
       -- Rendered as the page renders them.
       textOf view ".speaker-notes-text em" `shouldReturn` "one"
       textOf view ".speaker-notes-text" >>= (`shouldSatisfy` T.isInfixOf "Say one thing.")
+      -- The footnote the notes refer to, whose definition the deck puts in
+      -- the slide's body, which the window does not show.
+      textOf view ".speaker-notes-text" >>= (`shouldSatisfy` T.isInfixOf "Note the date.")
       say wire (encodeMessage (At 3 1))
       settle view
       textOf view ".speaker-notes-number" `shouldReturn` "Slide 3 / 3"
@@ -387,8 +496,14 @@ notesWindow = describe "Wiki.App.View.SpeakerNotes, on the in-memory DOM" $ do
       say wire (encodeMessage (At 1 1))
       settle view
       void (takePosted wire)
-      element view ".speaker-notes-previous" >>= N.attribute "aria-disabled" >>= (`shouldBe` Just "true")
+      -- Both buttons, while a presentation is followed: whether a move
+      -- moves anything is the presentation's to say, whose deck may
+      -- differ from this window's.
+      element view ".speaker-notes-previous" >>= N.attribute "aria-disabled" >>= (`shouldBe` Just "false")
       element view ".speaker-notes-next" >>= N.attribute "aria-disabled" >>= (`shouldBe` Just "false")
+      click view ".speaker-notes-previous"
+      settle view
+      takePosted wire `shouldReturn` [Just (Command Previous)]
       click view ".speaker-notes-next"
       settle view
       takePosted wire `shouldReturn` [Just (Command Next)]
@@ -397,11 +512,21 @@ notesWindow = describe "Wiki.App.View.SpeakerNotes, on the in-memory DOM" $ do
         press view ".speaker-notes" key
         settle view
         takePosted wire >>= \p -> (key, p) `shouldBe` (key, [Just (Command go)])
-      -- The keys of "Present" that do not move it do nothing here.
+      -- The keys of "Present" that do not move it do nothing here, nor
+      -- does Space on a button, which presses it, nor a key with Ctrl.
       for_ ["n", "o", "f", "Escape", "x"] $ \key -> do
         press view ".speaker-notes" key
         settle view
+      press view ".speaker-notes-next" " "
+      pressWith [Ctrl] view ".speaker-notes" "ArrowRight"
+      settle view
       takePosted wire `shouldReturn` []
+      -- Heard at the window: a key pressed outside the notes' element
+      -- (the focus on the page's body, once the element that had it is
+      -- gone) moves the presentation too.
+      pressNode view.container "ArrowRight"
+      settle view
+      takePosted wire `shouldReturn` [Just (Command Next)]
 
   it "says when the presentation has closed, keeps the notes it showed last, and follows again when Present opens again" $
     withNotes False $ \wire view -> do

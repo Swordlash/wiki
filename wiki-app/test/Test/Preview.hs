@@ -16,6 +16,7 @@
 -- editor's ways of showing it (WP5.147).
 module Test.Preview (spec) where
 
+import Data.ByteString qualified as BS
 import Data.Set qualified as Set
 import Data.Text qualified as T
 import Halogen.Router qualified as Router
@@ -86,7 +87,7 @@ mounted = describe "Wiki.App.View.Preview, mounted on the in-memory DOM" $ do
       map sized <$> classesOf view "h2" `shouldReturn` [[], [], []]
 
   it "has a rule in the stylesheet for each size of text, its factor that many elevenths, and for a box of it" $ do
-    css <- readFile "../web/style.css"
+    css <- decodeUtf8 <$> BS.readFile "../web/style.css"
     let boxes = fromMaybe "" (find' (".slide-body div:is(" `T.isPrefixOf`) (T.lines css))
         find' p = listToMaybe . filter p
     for_ [minBound .. maxBound] $ \s -> do

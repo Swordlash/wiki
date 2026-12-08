@@ -717,14 +717,16 @@ slides = describe "a deck, as pandoc's slide writers read it" $ do
     let classLine size = do
           written <- writeDocument Nothing BeamerTex mempty False (slidesDocument "Deck" (beamerLook DeckOptions {theme = Beamer, aspect = Wide, size}) [P.Header 2 P.nullAttr [P.Str "A"]])
           pure (fmap (T.takeWhile (/= '}') . snd . T.breakOn "\\documentclass" . decodeUtf8) written)
-    classLine NormalText `shouldReturn` Right "\\documentclass[\n  ignorenonframetext,\n  aspectratio=169,\n]{beamer"
-    classLine SmallText `shouldReturn` Right "\\documentclass[\n  9pt,\n  ignorenonframetext,\n  aspectratio=169,\n]{beamer"
-    classLine LargeText `shouldReturn` Right "\\documentclass[\n  12pt,\n  ignorenonframetext,\n  aspectratio=169,\n]{beamer"
+    classLine Pt11 `shouldReturn` Right "\\documentclass[\n  ignorenonframetext,\n  aspectratio=169,\n]{beamer"
+    classLine Pt9 `shouldReturn` Right "\\documentclass[\n  9pt,\n  ignorenonframetext,\n  aspectratio=169,\n]{beamer"
+    classLine Pt12 `shouldReturn` Right "\\documentclass[\n  12pt,\n  ignorenonframetext,\n  aspectratio=169,\n]{beamer"
+    classLine Pt8 `shouldReturn` Right "\\documentclass[\n  8pt,\n  ignorenonframetext,\n  aspectratio=169,\n]{beamer"
+    classLine Pt14 `shouldReturn` Right "\\documentclass[\n  14pt,\n  ignorenonframetext,\n  aspectratio=169,\n]{beamer"
 
   it "sets a slide's size of text for its frame's body, and a box's in a group around it, in Beamer's points" $ do
     let source = "# Talk {size=small}\n\nBy me.\n\n## Plan {size=large}\n\nText.\n\n[[!div]]{size=small}\nIn the box.\n\n[[!pause]]\n\n[[!div]]{size=normal}\nInner.\n[[/div]]\n[[/div]]\n\nAfter.\n\n## Rest {size=huge}\n\n[[!div]]{size=huge}\nPlain.\n[[/div]]\n\n[[!notes]]\n[[!div]]{size=small}\nSaid.\n[[/div]]\n[[/notes]]\n"
     bs <- blocksOf ToBeamer place source
-    written <- writeDocument Nothing BeamerTex mempty False (slidesDocument "Deck" (beamerLook DeckOptions {theme = Beamer, aspect = Wide, size = NormalText}) bs)
+    written <- writeDocument Nothing BeamerTex mempty False (slidesDocument "Deck" (beamerLook DeckOptions {theme = Beamer, aspect = Wide, size = Pt11}) bs)
     let tex = either (panic . show) decodeUtf8 written
         frames = drop 1 (T.splitOn "\\begin{frame}" (snd (T.breakOn "\\begin{document}" tex)))
     -- The title slide's text, in the frame under its title; a slide and
@@ -738,6 +740,16 @@ slides = describe "a deck, as pandoc's slide writers read it" $ do
                  ]
     -- Neither a heading's nor a box's size is written as an attribute.
     tex `shouldNotSatisfy` T.isInfixOf "size="
+
+  it "sets a slide's and a box's size in points in their class size's normal font, the same as its name's" $ do
+    let raws source = do
+          bs <- blocksOf ToBeamer place source
+          pure (query (\case P.RawBlock _ t -> [t]; _ -> []) bs)
+    raws "## A {size=8pt}\n\nText.\n\n[[!div]]{size=14pt}\nX.\n[[/div]]\n\n## B {size=10pt}\n\nMore.\n"
+      `shouldReturn` ["\\fontsize{8}{9.5}\\selectfont", "\\begingroup\\fontsize{14.4}{17}\\selectfont", "\\par\\endgroup", "\\fontsize{10}{12}\\selectfont"]
+    -- A name and its points write the same LaTeX.
+    named <- blocksOf ToBeamer place "## A {size=small}\n\n[[!div]]{size=large}\nX.\n[[/div]]\n"
+    blocksOf ToBeamer place "## A {size=9pt}\n\n[[!div]]{size=12pt}\nX.\n[[/div]]\n" `shouldReturn` named
 
   it "reads a size for Beamer where and as the slides read it, and nowhere else" $ do
     let raws source = do
@@ -757,7 +769,7 @@ slides = describe "a deck, as pandoc's slide writers read it" $ do
 
   it "sets an incremental box with a size in a group of its font, its items still one at a time" $ do
     bs <- blocksOf ToBeamer place "## A\n\n[[!incremental]]{size=small}\n- one\n- two\n[[/incremental]]\n"
-    written <- writeDocument Nothing BeamerTex mempty False (slidesDocument "Deck" (beamerLook DeckOptions {theme = Beamer, aspect = Wide, size = NormalText}) bs)
+    written <- writeDocument Nothing BeamerTex mempty False (slidesDocument "Deck" (beamerLook DeckOptions {theme = Beamer, aspect = Wide, size = Pt11}) bs)
     let tex = either (panic . show) decodeUtf8 written
         frame = fst (T.breakOn "\\end{frame}" (snd (T.breakOn "\\begin{frame}" (snd (T.breakOn "\\begin{document}" tex)))))
     frame `shouldSatisfy` T.isInfixOf "\\begingroup\\fontsize{9}{10.95}\\selectfont\n\n\\begin{itemize}[<+->]"
@@ -795,7 +807,7 @@ slides = describe "a deck, as pandoc's slide writers read it" $ do
   it "leaves PowerPoint's slides as they are without the sizes" $ do
     let slidesOf source = do
           bs <- blocksOf ToPowerPoint place source
-          written <- writeDocument Nothing Pptx mempty False (slidesDocument "Deck" (beamerLook DeckOptions {theme = Beamer, aspect = Wide, size = NormalText}) bs)
+          written <- writeDocument Nothing Pptx mempty False (slidesDocument "Deck" (beamerLook DeckOptions {theme = Beamer, aspect = Wide, size = Pt11}) bs)
           files <- zipped (either (panic . show) identity written)
           pure (Map.filterWithKey (\n _ -> "ppt/slides/" `T.isPrefixOf` n) files)
         deckWith plan box text = "## Plan" <> plan <> "\n\n[[!div]]" <> box <> "\n" <> text <> "\n[[/div]]\n"

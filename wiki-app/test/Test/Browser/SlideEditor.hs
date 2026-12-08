@@ -2102,9 +2102,10 @@ spec m = readsOnce Idle $ do
       (name, at.width, at.height) `shouldBe` (name, normal.width, normal.height)
 
   it "draws a slide's text at its heading's size, and a box's at its own, whatever the size around it" $ runPage $ do
-    -- A normal slide, then a small one with a large box and a normal box
-    -- on it (WP5.147's second step). A name is one size wherever it is
-    -- written: 9/11, 12/11 and 1 of the normal slide's text.
+    -- A normal slide, then a small one with a large box, a normal box and
+    -- a box of 8pt on it (WP5.147's second and third steps). A size is the
+    -- same wherever it is written: 9/11, 12/11, 1 and 8/11 of the normal
+    -- slide's text.
     let source =
           T.intercalate
             "\n\n"
@@ -2115,6 +2116,7 @@ spec m = readsOnce Idle $ do
             , "A paragraph."
             , "[[!div]]{size=large}\nLarge.\n[[/div]]"
             , "[[!div]]{size=normal}\nNormal.\n[[/div]]"
+            , "[[!div]]{size=8pt}\nSmaller.\n[[/div]]"
             ]
     _ <- openDeck source
     normal <- cardParagraphs 2
@@ -2125,7 +2127,7 @@ spec m = readsOnce Idle $ do
         -- slide's 1024 pixels.
         n `shouldBe` 24.576
         let ratios = map (/ n) sized
-        (ratios, and (zipWith (\r f -> abs (r - f) < 0.005) ratios [9 / 11, 12 / 11, 1]) && length ratios == 3) `shouldBe` (ratios, True)
+        (ratios, and (zipWith (\r f -> abs (r - f) < 0.005) ratios [9 / 11, 12 / 11, 1, 8 / 11]) && length ratios == 4) `shouldBe` (ratios, True)
       _ -> expectationFailure ("not one paragraph on the normal slide: " <> show normal)
 
   it "never shows a slide as fitting that the slides view cuts at 1024, 1280 or 1920 pixels wide, a measure taken before a diagram draws followed by the right one" $ runPage $ do

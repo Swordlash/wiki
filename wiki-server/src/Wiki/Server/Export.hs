@@ -139,7 +139,7 @@ import Wiki.Core.Math (Macros (..), spaceMacros)
 import Wiki.Core.Order (ChildOrder (..))
 import Wiki.Core.Page (Page (..), pageNumber, pageTreeOrder, summaryOf)
 import Wiki.Core.PageKind (isPresentation)
-import Wiki.Core.Slides (Aspect (..), Deck (..), DeckOptions (..), TextSize (..), Theme (..), deckOf)
+import Wiki.Core.Slides (Aspect (..), Deck (..), DeckOptions (..), TextSize (..), Theme (..), deckOf, sizeName)
 import Wiki.Core.Slug (Slug)
 import Wiki.Core.Space (Space (..), rootPage)
 import Wiki.Core.Url (Url (..))
@@ -603,12 +603,13 @@ beamerLook o =
         ]
 
 -- | The document class's size in points for a size of a deck's text, the
--- option pandoc's template writes as @\\documentclass[…]{beamer}@. None
--- for the normal size: the class's own default, 11pt, which every deck
--- had before the size existed, so that its LaTeX is the same as then.
--- Beamer offers 8, 9, 10, 11, 12, 14, 17 and 20pt. The browser's factors
--- of the normal size (@web/style.css@, @--slide-text-factor@) are 9/11
--- and 12/11 to match these two. Measured on a 16:9 slide of filler text,
+-- option pandoc's template writes as @\\documentclass[…]{beamer}@: the
+-- size's points ('sizeName'). None for 11pt, the normal size: the class's
+-- own default, which every deck had before the size existed, so that its
+-- LaTeX is the same as then. Beamer offers 8, 9, 10, 11, 12, 14, 17 and
+-- 20pt; the wiki takes the six up to 14pt. The browser's factors of the
+-- normal size (@web/style.css@, @--slide-text-factor@) are the points'
+-- elevenths to match them. Measured on a 16:9 slide of filler text,
 -- 9pt holds 1.63 times what 11pt holds and the browser's small 1.55
 -- times its normal; 12pt holds 0.88 times and the browser's large 0.77
 -- times. So a slide that fits in the browser at a size fits in the PDF at
@@ -616,10 +617,9 @@ beamerLook o =
 -- browser's small showed whole (WP5.147 of docs/PLAN.md). PowerPoint
 -- keeps the option only as a property of its file.
 beamerPoints :: TextSize -> Maybe Text
-beamerPoints = \case
-  SmallText -> Just "9pt"
-  NormalText -> Nothing
-  LargeText -> Just "12pt"
+beamerPoints s
+  | s == Pt11 = Nothing
+  | otherwise = Just (sizeName s)
 
 -- | Write a document in a format, with its images from the media bag, and
 -- with a table of contents when asked. What pandoc or TeX could not make

@@ -32,7 +32,7 @@ import Wiki.App.Route (Route (..), route)
 import Wiki.App.View.Body (Place (..))
 import Wiki.App.View.Preview (Parsed (..), parse, reparsed)
 import Wiki.App.View.Preview qualified as Preview
-import Wiki.Core.Slides (Deck (..))
+import Wiki.Core.Slides (Deck (..), sizeClass, sizePoints)
 import Wiki.Core.Slug (mkSlug)
 import Wiki.Core.Space (Space (..))
 
@@ -52,10 +52,10 @@ mounted = describe "Wiki.App.View.Preview, mounted on the in-memory DOM" $ do
     withPreview (\place -> inputOf place Preview.WholeDeck 1 (deckIn " size=small")) $ \place view -> do
       settle view
       cs <- classes view
-      cs `shouldSatisfy` maybe False (\c -> all (`elem` c) ["slides-theme-dark", "slides-wide", "slides-size-small"])
+      cs `shouldSatisfy` maybe False (\c -> all (`elem` c) ["slides-theme-dark", "slides-wide", "slides-size-9pt"])
       -- The cursor on the second slide's heading (line 7), or on the first
       -- line, in the first slide.
-      for_ [(Preview.CursorSlide, 7, " size=large", "slides-size-large"), (Preview.WholeDeck, 7, " size=Large", "slides-size-large"), (Preview.CursorSlide, 1, "", "slides-size-normal"), (Preview.CursorSlide, 1, " size=huge", "slides-size-normal"), (Preview.WholeDeck, 1, " size=small", "slides-size-small")] $ \(shown, line, size, wanted) -> do
+      for_ [(Preview.CursorSlide, 7, " size=large", "slides-size-12pt"), (Preview.WholeDeck, 7, " size=Large", "slides-size-12pt"), (Preview.CursorSlide, 1, "", "slides-size-11pt"), (Preview.CursorSlide, 1, " size=huge", "slides-size-11pt"), (Preview.WholeDeck, 1, " size=small", "slides-size-9pt")] $ \(shown, line, size, wanted) -> do
         setInput view (inputOf place shown line (deckIn size))
         settle view
         cs' <- classes view
@@ -63,7 +63,7 @@ mounted = describe "Wiki.App.View.Preview, mounted on the in-memory DOM" $ do
 
   it "puts a slide's size of text on its slide, and a box's on the box, and nothing of either on a document" $ do
     let inputOf place shown body = Preview.Input {place, title = "Deck", body, titled = False, slides = shown, measureFits = True, cursorLine = Just 1}
-        deck = "[[!style]]{size=small}\n\n## One {size=large}\n\n[[!div]]{size=normal}\nBoxed.\n[[/div]]\n\n## Two\n\n[[!div]]{size=huge}\nText.\n[[/div]]\n"
+        deck = "[[!style]]{size=small}\n\n## One {size=large}\n\n[[!div]]{size=normal}\nBoxed.\n[[/div]]\n\n## Two\n\n[[!div]]{size=huge}\nText.\n[[/div]]\n\n## Three {size=14pt}\n\n[[!div]]{size=8pt}\nSmall print.\n[[/div]]\n"
         -- The classes of each element the selector finds.
         classesOf view selector = findAll view selector >>= traverse (fmap (maybe [] T.words) . N.attribute "class")
         sized = filter ("slides-size-" `T.isPrefixOf`)
@@ -71,19 +71,28 @@ mounted = describe "Wiki.App.View.Preview, mounted on the in-memory DOM" $ do
       settle view
       -- The first slide's own size; the second has the deck's, from the
       -- element around the cards.
-      map sized <$> classesOf view ".slide" `shouldReturn` [["slides-size-large"], []]
-      map sized <$> classesOf view ".slides-preview" `shouldReturn` [["slides-size-small"]]
+      map sized <$> classesOf view ".slide" `shouldReturn` [["slides-size-12pt"], [], ["slides-size-14pt"]]
+      map sized <$> classesOf view ".slides-preview" `shouldReturn` [["slides-size-9pt"]]
       -- The box of a size it knows has the size's class; the box of one it
       -- does not know, none.
-      map sized <$> classesOf view ".slide-body > div" `shouldReturn` [["slides-size-normal"], []]
+      map sized <$> classesOf view ".slide-body > div" `shouldReturn` [["slides-size-11pt"], [], ["slides-size-8pt"]]
       -- The same text as a document: neither the heading nor the box has a
       -- size, and nothing else does.
       setInput view (inputOf place Nothing deck)
       settle view
       findAll view ".slide" >>= (`shouldBe` 0) . length
-      for_ ["small", "normal", "large"] $ \name ->
-        findAll view (".slides-size-" <> name) >>= (`shouldBe` (name, 0)) . (name,) . length
-      map sized <$> classesOf view "h2" `shouldReturn` [[], []]
+      for_ [minBound .. maxBound] $ \s ->
+        findAll view ("." <> sizeClass s) >>= (`shouldBe` (s, 0)) . (s,) . length
+      map sized <$> classesOf view "h2" `shouldReturn` [[], [], []]
+
+  it "has a rule in the stylesheet for each size of text, its factor that many elevenths, and for a box of it" $ do
+    css <- readFile "../web/style.css"
+    let boxes = fromMaybe "" (find' (".slide-body div:is(" `T.isPrefixOf`) (T.lines css))
+        find' p = listToMaybe . filter p
+    for_ [minBound .. maxBound] $ \s -> do
+      let rule = "." <> sizeClass s <> " {\n  --slide-text-factor: calc(" <> show (sizePoints s) <> " / 11);\n}"
+      (s, rule `T.isInfixOf` css) `shouldBe` (s, True)
+      (s, ("." <> sizeClass s <> ",") `T.isInfixOf` boxes || ("." <> sizeClass s <> ")") `T.isInfixOf` boxes) `shouldBe` (s, True)
 
   it "draws the slide of the cursor's line alone, and names that slide and what is shown for the follow of the cursor, in the whole deck too" $ do
     let -- The window of its own: it measures nothing.

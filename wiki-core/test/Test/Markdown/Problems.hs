@@ -174,7 +174,7 @@ spec = describe "Wiki.Core.Markdown.Problems" $ do
         `shouldBe` [(3, "Only the first [["), (5, "[[!style]] is rea")]
     it "warns in a presentation of a size the look that is read does not know, on its line" $ do
       warned Presentation "# T\n\n[[!style]]{theme=dark size=huge}\n\n## One\n"
-        `shouldBe` [(3, Warning, "“huge” is not a size of [[!style]], which is small, normal or large: the slides keep the default, normal")]
+        `shouldBe` [(3, Warning, "“huge” is not a size of [[!style]], which is small, normal, large, 8pt, 9pt, 10pt, 11pt, 12pt or 14pt: the slides keep the default, normal")]
       -- Each known size, in any case, and none at all: nothing.
       for_ ["small", "normal", "large", "Large"] $ \name ->
         warned Presentation ("[[!style]]{size=" <> name <> "}\n\n## One\n") `shouldBe` []
@@ -189,10 +189,10 @@ spec = describe "Wiki.Core.Markdown.Problems" $ do
     it "warns in a presentation of a size a slide's heading or a [[!div]] does not know, on its line" $ do
       let source = "# T {size=tiny}\n\n## One {size=Huge}\n\n[[!div]]{.x size=big}\nText.\n\n> [[!div]]{size=wee}\n> Quoted.\n> [[/div]]\n[[/div]]\n\n## Two {size=small}\n\n[[!div]]{size=large}\nFine.\n[[/div]]\n"
       warned Presentation source
-        `shouldBe` [ (1, Warning, "“tiny” is not a size of a slide, which is small, normal or large: the slide keeps the deck's size")
-                   , (3, Warning, "“Huge” is not a size of a slide, which is small, normal or large: the slide keeps the deck's size")
-                   , (5, Warning, "“big” is not a size of a box, which is small, normal or large: its content keeps the size around it")
-                   , (8, Warning, "“wee” is not a size of a box, which is small, normal or large: its content keeps the size around it")
+        `shouldBe` [ (1, Warning, "“tiny” is not a size of a slide, which is small, normal, large, 8pt, 9pt, 10pt, 11pt, 12pt or 14pt: the slide keeps the deck's size")
+                   , (3, Warning, "“Huge” is not a size of a slide, which is small, normal, large, 8pt, 9pt, 10pt, 11pt, 12pt or 14pt: the slide keeps the deck's size")
+                   , (5, Warning, "“big” is not a size of a box, which is small, normal, large, 8pt, 9pt, 10pt, 11pt, 12pt or 14pt: its content keeps the size around it")
+                   , (8, Warning, "“wee” is not a size of a box, which is small, normal, large, 8pt, 9pt, 10pt, 11pt, 12pt or 14pt: its content keeps the size around it")
                    ]
       -- A heading that opens no slide takes no size, and the notes' own
       -- size is not read: neither is warned of. An incremental box takes
@@ -209,6 +209,10 @@ spec = describe "Wiki.Core.Markdown.Problems" $ do
       warned Presentation "## A\n\n## [[!spoiler]] Q\n\nText.\n\n[[!notes]]\n[[!div]]{size=huge}\nN.\n[[/div]]\n[[/notes]]\n" `shouldBe` []
       -- A box after a footnote's definition is on its slide.
       map (\(l, _, _) -> l) (warned Presentation "## A\n\nT.[^1]\n\n[^1]: Note.\n\n## B\n\n[[!div]]{size=huge}\nX.\n[[/div]]\n") `shouldBe` [9]
+      -- Sizes in points, written exactly, on the deck, a slide and a box;
+      -- written otherwise, they are warned of.
+      warned Presentation "[[!style]]{size=8pt}\n\n## A {size=14pt}\n\n[[!div]]{size=10pt}\nX.\n[[/div]]\n" `shouldBe` []
+      map (\(l, _, _) -> l) (warned Presentation "[[!style]]{size=8PT}\n\n## A {size=\"14 pt\"}\n\n[[!div]]{size=10.5pt}\nX.\n[[/div]]\n") `shouldBe` [1, 3, 5]
       -- A name not written exactly is not a size.
       map (\(l, _, _) -> l) (warned Presentation "## A {size=\" Small \"}\n\n[[!div]]{size=Large}\nX.\n[[/div]]\n") `shouldBe` [1, 3]
     it "reads the look after a heading spoiler as the slides read it: applied, so not warned of" $ do

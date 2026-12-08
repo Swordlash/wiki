@@ -150,7 +150,7 @@ import Wiki.Core.Markdown.Link (Destination (..), classifyDestination)
 import Wiki.Core.Markdown.Tikz (TikzDocument (..), tikzDocument)
 import Wiki.Core.Math (Macros (..))
 import Wiki.Core.Page (Page (title))
-import Wiki.Core.Slides (TextSize (..), openerSizes, readsSizes, sizeName, sizeOf)
+import Wiki.Core.Slides (TextSize, classNormalSize, openerSizes, readsSizes, sizeName, sizeOf)
 import Wiki.Core.Slug (Slug, freshName, headingSlug)
 import Wiki.Core.Space (Space (..))
 import Wiki.Core.Url (Url (..))
@@ -1345,16 +1345,14 @@ beamerSizes = slides
 
 -- | The font of a size of text in Beamer: the size in points of the
 -- document class of that size, with its baseline skip, as the class's own
--- @\\normalsize@ sets them (@size9.clo@, @size11.clo@, @size12.clo@:
--- 9pt on 10.95pt, 10.95pt on 13.6pt, 12pt on 14.5pt). The normal size is
--- the class's own normal size ('Wiki.Server.Export.beamerPoints'), so a
+-- @\\normalsize@ sets them ('Wiki.Core.Slides.classNormalSize': in
+-- @size9.clo@ 9pt on 10.95pt, in @size11.clo@ 10.95pt on 13.6pt). So a
 -- @normal@ slide in a small deck is the size of a deck of the normal
 -- size, not of the deck around it.
 beamerFontSize :: TextSize -> Text
-beamerFontSize = \case
-  SmallText -> "\\fontsize{9}{10.95}\\selectfont"
-  NormalText -> "\\fontsize{10.95}{13.6}\\selectfont"
-  LargeText -> "\\fontsize{12}{14.5}\\selectfont"
+beamerFontSize s =
+  let (size, skip) = classNormalSize s
+   in "\\fontsize{" <> size <> "}{" <> skip <> "}\\selectfont"
 
 -- | Whether a block is a pause, as pandoc's slide writers recognise one:
 -- a paragraph of three dots and the spaces between them. Only the wiki's

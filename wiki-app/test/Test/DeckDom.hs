@@ -257,9 +257,9 @@ spec = describe "Wiki.App.View.DeckViewer, mounted on the in-memory DOM" $ do
           dispose rig.view
           pure (filter ("slides-size-" `T.isPrefixOf`) (maybe [] T.words classes))
         look = "[[!style]]{theme=beamer aspect=16:9}"
-    sizes identity `shouldReturn` ["slides-size-normal"]
-    sizes (T.replace look "[[!style]]{theme=beamer aspect=16:9 size=large}") `shouldReturn` ["slides-size-large"]
-    sizes (T.replace look "[[!style]]{size=small}") `shouldReturn` ["slides-size-small"]
+    sizes identity `shouldReturn` ["slides-size-11pt"]
+    sizes (T.replace look "[[!style]]{theme=beamer aspect=16:9 size=large}") `shouldReturn` ["slides-size-12pt"]
+    sizes (T.replace look "[[!style]]{size=small}") `shouldReturn` ["slides-size-9pt"]
 
   it "reads again for the same user signed out and in, given in one input" $
     withHeldWaits $ \waits -> withDeck $ \rig -> do

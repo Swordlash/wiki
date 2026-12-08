@@ -2,6 +2,7 @@ packages:
   wiki-core
   wiki-plugin-budget
   wiki-plugin-calendar
+  wiki-plugin-errors
   wiki-api
   wiki-plugin-api
   wiki-app
@@ -46,6 +47,8 @@ package wiki-core
 package wiki-plugin-budget
   optimization: False
 package wiki-plugin-calendar
+  optimization: False
+package wiki-plugin-errors
   optimization: False
 package wiki-api
   optimization: False

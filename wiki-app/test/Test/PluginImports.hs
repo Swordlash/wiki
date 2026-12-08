@@ -14,8 +14,8 @@
 --
 -- A plugin's code is in a package of its own, @wiki-plugin-\<name\>@
 -- (WP5.143 of docs/PLAN.md), whose modules are @Wiki.Plugin.\<Name\>@ and
--- the modules under it. The plugins whose surface has not moved there yet
--- (the assistant, the errors) are also in the application,
+-- the modules under it. The plugin whose surface has not moved there yet
+-- (the assistant) is also in the application,
 -- under @Wiki.App.Plugin.\<Name\>@. A plugin's module, in
 -- either place, may import the interface ("Wiki.Plugin"), the
 -- capabilities made for its own plugin, its own plugin's modules,
@@ -72,10 +72,10 @@
 --
 -- For a plugin package the compiler keeps @Wiki.Plugin.Internal.*@ out:
 -- the package does not list the host library, so GHC hides its modules.
--- The budget and the calendar are such packages whole, their surfaces
--- included. The scan of the imports is still needed for the plugins
--- inside wiki-app (the assistant, the errors), which share wiki-app's
--- dependencies, until they move to packages of their own.
+-- The budget, the calendar and the errors are such packages whole, their
+-- surfaces included. The scan of the imports is still needed for the
+-- plugin inside wiki-app (the assistant), which shares wiki-app's
+-- dependencies, until it moves to a package of its own.
 module Test.PluginImports (spec) where
 
 import Data.ByteString qualified as BS
@@ -125,7 +125,8 @@ hostModules :: [Text]
 hostModules = ["Registry", "Host", "External"]
 
 -- | The plugin a module of the application belongs to, if it belongs to
--- one: @Errors@ for @Wiki.App.Plugin.Errors@ and the modules under it.
+-- one: @Assistant@ for @Wiki.App.Plugin.Assistant@ and the modules under
+-- it.
 appPluginOf :: Text -> Maybe Text
 appPluginOf name = case T.splitOn "." <$> T.stripPrefix "Wiki.App.Plugin." name of
   Just (plugin : _) | plugin `notElem` hostModules -> Just plugin
@@ -329,23 +330,23 @@ packageModules package = do
 spec :: Spec
 spec = describe "the plugins' imports" $ do
   it "forbid a plugin another module of the application, wiki-api, the server, another plugin and its capabilities" $ do
-    forbidden "Wiki.App.Plugin.Errors" ["Protolude", "Wiki.Plugin", "Wiki.App.Plugin.Errors.Parts", "Wiki.Core.Markdown.Problems", "Wiki.App.View.Editor", "Wiki.App.Plugin.Registry", "Wiki.App.Plugin.Other", "Wiki.Api.Types", "Wiki.Server.Api", "Wiki.App.Plugins", "Wiki.App.Plugin"]
+    forbidden "Wiki.App.Plugin.Assistant" ["Protolude", "Wiki.Plugin", "Wiki.App.Plugin.Assistant.Parts", "Wiki.Core.Markdown.Problems", "Wiki.App.View.Editor", "Wiki.App.Plugin.Registry", "Wiki.App.Plugin.Other", "Wiki.Api.Types", "Wiki.Server.Api", "Wiki.App.Plugins", "Wiki.App.Plugin"]
       `shouldBe` ["Wiki.App.View.Editor", "Wiki.App.Plugin.Registry", "Wiki.App.Plugin.Other", "Wiki.Api.Types", "Wiki.Server.Api", "Wiki.App.Plugins", "Wiki.App.Plugin"]
-    forbidden "Wiki.App.Plugin.Errors.Parts" ["Wiki.App.Plugin.Errors", "Wiki.App.Plugin.Assistant", "Wiki.Plugin.Capability.Assistant", "Wiki.App.Plugin.Host"] `shouldBe` ["Wiki.App.Plugin.Assistant", "Wiki.Plugin.Capability.Assistant", "Wiki.App.Plugin.Host"]
+    forbidden "Wiki.App.Plugin.Assistant.Parts" ["Wiki.App.Plugin.Assistant", "Wiki.App.Plugin.Other", "Wiki.Plugin.Capability.Budget", "Wiki.App.Plugin.Host"] `shouldBe` ["Wiki.App.Plugin.Other", "Wiki.Plugin.Capability.Budget", "Wiki.App.Plugin.Host"]
     forbidden "Wiki.App.Plugin.Assistant.Panel" ["Wiki.Plugin.Capability.Assistant", "Wiki.Plugin.Capability.Errors", "Wiki.Plugin.Capability"] `shouldBe` ["Wiki.Plugin.Capability.Errors", "Wiki.Plugin.Capability"]
     -- A reference to a page is the host's to make: a plugin that could
     -- make one could read any page ("Wiki.Plugin"'s @OwnPages@). An open
     -- chat likewise is the host's.
-    forbidden "Wiki.App.Plugin.Errors" ["Wiki.Plugin", "Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Internal.Assistant", "Wiki.Plugin.Internal.Link"] `shouldBe` ["Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Internal.Assistant", "Wiki.Plugin.Internal.Link"]
+    forbidden "Wiki.App.Plugin.Assistant.Panel" ["Wiki.Plugin", "Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Internal.Assistant", "Wiki.Plugin.Internal.Link"] `shouldBe` ["Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Internal.Assistant", "Wiki.Plugin.Internal.Link"]
 
   it "let a plugin in the application import its own package, and no other plugin's" $ do
-    forbidden "Wiki.App.Plugin.Errors" ["Wiki.Plugin.Errors", "Wiki.Plugin.Errors.Parts", "Wiki.Plugin.Errors.Machine", "Wiki.Plugin.ErrorsX", "Wiki.Plugin.Calendar.Rows"]
-      `shouldBe` ["Wiki.Plugin.ErrorsX", "Wiki.Plugin.Calendar.Rows"]
+    forbidden "Wiki.App.Plugin.Assistant" ["Wiki.Plugin.Assistant", "Wiki.Plugin.Assistant.Parts", "Wiki.Plugin.Assistant.Machine", "Wiki.Plugin.AssistantX", "Wiki.Plugin.Calendar.Rows", "Wiki.Plugin.Errors.Surface"]
+      `shouldBe` ["Wiki.Plugin.AssistantX", "Wiki.Plugin.Calendar.Rows", "Wiki.Plugin.Errors.Surface"]
     forbidden "Wiki.App.Plugin.Assistant.Panel" ["Wiki.Plugin.Budget.Sums"] `shouldBe` ["Wiki.Plugin.Budget.Sums"]
 
   it "forbid a plugin package's module the application, wiki-api, the server, another plugin and the interface's inside" $ do
-    forbidden "Wiki.Plugin.Budget.Machine" ["Protolude", "Data.Map.Strict", "Wiki.Core.Id", "Wiki.Plugin.Budget", "Wiki.Plugin.Budget.Format", "Wiki.App.Plugin", "Wiki.App.Plugin.Errors", "Wiki.App.Route", "Wiki.Api.Types", "Wiki.Server.Api", "Wiki.Plugin.Calendar.Rows", "Wiki.Plugin.BudgetX"]
-      `shouldBe` ["Wiki.App.Plugin", "Wiki.App.Plugin.Errors", "Wiki.App.Route", "Wiki.Api.Types", "Wiki.Server.Api", "Wiki.Plugin.Calendar.Rows", "Wiki.Plugin.BudgetX"]
+    forbidden "Wiki.Plugin.Budget.Machine" ["Protolude", "Data.Map.Strict", "Wiki.Core.Id", "Wiki.Plugin.Budget", "Wiki.Plugin.Budget.Format", "Wiki.App.Plugin", "Wiki.App.Plugin.Assistant", "Wiki.App.Route", "Wiki.Api.Types", "Wiki.Server.Api", "Wiki.Plugin.Calendar.Rows", "Wiki.Plugin.BudgetX"]
+      `shouldBe` ["Wiki.App.Plugin", "Wiki.App.Plugin.Assistant", "Wiki.App.Route", "Wiki.Api.Types", "Wiki.Server.Api", "Wiki.Plugin.Calendar.Rows", "Wiki.Plugin.BudgetX"]
     forbidden "Wiki.Plugin.Budget.Surface" ["Wiki.Plugin", "Wiki.Plugin.Capability.Budget", "Wiki.Plugin.Capability.Assistant", "Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Internal.Assistant"]
       `shouldBe` ["Wiki.Plugin.Capability.Assistant", "Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Internal.Assistant"]
 
@@ -356,12 +357,12 @@ spec = describe "the plugins' imports" $ do
       `shouldBe` [Nothing, Nothing, Nothing, Just "Budget", Just "CapabilityX"]
 
   it "forbid the interface the application and a plugin" $
-    forbidden "Wiki.Plugin" ["Protolude", "Wiki.Plugin.Capability.Assistant", "Wiki.Plugin.Internal.Ref", "Wiki.Core.Id", "Wiki.Api.Plugins", "Wiki.App.Route", "Wiki.App.Plugin.Errors", "Wiki.Plugin.Budget.Format", "Wiki.Server.Api"]
-      `shouldBe` ["Wiki.App.Route", "Wiki.App.Plugin.Errors", "Wiki.Plugin.Budget.Format", "Wiki.Server.Api"]
+    forbidden "Wiki.Plugin" ["Protolude", "Wiki.Plugin.Capability.Assistant", "Wiki.Plugin.Internal.Ref", "Wiki.Core.Id", "Wiki.Api.Plugins", "Wiki.App.Route", "Wiki.App.Plugin.Assistant", "Wiki.Plugin.Budget.Format", "Wiki.Server.Api"]
+      `shouldBe` ["Wiki.App.Route", "Wiki.App.Plugin.Assistant", "Wiki.Plugin.Budget.Format", "Wiki.Server.Api"]
 
   it "forbid the host a plugin, but the registry" $ do
-    forbidden "Wiki.App.View.Editor" ["Wiki.Plugin", "Wiki.Plugin.Internal.Ref", "Wiki.App.Plugin.Registry", "Wiki.App.Plugin.Errors", "Wiki.Plugin.Budget.Machine"] `shouldBe` ["Wiki.App.Plugin.Errors", "Wiki.Plugin.Budget.Machine"]
-    forbidden "Wiki.App.Plugin.Registry" ["Wiki.App.Plugin.Errors", "Wiki.App.View.Common", "Wiki.Plugin.Budget.Format"] `shouldBe` []
+    forbidden "Wiki.App.View.Editor" ["Wiki.Plugin", "Wiki.Plugin.Internal.Ref", "Wiki.App.Plugin.Registry", "Wiki.App.Plugin.Assistant", "Wiki.Plugin.Budget.Machine"] `shouldBe` ["Wiki.App.Plugin.Assistant", "Wiki.Plugin.Budget.Machine"]
+    forbidden "Wiki.App.Plugin.Registry" ["Wiki.App.Plugin.Assistant", "Wiki.App.View.Common", "Wiki.Plugin.Budget.Format"] `shouldBe` []
     forbidden "Wiki.App.Plugin.Host" ["Wiki.Plugin", "Wiki.Plugin.Internal.Ref", "Wiki.App.Plugin.Assistant"] `shouldBe` ["Wiki.App.Plugin.Assistant"]
 
   it "read a module's imports from its source, and report an import it cannot read" $ do
@@ -389,7 +390,7 @@ spec = describe "the plugins' imports" $ do
       `shouldBe` [True, True, True, True, False, False, False, False, False, False]
 
   it "refuse a plugin in the application under a name of the interface's" $ do
-    map misnamedModule ["Wiki.App.Plugin.Internal", "Wiki.App.Plugin.Internal.Ref", "Wiki.App.Plugin.Capability.Budget", "Wiki.App.Plugin.Errors", "Wiki.App.Plugin.InternalX", "Wiki.App.Plugin", "Wiki.Plugin.Internal.Ref"]
+    map misnamedModule ["Wiki.App.Plugin.Internal", "Wiki.App.Plugin.Internal.Ref", "Wiki.App.Plugin.Capability.Budget", "Wiki.App.Plugin.Assistant", "Wiki.App.Plugin.InternalX", "Wiki.App.Plugin", "Wiki.Plugin.Internal.Ref"]
       `shouldBe` [True, True, True, False, False, False, False]
     -- Taken for a plugin named Internal or Capability, such a module could
     -- import the interface's inside, or every capability, as its own.
@@ -507,7 +508,7 @@ spec = describe "the plugins' imports" $ do
     -- The packages are read from cabal.project, so that the next one is
     -- checked too; the known ones guard against a reading that finds
     -- nothing.
-    packages `shouldSatisfy` (\ps -> all (`elem` ps) ["wiki-core", "wiki-plugin-api", "wiki-plugin-budget", "wiki-plugin-calendar", "wiki-api", "wiki-app", "wiki-server", "wiki-smoke"])
+    packages `shouldSatisfy` (\ps -> all (`elem` ps) ["wiki-core", "wiki-plugin-api", "wiki-plugin-budget", "wiki-plugin-calendar", "wiki-plugin-errors", "wiki-api", "wiki-app", "wiki-server", "wiki-smoke"])
     for_ packages $ \package -> do
       description <- readPackage package
       (package, length (components description)) `shouldBe` (package, treeCount description)
@@ -524,7 +525,7 @@ spec = describe "the plugins' imports" $ do
     let modules = app <> concat packaged
     -- The scan reads the plugins and the interface themselves, not an
     -- empty directory.
-    let expected = ["Wiki.App.Plugin.Assistant", "Wiki.App.Plugin.Assistant.Agent", "Wiki.App.Plugin.Assistant.Icons", "Wiki.App.Plugin.Assistant.Options", "Wiki.App.Plugin.Assistant.Panel", "Wiki.App.Plugin.Errors", "Wiki.App.Plugin.Host", "Wiki.App.Plugin.Registry", "Wiki.Plugin", "Wiki.Plugin.Capability.Assistant", "Wiki.Plugin.Internal.Assistant", "Wiki.Plugin.Internal.Link", "Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Budget.Amount", "Wiki.Plugin.Budget.Format", "Wiki.Plugin.Budget.Machine", "Wiki.Plugin.Budget.Sums", "Wiki.Plugin.Budget.Surface", "Wiki.Plugin.Calendar.Brief", "Wiki.Plugin.Calendar.Brief.Machine", "Wiki.Plugin.Calendar.Island", "Wiki.Plugin.Calendar.Options", "Wiki.Plugin.Calendar.Surface"]
+    let expected = ["Wiki.App.Plugin.Assistant", "Wiki.App.Plugin.Assistant.Agent", "Wiki.App.Plugin.Assistant.Icons", "Wiki.App.Plugin.Assistant.Options", "Wiki.App.Plugin.Assistant.Panel", "Wiki.App.Plugin.Host", "Wiki.App.Plugin.Registry", "Wiki.Plugin", "Wiki.Plugin.Capability.Assistant", "Wiki.Plugin.Internal.Assistant", "Wiki.Plugin.Internal.Link", "Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Budget.Amount", "Wiki.Plugin.Budget.Format", "Wiki.Plugin.Budget.Machine", "Wiki.Plugin.Budget.Sums", "Wiki.Plugin.Budget.Surface", "Wiki.Plugin.Calendar.Brief", "Wiki.Plugin.Calendar.Brief.Machine", "Wiki.Plugin.Calendar.Island", "Wiki.Plugin.Calendar.Options", "Wiki.Plugin.Calendar.Surface", "Wiki.Plugin.Errors.Surface"]
     sort [name | (name, _) <- modules, name `elem` expected] `shouldBe` sort expected
     filter misnamedModule (map fst modules) `shouldBe` []
     scanned <- for modules $ \(name, path) -> do

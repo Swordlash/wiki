@@ -1,29 +1,25 @@
 -- | The registry of plugins ("Wiki.App.Plugin.Registry"): what the
--- plugins that are on contribute; the errors of formulas and diagrams
--- ("Wiki.App.Plugin.Errors"), whose diagnostics are the problems the
--- editor marked for the islands' failures before the plugins
--- ('Wiki.Core.Markdown.Problems.allProblems'); and the writing
--- assistant's buttons ("Wiki.App.Plugin.Assistant.Agent"), as the editor
--- drew them before the plugins.
+-- plugins that are on contribute, among them the problems of the plugin
+-- "errors" while it is on (the plugin's own checks are in
+-- wiki-plugin-errors' "Test.Errors"); and the writing assistant's buttons
+-- ("Wiki.App.Plugin.Assistant.Agent"), as the editor drew them before the
+-- plugins.
 module Test.Plugins (spec) where
 
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
-import Data.Text qualified as T
 import Data.Time (UTCTime (..), fromGregorian)
 import Halogen.Router qualified as Router
 import Halogen.VDom.DOM.Monad (runMemDOM)
 import Protolude
 import Test.Hspec
-import Test.QuickCheck
 import Wiki.Api.Plugins (PluginChoice (..), PluginState (..), Plugins (..), noPlugins)
 import Wiki.App.Plugin.Assistant.Agent (buttonsOf)
-import Wiki.App.Plugin.Errors (errors, islandFailures)
 import Wiki.App.Plugin.Registry (Contributed (..), builtinIds, contributed, isOn, manifests, onAmong, optionsOf, plugins)
 import Wiki.App.Route (Route (..), route)
 import Wiki.Core.Assistant (Provider (..), Settings, chooseProvider, defaultSettings, serviceName, settingsOf, withBaseUrl, withKey, withReached)
 import Wiki.Core.Id (PageId (..), SpaceId (..))
-import Wiki.Core.Markdown.Problems (Checked (..), IslandPlace (..), Problem (..), ProblemKind (..), Severity (..), allProblems, checkText)
+import Wiki.Core.Markdown.Problems (Checked (..), IslandPlace (..), Problem (..), ProblemKind (..), Severity (..), checkText)
 import Wiki.Core.Markdown.Render (IslandKey (..))
 import Wiki.Core.Page (PageSummary (..))
 import Wiki.Core.PageKind (PageKind (..), budgetKind, calendarKind, knownKinds)
@@ -55,32 +51,6 @@ drawnOf :: Text -> Map IslandKey Text -> (Checked, Drawn)
 drawnOf text failures =
   let checked = checkText Document text
    in (checked, Drawn {text, islands = checked.islands, failures})
-
--- | A page of formulas, diagrams, pictures and the parser's own problems,
--- in any order.
-page :: Gen Text
-page = T.intercalate "\n\n" <$> listOf (elements blocks)
-  where
-    blocks =
-      [ "# Title"
-      , "Text with $x^2$ and $y_$ inline."
-      , "$$\n\\frac{1}{2\n$$"
-      , "```mermaid\ngraph TD\nA-->B\n```"
-      , "```mermaid\nnot a diagram\n```"
-      , "```tikz\n\\draw (0,0) -- (1,1);\n```"
-      , "[[!spoiler]]{a}(A)"
-      , "> [!TIP]Title"
-      , "- $a$ and $a$ again"
-      , "Plain text."
-      ]
-
--- | Failures of some of a text's islands, and of keys the text does not
--- have (an island the preview still shows from an older text).
-failuresOf :: Checked -> Gen (Map IslandKey Text)
-failuresOf checked = do
-  kept <- sublistOf (Map.keys checked.islands)
-  stale <- listOf (IslandKey <$> elements ["gone", "$z$"] <*> choose (0, 3))
-  Map.fromList <$> traverse (\k -> (k,) <$> elements ["KaTeX parse error", "Parse error on line 1"]) (kept <> stale)
 
 -- | The built-in plugins, in the monad of the tests.
 builtins :: [Plugin IO]
@@ -164,13 +134,6 @@ spec = describe "plugins" $ do
       heard (Set.fromList [PluginId "c", PluginId "b"]) given `shouldBe` ["b", "c"]
 
   describe "the errors of formulas and diagrams" $ do
-    it "are the islands' problems the editor marked before the plugins" $
-      property $
-        forAll page $ \text ->
-          let checked = checkText Document text
-           in forAll (failuresOf checked) $ \failed ->
-                let (_, drawn) = drawnOf text failed
-                 in sort (checked.problems <> islandFailures drawn) === allProblems checked failed
     it "mark a formula a renderer reported failed, on its lines, until it is reported drawn" $ do
       let text = "# T\n\nFirst.\n\nText $x^$ here.\n"
           checked = checkText Document text
@@ -181,10 +144,6 @@ spec = describe "plugins" $ do
         `shouldBe` [(5, 5, Formula, Error, "KaTeX parse error")]
       let (_, cleared) = drawnOf text mempty
       [p | d <- (contributed builtinIds builtins).diagnostics, p <- d.diagnose cleared] `shouldBe` []
-    it "are none for a failure whose island the text checked does not have" $
-      islandFailures (snd (drawnOf "Plain.\n" (Map.fromList [(IslandKey "$x$" 0, "KaTeX parse error")]))) `shouldBe` []
-    it "are the plugin called errors" $
-      errors.manifest.id `shouldBe` PluginId "errors"
 
   describe "the calendar's days" $ do
     let summary title template position =

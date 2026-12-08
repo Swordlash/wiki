@@ -115,7 +115,6 @@ library
       Wiki.App.Plugin.Assistant.Options
       Wiki.App.Plugin.Assistant.Panel
       Wiki.App.Plugin.Assistant.Settings
-      Wiki.App.Plugin.Errors
       Wiki.App.Plugin.External
       Wiki.App.Plugin.External.Frame
       Wiki.App.Plugin.External.Frames
@@ -265,7 +264,8 @@ library
       wiki-plugin-api,
       wiki-plugin-api:host,
       wiki-plugin-budget,
-      wiki-plugin-calendar
+      wiki-plugin-calendar,
+      wiki-plugin-errors
 
   -- The views are written as HTML through haskell-halogen-th's hh quoter.
   -- Natively its plugin expands each quote as the module is parsed, so that

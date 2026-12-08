@@ -32,7 +32,7 @@ import Control.Exception (IOException, try)
 import Control.Monad (filterM, forM_, unless, when)
 import Data.Char (isDigit)
 import Data.IORef
-import Data.List (isPrefixOf, isSuffixOf, sort, stripPrefix)
+import Data.List (isInfixOf, isPrefixOf, isSuffixOf, sort, stripPrefix)
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Time (defaultTimeLocale, formatTime, getZonedTime)
 import Maker.Deploy.Manager (managerEnvironment)
@@ -242,7 +242,9 @@ offer p t root' perlRoot mirror offerOff = do
 -- that finds nothing missing runs no tlmgr and needs no network. It runs
 -- only for the toolchain's own TeX Live, never for the machine's TeX.
 --
--- A failure (the mirror does not answer, tlmgr fails) is said, with what
+-- When tlmgr refuses because the mirror has a newer tlmgr, it is updated
+-- with tlmgr update --self and the install tried once more. A failure (the
+-- mirror does not answer, tlmgr fails, the log cannot be written) is said, with what
 -- stays missing and what fails without it, and the deploy goes on with
 -- the TeX that passed the check: it makes every PDF but those that load a
 -- missing package. A failed tlmgr during a fresh install leaves the PDFs
@@ -250,7 +252,8 @@ offer p t root' perlRoot mirror offerOff = do
 completePackages :: Plan -> Tex -> FilePath -> String -> IO ()
 completePackages p t dir mirror = do
   packages <- texlivePackages <$> readFile (get p "root" </> "toolchain" </> "texlive-packages.txt")
-  db <- either (\(_ :: IOException) -> "") id <$> try (readFile (dir </> "tlpkg" </> "texlive.tlpdb"))
+  -- Read whole inside the try, so that an error while reading is caught too.
+  db <- either (\(_ :: IOException) -> "") id <$> try (readFile (dir </> "tlpkg" </> "texlive.tlpdb") >>= \s -> length s `seq` pure s)
   let installed = [n | l <- lines db, Just n <- [stripPrefix "name " l]]
       missing = filter (`notElem` installed) packages
       logFile = takeDirectory dir </> "install.log"
@@ -261,22 +264,42 @@ completePackages p t dir mirror = do
     perl <- readIORef t.perlDir
     (perlBin, perlBuild) <- perlPlan perl
     tlmgr <- texliveBin dir "tlmgr"
-    ok <- case tlmgr of
+    tried <- try $ case tlmgr of
       _ | perlBuild -> do
         warn "tlmgr needs a Perl with its standard modules, which this machine no longer has"
-        pure False
+        pure (False, "")
       Nothing -> do
         warn ("the toolchain's TeX Live in " <> dir <> " has no bin/<platform>/tlmgr")
-        pure False
+        pure (False, "")
       Just tlmgrBin -> do
         path <- fromMaybe "" <$> lookupEnv "PATH"
         environment <- tlEnvironment ((if null perlBin then "" else perlBin <> ":") <> path)
-        let args = ["--repository", repository, "install"] <> missing
-        texliveStep logFile "tlmgr install" (setWorkingDir (takeDirectory dir) (setEnv environment (proc (tlmgrBin </> "tlmgr") args))) (unwords ((tlmgrBin </> "tlmgr") : args))
+        let tlmgrRun name args = texliveRun logFile name (setWorkingDir (takeDirectory dir) (setEnv environment (proc (tlmgrBin </> "tlmgr") args))) (unwords ((tlmgrBin </> "tlmgr") : args))
+            install = tlmgrRun "tlmgr install" (["--repository", repository, "install"] <> missing)
+        first <- install
+        case first of
+          -- tlmgr refuses to install while the repository has a newer
+          -- tlmgr (critical_updates_warning in tlmgr.pl): update it once,
+          -- then try once more.
+          (False, out) | "tlmgr itself needs to be updated" `isInfixOf` out -> do
+            say "tlmgr must update itself from the mirror first: tlmgr update --self, then the install again"
+            (updated, _) <- tlmgrRun "tlmgr update --self" ["--repository", repository, "update", "--self"]
+            if updated then install else pure first
+          _ -> pure first
+    (ok, out) <- case tried of
+      Right result -> pure result
+      Left (e :: IOException) -> do
+        warn ("could not install the packages with tlmgr: " <> show e)
+        pure (False, "")
     let uses = concat [" (" <> package <> ": " <> use <> ")" | (package, use) <- packageUses, package `elem` missing]
         one = length missing == 1
+        -- tlmgr.pl's words for an installation of an earlier release.
+        older = "is older than remote repository" `isInfixOf` out
+        next
+          | older = ". This TeX Live is older than the mirror's release and cannot take new packages: delete " <> dir <> " and deploy again to install TeX Live anew"
+          | otherwise = ", and the next deploy tries again (a mirror this machine reaches: --texlive-mirror URL)"
     unless ok $
-      warn (named <> (if one then " stays" else " stay") <> " missing, so the PDFs whose LaTeX loads " <> (if one then "it" else "them") <> " fail" <> uses <> "; the other PDFs are made as before, and the next deploy tries again (a mirror this machine reaches: --texlive-mirror URL)")
+      warn (named <> (if one then " stays" else " stay") <> " missing, so the PDFs whose LaTeX loads " <> (if one then "it" else "them") <> " fail" <> uses <> "; the other PDFs are made as before" <> next)
 
 -- | What fails without a package of toolchain/texlive-packages.txt, where
 -- that is not plain from its name, for the warning of 'completePackages'.
@@ -355,15 +378,20 @@ sourceWords source tag
 -- | One step of the install: the command's output shown as it comes and
 -- appended to the install's log; a failure shows the log's end.
 texliveStep :: FilePath -> String -> ProcessConfig () () () -> String -> IO Bool
-texliveStep logFile name config shown = do
+texliveStep logFile name config shown = fst <$> texliveRun logFile name config shown
+
+-- | 'texliveStep', also answering what the command printed, for a caller
+-- that acts on a failure's reason.
+texliveRun :: FilePath -> String -> ProcessConfig () () () -> String -> IO (Bool, String)
+texliveRun logFile name config shown = do
   appendFile logFile ("+ " <> shown <> "\n")
-  (code, _) <- withBinaryFile logFile AppendMode $ \h -> relay (Just h) config
+  (code, out) <- withBinaryFile logFile AppendMode $ \h -> relay (Just h) config
   case code of
-    ExitSuccess -> pure True
+    ExitSuccess -> pure (True, decodeFs out)
     ExitFailure n -> do
       warn (name <> " failed (exit " <> show n <> "); the end of " <> logFile <> ":")
       tailLog 20 logFile
-      pure False
+      pure (False, decodeFs out)
 
 -- | Build Perl from its source into the toolchain, for TeX Live's
 -- installer: a shallow clone of its tag (or a copy of a directory),

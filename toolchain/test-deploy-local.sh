@@ -4068,7 +4068,10 @@ fake_xelatex() {
 # directory with FAKE_INSTALL_TL_NO_BIN) and its package database
 # (tlpkg/texlive.tlpdb, a line "name ..." for each package, the scheme's
 # first, with a description in UTF-8 as the real one has). The fake tlmgr says how
-# it was called, fails with FAKE_TLMGR_FAIL, adds each package it installs
+# it was called, fails with FAKE_TLMGR_FAIL, fails as tlmgr.pl does for an
+# installation of an earlier release with FAKE_TLMGR_OLDER, refuses as
+# tlmgr.pl's critical_updates_warning does while the file FAKE_TLMGR_STALE
+# names exists (update --self deletes it), adds each package it installs
 # to the database, as the real one does, and makes the working xelatex
 # (one that fails, with FAKE_XELATEX_BROKEN) beside itself when it is asked for the package xetex, as the real one
 # installs XeTeX. So a deploy that looked for xelatex before running tlmgr
@@ -4111,7 +4114,17 @@ cat >"$bin/tlmgr" <<'TLMGR'
 printf 'tlmgr %s\n' "$*" >>"$EVENTS"
 printf 'tlmgr ran with perl=%s\n' "$(command -v perl || printf none)" >>"$EVENTS"
 [ -z "${FAKE_TLMGR_FAIL:-}" ] || { printf 'tlmgr: package repository unreachable\n' >&2; exit 1; }
+[ -z "${FAKE_TLMGR_OLDER:-}" ] || { printf 'Local TeX Live (2026) is older than remote repository (2027).\n' >&2; exit 1; }
 [ "${1:-}" != --repository ] || shift 2
+if [ "${1:-} ${2:-}" = 'update --self' ]; then
+  rm -f "${FAKE_TLMGR_STALE:-/nonexistent}"
+  exit 0
+fi
+if [ -n "${FAKE_TLMGR_STALE:-}" ] && [ -e "$FAKE_TLMGR_STALE" ]; then
+  printf 'tlmgr itself needs to be updated.\nPlease do this via either\n  tlmgr update --self\n' >&2
+  printf 'tlmgr: Terminating; please see warning above!\n' >&2
+  exit 1
+fi
 [ "${1:-}" = install ] || exit 0
 shift
 tlpdb=$(cd "$(dirname "$0")/../.." && pwd)/tlpkg/texlive.tlpdb
@@ -4568,6 +4581,34 @@ assert_contains "$out" 'extsizes stays missing, so the PDFs whose LaTeX loads it
 assert_contains "$out" "PDF exports: $texlive_root/2026/bin/x86_64-linux/xelatex works, the toolchain's TeX Live"
 assert_lacks "$HOME/$unit" '--no-pdf'
 assert_contains "$HOME/$unit" "Environment=\"PATH=$texlive_root/2026/bin/x86_64-linux:"
+# The install's log cannot be written: said, and the deploy goes on.
+chmod 444 "$texlive_root/install.log"
+: >"$EVENTS"
+deploy --no-build >"$out" 2>&1 || fail 'the redeploy with a read-only install.log stopped'
+chmod 644 "$texlive_root/install.log"
+assert_lacks "$EVENTS" 'tlmgr'
+assert_contains "$out" "could not install the packages with tlmgr: $texlive_root/install.log"
+assert_contains "$out" 'extsizes stays missing, so the PDFs whose LaTeX loads it fail'
+assert_contains "$out" "PDF exports: $texlive_root/2026/bin/x86_64-linux/xelatex works, the toolchain's TeX Live"
+# An installation of an earlier release than the mirror's: tlmgr refuses,
+# and the deploy says to install TeX Live anew.
+FAKE_TLMGR_OLDER=1 deploy --no-build >"$out" 2>&1 || fail 'the redeploy of an older TeX Live stopped'
+assert_contains "$out" "extsizes stays missing, so the PDFs whose LaTeX loads it fail (extsizes: Beamer PDFs at 8pt, at 9pt or small, and at 14pt); the other PDFs are made as before. This TeX Live is older than the mirror's release and cannot take new packages: delete $texlive_root/2026 and deploy again to install TeX Live anew"
+# The mirror has a newer tlmgr, which refuses to install until it is
+# updated: tlmgr update --self from the same mirror, then the install again,
+# once.
+: >"$case_dir/tlmgr-stale"
+: >"$EVENTS"
+out=$case_dir/stale
+FAKE_TLMGR_STALE=$case_dir/tlmgr-stale deploy --no-build >"$out" 2>&1 || fail 'the redeploy with a stale tlmgr failed'
+assert_contains "$out" 'tlmgr itself needs to be updated'
+assert_contains "$out" 'tlmgr must update itself from the mirror first'
+assert_contains "$EVENTS" 'tlmgr --repository https://ctan.example/systems/texlive/tlnet update --self'
+[ "$(grep -c 'install extsizes' "$EVENTS")" = 2 ] || fail "tlmgr install was not tried exactly twice: $(cat "$EVENTS")"
+[ "$(line_of "$EVENTS" 'update --self')" -lt "$(grep -n 'install extsizes' "$EVENTS" | tail -n 1 | cut -d: -f1)" ] || fail 'the install was not tried again after update --self'
+assert_lacks "$out" 'stays missing'
+grep -qx 'name extsizes' "$texlive_root/2026/tlpkg/texlive.tlpdb" || fail 'the retry did not install extsizes'
+forget_extsizes
 out=$case_dir/declined
 : >"$EVENTS"
 deploy --no-build --no-texlive >"$out" 2>&1 || fail 'the redeploy with --no-texlive failed'

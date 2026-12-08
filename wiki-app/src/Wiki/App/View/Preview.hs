@@ -52,6 +52,7 @@ module Wiki.App.View.Preview
   , canStep
   , stepped
   , afterInput
+  , hasButtons
 
     -- * The draft parsed
   , Parsed (..)
@@ -250,6 +251,12 @@ stepped step count cursor browsing
   where
     shown = shownSlide count cursor browsing
 
+-- | Whether the preview has the buttons to the slide before and after,
+-- and takes the arrows: with one slide shown, of a deck that has one. The
+-- whole deck has none: every slide is there to scroll to.
+hasButtons :: Slides -> Int -> Bool
+hasButtons shown count = shown == CursorSlide && count >= 1
+
 -- | The slide browsed to after a new input, from how the slides were and
 -- are shown, the deck's count of slides now, and the cursor's slide before
 -- and now. The preview follows the cursor again when the cursor goes to
@@ -340,10 +347,10 @@ component =
             -- focus (tabindex) while they are there: a click on a button
             -- in a browser that does not focus buttons focuses it, and the
             -- arrows work from there.
-            controls = alone && count >= 1
+            controls = hasButtons shown count
             can s = canStep s count current
          in [hh|
-              <div ref={{ st.root }} class="preview slides-preview {{ deckClasses d }}{% if not measureFits %} slides-fluid{% end %}" data-cursor-slide={{ if isJust st.input.cursorLine || isJust st.browsing then show followed else "" :: Text }} data-cursor-shows={{ showing }} {{ [HP.attr (HH.AttrName "tabindex") "0" | controls] }} {{ HE.stoppingPropagation (HE.preventingDefault (HE.handler' (EventType "keydown") (keyStep controls))) }} {{ Body.followingLinks FollowLink withPlace }}>
+              <div ref={{ st.root }} class="preview slides-preview {{ deckClasses d }}{% if not measureFits %} slides-fluid{% end %}" data-cursor-slide={{ if isJust st.input.cursorLine || isJust st.browsing then show followed else "" :: Text }} data-cursor-shows={{ showing }} {{ concat [[HP.attr (HH.AttrName "tabindex") "0", HP.attr (HH.AttrName "role") "region", HP.attr (HH.AttrName "aria-label") "Preview of the slide"] | controls] }} {{ HE.stoppingPropagation (HE.preventingDefault (HE.handler' (EventType "keydown") (keyStep controls))) }} {{ Body.followingLinks FollowLink withPlace }}>
                 {% for ((n, s), html) in zip (zip [1 ..] d.slides) rendered %}
                   {{ slideCard title count n (picked n) (fitAt n) s html }}
                 {% end %}

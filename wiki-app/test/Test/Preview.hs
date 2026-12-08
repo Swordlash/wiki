@@ -35,7 +35,7 @@ import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Route (Route (..), route)
 import Wiki.App.View.Body (Place (..))
-import Wiki.App.View.Preview (Parsed (..), Step (..), afterInput, canStep, parse, reparsed, shownSlide, stepped)
+import Wiki.App.View.Preview (Parsed (..), Step (..), afterInput, canStep, hasButtons, parse, reparsed, shownSlide, stepped)
 import Wiki.App.View.Preview qualified as Preview
 import Wiki.Core.Slides (Deck (..), sizeClass, sizePoints)
 import Wiki.Core.Slug (mkSlug)
@@ -250,6 +250,9 @@ browsing = describe "Wiki.App.View.Preview's flipping through the slides" $ do
   it "disables the button before at the first slide and the one after at the last, both in a deck of one slide" $ do
     [(canStep Before 4 n, canStep After 4 n) | n <- [1 .. 4]] `shouldBe` [(False, True), (True, True), (True, True), (True, False)]
     (canStep Before 1 1, canStep After 1 1) `shouldBe` (False, False)
+
+  it "has buttons with one slide shown, and none with the whole deck or a deck without slides" $ do
+    [hasButtons s n | s <- [Preview.CursorSlide, Preview.WholeDeck], n <- [0, 1, 4]] `shouldBe` [False, True, True, False, False, False]
 
   it "keeps the slide browsed to through a new text, the deck's last if it has fewer slides now" $ do
     let alone = Just Preview.CursorSlide

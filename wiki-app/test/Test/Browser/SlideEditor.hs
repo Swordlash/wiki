@@ -482,6 +482,23 @@ spec m = readsOnce Idle $ do
     followedAfter (find ui ".editor-slides .slide-row.open .cm-content" >>= click) `shouldReturn` 1
     cardTitles ui `shouldReturn` ["Deck"]
     position >>= (`shouldHaveText` "1 / 4")
+    -- A key typed there, then a step before the preview shows the new
+    -- text: the new text keeps the slide browsed to.
+    press "x"
+    followedAfter (forward >>= click) `shouldReturn` 2
+    cardTitles ui `shouldReturn` ["One"]
+    position >>= (`shouldHaveText` "2 / 4")
+    -- In the raw Markdown, one slide, the cursor's (the title's): a step,
+    -- then a click in the text's first line, in the same slide, brings it
+    -- back. The master's text took the focus.
+    modeButton ui "Raw" >>= click
+    find ui ".editor-one-slide" >>= click
+    waitQuiet
+    cardTitles ui `shouldReturn` ["Deck"]
+    followedAfter (forward >>= click) `shouldReturn` 2
+    cardTitles ui `shouldReturn` ["One"]
+    followedAfter (find ui ".editor-cm .cm-content .cm-line" >>= click) `shouldReturn` 1
+    cardTitles ui `shouldReturn` ["Deck"]
 
   it "disables the toolbar's commands while no row is open, and runs them in the row with the cursor" $ runPage $ do
     (ui, _) <- openDeck deck

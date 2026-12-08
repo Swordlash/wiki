@@ -3528,7 +3528,23 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   the critical path. Still not shown: a pure suite under Node linking
   a library with a `jsFields` or `browserJS` splice (the budget's pure
   suite passes, but the linker leaves the surface's object out).
-  **Next: (4),** the calendar with `jsbits/calendar.js`.
+  **(4) merged, #431 (2026-12-08; three rounds, the last clean):**
+  `wiki-plugin-calendar` holds `Wiki.Plugin.Calendar.Surface`, `.Brief`,
+  `.Settings`, their machines, `.Island`, `.Options`, `.Rows`, `.Clock`
+  and `jsbits/calendar.js`; the interface gained nothing. Two suites as
+  the budget's: the pure one (the options, the days) natively and under
+  Node, the three machines' properties natively, in the nightly's
+  search. The four DOM specs and `Test.KindWrite` stay in
+  `wiki-app-test`. The question above is answered: a pure suite under
+  Node links a library with a `browserJS` splice and runs (tried with a
+  reference to the island's calls, then taken out; as committed the
+  linker leaves the island out). On wasm the calendar builds beside the
+  budget, and the whole stage's time did not change (300 s against
+  301 s). `toolchain/dev-test.sh` watches every `wiki-plugin-*/src`
+  and `jsbits` for `wiki-app`; its restart globs for `**/*.cabal` and
+  `cabal-wasm.project` are outside every watched directory and never
+  fire (ghciwatch 1.4.2: a restart glob needs a watched path).
+  **Next: (5),** the errors.
 - **WP5.147, second step: a size for one slide or a piece of one (the
   owner, 2026-12-02: "dobrze by było granularne").** The first step is
   merged (#422): `[[!style]]{size=small|normal|large}` for the whole

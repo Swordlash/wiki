@@ -3413,6 +3413,17 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   theme sets a frame's title itself, the title may keep the deck's
   size. PowerPoint keeps its own size. The editor's mark of fit
   follows by itself: it measures the slide as laid out.
+  **Third step, sizes in points (the owner, 2026-12-08: "normal już
+  był dość spory jak na prezentacje"; three names give nothing below
+  `small`):** `size=` also takes Beamer's class sizes written in
+  points, `8pt`, `9pt`, `10pt`, `11pt`, `12pt` and `14pt`, wherever it
+  takes a name (the deck's `[[!style]]`, a slide's heading, a
+  `[[!div]]`). `small`, `normal` and `large` stay and mean `9pt`,
+  `11pt` and `12pt`. On a slide a size in points is that many
+  elevenths of the normal size; in the Beamer PDF it is the class's
+  option for the deck and that class's `\normalsize` for a slide or a
+  box. Written exactly, lower case, no space. Not in this step: other
+  numbers, other units, a default size for new decks.
 - **WP5.140 What a load may show while a sign-out is out (found by
   #407, 2026-12-01; on `main` before it).** `sealScreen` drops the
   reads out at that moment only. A `reload` asked while the

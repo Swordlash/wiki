@@ -3392,167 +3392,6 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   kept copy (a read made to confirm a write, a read of a version a
   list named), and whether the backend says so in the request or
   reads the header.
-- **WP5.143 Plugins in packages of their own (decision 69; the owner,
-  2026-12-02).** The budget first, then the calendar, the errors and the
-  assistant, none changing what it does; each pull request's changelog
-  entry is `technical: true`. **What a survey of the imports found
-  (2026-12-02, `main` at 1e6cf954):** the four built-in plugins import
-  nothing of `wiki-app` beside the interface and nothing of `wiki-api`
-  (`Test.PluginImports` holds, replayed over all 158 modules); only
-  `Wiki.App.Plugin.Registry` imports a plugin's module; the server, the
-  smoke suites and `wiki-api` import none, and no library module of
-  `wiki-core` imports `Wiki.Core.Budget*`. What stands in the way of a
-  package for the interface is the interface itself: `Wiki.App.Plugin`
-  imports `Wiki.App.Route` (`Link` holds a router and a route,
-  `PageRef` a route), `Wiki.App.Browser` (for `ReaderClock`),
-  `Wiki.App.Editor.Browser` (`focusElement`, `clearField`),
-  `Wiki.App.View.Common` (`WritesState`, `writesAtRest`, `attr`) and,
-  through the assistant's capability, `Wiki.App.Assistant` (`Heard`
-  with its `FromJSON`, `Opening`, `Talk`): about 110 lines of
-  definitions it uses, behind 7,565 lines of modules. **The graph:**
-  `wiki-core` ← `wiki-api` ← `wiki-plugin-api` ← `wiki-plugin-<name>`
-  ← `wiki-app` ← `wiki-server`; the registry, the host
-  (`Plugin.Host*`), and the external plugins' code stay in `wiki-app`.
-  Separate packages, not sub-libraries of `wiki-app`. A plugin's
-  package cannot test against `wiki-app`, which depends on it: its own
-  suite holds the pure tests and the machine's properties, and the
-  tests that mount the host (`BudgetDom`, `BudgetLeaveDom`, the
-  calendar's four, `KindWrite`) stay in `wiki-app-test`. **Names:** a
-  directory `wiki-plugin-<name>` holding `wiki-plugin-<name>.cabal`
-  (`Test.Licence` and the cache key in `server-page.yml` want both),
-  modules `Wiki.Plugin.<Name>.*`, and the interface becomes
-  `Wiki.Plugin` when it moves (47 import lines). **What stays in
-  `wiki-core`:** a kind's name (`calendarKind`, `budgetKind`,
-  `knownKinds`: the server checks a kind without knowing the plugins),
-  `Wiki.Core.Markdown.Day` (the renderer uses it), `Wiki.Core.Assistant*`
-  (the interface and the host name them), and for now the budget's two
-  templates (moving them needs a contribution of templates in the
-  interface and a change of "New page": a later step, noted here). The
-  plugins' CSS stays in `web/style.css`, one file served whole.
-  `Test.PluginImports` stays in `wiki-app-test`, scans the plugins'
-  packages too and reads their `build-depends`: packages keep a plugin
-  from importing the application, not from depending on `wiki-api` or
-  on another plugin, nor anything but the registry from importing a
-  plugin. **The cut, each leaving `main` whole:** (1)
-  `wiki-plugin-budget` with the pure part and the machine:
-  `Wiki.Core.Budget` → `Wiki.Plugin.Budget.Format`, `.Amount`, `.Sums`,
-  `Wiki.App.Plugin.Budget.Machine` → `Wiki.Plugin.Budget.Machine`;
-  `Test.Budget`, `Test.BudgetSums` and the six lines of
-  `Test.Template` that read the templates' settings into a suite that
-  also runs on wasm as `wiki-core`'s does (its own copy of
-  `Test.Cases`); `Test.BudgetMachine` into a second, native suite,
-  which the nightly's search of machines must then run too; the
-  package depends on `wiki-core` only. About 6,500 lines moved, 300
-  written. (2) `wiki-plugin-api`: `Plugin.hs`, the assistant's
-  capability, `Host.Ref` and the 110 lines of definitions, re-exported
-  from where they were so that no importer in the application changes;
-  `Route` leaves the interface: `PageRef` keeps the space's path and
-  the page's, the host makes the route where it holds the router
-  (twelve sites), and `Link`/`LinkClick` hide the route's type. This is
-  the only pull request that writes code, and whether that `Link`
-  compiles as sketched is to be shown first. (3) The budget's surface
-  into its package. (4) The calendar, with `jsbits/calendar.js` (the
-  FullCalendar bundle stays in `web/`). (5) The errors. (6) The
-  assistant's six surface modules. **The lists a new package is named
-  in:** a miss fails the build in `cabal.project`'s `packages:`, the
-  dependants' `.cabal` (`-Wunused-packages` with `-Werror` both ways)
-  and `Test.Licence` (an identical `LICENSE`); a miss fails nothing,
-  so each is checked by hand, in `cabal.project`'s and
-  `cabal-wasm.project`'s and `cabal-native-opt.project`'s optimisation
-  stanzas, `run_fourmolu.sh`'s list of directories (an unlisted one is
-  never checked), the `Dockerfile` and `.dockerignore`,
-  `nightly.yml`'s machine search, `ci-suite-time.sh`'s budgets and the
-  README's layout table. **Not established without a build:** the wasm
-  build's time with one more package that has quotes (GHC runs with
-  `-j` there, and the project's own comment says local packages
-  building together overlap); a pure suite run under Node linking a
-  library with a `jsFields` or `browserJS` splice (steps 3 and 4).
-  **(1) merged, #419 (2026-12-02; three rounds, the last with findings
-  on the new check only, merged on the owner's word).** As built:
-  `wiki-plugin-budget` holds `Wiki.Plugin.Budget.Format`, `.Amount`,
-  `.Sums` and `.Machine`, depends on `wiki-core` alone, and has two
-  suites, the pure one run on wasm too and the machine's native, which
-  the nightly's search of machines runs. On wasm the package builds
-  beside `wiki-api` after `wiki-core`, off the critical path.
-  `Test.PluginImports` reads every package of `cabal.project` and every
-  component of each with Cabal's own parser (`Test.Cabal`, shared with
-  `Test.Licence`): a plugin's package depends, of the local ones, on
-  `wiki-core` and itself only; of the others only `wiki-app` may depend
-  on a plugin's package; a plugin's library modules live under
-  `Wiki.Plugin.<Name>`. AGENTS.md says where a plugin's code lives.
-  **Carried into (2), which extends that test for the interface's
-  package (round 3's findings, none a fault of the moved code):** an
-  unindented comment inside `packages:` ends the list the test reads;
-  an import with a package qualifier is not recognised; a library's
-  `reexported-modules` alias is not held to the namespace; two
-  libraries of one plugin sharing a source directory are counted twice
-  and fail the test wrongly; `build-tool-depends` on a local package is
-  not counted. Also left: the README's and AGENTS.md's sentences on a
-  view's native tests still name `wiki-app-test` for machines;
-  `wiki-core-test`'s budget of time on wasm was not lowered.
-  **(2) merged, #426 (2026-12-07; five rounds, the last with findings
-  on the import check only, merged on the owner's word).** As built:
-  `wiki-plugin-api` holds `Wiki.Plugin`, the capabilities
-  (`Wiki.Plugin.Capability.*`) and the host-only modules
-  (`Wiki.Plugin.Internal.Ref`, `.Link`, `.Assistant`: the constructors
-  of `PageRef`, `Link` and `LinkClick`, and `linkTo`); the graph is
-  `wiki-core` ← `wiki-api` ← `wiki-plugin-api` ← `wiki-plugin-<name>` ←
-  `wiki-app`. Rules the test holds: no package of the project renames
-  or re-exports a `Wiki.*` module (`mixins`, `reexported-modules`), so
-  an import's name is the module's own; an import line the check cannot
-  read fails it; `Internal` and `Capability` are no plugin's name; the
-  legacy `build-tools` field is refused. **Left from round 5:** two
-  imports on one line joined by `;` in a CPP branch (the first only is
-  read); a module file with a non-ASCII name is not scanned; `.` is
-  added as a source directory when both arms of an `if`/`else` set
-  `hs-source-dirs`. **(2a) merged, #429 (2026-12-07; one round, clean):** the
-  compiler keeps the boundary. `Wiki.Plugin.Internal.*` is the public
-  sub-library `wiki-plugin-api:host` (`wiki-plugin-api/host/`), listed
-  by `wiki-app`'s library and its two suites only; a plugin package
-  that imports one of its modules is refused by GHC ("a member of the
-  hidden package"), and one that lists `wiki-plugin-api:host` is
-  refused by `Test.PluginImports`, in either spelling. The import check
-  remains for the built-ins inside `wiki-app`, with its three gaps,
-  until steps (3) to (6) move them. The `Dockerfile`'s `LIBRARIES`
-  names the sub-library (`wiki-plugin-api:lib:host`): without it cabal
-  refuses the dependencies-only step. **(3) merged, #430 (2026-12-07;
-  one round, clean):** `Wiki.App.Plugin.Budget` is
-  `Wiki.Plugin.Budget.Surface` in `wiki-plugin-budget`, moved whole; it
-  imported nothing of `Wiki.App.*`, so the interface gained nothing.
-  The package's library depends on `wiki-plugin-api`'s main library
-  and on haskell-halogen. `Test.BudgetDom` and `Test.BudgetLeaveDom`
-  stay in `wiki-app-test`: they mount the component through the host
-  and the page's views; a move of the surface-only examples needs a
-  small test host outside `wiki-app`. On wasm the package builds alone
-  after `wiki-plugin-api` and before `wiki-app`: about 27 s more on
-  the critical path. Still not shown: a pure suite under Node linking
-  a library with a `jsFields` or `browserJS` splice (the budget's pure
-  suite passes, but the linker leaves the surface's object out).
-  **(4) merged, #431 (2026-12-08; three rounds, the last clean):**
-  `wiki-plugin-calendar` holds `Wiki.Plugin.Calendar.Surface`, `.Brief`,
-  `.Settings`, their machines, `.Island`, `.Options`, `.Rows`, `.Clock`
-  and `jsbits/calendar.js`; the interface gained nothing. Two suites as
-  the budget's: the pure one (the options, the days) natively and under
-  Node, the three machines' properties natively, in the nightly's
-  search. The four DOM specs and `Test.KindWrite` stay in
-  `wiki-app-test`. The question above is answered: a pure suite under
-  Node links a library with a `browserJS` splice and runs (tried with a
-  reference to the island's calls, then taken out; as committed the
-  linker leaves the island out). On wasm the calendar builds beside the
-  budget, and the whole stage's time did not change (300 s against
-  301 s). `toolchain/dev-test.sh` watches every `wiki-plugin-*/src`
-  and `jsbits` for `wiki-app`; its restart globs for `**/*.cabal` and
-  `cabal-wasm.project` are outside every watched directory and never
-  fire (ghciwatch 1.4.2: a restart glob needs a watched path).
-  **(5) merged, #432 (2026-12-08; one round, clean):**
-  `wiki-plugin-errors` holds `Wiki.Plugin.Errors.Surface`, one module,
-  which depends on `wiki-core` and the interface alone. Its pure suite
-  (three examples) runs natively and under Node; the example that goes
-  through the registry stays in `wiki-app-test`. Of `wiki-app`'s
-  components only the library lists the package.
-  **Next: (6),** the assistant's six surface modules, the last; after
-  it `Test.PluginImports`' scan of the plugins inside `wiki-app` has
-  nothing to scan.
 - **WP5.147, second step: a size for one slide or a piece of one (the
   owner, 2026-12-02: "dobrze by było granularne").** The first step is
   merged (#422): `[[!style]]{size=small|normal|large}` for the whole
@@ -3862,6 +3701,55 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   with the class `slide-frame` can be what the window's lookup finds;
   with the whole deck shown nothing scrolls to the caret's slide. The
   last three went with #428, below.
+- **The plugins are in packages of their own (WP5.143, decision 69;
+  #419, #426, #429, #430, #431, #432, #433, merged 2026-12-02 to
+  2026-12-08).** The graph is `wiki-core` ← `wiki-api` ←
+  `wiki-plugin-api` ← `wiki-plugin-<name>` ← `wiki-app` ←
+  `wiki-server`. `wiki-plugin-api` holds the interface (`Wiki.Plugin`,
+  `Wiki.Plugin.Capability.*`) and, as the public sub-library
+  `wiki-plugin-api:host`, the host-only modules
+  (`Wiki.Plugin.Internal.*`), which `wiki-app`'s library and its two
+  suites alone list: GHC refuses them to a plugin's package.
+  `wiki-plugin-budget`, `-calendar`, `-errors` and `-assistant` hold
+  each plugin whole (`Wiki.Plugin.<Name>.*`, the surface in
+  `.Surface`, the calendar's `jsbits/calendar.js`) and depend, of the
+  repository's packages, on `wiki-core` and the interface alone; no
+  plugin's module is left in `wiki-app`, which keeps the registry, the
+  host, the external plugins' code and the assistant's host side
+  (`Wiki.App.Assistant*`, `jsbits/assistant.js`). Each package has a
+  pure suite run natively and under Node; the budget's and the
+  calendar's machines have native suites in the nightly's search. A
+  pure suite under Node can link a library with a `browserJS` splice
+  (shown in #431). On wasm the four plugins build side by side before
+  `wiki-app`: 278 s for the whole stage with all four, against about
+  300 s before the surfaces moved (single clean builds, not a careful
+  measure). **What stays in `wiki-core`:** the kinds' names,
+  `Wiki.Core.Markdown.Day`, `Wiki.Core.Assistant*`, and the budget's
+  two templates (moving them needs a contribution of templates in the
+  interface and a change of "New page"). The plugins' CSS stays in
+  `web/style.css`. **`Test.PluginImports`** (with `Test.Cabal`) holds:
+  a plugin's package depends, of the local ones, on `wiki-core`,
+  `wiki-plugin-api`'s main library and itself; only `wiki-app` depends
+  on a plugin's package; no package renames or re-exports a `Wiki.*`
+  module; an import line it cannot read fails it; the legacy
+  `build-tools` field is refused. Its scan of plugin modules inside
+  `wiki-app` finds none now and is a guard against one coming back;
+  whether it goes is not decided. **Left:** the tests that mount a
+  surface through the host (`BudgetDom`, `BudgetLeaveDom`, the
+  calendar's four, `KindWrite`, `SecretFieldDom`) are in
+  `wiki-app-test`, and moving the surface-only examples needs a small
+  test host outside `wiki-app`; the assistant's settings machine is
+  not in the nightly's search (its group is not named `.Machine`, as
+  before the move); the scan's three gaps (two imports joined by `;`
+  in a CPP branch, a module file with a non-ASCII name, `.` added when
+  both arms of an `if`/`else` set `hs-source-dirs`); the README's and
+  AGENTS.md's sentences on a view's native tests still name
+  `wiki-app-test` for machines; the wasm budgets of time of the three
+  new pure suites are set from one local run each;
+  `toolchain/dev-test.sh` watches every `wiki-plugin-*/src` and
+  `jsbits` for `wiki-app`, but its restart globs for `**/*.cabal` and
+  `cabal-wasm.project` are outside every watched directory and never
+  fire (ghciwatch 1.4.2: a restart glob needs a watched path).
 - **The preview keeps the cursor's slide in sight (#428, WP5.145,
   merged 2026-12-07; five rounds, the last with one finding left).**
   One mechanism for the editor's pane and the detached window

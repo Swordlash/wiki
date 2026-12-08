@@ -4065,8 +4065,11 @@ fake_xelatex() {
 # install-tl --version gives the year, as
 # the real one does, and an install says how it was called, from where and
 # with which perl, then installs a TeX Live with a tlmgr (and no bin
-# directory with FAKE_INSTALL_TL_NO_BIN). The fake tlmgr says how
-# it was called, fails with FAKE_TLMGR_FAIL, and makes the working xelatex
+# directory with FAKE_INSTALL_TL_NO_BIN) and its package database
+# (tlpkg/texlive.tlpdb, a line "name ..." for each package, the scheme's
+# first, with a description in UTF-8 as the real one has). The fake tlmgr says how
+# it was called, fails with FAKE_TLMGR_FAIL, adds each package it installs
+# to the database, as the real one does, and makes the working xelatex
 # (one that fails, with FAKE_XELATEX_BROKEN) beside itself when it is asked for the package xetex, as the real one
 # installs XeTeX. So a deploy that looked for xelatex before running tlmgr
 # would fail here as it fails with the real installer.
@@ -4098,7 +4101,8 @@ for arg do
 done
 [ -n "$texdir" ] || { printf 'install-tl: no --texdir\n' >&2; exit 1; }
 printf 'Installing TeX Live 2026 into %s (the fake installer)\n' "$texdir"
-mkdir -p "$texdir/texmf-dist"
+mkdir -p "$texdir/texmf-dist" "$texdir/tlpkg"
+printf 'name scheme-basic\nlongdesc Gr\303\274\303\237e, as the real database has UTF-8\n\n' >"$texdir/tlpkg/texlive.tlpdb"
 [ -z "${FAKE_INSTALL_TL_NO_BIN:-}" ] || exit 0
 bin=$texdir/bin/x86_64-linux
 mkdir -p "$bin"
@@ -4107,8 +4111,12 @@ cat >"$bin/tlmgr" <<'TLMGR'
 printf 'tlmgr %s\n' "$*" >>"$EVENTS"
 printf 'tlmgr ran with perl=%s\n' "$(command -v perl || printf none)" >>"$EVENTS"
 [ -z "${FAKE_TLMGR_FAIL:-}" ] || { printf 'tlmgr: package repository unreachable\n' >&2; exit 1; }
+[ "${1:-}" != --repository ] || shift 2
 [ "${1:-}" = install ] || exit 0
+shift
+tlpdb=$(cd "$(dirname "$0")/../.." && pwd)/tlpkg/texlive.tlpdb
 for package do
+  printf 'name %s\n\n' "$package" >>"$tlpdb"
   [ "$package" = xetex ] || continue
   bin=$(cd "$(dirname "$0")" && pwd)
   if [ -n "${FAKE_XELATEX_BROKEN:-}" ]; then
@@ -4456,8 +4464,18 @@ assert_contains "$out" "PDF exports: $case_dir/te x/xelatex works, the TeX on th
 deploy --status >"$out" 2>&1 || fail '--status failed'
 assert_contains "$out" "PDF exports: $case_dir/te x/xelatex works (the TeX on this machine, on the service's PATH)"
 FAKE_SERVICE_PATH=$case_dir/tex:$NO_TEX
+# The machine's TeX has a tlmgr of its own: --texlive, with that TeX
+# working, never runs it (only the toolchain's TeX Live gets packages).
+printf '#!/bin/sh\nprintf "tlmgr %%s\\n" "$*" >>"$EVENTS"\n' >"$case_dir/tex/tlmgr"
+chmod +x "$case_dir/tex/tlmgr"
+: >"$EVENTS"
+out=$case_dir/machine-texlive
+deploy --no-build --texlive >"$out" 2>&1 || fail 'the deploy with --texlive and the machine'"'"'s TeX working failed'
+assert_contains "$out" "PDF exports: $case_dir/tex/xelatex works, the TeX on this machine"
+assert_lacks "$EVENTS" 'tlmgr'
+assert_lacks "$EVENTS" 'install-tl'
 undeploy >/dev/null 2>&1
-pass 'a TeX of the machine'"'"'s on the service'"'"'s PATH: used when it works, its reason said and --no-pdf set when it fails, dropped when it works again, and the deploy goes on'
+pass 'a TeX of the machine'"'"'s on the service'"'"'s PATH: used when it works, its reason said and --no-pdf set when it fails, dropped when it works again, and the deploy goes on; its tlmgr is never run'
 
 # --texlive: the machine has no TeX the service finds, so TeX Live is
 # installed under the toolchain from the mirror given, through the fake
@@ -4466,7 +4484,11 @@ pass 'a TeX of the machine'"'"'s on the service'"'"'s PATH: used when it works, 
 # packages, then the check with the new bin first. The state keeps the
 # answer, the installation and the mirror; the unit puts its bin first on
 # its PATH and does not have --no-pdf; an older year is deleted. A second
-# run checks it and installs nothing; --no-texlive leaves it on disk, drops
+# run checks it and installs nothing. When the list gains a package the
+# installation lacks, the next run (--texlive remembered) installs that
+# package alone with the installation's tlmgr from the mirror; when tlmgr
+# fails, it says what stays missing and what fails without it, and the
+# deploy goes on with the PDFs on. --no-texlive leaves it on disk, drops
 # the PATH line and sets --no-pdf (the service finds no other TeX), which
 # --texlive drops again; the undeploy leaves it, and says so.
 fixture texlive
@@ -4513,11 +4535,43 @@ assert_lacks "$EVENTS" 'install-tl'
 assert_lacks "$EVENTS" 'tlmgr'
 assert_contains "$out" "PDF exports: $texlive_root/2026/bin/x86_64-linux/xelatex works, the toolchain's TeX Live"
 assert_contains "$HOME/$unit" "Environment=\"PATH=$texlive_root/2026/bin/x86_64-linux:"
+grep -qx 'name extsizes' "$texlive_root/2026/tlpkg/texlive.tlpdb" || fail 'the install left no package database with the list in it'
 deploy --status >"$out" 2>&1 || fail '--status failed'
 assert_contains "$out" "PDF exports: $texlive_root/2026/bin/x86_64-linux/xelatex works (the toolchain's TeX Live, first on the unit's PATH)"
 assert_contains "$out" "the toolchain's TeX Live: $texlive_root/2026"
+# The list gains a package the installation lacks: extsizes, as when #435
+# added it to a TeX Live installed before.
+forget_extsizes() {
+  grep -vx 'name extsizes' "$texlive_root/2026/tlpkg/texlive.tlpdb" >"$case_dir/tlpdb" || true
+  cat "$case_dir/tlpdb" >"$texlive_root/2026/tlpkg/texlive.tlpdb"
+}
+forget_extsizes
+: >"$EVENTS"
+out=$case_dir/gained
+# In the C locale: the maker reads the database, whose descriptions are
+# UTF-8, in UTF-8 whatever the locale (maker/app/Main.hs).
+LANG=C LC_ALL=C deploy --no-build >"$out" 2>&1 || fail 'the redeploy with a package missing (LANG=C, the database in UTF-8) failed'
+assert_contains "$EVENTS" "tlmgr --repository https://ctan.example/systems/texlive/tlnet install extsizes"
+assert_lacks "$EVENTS" 'install-tl'
+assert_contains "$out" "installing extsizes, which toolchain/texlive-packages.txt names and the toolchain's TeX Live in $texlive_root/2026 lacks, from https://ctan.example/systems/texlive/tlnet with its tlmgr"
+assert_lacks "$out" 'stays missing'
+grep -qx 'name extsizes' "$texlive_root/2026/tlpkg/texlive.tlpdb" || fail 'tlmgr did not install extsizes'
+# tlmgr fails: said, with what stays missing and what fails without it,
+# and the PDFs stay on with the TeX that passed the check.
+forget_extsizes
+: >"$EVENTS"
+FAKE_TLMGR_FAIL=1 deploy --no-build >"$out" 2>&1 || fail 'the redeploy whose tlmgr failed stopped'
+assert_contains "$EVENTS" 'tlmgr --repository https://ctan.example/systems/texlive/tlnet install extsizes'
+assert_contains "$out" 'tlmgr install failed (exit 1)'
+assert_contains "$out" 'tlmgr: package repository unreachable'
+assert_contains "$out" 'extsizes stays missing, so the PDFs whose LaTeX loads it fail (extsizes: Beamer PDFs at 8pt, at 9pt or small, and at 14pt); the other PDFs are made as before, and the next deploy tries again'
+assert_contains "$out" "PDF exports: $texlive_root/2026/bin/x86_64-linux/xelatex works, the toolchain's TeX Live"
+assert_lacks "$HOME/$unit" '--no-pdf'
+assert_contains "$HOME/$unit" "Environment=\"PATH=$texlive_root/2026/bin/x86_64-linux:"
 out=$case_dir/declined
+: >"$EVENTS"
 deploy --no-build --no-texlive >"$out" 2>&1 || fail 'the redeploy with --no-texlive failed'
+assert_lacks "$EVENTS" 'tlmgr'
 assert_contains "$out" "--no-texlive: not using the toolchain's TeX Live in $texlive_root/2026, which stays there"
 assert_lacks "$HOME/$unit" 'Environment="PATH='
 assert_contains "$HOME/$unit" ' --no-pdf'
@@ -4526,6 +4580,7 @@ assert_contains "$HOME/$unit" ' --no-pdf'
 : >"$EVENTS"
 deploy --no-build --texlive >"$out" 2>&1 || fail 'the redeploy with --texlive again failed'
 assert_lacks "$EVENTS" 'install-tl'
+assert_contains "$EVENTS" 'tlmgr --repository https://ctan.example/systems/texlive/tlnet install extsizes'
 assert_contains "$HOME/$unit" "Environment=\"PATH=$texlive_root/2026/bin/x86_64-linux:"
 assert_lacks "$HOME/$unit" '--no-pdf'
 # --no-pdf leaves the toolchain's TeX Live where it is, on disk and in the

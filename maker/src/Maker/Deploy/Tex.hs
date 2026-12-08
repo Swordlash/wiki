@@ -9,6 +9,10 @@
 -- With @pdf@ @no@ the unit runs wiki-server with @--no-pdf@. It never stops
 -- the deploy: without a TeX that works, the server offers no PDFs.
 --
+-- A TeX Live the deploy installed gets, on each later deploy that still
+-- uses it, the packages toolchain/texlive-packages.txt names and it lacks
+-- ('completePackages'): the list grows as the exports load more.
+--
 -- With @pdf_exports@ @no@ (the deploy's @--no-pdf@, remembered until
 -- @--pdf@) the step checks nothing, installs nothing and asks nothing: it
 -- says so in one line and answers @pdf@ @no@. The state's TeX Live and
@@ -36,7 +40,7 @@ import Maker.Deploy.Plan
 import Maker.Deploy.Sqlite (unitBasePath)
 import System.Directory
 import System.Environment (getEnvironment, lookupEnv)
-import System.FilePath ((</>))
+import System.FilePath (takeDirectory, (</>))
 import System.IO
 import System.Process.Typed
 
@@ -106,6 +110,9 @@ step p t = do
         then do
           say ("PDF exports: " <> without "working " c.line <> " works, the toolchain's TeX Live; the unit puts " <> bin <> " first on its PATH")
           writeIORef t.texBin bin >> writeIORef t.pdf "yes"
+          -- Asked for TeX Live under the toolchain (--texlive, or its
+          -- answer remembered), as a fresh install is.
+          when (texlive0 == "yes") (completePackages p t dir0 mirror)
           pure True
         else do
           warn ("PDF exports: the toolchain's TeX Live in " <> dir0 <> " does not work:")
@@ -224,6 +231,57 @@ offer p t root' perlRoot mirror offerOff = do
                       writeIORef t.texBin newBin
                       writeIORef t.pdf "yes"
                       say ("PDF exports: " <> without "working " c.line <> " works, the toolchain's TeX Live; the unit puts " <> newBin <> " first on its PATH")
+
+-- | The packages of toolchain/texlive-packages.txt that the toolchain's
+-- TeX Live in a directory lacks, installed with its own tlmgr from the
+-- mirror: a package the list gained after that TeX Live was installed
+-- (extsizes, for Beamer's 8pt, 9pt and 14pt). The check of the TeX does
+-- not load every package the exports load, so it passes without them.
+-- What is installed is read from the installation's package database
+-- (tlpkg/texlive.tlpdb, a line @name ...@ for each package), so a deploy
+-- that finds nothing missing runs no tlmgr and needs no network. It runs
+-- only for the toolchain's own TeX Live, never for the machine's TeX.
+--
+-- A failure (the mirror does not answer, tlmgr fails) is said, with what
+-- stays missing and what fails without it, and the deploy goes on with
+-- the TeX that passed the check: it makes every PDF but those that load a
+-- missing package. A failed tlmgr during a fresh install leaves the PDFs
+-- off instead, since nothing works yet then. The next deploy tries again.
+completePackages :: Plan -> Tex -> FilePath -> String -> IO ()
+completePackages p t dir mirror = do
+  packages <- texlivePackages <$> readFile (get p "root" </> "toolchain" </> "texlive-packages.txt")
+  db <- either (\(_ :: IOException) -> "") id <$> try (readFile (dir </> "tlpkg" </> "texlive.tlpdb"))
+  let installed = [n | l <- lines db, Just n <- [stripPrefix "name " l]]
+      missing = filter (`notElem` installed) packages
+      logFile = takeDirectory dir </> "install.log"
+      repository = dropSlash mirror <> "/systems/texlive/tlnet"
+      named = joinComma missing
+  unless (null missing) $ do
+    say ("installing " <> named <> ", which toolchain/texlive-packages.txt names and the toolchain's TeX Live in " <> dir <> " lacks, from " <> repository <> " with its tlmgr (its output also goes to " <> logFile <> ")")
+    perl <- readIORef t.perlDir
+    (perlBin, perlBuild) <- perlPlan perl
+    tlmgr <- texliveBin dir "tlmgr"
+    ok <- case tlmgr of
+      _ | perlBuild -> do
+        warn "tlmgr needs a Perl with its standard modules, which this machine no longer has"
+        pure False
+      Nothing -> do
+        warn ("the toolchain's TeX Live in " <> dir <> " has no bin/<platform>/tlmgr")
+        pure False
+      Just tlmgrBin -> do
+        path <- fromMaybe "" <$> lookupEnv "PATH"
+        environment <- tlEnvironment ((if null perlBin then "" else perlBin <> ":") <> path)
+        let args = ["--repository", repository, "install"] <> missing
+        texliveStep logFile "tlmgr install" (setWorkingDir (takeDirectory dir) (setEnv environment (proc (tlmgrBin </> "tlmgr") args))) (unwords ((tlmgrBin </> "tlmgr") : args))
+    let uses = concat [" (" <> package <> ": " <> use <> ")" | (package, use) <- packageUses, package `elem` missing]
+        one = length missing == 1
+    unless ok $
+      warn (named <> (if one then " stays" else " stay") <> " missing, so the PDFs whose LaTeX loads " <> (if one then "it" else "them") <> " fail" <> uses <> "; the other PDFs are made as before, and the next deploy tries again (a mirror this machine reaches: --texlive-mirror URL)")
+
+-- | What fails without a package of toolchain/texlive-packages.txt, where
+-- that is not plain from its name, for the warning of 'completePackages'.
+packageUses :: [(String, String)]
+packageUses = [("extsizes", "Beamer PDFs at 8pt, at 9pt or small, and at 14pt")]
 
 -- | The PATH the user's systemd manager gives a unit that sets none, which
 -- the service sees, with systemd's quoting undone ("Maker.Deploy.Manager");

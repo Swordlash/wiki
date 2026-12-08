@@ -1912,8 +1912,16 @@ shown as it comes and kept in `<toolchain>/.wiki-toolchain/texlive/install.log`.
   that run only, and not remembered: a later run that installs again clones from GitHub
   unless they are given again.
 - The answer, the installation and the mirror are kept in the state file (`texlive`,
-  `texlive_dir`, `texlive_mirror`). A later run checks the installation and installs
-  nothing while it works; when it fails, it is installed again. One installation is
+  `texlive_dir`, `texlive_mirror`). A later run checks the installation and keeps it
+  while it works; when it fails, it is installed again. A working installation that
+  lacks a package `toolchain/texlive-packages.txt` names (the list gained it after the
+  install, as `extsizes`, for Beamer's 8pt, 9pt and 14pt, did) gets that package with
+  its own `tlmgr` from the mirror; the deploy reads what is installed from the
+  installation's `tlpkg/texlive.tlpdb`, so a run that finds nothing missing runs no
+  `tlmgr` and needs no network. When `tlmgr` fails, the deploy says which packages stay
+  missing and which PDFs fail without them, keeps the PDFs on with the TeX that works,
+  and tries again at the next run. The machine's own TeX never gets packages from the
+  deploy. One installation is
   kept: a newer year replaces the older one once it works. `--no-texlive` on a
   deployment that has one leaves it on disk and takes its `PATH` out of the unit;
   `--texlive` uses it again.

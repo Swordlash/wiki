@@ -30,3 +30,10 @@ title: Sizes of a presentation's text in points, from 8pt to 14pt
   the same size in points. The size is written in lower case, with no
   space before `pt`; the editor marks anything else, such as `10PT` or
   `13pt`, in yellow, and lists the sizes it takes.
+
+## Other changes
+
+- For whoever runs a server from `toolchain/deploy-local.sh` with its own
+  TeX Live: run the deploy with `--texlive` once more, so that it adds the
+  TeX package the Beamer PDF export needs at `8pt`, `small` or `9pt`, and
+  `14pt`.

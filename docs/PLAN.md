@@ -3392,27 +3392,37 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   kept copy (a read made to confirm a write, a read of a version a
   list named), and whether the backend says so in the request or
   reads the header.
-- **WP5.147, second step: a size for one slide or a piece of one (the
+- **WP5.147, third step: a deck's sizes of text in points (the second,
+  a size for one slide or a box on it, is merged; the
   owner, 2026-12-02: "dobrze by było granularne").** The first step is
   merged (#422): `[[!style]]{size=small|normal|large}` for the whole
   deck, a factor on the slide's base size (9/11, 1, 12/11) that a value
-  on one slide can override, Beamer's 9pt and 12pt in the PDF. **As
-  cut (2026-12-08), with syntax the reader already has:** (a) `size=`
-  with the deck's three names in the braces of a slide's heading,
-  `## Plan {size=small}` (a `#` title slide's too), is that slide's
-  size in place of the deck's, for everything the deck's size
-  changes; (b) `[[!div]]{size=small}` … `[[/div]]` on a slide shows
-  its content at that size. A name means the same size wherever it is
-  written (9/11, 1, 12/11 of the normal size, not of the size around
-  it), and the innermost wins. An unknown name is marked in yellow as
-  the deck's is and changes nothing. Not in this step: a size for
-  words inside a paragraph; any box but `div`; the slide before the
-  first heading; documents, where both do nothing, as `[[!style]]`
-  does. In the Beamer export a slide's and a box's size are a font
-  size set in a group, the class's points for that name; where the
-  theme sets a frame's title itself, the title may keep the deck's
-  size. PowerPoint keeps its own size. The editor's mark of fit
-  follows by itself: it measures the slide as laid out.
+  on one slide can override, Beamer's 9pt and 12pt in the PDF. **Second
+  step merged, #434 (2026-12-08; three rounds, the last with three
+  findings left):** `size=` with the deck's three names in the braces
+  of a slide's heading, `## Plan {size=small}` (a `#` title slide's and
+  a setext heading's too), is that slide's size in place of the deck's;
+  in a box's marker's braces (`[[!div]]{size=small}`,
+  `[[!incremental]]{size=small}`) it is the box's content's. A name is
+  the same size wherever it is written and the innermost wins. Written
+  exactly, lower case; read only in the heading's or the marker's own
+  braces (a line of attributes alone passes no `size` on), and not
+  inside the speaker's notes or a footnote. `Wiki.Core.Slides` decides
+  every size (`openerSizes`, `readsSizes`), and the view, the yellow
+  marks and the Beamer export take it from there. In Beamer a sized
+  frame's body and a sized box are set with `\fontsize` in a group.
+  **Left:** Beamer pairs the wiki's headings with pandoc's by order
+  and only when both readers find the same number, so a heading one
+  reader sees and the other does not (two leading spaces; `## X`
+  between blank lines in a `<div>`) leaves that deck's slides without
+  their own sizes in the PDF, and two that cancel can give a slide
+  another's size (pandoc's Markdown reader, which the export uses,
+  gives no source positions); braces before closing hashes
+  (`## Plan {size=small} ##`) stay in pandoc's title, for any key; an
+  unknown size on a box in a footnote's definition after a paragraph
+  is marked though not read; in the PDF a frame's title, nested lists'
+  items and footnotes keep the deck's size; the other document exports
+  of a sized heading or box were not looked at.
   **Third step, sizes in points (the owner, 2026-12-08: "normal już
   był dość spory jak na prezentacje"; three names give nothing below
   `small`):** `size=` also takes Beamer's class sizes written in

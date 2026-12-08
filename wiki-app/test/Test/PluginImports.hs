@@ -128,9 +128,9 @@ within name prefix = name == prefix || (prefix <> ".") `T.isPrefixOf` name
 hostModules :: [Text]
 hostModules = ["Registry", "Host", "External"]
 
--- | The plugin a module of the application belongs to, if it belongs to
--- one: @Assistant@ for @Wiki.App.Plugin.Assistant@ and the modules under
--- it.
+-- | The plugin a module of the application would belong to: @Assistant@
+-- for a module named @Wiki.App.Plugin.Assistant@ and the modules under
+-- it. No plugin is in the application today; the name is an example.
 appPluginOf :: Text -> Maybe Text
 appPluginOf name = case T.splitOn "." <$> T.stripPrefix "Wiki.App.Plugin." name of
   Just (plugin : _) | plugin `notElem` hostModules -> Just plugin

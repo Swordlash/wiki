@@ -130,6 +130,7 @@ module Wiki.Core.Slides
   , unknownSize
   , takesSize
   , readsSizes
+  , openerSizes
 
     -- * Rendering
   , RenderedSlide (..)
@@ -306,6 +307,15 @@ unknownSize attrs = case attribute "size" attrs of
 -- Beamer.
 takesSize :: Attributes -> Bool
 takesSize attrs = not (any (`elem` classes attrs) ["notes", "incremental", styleClass])
+
+-- | The size of each slide's heading ('sizeOf'), the slides' openers
+-- ('isOpener') in the order of the page. The Beamer export gives these to
+-- its frames ("Wiki.Server.Export.Document"), because pandoc's reader
+-- reads a heading's braces otherwise than the wiki's: it reads
+-- @{size='small'}@, and no braces that hold a quoted value starting with
+-- a space.
+openerSizes :: [Block] -> [Maybe TextSize]
+openerSizes page = [sizeOf attrs | (_, b@(Heading _ attrs _)) <- deckLevel (map ((),) page), isOpener b]
 
 -- | Whether the sizes of the boxes inside a block of a presentation's top
 -- level ('deckLevel') are read: in every block of a slide, but not in its

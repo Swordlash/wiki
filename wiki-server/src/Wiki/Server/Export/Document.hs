@@ -149,7 +149,7 @@ import Wiki.Core.Markdown.Link (Destination (..), classifyDestination)
 import Wiki.Core.Markdown.Tikz (TikzDocument (..), tikzDocument)
 import Wiki.Core.Math (Macros (..))
 import Wiki.Core.Page (Page (title))
-import Wiki.Core.Slides (TextSize (..), readsSizes, sizeOf, takesSize)
+import Wiki.Core.Slides (TextSize (..), openerSizes, readsSizes, sizeOf, takesSize)
 import Wiki.Core.Slug (Slug, freshName, headingSlug)
 import Wiki.Core.Space (Space (..))
 import Wiki.Core.Url (Url (..))
@@ -259,7 +259,7 @@ pageBlocks :: Output -> Place -> PageRead -> Either PandocError [P.Block]
 pageBlocks output place page = do
   read' <- withBoxesRead place.boxes place.numbering page
   pure
-    . (if output == ToBeamer then beamerSizes else identity)
+    . (if output == ToBeamer then beamerSizes (either (const []) openerSizes page.blocks) else identity)
     . expandMacros place.macros
     . walk (resolveInlines place)
     . walk (concatMap (islands output))
@@ -1263,7 +1263,13 @@ ruleOnSlide = \case
   P.HorizontalRule -> P.RawBlock (P.Format "latex") "\\par\\noindent\\rule{\\linewidth}{0.4pt}\\par"
   b -> b
 
--- | A deck's sizes of text in Beamer ("Wiki.Core.Slides"). A slide whose
+-- | A deck's sizes of text in Beamer ("Wiki.Core.Slides"), with the size
+-- of each slide's heading as the wiki's reader reads it
+-- ('Wiki.Core.Slides.openerSizes'), in the order of the page. Pandoc's
+-- reader reads a heading's braces otherwise, so the sizes are given to
+-- pandoc's headings of level one and two in order, and to none when the
+-- two readers do not find as many: a frame then keeps the deck's size
+-- rather than take another slide's. A slide whose
 -- heading names a size gets that size's font ('beamerFontSize') first in
 -- its frame's body, which the frame keeps to itself; a slide with nothing
 -- under its heading gets none, since a body would make a frame of a
@@ -1273,20 +1279,22 @@ ruleOnSlide = \case
 -- size's font, which a pause inside it does not leave: Beamer's overlays
 -- are counted across the group. Sizes are read where the slides read
 -- them ('Wiki.Core.Slides.readsSizes'): not in the speaker's notes nor in
--- footnotes. A size is the one the slides read too ('sizeOf'): a heading
--- whose braces pandoc does not read has none here, and none there. The
--- @size@ attribute is taken off every heading and box that reads it.
-beamerSizes :: [P.Block] -> [P.Block]
-beamerSizes = slides
+-- footnotes. A box's attributes are the wiki reader's already
+-- ('OpenDiv'). The @size@ attribute is taken off every heading and box.
+beamerSizes :: [Maybe TextSize] -> [P.Block] -> [P.Block]
+beamerSizes headingSizes blocks = slides sizes blocks
   where
-    slides = \case
+    sizes
+      | length headingSizes == length (filter isOpener blocks) = headingSizes
+      | otherwise = []
+    slides given = \case
       [] -> []
       P.Header level attr xs : rest
         | level <= 2 ->
             let (body, after) = break isOpener rest
-                font = [latex (beamerFontSize s) | Just s <- [sizeOf (attributesOf attr)], not (null body)]
-             in P.Header level (withoutSize attr) xs : font <> concatMap topLevel body <> slides after
-      b : rest -> topLevel b <> slides rest
+                font = [latex (beamerFontSize s) | Just s <- [join (head given)], not (null body)]
+             in P.Header level (withoutSize attr) xs : font <> concatMap topLevel body <> slides (drop 1 given) after
+      b : rest -> topLevel b <> slides given rest
     -- A block of the top level, its boxes sized where the slides read
     -- sizes ('readsSizes'): not in the speaker's notes. (Footnotes are
     -- inside the text in pandoc's blocks, and 'boxes' does not look there.)

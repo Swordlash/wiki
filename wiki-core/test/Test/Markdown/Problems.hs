@@ -203,6 +203,9 @@ spec = describe "Wiki.Core.Markdown.Problems" $ do
       warned Presentation "## A\n\nText.[^1]\n\n[[!notes]]\n[[!div]]{size=huge}\nN.\n[[/div]]\n[[/notes]]\n\n[^1]: Note.\n\n    [[!div]]{size=huge}\n    F.\n    [[/div]]\n\n{size=huge}\n[[!div]]\nX.\n[[/div]]\n" `shouldBe` []
       -- A box inside a box in the notes on the slide is on the slide.
       map (\(l, _, _) -> l) (warned Presentation "## A\n\n[[!div]]\n[[!notes]]\n[[!div]]{size=huge}\nN.\n[[/div]]\n[[/notes]]\n[[/div]]\n") `shouldBe` [5]
+      -- The speaker's notes in a heading spoiler's section are not on the
+      -- slide either.
+      warned Presentation "## A\n\n## [[!spoiler]] Q\n\nText.\n\n[[!notes]]\n[[!div]]{size=huge}\nN.\n[[/div]]\n[[/notes]]\n" `shouldBe` []
       -- A box after a footnote's definition is on its slide.
       map (\(l, _, _) -> l) (warned Presentation "## A\n\nT.[^1]\n\n[^1]: Note.\n\n## B\n\n[[!div]]{size=huge}\nX.\n[[/div]]\n") `shouldBe` [9]
       -- A name not written exactly is not a size.

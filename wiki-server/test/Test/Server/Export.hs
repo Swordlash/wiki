@@ -751,6 +751,35 @@ slides = describe "a deck, as pandoc's slide writers read it" $ do
     raws "## Plan\n\n[[!div]]\n[[!notes]]\n[[!div]]{size=small}\nN.\n[[/div]]\n[[/notes]]\n[[/div]]\n"
       `shouldReturn` ["\\begingroup\\fontsize{9}{10.95}\\selectfont", "\\par\\endgroup"]
 
+  it "gives each slide's heading, however its size is written, the same size on the slides and in Beamer"
+    $
+    -- Pandoc's reader reads some braces otherwise than the wiki's: it
+    -- reads @'small'@, and no braces holding a quoted value that starts
+    -- with a space. Beamer takes the sizes the wiki reads.
+    for_
+      [ "## Plan {size=small}\n\nText.\n"
+      , "## Plan {size=\"small\"}\n\nText.\n"
+      , "## Plan {size='small'}\n\nText.\n"
+      , "## Plan { size=small }\n\nText.\n"
+      , "## Plan {size=\"small \"}\n\nText.\n"
+      , "## Plan {size=\" small\"}\n\nText.\n"
+      , "## Plan {size=Small}\n\nText.\n"
+      , "## Plan {size=small size=large}\n\nText.\n"
+      , "## Plan {size=small} ##\n\nText.\n"
+      , "## Plan ## {size=small}\n\nText.\n"
+      , "Plan {size=small}\n----\n\nText.\n"
+      , "# Talk {size=large}\n\nBy me.\n"
+      , "{size=small}\n## Plan\n\nText.\n"
+      , "## Plan {title=\" y\" size=small}\n\nText.\n"
+      , "## One {size=large}\n\nA.\n\n## [[!spoiler]] Two {size=small}\n\nB.\n"
+      ]
+    $ \source -> do
+      let read' = either (const []) (map (\s -> s.size) . (\d -> d.slides) . deckOf) (parseMarkdown source)
+      bs <- blocksOf ToBeamer place source
+      -- Each frame's font, the block after its heading.
+      let fonts = [listToMaybe [t | P.RawBlock _ t <- take 1 rest, "\\fontsize" `T.isPrefixOf` t] | P.Header l _ _ : rest <- tails bs, l <= 2]
+      (source, map (fmap beamerFontSize) read') `shouldBe` (source, fonts)
+
   it "leaves PowerPoint's slides as they are without the sizes" $ do
     let slidesOf source = do
           bs <- blocksOf ToPowerPoint place source

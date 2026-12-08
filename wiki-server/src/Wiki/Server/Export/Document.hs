@@ -114,6 +114,8 @@ module Wiki.Server.Export.Document
   , tikzPreamble
   , slideBlocks
   , slideSteps
+  , beamerSizes
+  , beamerFontSize
   , withoutPauses
   , isPause
   , htmlBlocks
@@ -147,6 +149,7 @@ import Wiki.Core.Markdown.Link (Destination (..), classifyDestination)
 import Wiki.Core.Markdown.Tikz (TikzDocument (..), tikzDocument)
 import Wiki.Core.Math (Macros (..))
 import Wiki.Core.Page (Page (title))
+import Wiki.Core.Slides (TextSize (..), sizeOf, takesSize)
 import Wiki.Core.Slug (Slug, freshName, headingSlug)
 import Wiki.Core.Space (Space (..))
 import Wiki.Core.Url (Url (..))
@@ -256,6 +259,7 @@ pageBlocks :: Output -> Place -> PageRead -> Either PandocError [P.Block]
 pageBlocks output place page = do
   read' <- withBoxesRead place.boxes place.numbering page
   pure
+    . (if output == ToBeamer then beamerSizes else identity)
     . expandMacros place.macros
     . walk (resolveInlines place)
     . walk (concatMap (islands output))
@@ -1258,6 +1262,60 @@ ruleOnSlide :: P.Block -> P.Block
 ruleOnSlide = \case
   P.HorizontalRule -> P.RawBlock (P.Format "latex") "\\par\\noindent\\rule{\\linewidth}{0.4pt}\\par"
   b -> b
+
+-- | A deck's sizes of text in Beamer ("Wiki.Core.Slides"). A slide whose
+-- heading names a size gets that size's font ('beamerFontSize') first in
+-- its frame's body, which the frame keeps to itself; a slide with nothing
+-- under its heading gets none, since a body would make a frame of a
+-- title slide that has none. The frame's title keeps the deck's size: the
+-- theme sets it before the body. A box that takes a size
+-- ('Wiki.Core.Slides.takesSize') and names one is set in a group with that
+-- size's font, which a pause inside it does not leave: Beamer's overlays
+-- are counted across the group. Sizes in the speaker's notes, and in
+-- footnotes, are not read, as on the page. The @size@ attribute is taken
+-- off every heading and box that reads it.
+beamerSizes :: [P.Block] -> [P.Block]
+beamerSizes = slides
+  where
+    slides = \case
+      [] -> []
+      P.Header level attr xs : rest
+        | level <= 2 ->
+            let (body, after) = break isOpener rest
+                font = [latex (beamerFontSize s) | Just s <- [sizeOf (attributesOf attr)], not (null body)]
+             in P.Header level (withoutSize attr) xs : font <> boxes body <> slides after
+      b : rest -> boxes [b] <> slides rest
+    isOpener = \case
+      P.Header l _ _ -> l <= 2
+      _ -> False
+    boxes = concatMap $ \case
+      P.Div attr@(_, cls, _) bs
+        | "notes" `elem` cls -> [P.Div attr bs]
+        | takesSize (attributesOf attr)
+        , Just s <- sizeOf (attributesOf attr) ->
+            [latex ("\\begingroup" <> beamerFontSize s), P.Div (withoutSize attr) (boxes bs), latex "\\par\\endgroup"]
+        | takesSize (attributesOf attr) -> [P.Div (withoutSize attr) (boxes bs)]
+        | otherwise -> [P.Div attr (boxes bs)]
+      P.BlockQuote bs -> [P.BlockQuote (boxes bs)]
+      P.BulletList items -> [P.BulletList (map boxes items)]
+      P.OrderedList attrs items -> [P.OrderedList attrs (map boxes items)]
+      b -> [b]
+    latex = P.RawBlock (P.Format "latex")
+    withoutSize (i, cls, kv) = (i, cls, filter ((/= "size") . fst) kv)
+    attributesOf (i, cls, kv) = [("id", i) | not (T.null i)] <> [("class", T.unwords cls) | not (null cls)] <> kv
+
+-- | The font of a size of text in Beamer: the size in points of the
+-- document class of that size, with its baseline skip, as the class's own
+-- @\\normalsize@ sets them (@size9.clo@, @size11.clo@, @size12.clo@:
+-- 9pt on 10.95pt, 10.95pt on 13.6pt, 12pt on 14.5pt). The normal size is
+-- the class's own normal size ('Wiki.Server.Export.beamerPoints'), so a
+-- @normal@ slide in a small deck is the size of a deck of the normal
+-- size, not of the deck around it.
+beamerFontSize :: TextSize -> Text
+beamerFontSize = \case
+  SmallText -> "\\fontsize{9}{10.95}\\selectfont"
+  NormalText -> "\\fontsize{10.95}{13.6}\\selectfont"
+  LargeText -> "\\fontsize{12}{14.5}\\selectfont"
 
 -- | Whether a block is a pause, as pandoc's slide writers recognise one:
 -- a paragraph of three dots and the spaces between them. Only the wiki's

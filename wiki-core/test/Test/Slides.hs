@@ -13,7 +13,9 @@ import Test.QuickCheck (Gen, choose, conjoin, counterexample, cover, elements, f
 import Wiki.Core.Markdown.Ast
 import Wiki.Core.Markdown.Folds qualified as Folds
 import Wiki.Core.Markdown.Problems (Checked (..), Problem (..), checkText, kindProblems)
+import Wiki.Core.Markdown.Toc (Entry (..), tableOfContents)
 import Wiki.Core.PageKind (PageKind (..))
+import Wiki.Core.Search (bodyText)
 import Wiki.Core.Slides
 
 deck :: Text -> Deck
@@ -603,15 +605,15 @@ spec = describe "Slides" $ do
       map sizeName [minBound .. maxBound] `shouldBe` ["small", "normal", "large"]
 
     it "read the size of the text, normal when the look leaves it out or names none, in any case" $ do
-      let sizeOf source = (deck source).options.size
-      sizeOf "[[!style]]{size=small}" `shouldBe` SmallText
-      sizeOf "[[!style]]{size=normal}" `shouldBe` NormalText
-      sizeOf "[[!style]]{theme=dark size=large aspect=4:3}" `shouldBe` LargeText
-      sizeOf "[[!style]]{size=\" Large \"}" `shouldBe` LargeText
-      sizeOf "[[!style]]{size=SMALL}" `shouldBe` SmallText
-      sizeOf "[[!style]]{theme=dark}" `shouldBe` NormalText
-      sizeOf "## A" `shouldBe` NormalText
-      sizeOf "[[!style]]{size=huge}" `shouldBe` NormalText
+      let deckSize source = (deck source).options.size
+      deckSize "[[!style]]{size=small}" `shouldBe` SmallText
+      deckSize "[[!style]]{size=normal}" `shouldBe` NormalText
+      deckSize "[[!style]]{theme=dark size=large aspect=4:3}" `shouldBe` LargeText
+      deckSize "[[!style]]{size=\" Large \"}" `shouldBe` LargeText
+      deckSize "[[!style]]{size=SMALL}" `shouldBe` SmallText
+      deckSize "[[!style]]{theme=dark}" `shouldBe` NormalText
+      deckSize "## A" `shouldBe` NormalText
+      deckSize "[[!style]]{size=huge}" `shouldBe` NormalText
       -- The other options are read as they were.
       (deck "[[!style]]{theme=dark aspect=4:3 size=small}").options `shouldBe` DeckOptions {theme = Dark, aspect = Standard, size = SmallText}
 
@@ -622,6 +624,57 @@ spec = describe "Slides" $ do
       unknown [("theme", "madrid"), ("aspect", "21:9")] `shouldBe` []
       unknown [] `shouldBe` []
       [(names, fallback) | (_, _, names, fallback) <- unknownOptions [("size", "x")]] `shouldBe` [(["small", "normal", "large"], "normal")]
+
+  describe "a slide's and a box's size of text" $ do
+    let sizes d = [s.size | s <- d.slides]
+    it "is read from the slide's heading, in place of the deck's, and the other slides keep the deck's" $ do
+      let d = deck "[[!style]]{size=small}\n\n# Talk {size=large}\n\nBy me.\n\n## Plan {size=normal}\n\nA.\n\n## Rest\n\nB.\n"
+      d.options.size `shouldBe` SmallText
+      sizes d `shouldBe` [Just LargeText, Just NormalText, Nothing]
+      -- In any case, with spaces around it, beside an id and a class.
+      sizes (deck "## A {#a .x size=\" Small \"}\n\n## B {size=LARGE}\n") `shouldBe` [Just SmallText, Just LargeText]
+
+    it "is the deck's for a size it does not know, for a heading that opens no slide, and before the first heading" $ do
+      sizes (deck "## A {size=huge}\n\nText.\n") `shouldBe` [Nothing]
+      sizes (deck "Before.\n\n## A\n\n### Small {size=small}\n\n> ## Quoted {size=small}\n") `shouldBe` [Nothing, Nothing]
+
+    it "is read from a setext heading as from an ATX one" $
+      sizes (deck "Plan {size=small}\n---\n\nText.\n") `shouldBe` [Just SmallText]
+
+    it "is not in the slide's title: its attributes, its id, its text" $ do
+      let titled source = [(t.attributes, plainText t.text) | s <- (deck source).slides, Just t <- [s.title]]
+      titled "## Plan {size=small}\n\nText.\n" `shouldBe` [([("id", "plan")], "Plan")]
+      titled "## Plan {#p .x size=huge}\n" `shouldBe` [([("id", "p"), ("class", "x")], "Plan")]
+      -- The heading's id is the one it has without the size.
+      let ids source = [attribute "id" a | Heading _ a _ <- either (panic . show) identity (parseMarkdown source)]
+      ids "## Plan {size=small}\n" `shouldBe` ids "## Plan\n"
+
+    it "of a [[!div]] gives the box the size's class, the innermost box its own" $ do
+      let body source = (slide source).body
+      body "## A\n\n[[!div]]{size=small}\nText.\n[[/div]]\n"
+        `shouldBe` [Div [("class", "slides-size-small")] [Para [Str "Text."]]]
+      -- normal inside a small box is the normal size: its own class.
+      body "## A {size=small}\n\n[[!div]]{#b .x size=large}\nOuter.\n\n[[!div]]{size=normal}\nInner.\n[[/div]]\n[[/div]]\n"
+        `shouldBe` [Div [("id", "b"), ("class", "x"), ("class", "slides-size-large")] [Para [Str "Outer."], Div [("class", "slides-size-normal")] [Para [Str "Inner."]]]]
+      -- Inside a quotation and a list item too.
+      body "## A\n\n> [[!div]]{size=large}\n> Q.\n> [[/div]]\n"
+        `shouldBe` [BlockQuote [Div [("class", "slides-size-large")] [Para [Str "Q."]]]]
+
+    it "of a [[!div]] it does not know changes nothing, and the notes and an incremental box take none" $ do
+      (slide "## A\n\n[[!div]]{size=huge}\nText.\n[[/div]]\n").body `shouldBe` [Div [] [Para [Str "Text."]]]
+      let s = slide "## A\n\n[[!incremental]]{size=small}\n- a\n[[/incremental]]\n\n[[!notes]]\n[[!div]]{size=small}\nN.\n[[/div]]\n[[/notes]]\n"
+      [classes attrs | Div attrs _ <- s.body] `shouldBe` [["incremental"]]
+      s.notes `shouldBe` [Div [("size", "small")] [Para [Str "N."]]]
+
+    it "of a [[!div]] keeps its steps" $ do
+      let s = slide "## A\n\n[[!div]]{size=small}\nOne.\n\n[[!pause]]\n\nTwo.\n[[/div]]\n"
+      s.steps `shouldBe` 2
+      s.body `shouldBe` [Div [("class", "slides-size-small")] [Para [Str "One."], stepMark 2 [Para [Str "Two."]]]]
+
+    it "is in neither the contents nor the text a search reads" $ do
+      let source = "## Plan {size=small}\n\n[[!div]]{size=large}\nText.\n[[/div]]\n"
+      [(e.id, e.text) | e <- tableOfContents (either (panic . show) identity (parseMarkdown source))] `shouldBe` [("plan", "Plan")]
+      T.words (bodyText source) `shouldBe` ["Plan", "Text."]
 
 -- | 'APiece' is a piece of a presentation as the agreement of the slides
 -- and the editor's warnings is tested with: what it is written as, and

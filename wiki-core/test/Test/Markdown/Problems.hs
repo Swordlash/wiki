@@ -186,6 +186,19 @@ spec = describe "Wiki.Core.Markdown.Problems" $ do
         `shouldBe` [(3, "Only the first [[")]
       -- In a document the look is warned of as doing nothing, its size with it.
       map (\(l, _, m) -> (l, T.take 17 m)) (warned Document "[[!style]]{size=huge}\n") `shouldBe` [(1, "[[!style]] sets a")]
+    it "warns in a presentation of a size a slide's heading or a [[!div]] does not know, on its line" $ do
+      let source = "# T {size=tiny}\n\n## One {size=Huge}\n\n[[!div]]{.x size=big}\nText.\n\n> [[!div]]{size=wee}\n> Quoted.\n> [[/div]]\n[[/div]]\n\n## Two {size=small}\n\n[[!div]]{size=large}\nFine.\n[[/div]]\n"
+      warned Presentation source
+        `shouldBe` [ (1, Warning, "“tiny” is not a size of a slide, which is small, normal or large: the slide keeps the deck's size")
+                   , (3, Warning, "“Huge” is not a size of a slide, which is small, normal or large: the slide keeps the deck's size")
+                   , (5, Warning, "“big” is not a size of [[!div]], which is small, normal or large: its content keeps the size around it")
+                   , (8, Warning, "“wee” is not a size of [[!div]], which is small, normal or large: its content keeps the size around it")
+                   ]
+      -- A heading that opens no slide, the notes and an incremental box
+      -- take no size, and are not warned of it.
+      warned Presentation "## A\n\n### B {size=huge}\n\n[[!incremental]]{size=huge}\n- a\n[[/incremental]]\n" `shouldBe` []
+      -- A document shows nothing for a size, and warns of none.
+      warned Document "## A {size=huge}\n\n[[!div]]{size=huge}\nText.\n[[/div]]\n" `shouldBe` []
     it "reads the look after a heading spoiler as the slides read it: applied, so not warned of" $ do
       let source = "# [[!spoiler]] Title\n\n[[!style]]{theme=dark}\n\n## One\n"
       warned Presentation source `shouldBe` []

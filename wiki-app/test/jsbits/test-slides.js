@@ -864,3 +864,12 @@ function wiki_test_card_listing(n) {
   const room = listing.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
   return JSON.stringify({ font: parseFloat(style.fontSize), lines: room / parseFloat(style.lineHeight) });
 }
+
+// The font size of each paragraph in the body of a card of the editor's
+// preview, by the slide's number, in order, in CSS pixels of the card's
+// 1024-pixel layout. "null" when there is no such card.
+function wiki_test_card_paragraphs(n) {
+  const body = document.querySelector(`.editor-preview .slide-frame[data-slide="${n}"] .slide-body`);
+  if (!body) return "null";
+  return JSON.stringify([...body.querySelectorAll("p")].map((p) => parseFloat(getComputedStyle(p).fontSize)));
+}

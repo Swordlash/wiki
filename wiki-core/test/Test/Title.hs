@@ -58,4 +58,7 @@ spec = describe "The title line" $ do
     it "keeps the heading's attributes, which are not the title" $ do
       titleLine "# Old {#stable .lead}\nText" `shouldBe` Just "Old"
       retitled "New" "# Old {#stable .lead}\n\nText." `shouldBe` "# New {#stable .lead}\n\nText."
+      -- A title slide's size of text is an attribute too.
+      titleLine "# Talk {size=large}\nText" `shouldBe` Just "Talk"
+      retitled "New" "# Talk {size=large}\n\nText." `shouldBe` "# New {size=large}\n\nText."
       titleLine "# Braces {not attributes" `shouldBe` Just "Braces {not attributes"

@@ -15,7 +15,8 @@
 -- fits; and the editor's search over the whole text slide by slide (WP5.103b):
 -- the closed rows' counts, a step that opens a closed row and closes none,
 -- the marks in an open row, Replace and Replace all. The preview draws
--- a slide's text at the size the deck's look gives (WP5.147).
+-- a slide's text at the size the deck's look gives (WP5.147), or the
+-- slide's heading, or a box on it.
 module Test.Browser.SlideEditor (spec) where
 
 import Control.Monad.UUID (MonadUUID)
@@ -100,6 +101,7 @@ $( browserJS
      , ("js_search_panel_seen", "wiki_test_search_panel_seen", Safe, [t|IO Bool|])
      , ("js_card_sizes", "wiki_test_card_sizes", Safe, [t|Int -> IO JSText|])
      , ("js_card_listing", "wiki_test_card_listing", Safe, [t|Int -> IO JSText|])
+     , ("js_card_paragraphs", "wiki_test_card_paragraphs", Safe, [t|Int -> IO JSText|])
      ]
  )
 
@@ -2099,6 +2101,33 @@ spec m = readsOnce Idle $ do
       (name, all (\r -> abs (r - factor) < 0.005) ratios) `shouldBe` (name, True)
       (name, at.width, at.height) `shouldBe` (name, normal.width, normal.height)
 
+  it "draws a slide's text at its heading's size, and a box's at its own, whatever the size around it" $ runPage $ do
+    -- A normal slide, then a small one with a large box and a normal box
+    -- on it (WP5.147's second step). A name is one size wherever it is
+    -- written: 9/11, 12/11 and 1 of the normal slide's text.
+    let source =
+          T.intercalate
+            "\n\n"
+            [ "# Deck"
+            , "## Normal"
+            , "A paragraph."
+            , "## Small {size=small}"
+            , "A paragraph."
+            , "[[!div]]{size=large}\nLarge.\n[[/div]]"
+            , "[[!div]]{size=normal}\nNormal.\n[[/div]]"
+            ]
+    _ <- openDeck source
+    normal <- cardParagraphs 2
+    sized <- cardParagraphs 3
+    case normal of
+      [n] -> do
+        -- The normal size is the one every deck had: 2.4 hundredths of the
+        -- slide's 1024 pixels.
+        n `shouldBe` 24.576
+        let ratios = map (/ n) sized
+        (ratios, and (zipWith (\r f -> abs (r - f) < 0.005) ratios [9 / 11, 12 / 11, 1]) && length ratios == 3) `shouldBe` (ratios, True)
+      _ -> expectationFailure ("not one paragraph on the normal slide: " <> show normal)
+
   it "never shows a slide as fitting that the slides view cuts at 1024, 1280 or 1920 pixels wide, a measure taken before a diagram draws followed by the right one" $ runPage $ do
     for_ [("beamer", "16:9"), ("light", "4:3"), ("dark", "16:9"), ("beamer", "4:3"), ("light", "16:9"), ("dark", "4:3")] $ \(theme, aspect) -> do
       unsafeIOToPageM js_fit_log_start
@@ -2729,6 +2758,15 @@ cardListing :: Int -> PageM s CardListing
 cardListing n = do
   json <- unsafeIOToPageM (fromJSText <$> js_card_listing n)
   maybe (expectationFailure ("no listing on the card of slide " <> show n <> ": " <> toS json) >> pure (CardListing 0 0)) pure (decodeStrict (encodeUtf8 json))
+
+-- | The font size of each paragraph in the body of the card of the slide
+-- of this number, in order, in CSS pixels of the card's 1024-pixel layout
+-- (test-slides.js's wiki_test_card_paragraphs); the test fails when there
+-- is no such card.
+cardParagraphs :: Int -> PageM s [Double]
+cardParagraphs n = do
+  json <- unsafeIOToPageM (fromJSText <$> js_card_paragraphs n)
+  maybe (expectationFailure ("no card of slide " <> show n <> ": " <> toS json) >> pure []) pure (decodeStrict (encodeUtf8 json))
 
 -- | A measure of the preview's cards, as the log keeps it.
 data Measure = Measure {diagrams :: Int, drawn :: Int}

@@ -120,7 +120,7 @@ firstServer =
 
 -- | The deck of a page of the model's server.
 deckOfSteps :: [Int] -> Deck
-deckOfSteps ss = Deck {options = defaultDeckOptions, slides = [Slide {title = Nothing, body = [], notes = [], steps = s} | s <- ss]}
+deckOfSteps ss = Deck {options = defaultDeckOptions, slides = [Slide {title = Nothing, body = [], notes = [], steps = s, size = Nothing} | s <- ss]}
 
 -- | What the reader's side is now: who is signed in, in which session,
 -- the shell's revision, the page the embed names.

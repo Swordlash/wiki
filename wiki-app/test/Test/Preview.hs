@@ -61,6 +61,30 @@ mounted = describe "Wiki.App.View.Preview, mounted on the in-memory DOM" $ do
         cs' <- classes view
         (size, fmap (filter ("slides-size-" `T.isPrefixOf`)) cs') `shouldBe` (size, Just [wanted])
 
+  it "puts a slide's size of text on its slide, and a box's on the box, and nothing of either on a document" $ do
+    let inputOf place shown body = Preview.Input {place, title = "Deck", body, titled = False, slides = shown, measureFits = True, cursorLine = Just 1}
+        deck = "[[!style]]{size=small}\n\n## One {size=large}\n\n[[!div]]{size=normal}\nBoxed.\n[[/div]]\n\n## Two\n\n[[!div]]{size=huge}\nText.\n[[/div]]\n"
+        -- The classes of each element the selector finds.
+        classesOf view selector = findAll view selector >>= traverse (fmap (maybe [] T.words) . N.attribute "class")
+        sized = filter ("slides-size-" `T.isPrefixOf`)
+    withPreview (\place -> inputOf place (Just Preview.WholeDeck) deck) $ \place view -> do
+      settle view
+      -- The first slide's own size; the second has the deck's, from the
+      -- element around the cards.
+      map sized <$> classesOf view ".slide" `shouldReturn` [["slides-size-large"], []]
+      map sized <$> classesOf view ".slides-preview" `shouldReturn` [["slides-size-small"]]
+      -- The box of a size it knows has the size's class; the box of one it
+      -- does not know, none.
+      map sized <$> classesOf view ".slide-body > div" `shouldReturn` [["slides-size-normal"], []]
+      -- The same text as a document: neither the heading nor the box has a
+      -- size, and nothing else does.
+      setInput view (inputOf place Nothing deck)
+      settle view
+      findAll view ".slide" >>= (`shouldBe` 0) . length
+      for_ ["small", "normal", "large"] $ \name ->
+        findAll view (".slides-size-" <> name) >>= (`shouldBe` (name, 0)) . (name,) . length
+      map sized <$> classesOf view "h2" `shouldReturn` [[], []]
+
   it "draws the slide of the cursor's line alone, and names that slide and what is shown for the follow of the cursor, in the whole deck too" $ do
     let -- The window of its own: it measures nothing.
         inputOf place shown line body = Preview.Input {place, title = "Deck", body, titled = False, slides = Just shown, measureFits = False, cursorLine = Just line}

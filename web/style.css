@@ -3656,18 +3656,37 @@ body:has(.slides-view) {
    deck's text ([[!style]]{size=…}, Wiki.App.View.Slides' deckClasses), so
    that the title, the body and the footer scale together and what is in
    them in em (code, tables, footnotes, paddings) follows. The slide's own
-   box does not change. The factor is one value, inherited from the deck's
-   element; a slide that sets its own would override it there. 1 is the
-   normal size; small and large are 9/11 and 12/11, the ratios of the
+   box does not change. The factor is inherited from the deck's element,
+   and a slide whose heading names a size ({size=small}) has the size's
+   class itself, which sets the factor there in place of the deck's. 1 is
+   the normal size; small and large are 9/11 and 12/11, the ratios of the
    Beamer PDF's 9pt and 12pt to its 11pt (Wiki.Server.Export's
    beamerPoints), so that a slide that fits here at a size fits there at
-   the same size about as well as it does at the normal size. */
+   the same size about as well as it does at the normal size. The normal
+   size sets 1, so that a normal slide in a small deck is normal. */
 .slides-size-small {
   --slide-text-factor: calc(9 / 11);
 }
 
+.slides-size-normal {
+  --slide-text-factor: 1;
+}
+
 .slides-size-large {
   --slide-text-factor: calc(12 / 11);
+}
+
+/* A box on a slide with a size of its own ([[!div]]{size=small},
+   Wiki.Core.Slides' sizedBoxes) has the size's class, which sets the
+   factor, and the font size of the slide's body computed again with it:
+   the body's text inherits the size computed on the body, not the
+   factor. So a size is the same wherever it is written, a box inside
+   another box included, and what is sized in em or by the factor inside
+   the box follows. A presentation shown inside a slide (.deck-embed) has
+   the same classes on its own element and sets its own sizes, so the rule
+   leaves it out. */
+.slide-body div:is(.slides-size-small, .slides-size-normal, .slides-size-large):not(.deck-embed) {
+  font-size: calc(2.4cqi * var(--slide-text-factor, 1));
 }
 
 .slide {

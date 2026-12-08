@@ -721,6 +721,37 @@ slides = describe "a deck, as pandoc's slide writers read it" $ do
     classLine SmallText `shouldReturn` Right "\\documentclass[\n  9pt,\n  ignorenonframetext,\n  aspectratio=169,\n]{beamer"
     classLine LargeText `shouldReturn` Right "\\documentclass[\n  12pt,\n  ignorenonframetext,\n  aspectratio=169,\n]{beamer"
 
+  it "sets a slide's size of text for its frame's body, and a box's in a group around it, in Beamer's points" $ do
+    let source = "# Talk {size=small}\n\nBy me.\n\n## Plan {size=large}\n\nText.\n\n[[!div]]{size=small}\nIn the box.\n\n[[!pause]]\n\n[[!div]]{size=normal}\nInner.\n[[/div]]\n[[/div]]\n\nAfter.\n\n## Rest {size=huge}\n\n[[!div]]{size=huge}\nPlain.\n[[/div]]\n\n[[!notes]]\n[[!div]]{size=small}\nSaid.\n[[/div]]\n[[/notes]]\n"
+    bs <- blocksOf ToBeamer place source
+    written <- writeDocument Nothing BeamerTex mempty False (slidesDocument "Deck" (beamerLook DeckOptions {theme = Beamer, aspect = Wide, size = NormalText}) bs)
+    let tex = either (panic . show) decodeUtf8 written
+        frames = drop 1 (T.splitOn "\\begin{frame}" (snd (T.breakOn "\\begin{document}" tex)))
+    -- The title slide's text, in the frame under its title; a slide and
+    -- a box in it, the pause inside the box; a size the export does not
+    -- know, on a slide and on a box, which sets nothing; and a box in the
+    -- notes, which is not read.
+    map (T.strip . fst . T.breakOn "\\end{frame}") frames
+      `shouldBe` [ "{}\n\\fontsize{9}{10.95}\\selectfont\n\nBy me."
+                 , "{Plan}\n\\protect\\phantomsection\\label{plan}\n\\fontsize{12}{14.5}\\selectfont\n\nText.\n\n\\begingroup\\fontsize{9}{10.95}\\selectfont\n\nIn the box.\n\n\\pause\n\n\\begingroup\\fontsize{10.95}{13.6}\\selectfont\n\nInner.\n\n\\par\\endgroup\n\n\\par\\endgroup\n\nAfter."
+                 , "{Rest}\n\\protect\\phantomsection\\label{rest}\nPlain.\n\n\\note{Said.}"
+                 ]
+    -- Neither a heading's nor a box's size is written as an attribute.
+    tex `shouldNotSatisfy` T.isInfixOf "size="
+
+  it "leaves PowerPoint's slides as they are without the sizes" $ do
+    let slidesOf source = do
+          bs <- blocksOf ToPowerPoint place source
+          written <- writeDocument Nothing Pptx mempty False (slidesDocument "Deck" (beamerLook DeckOptions {theme = Beamer, aspect = Wide, size = NormalText}) bs)
+          files <- zipped (either (panic . show) identity written)
+          pure (Map.filterWithKey (\n _ -> "ppt/slides/" `T.isPrefixOf` n) files)
+        deckWith plan box text = "## Plan" <> plan <> "\n\n[[!div]]" <> box <> "\n" <> text <> "\n[[/div]]\n"
+    plain <- slidesOf (deckWith "" "" "Text.")
+    Map.size plain `shouldSatisfy` (> 0)
+    slidesOf (deckWith " {size=small}" "{size=large}" "Text.") `shouldReturn` plain
+    -- The comparison sees a change of the slides' text.
+    slidesOf (deckWith "" "" "Other.") >>= (`shouldNotBe` plain)
+
 -- | A deck with steps: pauses (one in the notes, one in a quotation, one
 -- among a paragraph's words), an
 -- incremental box, three dots, which are text wherever they are (alone in

@@ -1,0 +1,158 @@
+cabal-version:      3.0
+name:               wiki-plugin-calendar
+version:            0.1.0.0
+synopsis:           The calendar plugin: a calendar's page and month, the start page's "Today", the reader's calendars, their machines and their surfaces
+license:            MIT
+license-file:       LICENSE
+author:             Mateusz Goślinowski
+maintainer:         mateusz.goslinowski@gmail.com
+category:           Web
+build-type:         Simple
+-- Embedded into the wasm binary at compile time by Halogen.JSBits: what the
+-- calendar's month asks of the page's islands (Wiki.Plugin.Calendar.Island).
+extra-source-files:
+    jsbits/*.js
+
+-- haskell-halogen's examples' stanza: the warnings every package here is built
+-- with (cabal.project makes them errors) and the extensions its code assumes.
+common shared
+  default-language: GHC2021
+  ghc-options: -Wall -Wextra -Wcompat -Wno-partial-type-signatures -Wterm-variable-capture -Wredundant-constraints -Wunused-packages
+
+  default-extensions:
+      RankNTypes
+      GeneralizedNewtypeDeriving
+      MultiParamTypeClasses
+      FunctionalDependencies
+      FlexibleContexts
+      FlexibleInstances
+      UndecidableInstances
+      GADTs
+      DeriveFunctor
+      DerivingStrategies
+      NoImplicitPrelude
+      KindSignatures
+      DataKinds
+      OverloadedStrings
+      TypeOperators
+      LambdaCase
+      TypeFamilies
+      OverloadedRecordDot
+      RecordWildCards
+      NamedFieldPuns
+      DuplicateRecordFields
+      PartialTypeSignatures
+      DefaultSignatures
+      StandaloneKindSignatures
+      NoFieldSelectors
+      DerivingVia
+      CPP
+      StrictData
+      RequiredTypeArguments
+      ExplicitNamespaces
+
+-- The plugin "calendar" (WP5.143 of docs/PLAN.md): a calendar's page, its
+-- month (an island, FullCalendar's, which web/src/calendar.js bundles) and
+-- its list of days (Wiki.Plugin.Calendar.Surface), the start page's
+-- "Today" (Wiki.Plugin.Calendar.Brief), the reader's calendars in the
+-- settings (Wiki.Plugin.Calendar.Settings), the options they are kept in,
+-- and the machines the three surfaces run. Of the repository's packages
+-- this depends on wiki-core and the plugins' interface (wiki-plugin-api,
+-- its main library, never wiki-plugin-api:host) alone; wiki-app's
+-- Test.PluginImports checks it. The kind's name (calendarKind) and the
+-- entries of a day's page (Wiki.Core.Markdown.Day) stay in wiki-core: the
+-- server and the renderer use them. The surfaces' tests that mount them in
+-- the host (Test.CalendarDom, Test.CalendarBriefDom,
+-- Test.CalendarEntriesDom, Test.CalendarSettingsDom, Test.KindWrite) are in
+-- wiki-app-test, which has the host and the in-memory DOM's harness.
+library
+  import:           shared
+  hs-source-dirs:   src
+  exposed-modules:
+      Wiki.Plugin.Calendar.Brief
+      Wiki.Plugin.Calendar.Brief.Machine
+      Wiki.Plugin.Calendar.Clock
+      Wiki.Plugin.Calendar.Island
+      Wiki.Plugin.Calendar.Machine
+      Wiki.Plugin.Calendar.Options
+      Wiki.Plugin.Calendar.Rows
+      Wiki.Plugin.Calendar.Settings
+      Wiki.Plugin.Calendar.Settings.Machine
+      Wiki.Plugin.Calendar.Surface
+  build-depends:
+      aeson,
+      base,
+      bytestring,
+      containers,
+      protolude,
+      row-types,
+      text,
+      time,
+      haskell-halogen-core,
+      haskell-halogen-jsbits,
+      haskell-halogen-th,
+      wiki-core,
+      wiki-plugin-api
+
+  -- The surfaces are written as HTML through haskell-halogen-th's hh
+  -- quoter, as wiki-app's views are. Natively its plugin expands each
+  -- quote as the module is parsed, so that an error inside one is
+  -- reported at its line and column; a plugin cannot run in the
+  -- WebAssembly cross compiler, where the quoter itself does the same
+  -- work.
+  if !arch(wasm32)
+    build-depends: haskell-halogen-th-plugin
+    ghc-options:   -fplugin=Halogen.TH.Plugin
+
+-- The pure tests: the options a reader's calendars are kept in, and a
+-- calendar's days. Runs natively, and under Node on wasm, as
+-- wiki-core-test does.
+test-suite wiki-plugin-calendar-test
+  import:           shared
+  type:             exitcode-stdio-1.0
+  hs-source-dirs:   test
+  main-is:          Test.hs
+
+  if !arch(wasm32)
+    ghc-options: -threaded -rtsopts "-with-rtsopts=-N"
+
+  other-modules:
+      Test.CalendarDays
+      Test.CalendarOptions
+      Test.Cases
+  build-depends:
+      QuickCheck,
+      aeson,
+      hspec >= 2,
+      protolude,
+      time,
+      wiki-core,
+      wiki-plugin-calendar
+
+-- The properties of the calendar's three machines (the month, "Today" and
+-- the settings), natively only, as wiki-app-test's machines run. The
+-- nightly search of machines (.github/workflows/nightly.yml) runs this
+-- suite beside wiki-app-test.
+test-suite wiki-plugin-calendar-machine-test
+  import:           shared
+  type:             exitcode-stdio-1.0
+  hs-source-dirs:   test-machine
+  main-is:          Test.hs
+
+  if arch(wasm32)
+    buildable: False
+  else
+    ghc-options: -threaded -rtsopts "-with-rtsopts=-N -A16m"
+    other-modules:
+        Test.CalendarBriefMachine
+        Test.CalendarMachine
+        Test.CalendarSettingsMachine
+    build-depends:
+        QuickCheck,
+        containers,
+        hspec >= 2,
+        protolude,
+        text,
+        time,
+        wiki-core,
+        wiki-plugin-calendar

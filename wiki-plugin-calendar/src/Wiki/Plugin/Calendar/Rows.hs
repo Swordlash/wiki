@@ -3,10 +3,10 @@
 -- | The rows that say why a calendar a reader subscribed to cannot be
 -- shown: gone, no longer a calendar, in an encrypted space this browser
 -- cannot open yet, or in one that asks each time it is opened. The start
--- page's "Today" ("Wiki.App.Plugin.Calendar.Brief") and the calendar's
--- settings ("Wiki.App.Plugin.Calendar.Settings") draw the same rows, with
+-- page's "Today" ("Wiki.Plugin.Calendar.Brief") and the calendar's
+-- settings ("Wiki.Plugin.Calendar.Settings") draw the same rows, with
 -- the same words, from what the host's list answers ('Unreached').
-module Wiki.App.Plugin.Calendar.Rows
+module Wiki.Plugin.Calendar.Rows
   ( unlistedOf
   , unlistedRow
   )
@@ -15,9 +15,9 @@ where
 import Halogen.HTML qualified as HH
 import Halogen.TH (hh)
 import Protolude
-import Wiki.App.Plugin.Calendar.Brief.Machine qualified as M
 import Wiki.Core.Id (PageId)
 import Wiki.Plugin (Link, LinkClick, Unreached (..), attr, linkProps)
+import Wiki.Plugin.Calendar.Brief.Machine qualified as M
 
 -- | Why the host gave no calendar, as the brief's machine knows it.
 unlistedOf :: Unreached -> M.Unlisted

@@ -1,5 +1,5 @@
 -- | The calendar's reads of its days' pages, as a machine: a pure 'step'
--- over 'Event's, which the calendar's surface ("Wiki.App.Plugin.Calendar")
+-- over 'Event's, which the calendar's surface ("Wiki.Plugin.Calendar.Surface")
 -- runs and whose 'Effect's it carries out. Nothing of Halogen is imported
 -- here, so the rules are tested over any order of events and answers
 -- ("Test.CalendarMachine").
@@ -74,7 +74,7 @@
 --   ('StopWake'); its late answer, matched by its 'Ticket', is dropped.
 --   When no task can turn missed (all done, all missed already, or none),
 --   no wake is out.
-module Wiki.App.Plugin.Calendar.Machine
+module Wiki.Plugin.Calendar.Machine
   ( -- * The model
     Model (..)
   , Input (..)

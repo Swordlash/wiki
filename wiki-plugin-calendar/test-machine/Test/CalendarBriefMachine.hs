@@ -1,5 +1,5 @@
 -- | The start page's "Today" as a machine
--- ("Wiki.App.Plugin.Calendar.Brief.Machine"), over generated orders of
+-- ("Wiki.Plugin.Calendar.Brief.Machine"), over generated orders of
 -- answers, edits made elsewhere, changes of reader and of subscriptions,
 -- failures, the passing of time and the reader's ticks, against a model
 -- of the server: the calendars subscribed to, each gone, no calendar,
@@ -18,10 +18,10 @@ import Protolude hiding (Read)
 import Test.Hspec
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
-import Wiki.App.Plugin.Calendar.Brief.Machine
-import Wiki.App.Plugin.Calendar.Machine (Ticket (..), Version (..), Wake (..), outAtOnce)
 import Wiki.Core.Id (PageId (..), SpaceId (..))
 import Wiki.Core.Markdown.Day (DayEntry (..), EntryTime (..), missed)
+import Wiki.Plugin.Calendar.Brief.Machine
+import Wiki.Plugin.Calendar.Machine (Ticket (..), Version (..), Wake (..), outAtOnce)
 
 -- | A calendar as the server keeps it: gone, no longer a calendar, locked
 -- in this browser, or listed with whether the reader may edit its days and
@@ -495,7 +495,7 @@ tasksShown :: Shown r -> [Line r]
 tasksShown s = s.today <> concatMap snd s.earlier
 
 spec :: Spec
-spec = describe "Wiki.App.Plugin.Calendar.Brief.Machine" $ do
+spec = describe "Wiki.Plugin.Calendar.Brief.Machine" $ do
   modifyMaxSuccess (const 2000) . prop "keeps its rules over any order of answers, edits, readers and time, and shows what the server holds once quiet" $
     forAll (Map.fromList . zip calendarIds <$> vectorOf 3 genKept) $ \server ->
       forAll (scale (* 3) (listOf genMove)) $ \moves ->

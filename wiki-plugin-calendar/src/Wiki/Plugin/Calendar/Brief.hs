@@ -2,10 +2,10 @@
 
 -- | The start page's "Today": the calendar plugin's section of the start
 -- page ("Wiki.Plugin"'s 'StartSection'). For a reader subscribed to
--- calendars ("Wiki.App.Plugin.Calendar.Options"), it shows the entries of
+-- calendars ("Wiki.Plugin.Calendar.Options"), it shows the entries of
 -- today's page of each calendar as one list, and under "Still to do" the
 -- highlighted tasks missed on the days before today
--- ("Wiki.App.Plugin.Calendar.Brief.Machine"'s 'M.daysBack'), each a link
+-- ("Wiki.Plugin.Calendar.Brief.Machine"'s 'M.daysBack'), each a link
 -- to its day's page with its calendar's name.
 --
 -- The calendars' pages are listed and read through the host
@@ -29,7 +29,7 @@
 --
 -- The section says it has drawn what the reads gave in its attribute
 -- @data-drawn@, for whoever waits for it (a test).
-module Wiki.App.Plugin.Calendar.Brief
+module Wiki.Plugin.Calendar.Brief
   ( section
   )
 where
@@ -47,16 +47,16 @@ import Halogen.Machine qualified as Machine
 import Halogen.Sync qualified as Sync
 import Halogen.TH (hh)
 import Protolude hiding (State)
-import Wiki.App.Plugin.Calendar.Brief.Machine qualified as M
-import Wiki.App.Plugin.Calendar.Clock (pauseUntil)
-import Wiki.App.Plugin.Calendar.Machine (Version (..), longestDay, longestPause)
-import Wiki.App.Plugin.Calendar.Options (Subscription (..), subscriptions, unsubscribe)
-import Wiki.App.Plugin.Calendar.Rows qualified as Rows
 import Wiki.Core.Id (PageId (..))
 import Wiki.Core.Markdown.Ast (parseMarkdown)
 import Wiki.Core.Markdown.Day (DayEntry (..), EntryTime (..), dayOfTitle, pageDayTasks)
 import Wiki.Core.Page (PageSummary (..))
 import Wiki.Plugin (Link, LinkClick, OptionsChange (..), OwnPage (..), OwnPages (..), PageRef, PageText (..), ReaderClock (..), StartData (..), StartInput (..), TaskRefusal (..), attr, followLink, linkProps, startData)
+import Wiki.Plugin.Calendar.Brief.Machine qualified as M
+import Wiki.Plugin.Calendar.Clock (pauseUntil)
+import Wiki.Plugin.Calendar.Machine (Version (..), longestDay, longestPause)
+import Wiki.Plugin.Calendar.Options (Subscription (..), subscriptions, unsubscribe)
+import Wiki.Plugin.Calendar.Rows qualified as Rows
 
 data State m = State
   { input :: StartInput m
@@ -235,7 +235,7 @@ section =
 
     -- The machine's step runs in one change of the state, and its effects
     -- are carried out in their order, none waiting, as the calendar's
-    -- month carries out its own ("Wiki.App.Plugin.Calendar"): a list and a
+    -- month carries out its own ("Wiki.Plugin.Calendar.Surface"): a list and a
     -- read are asks whose work, forked, lists or reads and parses through
     -- the host's reads of this step's input; a wake is a pause, cancelled
     -- by 'M.StopWake'.
@@ -295,7 +295,7 @@ listedOf o = (o.page.title, o.ref, o.mayEdit, [M.Under {page = c.id, title = c.t
 -- | A day's page read for a date: its entries with their tasks' indices,
 -- and the version of its text. A page whose title names that date no more,
 -- or too long to read, has no entries, as the calendar's month says
--- ("Wiki.App.Plugin.Calendar.Machine"'s @entriesOfDay@).
+-- ("Wiki.Plugin.Calendar.Machine"'s @entriesOfDay@).
 dayReadOf :: Day -> PageText -> Either Text M.DayRead
 dayReadOf day p
   | dayOfTitle p.title /= Just day = Left "The day's page has another title now."

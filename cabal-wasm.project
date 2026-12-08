@@ -7,6 +7,8 @@ package wiki-core
   optimization: True
 package wiki-plugin-budget
   optimization: True
+package wiki-plugin-calendar
+  optimization: True
 package wiki-api
   optimization: True
 package wiki-plugin-api
@@ -33,9 +35,12 @@ shared: True
 -- packages are built in parallel by GHC's own -j instead; cabal still builds
 -- packages in parallel, and the two overlap only where two local packages
 -- build at once (wiki-api and wiki-plugin-api's host library, which both
--- need only wiki-core; wiki-app and wiki-server), which is mild.
--- wiki-plugin-budget builds alone between wiki-plugin-api and wiki-app,
--- since its surface needs the plugins' interface.
+-- need only wiki-core; wiki-plugin-budget and wiki-plugin-calendar, which
+-- both need the plugins' interface, between wiki-plugin-api and wiki-app;
+-- wiki-app and wiki-server), which is mild. Measured on 16 cores when the
+-- calendar moved there (WP5.143): the two plugins took 35 s side by side
+-- where the budget alone had taken 25 s, and wiki-app's library 122 s
+-- where it had taken 126 s, so the build is about as long as before.
 semaphore: False
 program-options
   ghc-options: -j

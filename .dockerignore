@@ -15,6 +15,7 @@
 !web/
 !wiki-core/
 !wiki-plugin-budget/
+!wiki-plugin-calendar/
 !wiki-api/
 !wiki-plugin-api/
 !wiki-app/

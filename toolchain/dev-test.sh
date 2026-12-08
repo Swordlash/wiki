@@ -124,10 +124,23 @@ trap 'kill "$opener" 2>/dev/null' EXIT INT TERM
 
 # Test modules reload in place; a change to the package's library, the islands
 # bundle or a cabal file needs GHCi restarted (and the page rebundled) to
-# take effect.
+# take effect. A restart glob only sees the changes of a watched directory,
+# so each jsbits directory is watched as well as matched. wiki-app's suites
+# also load the plugin packages' libraries (wiki-plugin-*), so for wiki-app
+# a change to a plugin's src or jsbits restarts GHCi too. ghciwatch takes
+# one directory per --watch, so the shell expands the glob.
+set --
+if [ -d "$package/jsbits" ]; then set -- --watch "$package/jsbits"; fi
+if [ "$package" = wiki-app ]; then
+  for dir in wiki-plugin-*/src; do
+    [ -d "$dir" ] || continue
+    set -- "$@" --watch "$dir" --restart-glob "$dir/**" --restart-glob "${dir%/src}/jsbits/**"
+    if [ -d "${dir%/src}/jsbits" ]; then set -- "$@" --watch "${dir%/src}/jsbits"; fi
+  done
+fi
 ghciwatch \
   --command "sh $self --repl $package $suite" \
-  --watch "$package/test" --watch "$package/src" \
+  --watch "$package/test" --watch "$package/src" "$@" \
   --restart-glob "$package/src/**" --restart-glob "$package/jsbits/**" \
   --restart-glob "**/*.cabal" --restart-glob cabal-wasm.project \
   --after-startup-ghci ':main' --after-reload-ghci ':main' --debounce 100ms --poll 500ms

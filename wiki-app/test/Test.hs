@@ -15,13 +15,9 @@ import Test.Blog qualified as Blog
 import Test.BudgetDom qualified as BudgetDom
 import Test.BudgetLeaveDom qualified as BudgetLeaveDom
 import Test.CalendarBriefDom qualified as CalendarBriefDom
-import Test.CalendarBriefMachine qualified as CalendarBriefMachine
 import Test.CalendarDom qualified as CalendarDom
 import Test.CalendarEntriesDom qualified as CalendarEntriesDom
-import Test.CalendarMachine qualified as CalendarMachine
-import Test.CalendarOptions qualified as CalendarOptions
 import Test.CalendarSettingsDom qualified as CalendarSettingsDom
-import Test.CalendarSettingsMachine qualified as CalendarSettingsMachine
 import Test.CommentsDom qualified as CommentsDom
 import Test.Complete qualified as Complete
 import Test.DayPageDom qualified as DayPageDom
@@ -109,11 +105,7 @@ main = do
       BudgetLeaveDom.spec
       CalendarBriefDom.spec
       CalendarSettingsDom.spec
-      CalendarSettingsMachine.spec
-      CalendarBriefMachine.spec
       CalendarDom.spec
-      CalendarMachine.spec
-      CalendarOptions.spec
       CalendarEntriesDom.spec
       KindWrite.spec
       DayPageDom.spec

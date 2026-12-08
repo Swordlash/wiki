@@ -1,4 +1,4 @@
--- | The start page's "Today" ("Wiki.App.Plugin.Calendar.Brief") as a
+-- | The start page's "Today" ("Wiki.Plugin.Calendar.Brief") as a
 -- machine: a pure 'step' over 'Event's, which the section runs and whose
 -- 'Effect's it carries out. Nothing of Halogen is imported here, so the
 -- rules are tested over any order of events and answers
@@ -62,7 +62,7 @@
 --   have been made. A change of reader drops the waiting ticks and the answer of the
 --   write out; the write itself cannot be taken back, and the next reader
 --   sees what it saved when the day's page is read.
-module Wiki.App.Plugin.Calendar.Brief.Machine
+module Wiki.Plugin.Calendar.Brief.Machine
   ( -- * The model
     Model (..)
   , Input (..)
@@ -98,9 +98,9 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Time (Day, LocalTime (..), NominalDiffTime, UTCTime, addDays, diffLocalTime, midnight)
 import Protolude hiding (Read)
-import Wiki.App.Plugin.Calendar.Machine (Ticket (..), Version (..), Wake (..), longestPause, nextMissed, outAtOnce)
 import Wiki.Core.Id (PageId, SpaceId)
 import Wiki.Core.Markdown.Day (DayEntry (..), EntryTime (..), dayOfTitle, missed)
+import Wiki.Plugin.Calendar.Machine (Ticket (..), Version (..), Wake (..), longestPause, nextMissed, outAtOnce)
 
 -- | How many days before today "Still to do" looks back for highlighted
 -- tasks missed (the owner, 2026-11-30).
@@ -296,7 +296,7 @@ data Effect ref
     -- answer is 'Wrote'.
     SetTasks Ticket ref Day UTCTime [(Int, Bool)]
   | -- | Wake under this ticket at this moment, as the calendar's machine
-    -- does ("Wiki.App.Plugin.Calendar.Machine"'s @WakeAt@).
+    -- does ("Wiki.Plugin.Calendar.Machine"'s @WakeAt@).
     WakeAt Ticket LocalTime NominalDiffTime
   | -- | Stop the wake out.
     StopWake

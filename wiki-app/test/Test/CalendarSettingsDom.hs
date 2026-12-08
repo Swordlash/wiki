@@ -1,5 +1,5 @@
 -- | The calendar's options in the settings' "Plugins"
--- ("Wiki.App.Plugin.Calendar.Settings"), on the in-memory DOM over the
+-- ("Wiki.Plugin.Calendar.Settings"), on the in-memory DOM over the
 -- in-memory backend: what the host lets it make in the reader's personal
 -- space ("Wiki.App.Plugin.Host"'s 'ownPersonal'), "Add calendar" while the
 -- space is off and while it is on, and the section that shows it.
@@ -22,9 +22,6 @@ import Wiki.App.Backend (MonadWiki (..), Session, session)
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
-import Wiki.App.Plugin.Calendar (calendar)
-import Wiki.App.Plugin.Calendar.Options (Subscription (..), maxSubscriptions, subscriptions, tooMany)
-import Wiki.App.Plugin.Calendar.Settings qualified as Settings
 import Wiki.App.Plugin.Host (capabilities, ownPages, ownPersonal)
 import Wiki.App.Route (Route (..), SettingsSection (..), route)
 import Wiki.App.Shell qualified as Shell
@@ -35,6 +32,9 @@ import Wiki.Core.Page qualified as P
 import Wiki.Core.PageKind (calendarKind)
 import Wiki.Core.Space (Space (..), rootPage)
 import Wiki.Plugin (Link, OptionsChange (..), OptionsInput (..), OptionsOutput (..), OwnPage (..), OwnPages (..), Personal (..), Plugin (..), Unreached (..), linkAddress)
+import Wiki.Plugin.Calendar.Options (Subscription (..), maxSubscriptions, subscriptions, tooMany)
+import Wiki.Plugin.Calendar.Settings qualified as Settings
+import Wiki.Plugin.Calendar.Surface (calendar)
 
 orPanic :: (Show e) => Either e a -> a
 orPanic = either (panic . show) identity

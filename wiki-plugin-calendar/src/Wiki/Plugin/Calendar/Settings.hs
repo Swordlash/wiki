@@ -7,7 +7,7 @@
 -- The subscriptions are listed through the host, as the start page's
 -- "Today" lists them ('OwnPages''s @list@): each calendar that can be read
 -- is its name, a link to it, with "Unsubscribe"; one that cannot is the
--- row "Today" draws for it ("Wiki.App.Plugin.Calendar.Rows").
+-- row "Today" draws for it ("Wiki.Plugin.Calendar.Rows").
 --
 -- "Add calendar" subscribes the reader to a calendar in their personal
 -- space ('Personal'): to one already in that space, anywhere in it, that
@@ -15,7 +15,7 @@
 -- at the top of the space, titled "Calendar". The subscription is an edit of the options as the
 -- server keeps them, as the calendar's "Subscribe" makes it
 -- ('EditOptions'). What is asked, and when, is the machine's
--- ("Wiki.App.Plugin.Calendar.Settings.Machine"), which the surface runs:
+-- ("Wiki.Plugin.Calendar.Settings.Machine"), which the surface runs:
 -- each event is one step, and the step's effects are carried out in their
 -- order, none waiting.
 --
@@ -23,7 +23,7 @@
 -- the Tab order and does nothing: it is @aria-disabled@, with the line
 -- under it as its description and the same words as its title, for a
 -- pointer. The line links to where the space is enabled.
-module Wiki.App.Plugin.Calendar.Settings
+module Wiki.Plugin.Calendar.Settings
   ( component
   , madeTitle
   )
@@ -36,13 +36,13 @@ import Halogen.Machine qualified as Machine
 import Halogen.Sync qualified as Sync
 import Halogen.TH (hh)
 import Protolude hiding (State)
-import Wiki.App.Plugin.Calendar.Brief.Machine qualified as M'
-import Wiki.App.Plugin.Calendar.Options (Subscription (..), subscribe, subscriptions, unsubscribe)
-import Wiki.App.Plugin.Calendar.Rows qualified as Rows
-import Wiki.App.Plugin.Calendar.Settings.Machine qualified as M
 import Wiki.Core.Id (PageId)
 import Wiki.Core.Page (PageSummary (..))
 import Wiki.Plugin (Link, LinkClick, OptionsChange (..), OptionsInput (..), OptionsOutput (..), OwnPage (..), OwnPages (..), Personal (..), Unreached (..), attr, followLink, linkProps)
+import Wiki.Plugin.Calendar.Brief.Machine qualified as M'
+import Wiki.Plugin.Calendar.Options (Subscription (..), subscribe, subscriptions, unsubscribe)
+import Wiki.Plugin.Calendar.Rows qualified as Rows
+import Wiki.Plugin.Calendar.Settings.Machine qualified as M
 
 -- | What the host's list gives for a subscribed calendar.
 type Row = Either Unreached OwnPage

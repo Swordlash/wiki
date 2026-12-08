@@ -14,8 +14,8 @@
 # undefined) and ?? before a parenthesis.
 #
 # Without files, it checks every .js file under a directory named jsbits in
-# the repository (wiki-app/jsbits and wiki-app/test/jsbits, the two that
-# browserJS reads). It prints each line that holds a trigraph, with how to
+# the repository (wiki-app/jsbits, wiki-app/test/jsbits and
+# wiki-plugin-calendar/jsbits, those that browserJS reads). It prints each line that holds a trigraph, with how to
 # write it instead, and exits 1; it exits 0 when there is none, and 2 on a
 # mistake in its arguments or a file it cannot read.
 # toolchain/test-check-trigraphs.sh is its test.

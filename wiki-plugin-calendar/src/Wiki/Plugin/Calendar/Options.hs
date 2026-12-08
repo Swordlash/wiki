@@ -18,7 +18,7 @@
 -- list alone: every other key of the value is kept, and so is an entry of
 -- the list that cannot be read. A page is listed once. A reader has at
 -- most 'maxSubscriptions'.
-module Wiki.App.Plugin.Calendar.Options
+module Wiki.Plugin.Calendar.Options
   ( Subscription (..)
   , subscriptions
   , isSubscribed

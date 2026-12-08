@@ -269,8 +269,9 @@ problemsParsed (located, markers) = sort (markerLines <> spoilerHeads <> boxes <
 --   the top level, which is not read; each @[[!style]]@ after the
 --   first, which is not read either; on the first, a size it does not
 --   know ('Slides.unknownOptions'), which leaves the normal size; and a
---   size not known on a slide's heading or a @[[!div]]@
---   ('Slides.unknownSize'), which leaves the size around it. A document
+--   size not known on a slide's heading or a @[[!div]]@ where the slides
+--   read one ('Slides.unknownSize', 'Slides.readsSizes'), which leaves
+--   the size around it. A document
 --   shows nothing for a size on a heading or a box, and is not warned of
 --   it.
 kindProblems :: PageKind -> Text -> [Problem]
@@ -320,17 +321,21 @@ kindProblemsParsed pageKind (deck, markers) = case pageKind of
       ]
     -- A size not known on a slide's opener, whose line is the top level's,
     -- and on a box that takes one, whose line is its marker's: the parser
-    -- gives no line to a box inside another block.
+    -- gives no line to a box inside another block. A box's size is read
+    -- where the slides read it: in a block of the top level whose sizes
+    -- are read ('Slides.readsSizes'), the last that starts on or before
+    -- the marker's line.
     unknownSizes =
       [ warn line ("“" <> value <> "” is not a size of a slide, which is " <> sizes <> ": the slide keeps the deck's size")
-      | (Just line, A.Heading level attrs _) <- located
-      , level <= 2
+      | (Just line, b@(A.Heading _ attrs _)) <- located
+      , Slides.isOpener b
       , Just value <- [Slides.unknownSize attrs]
       ]
         <> [ warn line ("“" <> value <> "” is not a size of [[!div]], which is " <> sizes <> ": its content keeps the size around it")
            | A.MarkerLine line _ (A.Opens attrs) <- markers
            , Slides.takesSize attrs
            , Just value <- [Slides.unknownSize attrs]
+           , maybe False (Slides.readsSizes . snd) (lastMay (sortOn fst [(l, b) | (Just l, b) <- located, l <= line]))
            ]
     sizes = oneOf (map Slides.sizeName [minBound .. maxBound])
     oneOf names = case unsnoc names of

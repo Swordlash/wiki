@@ -49,7 +49,7 @@
 -- (@[[!div]]{size=large}@ … @[[/div]]@). A size names the same size
 -- wherever it is written, not one relative to the size around it, and the
 -- innermost wins: @normal@ in a box on a small slide is the normal size
--- (the @size@ of a 'Slide', and 'sizedBoxes'). Only a box of @div@ takes
+-- (the @size@ of a 'Slide', and 'sizedBox'). Only a box of @div@ takes
 -- one ('takesSize'): not the speaker's notes, an incremental box, a
 -- spoiler or a quotation. On a document page neither does anything.
 --
@@ -129,6 +129,7 @@ module Wiki.Core.Slides
   , sizeOf
   , unknownSize
   , takesSize
+  , readsSizes
 
     -- * Rendering
   , RenderedSlide (..)
@@ -183,7 +184,7 @@ data Slide = Slide
   , body :: [Block]
   -- ^ Everything the slide shows, at its last step. The pieces shown from
   -- a later step are marked ('stepMark', 'itemMark'), and the pauses are
-  -- gone. A box with a size has the size's class ('sizedBoxes').
+  -- gone. A box with a size has the size's class ('sizedBox').
   , notes :: [Block]
   , steps :: Int
   -- ^ How many steps the slide is shown in: at least 1.
@@ -272,29 +273,52 @@ sizeName = \case
 
 -- | The stylesheet's class of a size (@slides-size-small@): on the
 -- element around a deck's slides for the deck's size, on a slide for its
--- own, and on a box for the box's ('sizedBoxes').
+-- own, and on a box for the box's ('sizedBox').
 sizeClass :: TextSize -> Text
 sizeClass s = "slides-size-" <> sizeName s
 
--- | The size the @size@ attribute names, if it names one, read as the
--- deck's is read ('named'): a slide's heading's, or a box's.
+-- | The size the @size@ attribute of a slide's heading or of a box names:
+-- one of the three names ('sizeName') written exactly, in lower case and
+-- with nothing around it. A slide's size is read again from pandoc's
+-- reading of the heading for Beamer ("Wiki.Server.Export.Document"),
+-- which reads no braces whose quoted value starts with a space: with
+-- the names exactly, the two readings agree, and anything else is a size
+-- the editor warns of ('unknownSize'). The deck's own size, in
+-- @[[!style]]@, is read more loosely ('optionsOf'), since only the wiki's
+-- reader reads it.
 sizeOf :: Attributes -> Maybe TextSize
-sizeOf attrs = named sizeName =<< attribute "size" attrs
+sizeOf attrs = do
+  value <- attribute "size" attrs
+  find (\s -> sizeName s == value) [minBound .. maxBound]
 
--- | The value of the @size@ attribute, as written, when it names no size:
--- the editor warns of it, and the size around it stays.
+-- | The value of the @size@ attribute, as written, when it names no size
+-- ('sizeOf'): the editor warns of it, and the size around it stays.
 unknownSize :: Attributes -> Maybe Text
 unknownSize attrs = case attribute "size" attrs of
-  Just value | isNothing (named sizeName value) -> Just value
+  Just value | isNothing (sizeOf attrs) -> Just value
   _ -> Nothing
 
 -- | Whether a box with these attributes takes a size: a @[[!div]]@ does,
--- and the speaker's notes, an incremental box and the look do not. (A
--- line of attributes before a list puts the list in a box of those
--- attributes, which the parser makes as it makes a @[[!div]]@, so
--- @{size=small}@ there sizes the list.)
+-- and the speaker's notes, an incremental box and the look do not. Only
+-- the braces of the box's own marker give it a size: the parser drops a
+-- @size@ from a line of attributes alone before a block
+-- ("Wiki.Core.Markdown.Ast"), which pandoc's reader drops whole for
+-- Beamer.
 takesSize :: Attributes -> Bool
 takesSize attrs = not (any (`elem` classes attrs) ["notes", "incremental", styleClass])
+
+-- | Whether the sizes of the boxes inside a block of a presentation's top
+-- level ('deckLevel') are read: in every block of a slide, but not in its
+-- speaker's notes (a @[[!notes]]@ at the top level, which are not on the
+-- slide) nor in the footnotes. The slides ('deckOf'), the editor's
+-- warnings ("Wiki.Core.Markdown.Problems") and the Beamer export
+-- ("Wiki.Server.Export.Document") all ask this, so that they read sizes
+-- in the same places.
+readsSizes :: Block -> Bool
+readsSizes = \case
+  Div attrs _ -> not (isNotes attrs)
+  Footnotes _ -> False
+  _ -> True
 
 -- | Attributes without their @size@, which is read and not shown.
 withoutSize :: Attributes -> Attributes
@@ -305,11 +329,11 @@ deckOf :: [Block] -> Deck
 deckOf page =
   Deck
     { options = maybe defaultDeckOptions optionsOf (head [attrs | b@(Div attrs _) <- doc, isLook b])
-    , slides = map (sized . cutSteps) (withFootnotes notes (nonEmpty' (filter (not . emptySlide) (map slideOf (splitAtOpeners content)))))
+    , slides = map cutSteps (withFootnotes notes (nonEmpty' (filter (not . emptySlide) (map slideOf (splitAtOpeners content)))))
     }
   where
     notes = concat [ns | Footnotes ns <- doc]
-    content = filter keep doc
+    content = [if readsSizes b then sizedBox b else b | b <- doc, keep b]
     keep = \case
       Footnotes _ -> False
       b -> not (isLook b)
@@ -317,28 +341,27 @@ deckOf page =
     nonEmpty' = \case
       [] -> [Slide Nothing [] [] 1 Nothing]
       ss -> ss
-    sized s = withBody (sizedBoxes s.body) s
     doc = map snd (deckLevel (map ((),) page))
 
 -- | A slide with another body, the rest of it as it is.
 withBody :: [Block] -> Slide -> Slide
 withBody body s = Slide {title = s.title, body, notes = s.notes, steps = s.steps, size = s.size}
 
--- | A slide's blocks with each box that has a size it knows
+-- | A block of a slide with each box in it that has a size it knows
 -- ('takesSize', 'sizeOf') given the size's class ('sizeClass'), which
 -- the stylesheet sizes its content by. The @size@ attribute itself is
 -- taken off every box that takes one. Boxes are found inside boxes,
--- alerts, spoilers, quotations and list items; not in footnotes, which
--- the stylesheet sizes from the slide's text.
-sizedBoxes :: [Block] -> [Block]
-sizedBoxes = map $ \case
+-- alerts, spoilers, quotations and list items. 'deckOf' sizes the blocks
+-- of the top level whose sizes are read ('readsSizes').
+sizedBox :: Block -> Block
+sizedBox = \case
   Div attrs bs
-    | takesSize attrs, isJust (attribute "size" attrs) -> Div (withoutSize attrs <> [("class", sizeClass s) | Just s <- [sizeOf attrs]]) (sizedBoxes bs)
-    | otherwise -> Div attrs (sizedBoxes bs)
-  Alert kind title bs -> Alert kind title (sizedBoxes bs)
-  BlockQuote bs -> BlockQuote (sizedBoxes bs)
-  Spoiler h bs -> Spoiler h (sizedBoxes bs)
-  List kind items -> List kind [ListItem task (sizedBoxes bs) | ListItem task bs <- items]
+    | takesSize attrs, isJust (attribute "size" attrs) -> Div (withoutSize attrs <> [("class", sizeClass s) | Just s <- [sizeOf attrs]]) (map sizedBox bs)
+    | otherwise -> Div attrs (map sizedBox bs)
+  Alert kind title bs -> Alert kind title (map sizedBox bs)
+  BlockQuote bs -> BlockQuote (map sizedBox bs)
+  Spoiler h bs -> Spoiler h (map sizedBox bs)
+  List kind items -> List kind [ListItem task (map sizedBox bs) | ListItem task bs <- items]
   other -> other
 
 -- | 'deckLevel' is the page's top level as a presentation reads it: its

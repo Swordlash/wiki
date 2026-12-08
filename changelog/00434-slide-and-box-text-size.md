@@ -40,6 +40,8 @@ title: Smaller or larger text on one slide, or on a part of a slide
   page and in print, and the editor's mark of whether a slide fits
   follows. The Beamer PDF export sets the slide's or the part's text in
   the same size (9pt, 11pt or 12pt); a slide's title there keeps the
-  deck's size. The editor marks a size it does not know, such as
-  `size=huge`, in yellow, and nothing changes. On a document page both do
-  nothing.
+  deck's size. A size is written in lower case in the heading's own
+  braces or the marker's own, not on a line of its own before them. The
+  editor marks a size it does not know, such as `size=huge` or
+  `size=Small`, in yellow, and nothing changes. On a document page both
+  do nothing.

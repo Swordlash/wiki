@@ -739,6 +739,18 @@ slides = describe "a deck, as pandoc's slide writers read it" $ do
     -- Neither a heading's nor a box's size is written as an attribute.
     tex `shouldNotSatisfy` T.isInfixOf "size="
 
+  it "reads a size for Beamer where and as the slides read it, and nowhere else" $ do
+    let raws source = do
+          bs <- blocksOf ToBeamer place source
+          pure (query (\case P.RawBlock _ t -> [t]; _ -> []) bs)
+    -- A name not written exactly, and a size on a line of attributes
+    -- alone before a heading, a box or a list: none, as on the slides.
+    raws "## Plan {size=\" Small \"}\n\nText.\n\n## Two {size=Large}\n\nText.\n" `shouldReturn` []
+    raws "{size=large}\n## Plan\n\nText.\n\n{size=large}\n[[!div]]\nX.\n[[/div]]\n\n{size=large}\n- a\n" `shouldReturn` []
+    -- A box in a box of notes inside another box is on the slide.
+    raws "## Plan\n\n[[!div]]\n[[!notes]]\n[[!div]]{size=small}\nN.\n[[/div]]\n[[/notes]]\n[[/div]]\n"
+      `shouldReturn` ["\\begingroup\\fontsize{9}{10.95}\\selectfont", "\\par\\endgroup"]
+
   it "leaves PowerPoint's slides as they are without the sizes" $ do
     let slidesOf source = do
           bs <- blocksOf ToPowerPoint place source

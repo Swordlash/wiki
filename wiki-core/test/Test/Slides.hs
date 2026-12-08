@@ -631,8 +631,21 @@ spec = describe "Slides" $ do
       let d = deck "[[!style]]{size=small}\n\n# Talk {size=large}\n\nBy me.\n\n## Plan {size=normal}\n\nA.\n\n## Rest\n\nB.\n"
       d.options.size `shouldBe` SmallText
       sizes d `shouldBe` [Just LargeText, Just NormalText, Nothing]
-      -- In any case, with spaces around it, beside an id and a class.
-      sizes (deck "## A {#a .x size=\" Small \"}\n\n## B {size=LARGE}\n") `shouldBe` [Just SmallText, Just LargeText]
+      -- Beside an id and a class, and quoted.
+      sizes (deck "## A {#a .x size=small}\n\n## B {size=\"large\"}\n") `shouldBe` [Just SmallText, Just LargeText]
+
+    it "is read only as one of the three names written exactly, as pandoc's reader reads it for Beamer too" $
+      -- Pandoc reads no braces whose quoted value starts with a space:
+      -- the slide keeps the deck's size in both, and the editor marks the
+      -- name as unknown.
+      sizes (deck "## A {size=\" Small \"}\n\n## B {size=LARGE}\n\n## C {size=\"small \"}\n") `shouldBe` [Nothing, Nothing, Nothing]
+
+    it "is not read from a line of attributes alone before a heading, a box or a list, which pandoc's reader drops" $ do
+      sizes (deck "{size=large}\n## Plan\n\nText.\n") `shouldBe` [Nothing]
+      (slide "## A\n\n{size=large}\n[[!div]]\nX.\n[[/div]]\n").body `shouldBe` [Div [] [Para [Str "X."]]]
+      (slide "## A\n\n{size=large}\n- a\n").body `shouldBe` [List BulletList [ListItem Nothing [Plain [Str "a"]]]]
+      -- The line's other attributes stay.
+      (slide "## A\n\n{.x size=large}\n[[!div]]{size=small}\nX.\n[[/div]]\n").body `shouldBe` [Div [("class", "x"), ("class", "slides-size-small")] [Para [Str "X."]]]
 
     it "is the deck's for a size it does not know, for a heading that opens no slide, and before the first heading" $ do
       sizes (deck "## A {size=huge}\n\nText.\n") `shouldBe` [Nothing]

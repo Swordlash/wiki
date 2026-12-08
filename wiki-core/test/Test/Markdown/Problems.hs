@@ -199,6 +199,14 @@ spec = describe "Wiki.Core.Markdown.Problems" $ do
       warned Presentation "## A\n\n### B {size=huge}\n\n[[!incremental]]{size=huge}\n- a\n[[/incremental]]\n" `shouldBe` []
       -- A document shows nothing for a size, and warns of none.
       warned Document "## A {size=huge}\n\n[[!div]]{size=huge}\nText.\n[[/div]]\n" `shouldBe` []
+    it "warns of a size only where the slides read one: not in the speaker's notes, a footnote or a line of attributes alone" $ do
+      warned Presentation "## A\n\nText.[^1]\n\n[[!notes]]\n[[!div]]{size=huge}\nN.\n[[/div]]\n[[/notes]]\n\n[^1]: Note.\n\n    [[!div]]{size=huge}\n    F.\n    [[/div]]\n\n{size=huge}\n[[!div]]\nX.\n[[/div]]\n" `shouldBe` []
+      -- A box inside a box in the notes on the slide is on the slide.
+      map (\(l, _, _) -> l) (warned Presentation "## A\n\n[[!div]]\n[[!notes]]\n[[!div]]{size=huge}\nN.\n[[/div]]\n[[/notes]]\n[[/div]]\n") `shouldBe` [5]
+      -- A box after a footnote's definition is on its slide.
+      map (\(l, _, _) -> l) (warned Presentation "## A\n\nT.[^1]\n\n[^1]: Note.\n\n## B\n\n[[!div]]{size=huge}\nX.\n[[/div]]\n") `shouldBe` [9]
+      -- A name not written exactly is not a size.
+      map (\(l, _, _) -> l) (warned Presentation "## A {size=\" Small \"}\n\n[[!div]]{size=Large}\nX.\n[[/div]]\n") `shouldBe` [1, 3]
     it "reads the look after a heading spoiler as the slides read it: applied, so not warned of" $ do
       let source = "# [[!spoiler]] Title\n\n[[!style]]{theme=dark}\n\n## One\n"
       warned Presentation source `shouldBe` []

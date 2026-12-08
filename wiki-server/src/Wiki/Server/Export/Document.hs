@@ -149,7 +149,7 @@ import Wiki.Core.Markdown.Link (Destination (..), classifyDestination)
 import Wiki.Core.Markdown.Tikz (TikzDocument (..), tikzDocument)
 import Wiki.Core.Math (Macros (..))
 import Wiki.Core.Page (Page (title))
-import Wiki.Core.Slides (TextSize (..), sizeOf, takesSize)
+import Wiki.Core.Slides (TextSize (..), readsSizes, sizeOf, takesSize)
 import Wiki.Core.Slug (Slug, freshName, headingSlug)
 import Wiki.Core.Space (Space (..))
 import Wiki.Core.Url (Url (..))
@@ -1271,9 +1271,11 @@ ruleOnSlide = \case
 -- theme sets it before the body. A box that takes a size
 -- ('Wiki.Core.Slides.takesSize') and names one is set in a group with that
 -- size's font, which a pause inside it does not leave: Beamer's overlays
--- are counted across the group. Sizes in the speaker's notes, and in
--- footnotes, are not read, as on the page. The @size@ attribute is taken
--- off every heading and box that reads it.
+-- are counted across the group. Sizes are read where the slides read
+-- them ('Wiki.Core.Slides.readsSizes'): not in the speaker's notes nor in
+-- footnotes. A size is the one the slides read too ('sizeOf'): a heading
+-- whose braces pandoc does not read has none here, and none there. The
+-- @size@ attribute is taken off every heading and box that reads it.
 beamerSizes :: [P.Block] -> [P.Block]
 beamerSizes = slides
   where
@@ -1283,14 +1285,19 @@ beamerSizes = slides
         | level <= 2 ->
             let (body, after) = break isOpener rest
                 font = [latex (beamerFontSize s) | Just s <- [sizeOf (attributesOf attr)], not (null body)]
-             in P.Header level (withoutSize attr) xs : font <> boxes body <> slides after
-      b : rest -> boxes [b] <> slides rest
+             in P.Header level (withoutSize attr) xs : font <> concatMap topLevel body <> slides after
+      b : rest -> topLevel b <> slides rest
+    -- A block of the top level, its boxes sized where the slides read
+    -- sizes ('readsSizes'): not in the speaker's notes. (Footnotes are
+    -- inside the text in pandoc's blocks, and 'boxes' does not look there.)
+    topLevel b = case b of
+      P.Div attr _ | not (readsSizes (Ast.Div (attributesOf attr) [])) -> [b]
+      _ -> boxes [b]
     isOpener = \case
       P.Header l _ _ -> l <= 2
       _ -> False
     boxes = concatMap $ \case
-      P.Div attr@(_, cls, _) bs
-        | "notes" `elem` cls -> [P.Div attr bs]
+      P.Div attr bs
         | takesSize (attributesOf attr)
         , Just s <- sizeOf (attributesOf attr) ->
             [latex ("\\begingroup" <> beamerFontSize s), P.Div (withoutSize attr) (boxes bs), latex "\\par\\endgroup"]

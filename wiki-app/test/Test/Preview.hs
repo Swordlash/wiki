@@ -14,6 +14,10 @@
 -- the element around a presentation's cards carries the deck's classes,
 -- the size of its text among them, for each text and in both of the
 -- editor's ways of showing it (WP5.147).
+--
+-- And the flipping through the slides where one is shown (WP5.149): the
+-- rule of which slide is shown, pure, and the component's buttons, keys
+-- and return to the cursor's slide when the editor takes the focus.
 module Test.Preview (spec) where
 
 import Data.ByteString qualified as BS
@@ -24,14 +28,14 @@ import Halogen.VDom.DOM.Monad (MemDOM, runMemDOM)
 import Halogen.VDom.DOM.Monad.Native qualified as N
 import Protolude hiding (find)
 import System.Mem (getAllocationCounter, setAllocationCounter)
-import Test.Harness.MemDom (View, find, findAll, setInput, settle, viewContext, withView)
+import Test.Harness.MemDom (View, click, find, findAll, press, setInput, settle, tell, textOf, viewContext, withView)
 import Test.Hspec
 import Wiki.App.Backend (MonadWiki (..))
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Route (Route (..), route)
 import Wiki.App.View.Body (Place (..))
-import Wiki.App.View.Preview (Parsed (..), parse, reparsed)
+import Wiki.App.View.Preview (Parsed (..), Step (..), afterInput, canStep, parse, reparsed, shownSlide, stepped)
 import Wiki.App.View.Preview qualified as Preview
 import Wiki.Core.Slides (Deck (..), sizeClass, sizePoints)
 import Wiki.Core.Slug (mkSlug)
@@ -40,6 +44,7 @@ import Wiki.Core.Space (Space (..))
 spec :: Spec
 spec = do
   parsing
+  browsing
   mounted
 
 mounted :: Spec
@@ -128,10 +133,84 @@ mounted = describe "Wiki.App.View.Preview, mounted on the in-memory DOM" $ do
       shownCards view `shouldReturn` ["3"]
       kept view `shouldReturn` (Just "3", Just "slide")
 
+  it "flips through the slides shown alone with its buttons and arrows, and shows the cursor's slide again when told the editor took the focus" $ do
+    let inputOf place shown line body = Preview.Input {place, title = "Deck", body, titled = False, slides = Just shown, measureFits = True, cursorLine = Just line}
+        -- The title's slide (lines 1 to 3), "One" (5 to 7), "Two" (9 to
+        -- 11), "Three" (13 to the end).
+        deck = T.intercalate "\n" ["# Deck", "", "By me.", "", "## One", "", "First.", "", "## Two", "", "Second.", "", "## Three", "", "Third."]
+        -- The deck without its last slide.
+        shorter = T.intercalate "\n" ["# Deck", "", "By me.", "", "## One", "", "First.", "", "## Two", "", "Second."]
+        shownCards view = do
+          cards <- findAll view ".slides-preview > .slide-frame"
+          shown <- filterM (fmap (maybe True (not . T.isInfixOf "slide-offstage")) . N.attribute "class") cards
+          catMaybes <$> traverse (N.attribute "data-slide") shown
+        kept view = find view ".slides-preview" >>= fmap join . traverse (N.attribute "data-cursor-slide")
+        disabled view selector = find view selector >>= fmap isJust . maybe (pure Nothing) (N.attribute "disabled")
+        back = ".slides-preview-controls .deck-embed-back"
+        forward = ".slides-preview-controls .deck-embed-forward"
+    -- The cursor in "One", the second slide.
+    withPreview (\place -> inputOf place Preview.CursorSlide 6 deck) $ \place view -> do
+      let at shown line body = setInput view (inputOf place shown line body) >> settle view
+      settle view
+      shownCards view `shouldReturn` ["2"]
+      textOf view ".slides-preview-controls .deck-embed-position" `shouldReturn` "2 / 4"
+      (,) <$> disabled view back <*> disabled view forward `shouldReturn` (False, False)
+      -- The cards' element takes the focus, for the arrows.
+      (find view ".slides-preview" >>= fmap join . traverse (N.attribute "tabindex")) `shouldReturn` Just "0"
+      -- Two steps on: the last slide, kept in sight, its "after" disabled.
+      click view forward >> settle view
+      click view forward >> settle view
+      shownCards view `shouldReturn` ["4"]
+      kept view `shouldReturn` Just "4"
+      textOf view ".slides-preview-controls .deck-embed-position" `shouldReturn` "4 / 4"
+      (,) <$> disabled view back <*> disabled view forward `shouldReturn` (False, True)
+      -- A click on a disabled button does nothing.
+      click view forward >> settle view
+      shownCards view `shouldReturn` ["4"]
+      -- The left arrow, pressed in the preview: back one.
+      press view ".slides-preview" "ArrowLeft" >> settle view
+      shownCards view `shouldReturn` ["3"]
+      -- Another key: nothing.
+      press view ".slides-preview" "ArrowDown" >> settle view
+      shownCards view `shouldReturn` ["3"]
+      -- The cursor moved within its slide: the slide browsed to stays.
+      at Preview.CursorSlide 7 deck
+      shownCards view `shouldReturn` ["3"]
+      -- The editor took the focus: the cursor's slide again.
+      tell view Preview.FollowCursor >> settle view
+      shownCards view `shouldReturn` ["2"]
+      kept view `shouldReturn` Just "2"
+      -- Browsing again, then the cursor goes to another slide: that slide.
+      press view ".slides-preview" "ArrowRight" >> settle view
+      shownCards view `shouldReturn` ["3"]
+      at Preview.CursorSlide 1 deck
+      shownCards view `shouldReturn` ["1"]
+      (,) <$> disabled view back <*> disabled view forward `shouldReturn` (True, False)
+      -- Browsing to the last slide, then a text without it, the cursor in
+      -- the same slide: the deck's last slide now.
+      click view forward >> settle view
+      click view forward >> settle view
+      click view forward >> settle view
+      shownCards view `shouldReturn` ["4"]
+      at Preview.CursorSlide 1 shorter
+      shownCards view `shouldReturn` ["3"]
+      textOf view ".slides-preview-controls .deck-embed-position" `shouldReturn` "3 / 3"
+      -- The whole deck: every card, no buttons, and the cursor's slide
+      -- kept in sight; back to one slide, the cursor's.
+      at Preview.WholeDeck 1 shorter
+      shownCards view `shouldReturn` ["1", "2", "3"]
+      findAll view ".slides-preview-controls" >>= (`shouldBe` 0) . length
+      (find view ".slides-preview" >>= fmap join . traverse (N.attribute "tabindex")) `shouldReturn` Nothing
+      kept view `shouldReturn` Just "1"
+      press view ".slides-preview" "ArrowRight" >> settle view
+      kept view `shouldReturn` Just "1"
+      at Preview.CursorSlide 1 shorter
+      shownCards view `shouldReturn` ["1"]
+
 -- | The preview mounted on the in-memory DOM, with the input made for a
 -- place in the demo's docs space; the body runs with that place and the
 -- view.
-withPreview :: (Place -> Preview.Input) -> (Place -> View (Const Void) Preview.Input Preview.Output -> IO a) -> IO a
+withPreview :: (Place -> Preview.Input) -> (Place -> View Preview.Query Preview.Input Preview.Output -> IO a) -> IO a
 withPreview inputFor body = do
   wiki <- newMemWiki (demoState demoNow)
   let run :: MemWiki MemDOM a -> MemDOM a
@@ -147,6 +226,45 @@ withPreview inputFor body = do
   outcome <- withView run Preview.component (inputFor place) (body place)
   Router.stop router
   pure outcome
+
+-- | The rule of the slide shown alone, and of the slide browsed to.
+browsing :: Spec
+browsing = describe "Wiki.App.View.Preview's flipping through the slides" $ do
+  it "shows the slide browsed to, within the deck, or else the cursor's" $ do
+    shownSlide 4 2 Nothing `shouldBe` 2
+    shownSlide 4 2 (Just 3) `shouldBe` 3
+    shownSlide 4 2 (Just 9) `shouldBe` 4
+    shownSlide 4 2 (Just 0) `shouldBe` 1
+
+  it "steps one slide before or after the slide shown, and not past the deck's first or last" $ do
+    stepped After 4 2 Nothing `shouldBe` Just 3
+    stepped Before 4 2 Nothing `shouldBe` Just 1
+    stepped After 4 2 (Just 3) `shouldBe` Just 4
+    stepped After 4 2 (Just 4) `shouldBe` Just 4
+    stepped Before 4 1 Nothing `shouldBe` Nothing
+    stepped After 4 4 Nothing `shouldBe` Nothing
+    stepped Before 1 1 Nothing `shouldBe` Nothing
+    -- From the slide shown, the deck's last when the deck is shorter.
+    stepped Before 3 1 (Just 4) `shouldBe` Just 2
+
+  it "disables the button before at the first slide and the one after at the last, both in a deck of one slide" $ do
+    [(canStep Before 4 n, canStep After 4 n) | n <- [1 .. 4]] `shouldBe` [(False, True), (True, True), (True, True), (True, False)]
+    (canStep Before 1 1, canStep After 1 1) `shouldBe` (False, False)
+
+  it "keeps the slide browsed to through a new text, the deck's last if it has fewer slides now" $ do
+    let alone = Just Preview.CursorSlide
+    afterInput alone alone 4 2 2 (Just 3) `shouldBe` Just 3
+    afterInput alone alone 2 2 2 (Just 3) `shouldBe` Just 2
+    afterInput alone alone 4 2 2 Nothing `shouldBe` Nothing
+
+  it "follows the cursor again when the cursor's slide changes, or the way of showing does, and never in the whole deck" $ do
+    let alone = Just Preview.CursorSlide
+        whole = Just Preview.WholeDeck
+    afterInput alone alone 4 2 3 (Just 4) `shouldBe` Nothing
+    afterInput alone whole 4 2 2 (Just 4) `shouldBe` Nothing
+    afterInput whole alone 4 2 2 (Just 4) `shouldBe` Nothing
+    afterInput alone Nothing 4 2 2 (Just 4) `shouldBe` Nothing
+    afterInput whole whole 4 2 2 (Just 4) `shouldBe` Nothing
 
 parsing :: Spec
 parsing = describe "Wiki.App.View.Preview's parse of its draft" $ do

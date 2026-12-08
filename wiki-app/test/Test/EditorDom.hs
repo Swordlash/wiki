@@ -187,6 +187,48 @@ spec = describe "Wiki.App.View.Editor, mounted on the in-memory DOM" $ do
         named `shouldReturn` Just "2"
       Router.stop router
 
+  -- WP5.149: the preview's buttons change what it shows and nothing of
+  -- the editor; CodeMirror's word that a view of the text took the focus
+  -- (wiki-text-focus) brings the cursor's slide back.
+  it "flips the preview's one slide with its buttons, the text and the cursor left as they were, and shows the cursor's slide again when the text takes the focus" $
+    withTestClock $ \clock -> do
+      wiki <- newMemWiki ((demoState demoNow) {current = Just (UserId "user-editor")})
+      let run :: MemWiki MemDOM a -> MemDOM a
+          run = runMemWiki wiki
+          idle = advance clock 0.001
+      (router, input) <- editorInput run
+      _ <- runMemDOM . run $ do
+        blog <- either (panic . show) identity <$> getSpace (slugs ["blog"])
+        hello <- either (panic . show) identity <$> getPage blog.id (slugs ["hello-world"])
+        setPageKind hello.id Presentation
+      withView run Editor.component input $ \view -> do
+        settle view
+        field <- find view ".editor-text" >>= maybe (panic "the editor has no textarea") pure
+        host <- find view ".editor-cm" >>= maybe (panic "the editor has no element for CodeMirror") pure
+        let original = "# Hello, world\n\n## One\n\nFirst.\n\n## Two\n\nSecond.\n"
+            shownCards = do
+              cards <- findAll view ".editor-preview .slides-preview > .slide-frame"
+              shown <- filterM (fmap (maybe True (not . T.isInfixOf "slide-offstage")) . N.attribute "class") cards
+              catMaybes <$> traverse (N.attribute "data-slide") shown
+        typeIntoNode field original
+        idle
+        advance clock Editor.previewDelay
+        -- The cursor in "One"; slide by slide, the preview shows its slide
+        -- alone.
+        N.dispatch "wiki-cursor-line" (object ["detail" .= (5 :: Int)]) host >> idle
+        shownCards `shouldReturn` ["2"]
+        -- "After": the next slide; the text as it was, and the cursor's
+        -- slide still the one the preview goes back to (below).
+        click view ".editor-preview .slides-preview-controls .deck-embed-forward" >> idle
+        shownCards `shouldReturn` ["3"]
+        textOf view ".editor-preview .slides-preview-controls .deck-embed-position" `shouldReturn` "3 / 3"
+        valueOf field `shouldReturn` original
+        -- The text took the focus: the cursor's slide.
+        N.dispatch "wiki-text-focus" (object []) host >> idle
+        shownCards `shouldReturn` ["2"]
+        valueOf field `shouldReturn` original
+      Router.stop router
+
   it "looks up other spaces' pages one at a time: a question asked while a lookup is out is looked up once it answers" $
     withTestClock $ \clock -> do
       wiki <- newMemWiki ((demoState demoNow) {current = Just (UserId "user-editor")})

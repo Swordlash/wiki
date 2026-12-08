@@ -125,7 +125,15 @@ function wiki_fit_watch(root, callback) {
     sizes.observe(root);
     for (const child of root.querySelectorAll(".slide-body > *")) sizes.observe(child);
   };
-  const changes = new MutationObserver(() => {
+  // The buttons under a slide shown alone, and the slide's number between
+  // them (.slides-preview-controls), are no slide's: a change there alone,
+  // at each step through the deck, measures nothing again.
+  const inControls = (record) => {
+    const at = record.target instanceof Element ? record.target : record.target.parentElement;
+    return at?.closest(".slides-preview-controls") != null;
+  };
+  const changes = new MutationObserver((records) => {
+    if (records.every(inControls)) return;
     observe();
     schedule();
   });
@@ -175,7 +183,10 @@ function wiki_fit_again(id) {
 // renders on the cards' element the number, from 1, of the cursor's slide
 // (data-cursor-slide, empty for a deck no editor is writing) and what is
 // shown (data-cursor-shows: "deck" for every slide, "slide" for the
-// cursor's alone).
+// cursor's alone). With one slide shown, the writer may flip to another
+// slide than the cursor's (WP5.149): data-cursor-slide is then that
+// slide's number, so that the step to it, and the return to the cursor's
+// slide, bring its card into view as a move of the cursor does.
 //
 // The follow's state is the number, the way of showing and what the cards
 // scroll in: the element (the editor's pane beside the text) or the window

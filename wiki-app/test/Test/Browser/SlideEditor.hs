@@ -16,7 +16,9 @@
 -- the closed rows' counts, a step that opens a closed row and closes none,
 -- the marks in an open row, Replace and Replace all. The preview draws
 -- a slide's text at the size the deck's look gives (WP5.147), or the
--- slide's heading, or a box on it.
+-- slide's heading, or a box on it. The preview's buttons and arrows flip
+-- through the slides, and a click in the text brings the cursor's slide
+-- back (WP5.149).
 module Test.Browser.SlideEditor (spec) where
 
 import Control.Monad.UUID (MonadUUID)
@@ -30,7 +32,7 @@ import Halogen.JSBits.Promise (Promise (..), wait)
 import Halogen.VDom.DOM.Monad.Class (MonadBrowserDOM)
 import Protolude hiding (find, wait)
 import Test.Browser.Mount (makePresentation, slugs, startOn, startWith)
-import Test.Browser.Text (completing, editorText, inputsSeen, insertText, markdown, problemsMarked, proposeText, selectText, setMarkdown, watchEditor)
+import Test.Browser.Text (completing, editorSelection, editorText, inputsSeen, insertText, markdown, problemsMarked, proposeText, selectText, setMarkdown, watchEditor)
 import Test.Hspec.Halogen
 import Wiki.App.Assistant (MonadAssistant)
 import Wiki.App.Backend.Mem.State (MemState)
@@ -444,6 +446,42 @@ spec m = readsOnce Idle $ do
     find ui ".editor-one-slide" >>= click
     waitQuiet
     cardTitles ui `shouldReturn` ["Two"]
+
+  -- WP5.149. Each step is followed as a move of the cursor is (the card
+  -- brought into view: slide-fit.js's follow, outside the program), and
+  -- measures no card again.
+  it "flips through the slides in the preview with its buttons and the arrows, nothing else changing, and shows the cursor's slide again when the text takes the focus" $ runPage $ do
+    (ui, _) <- openDeck deck
+    find ui ".editor-side-by-side" >>= click
+    waitQuiet
+    cardTitles ui `shouldReturn` ["Deck"]
+    text <- markdown ui
+    selection <- editorSelection ui
+    let forward = find ui ".editor-preview .slides-preview-controls .deck-embed-forward"
+        position = find ui ".editor-preview .slides-preview-controls .deck-embed-position"
+    unsafeIOToPageM js_fit_log_start
+    followedAfter (forward >>= click) `shouldReturn` 2
+    followedAfter (forward >>= click) `shouldReturn` 3
+    cardTitles ui `shouldReturn` ["Two"]
+    position >>= (`shouldHaveText` "3 / 4")
+    -- The last slide: "after" disabled, and the arrows still work.
+    forward >>= click
+    cardTitles ui `shouldReturn` ["Three"]
+    forward >>= (`getProperty` "disabled") >>= (`shouldBe` "true")
+    followedAfter (press "ArrowLeft") `shouldReturn` 3
+    cardTitles ui `shouldReturn` ["Two"]
+    position >>= (`shouldHaveText` "3 / 4")
+    -- Nothing else changed: the text, the cursor, the rows open, the
+    -- measures.
+    markdown ui `shouldReturn` text
+    editorSelection ui `shouldReturn` selection
+    openTitles ui `shouldReturn` ["Deck"]
+    fitTimes `shouldReturn` []
+    -- A click in the open row's text, in the cursor's slide: that slide
+    -- again, brought into view.
+    followedAfter (find ui ".editor-slides .slide-row.open .cm-content" >>= click) `shouldReturn` 1
+    cardTitles ui `shouldReturn` ["Deck"]
+    position >>= (`shouldHaveText` "1 / 4")
 
   it "disables the toolbar's commands while no row is open, and runs them in the row with the cursor" $ runPage $ do
     (ui, _) <- openDeck deck

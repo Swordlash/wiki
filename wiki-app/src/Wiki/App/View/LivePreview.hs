@@ -51,7 +51,11 @@
 -- brought to the top. The page as saved has no caret ('editorsCaret'),
 -- and its deck opens at its top. The window does not measure whether a
 -- slide fits: its cards are sized by the stylesheet alone
--- ('Preview.measureFits'). It has no viewer's keys or full screen.
+-- ('Preview.measureFits'). It has no viewer's keys or full screen. With one
+-- slide shown, the preview's buttons and arrows flip through the deck here
+-- as in the editor (WP5.149); the preview shows the caret's slide again
+-- when the caret goes to another slide, and when the editor's text takes
+-- the focus, which the editor sends as a message of its own ('focused').
 --
 -- = Laid out as the page
 --
@@ -314,7 +318,8 @@ closedIn _ = draftOf Closed
 -- | 'Heard' is a message of the editor: the text, with the line it
 -- follows, its caret's line and how its preview shows a presentation; the
 -- lines alone, when only the caret moved or the text was scrolled; that a
--- file was uploaded to the page; or that the editor has gone.
+-- file was uploaded to the page; that the editor's text took the focus;
+-- or that the editor has gone.
 data Heard = Heard
   { text :: Maybe Text
   , title :: Maybe Text
@@ -329,6 +334,11 @@ data Heard = Heard
   -- ^ Read with a text only. Absent for a document, and in every message
   -- of an editor loaded before the field existed.
   , uploaded :: Bool
+  , focused :: Bool
+  -- ^ The editor's text took the focus: the preview shows the caret's
+  -- slide again, if the writer flipped to another one here (WP5.149).
+  -- The message has nothing else. A window of an older release reads it
+  -- as a message without a text or a line, which changes nothing.
   , closed :: Bool
   }
   deriving stock (Eq, Show)
@@ -343,6 +353,7 @@ instance FromJSON Heard where
       <*> o .:? "caret"
       <*> explicitParseFieldMaybe slidesFrom o "slides"
       <*> o .:? "attachments" .!= False
+      <*> o .:? "focus" .!= False
       <*> o .:? "closed" .!= False
 
 -- | A message of the editor read from its JSON, or why it cannot be.
@@ -410,7 +421,7 @@ data Action
   | FollowLink ArticleLink
   | Followed (Follow Route)
 
-type Slots = ("preview" .== H.Slot (Const Void) Preview.Output ())
+type Slots = ("preview" .== H.Slot Preview.Query Preview.Output ())
 
 -- | The name of a page on the channel between the wiki's windows: its
 -- space's id and its path. The editor's CodeMirror is given the same
@@ -552,6 +563,9 @@ component =
                   modifyFor shownPage (\st -> if st.refreshes == refresh then st {attachments, addresses} else st)
                 -- Not fetched: the attachments as they were.
                 _ -> pass
+          -- The preview, if it shows a slide the writer flipped to here,
+          -- shows the caret's again.
+          | heard.focused -> H.tell "preview" () Preview.FollowCursor
           | otherwise -> do
               -- A message that changes nothing drawn hands the state back
               -- as it was, and nothing is rendered. The caret's slide,

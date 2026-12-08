@@ -100,6 +100,11 @@
 //   event, whose detail is the line, from 1, so that the preview of a
 //   presentation shows the cursor's slide. After a change of the text it
 //   tells the line "wiki-input" told already, which changes nothing.
+// - each time one of the editor's views takes the focus (the master, or a
+//   row of the slide mode), a "wiki-text-focus" event on the master's host
+//   says so, and the preview in a window of its own is told too: a preview
+//   flipped to another slide than the cursor's shows the cursor's again
+//   (WP5.149).
 // - once CodeMirror is in place, a "wiki-ready" event on the host says so:
 //   the component gives a presentation's rows to it then, which it cannot
 //   do before. Its detail is 1 when the text had the focus as CodeMirror
@@ -2899,6 +2904,7 @@ export function attachRow(masterHost, rowHost, key, focus) {
           focus: (_event, focused) => {
             masterHost.wikiFocusedRow = key;
             selectionToMaster(key, focused, masterView);
+            masterHost.wikiEditor?.textFocused();
             return false;
           },
           // Selected text dragged out of this row: where it is in the
@@ -3262,6 +3268,15 @@ function following(host) {
       scrollPane();
       later(scrollPane, 400);
     },
+    // One of the editor's views took the focus: the preview beside the
+    // text is told by an event on the host, and the window by a message of
+    // its own, with nothing else in it. A window of an older release reads
+    // it as a message without a text or a line, which changes nothing.
+    focused: () => {
+      if (stopped) return;
+      host.dispatchEvent(new CustomEvent("wiki-text-focus"));
+      channel?.postMessage({ key, focus: true });
+    },
     // A file was uploaded to the page: the window fetches the page's
     // attachments again, so that the reference about to be typed resolves.
     uploaded: () => {
@@ -3406,6 +3421,14 @@ export function attach(textarea, host, original, codeTokens) {
       rowsSync(host),
       EditorView.contentAttributes.of({ "aria-label": textarea.getAttribute("aria-label") ?? "", ...wordAttributes }),
       filesLeftToPanes,
+      // The browser's focus event, as it comes: CodeMirror tells its
+      // plugins of the focus some milliseconds later (focusTelling).
+      EditorView.domEventHandlers({
+        focus: () => {
+          follow.focused();
+          return false;
+        },
+      }),
       EditorView.updateListener.of((update) => {
         if (update.docChanged || update.selectionSet) {
           const head = update.state.doc.lineAt(update.state.selection.main.head).number;
@@ -3506,6 +3529,8 @@ export function attach(textarea, host, original, codeTokens) {
     // Markdown as it is drawn, the words' attributes and the files' guard.
     view,
     changesField: changes.field,
+    // A row took the focus: told as the master's taking it is.
+    textFocused: () => follow.focused(),
     rowExtensions: [
       completion.extension,
       new LanguageSupport(wikiMarkdown),

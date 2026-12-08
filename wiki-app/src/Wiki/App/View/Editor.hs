@@ -460,7 +460,7 @@ data Input = Input
 data Query a = IsDirty (Bool -> a)
 
 type Slots =
-  ("preview" .== H.Slot (Const Void) Preview.Output ())
+  ("preview" .== H.Slot Preview.Query Preview.Output ())
     .+ ("time" .== H.Slot (Const Void) Void Int)
     .+ ("agent" .== H.Slot AgentQuery AgentOutput ())
     .+ ("macros" .== H.Slot (Const Void) MacrosPanel.Output ())
@@ -851,6 +851,7 @@ data Action
   | SlidesMode Bool
   | OneSlide Bool
   | CursorAt Int
+  | TextFocused
   | EditorReady Bool
   | EditorFailed
   | FromRow SlideRow.Output
@@ -2018,6 +2019,7 @@ component =
                 {{ HE.handler' (EventType "wiki-complete-elsewhere-abandoned") (fmap ElsewhereAbandoned . elsewhereAbandoned) }}
                 {{ HE.handler' (EventType "wiki-complete-action") (completeAction >=> dialogOf) }}
                 {{ HE.handler' (EventType "wiki-cursor-line") (fmap CursorAt . cursorLineOf) }}
+                {{ HE.handler' (EventType "wiki-text-focus") (const (Just TextFocused)) }}
                 {{ HE.handler' (EventType "wiki-ready") (\ev -> Just $! EditorReady (readyFocused ev)) }}
                 {{ HE.handler' (EventType "wiki-editor-failed") (const (Just EditorFailed)) }}
                 {{ HE.handler' (EventType "wiki-row-wanted") (fmap RowWantedBy . rowWanted) }}
@@ -2584,6 +2586,10 @@ component =
         for_ st.hostElement $ \host -> H.liftEffect (slidesModeIn host (slidesShown st))
       OneSlide wanted -> modify (\st -> st {oneSlide = wanted})
       CursorAt line -> modify (\st -> st {cursorAt = line})
+      -- One of CodeMirror's views took the focus (the raw Markdown's, or
+      -- a row's): the preview shows the cursor's slide again, if the
+      -- writer had flipped to another one (WP5.149).
+      TextFocused -> H.tell "preview" () Preview.FollowCursor
       -- A row's header: it opens, or closes.
       -- A key the rows no longer have (a click on a row being taken away)
       -- opens nothing.

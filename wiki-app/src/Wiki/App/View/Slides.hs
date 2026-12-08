@@ -62,6 +62,7 @@ module Wiki.App.View.Slides
   , slideCard
   , fitTitle
   , deckClasses
+  , position
   )
 where
 

@@ -18,7 +18,9 @@ title: Smaller or larger text on one slide, or on a part of a slide
   A title slide's heading, `# Talk {size=large}`, takes one too.
 
 - A part of a slide can have a size of its own: put it between
-  `[[!div]]{size=…}` and `[[/div]]`. For one sentence that should stand
+  `[[!div]]{size=…}` and `[[/div]]`. Any box takes a size in its
+  marker's braces, so `[[!incremental]]{size=small}` shows its items one
+  at a time in small text. For one sentence that should stand
   out on a slide of small text:
 
   ```markdown

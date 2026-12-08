@@ -673,11 +673,21 @@ spec = describe "Slides" $ do
       body "## A\n\n> [[!div]]{size=large}\n> Q.\n> [[/div]]\n"
         `shouldBe` [BlockQuote [Div [("class", "slides-size-large")] [Para [Str "Q."]]]]
 
-    it "of a [[!div]] it does not know changes nothing, and the notes and an incremental box take none" $ do
+    it "of a [[!div]] it does not know changes nothing, and a box in the notes takes none" $ do
       (slide "## A\n\n[[!div]]{size=huge}\nText.\n[[/div]]\n").body `shouldBe` [Div [] [Para [Str "Text."]]]
-      let s = slide "## A\n\n[[!incremental]]{size=small}\n- a\n[[/incremental]]\n\n[[!notes]]\n[[!div]]{size=small}\nN.\n[[/div]]\n[[/notes]]\n"
-      [classes attrs | Div attrs _ <- s.body] `shouldBe` [["incremental"]]
+      let s = slide "## A\n\n[[!notes]]\n[[!div]]{size=small}\nN.\n[[/div]]\n[[/notes]]\n"
       s.notes `shouldBe` [Div [("size", "small")] [Para [Str "N."]]]
+      -- The notes' own size is not read: they show at the notes' size.
+      (slide "## A\n\n[[!notes]]{size=small}\nN.\n[[/notes]]\n").notes `shouldBe` [Para [Str "N."]]
+
+    it "is taken by any box in its marker's braces, whatever its classes, and an incremental box keeps its steps" $ do
+      let sized = slide "## A\n\n[[!incremental]]{size=small}\n- a\n- b\n[[/incremental]]\n"
+          plain = slide "## A\n\n[[!incremental]]\n- a\n- b\n[[/incremental]]\n"
+      [classes attrs | Div attrs _ <- sized.body] `shouldBe` [["incremental", "slides-size-small"]]
+      sized.steps `shouldBe` plain.steps
+      [bs | Div _ bs <- sized.body] `shouldBe` [bs | Div _ bs <- plain.body]
+      -- A class from the line before the marker does not stop it.
+      [classes attrs | Div attrs _ <- (slide "## A\n\n{.incremental}\n[[!div]]{size=large}\n- a\n[[/div]]\n").body] `shouldBe` [["incremental", "slides-size-large"]]
 
     it "of a [[!div]] keeps its steps" $ do
       let s = slide "## A\n\n[[!div]]{size=small}\nOne.\n\n[[!pause]]\n\nTwo.\n[[/div]]\n"

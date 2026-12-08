@@ -191,12 +191,13 @@ spec = describe "Wiki.Core.Markdown.Problems" $ do
       warned Presentation source
         `shouldBe` [ (1, Warning, "“tiny” is not a size of a slide, which is small, normal or large: the slide keeps the deck's size")
                    , (3, Warning, "“Huge” is not a size of a slide, which is small, normal or large: the slide keeps the deck's size")
-                   , (5, Warning, "“big” is not a size of [[!div]], which is small, normal or large: its content keeps the size around it")
-                   , (8, Warning, "“wee” is not a size of [[!div]], which is small, normal or large: its content keeps the size around it")
+                   , (5, Warning, "“big” is not a size of a box, which is small, normal or large: its content keeps the size around it")
+                   , (8, Warning, "“wee” is not a size of a box, which is small, normal or large: its content keeps the size around it")
                    ]
-      -- A heading that opens no slide, the notes and an incremental box
-      -- take no size, and are not warned of it.
-      warned Presentation "## A\n\n### B {size=huge}\n\n[[!incremental]]{size=huge}\n- a\n[[/incremental]]\n" `shouldBe` []
+      -- A heading that opens no slide takes no size, and the notes' own
+      -- size is not read: neither is warned of. An incremental box takes
+      -- one, as any box does.
+      map (\(l, _, _) -> l) (warned Presentation "## A\n\n### B {size=huge}\n\n[[!incremental]]{size=huge}\n- a\n[[/incremental]]\n\n[[!notes]]{size=huge}\nN.\n[[/notes]]\n") `shouldBe` [5]
       -- A document shows nothing for a size, and warns of none.
       warned Document "## A {size=huge}\n\n[[!div]]{size=huge}\nText.\n[[/div]]\n" `shouldBe` []
     it "warns of a size only where the slides read one: not in the speaker's notes, a footnote or a line of attributes alone" $ do

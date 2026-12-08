@@ -751,6 +751,18 @@ slides = describe "a deck, as pandoc's slide writers read it" $ do
     raws "## Plan\n\n[[!div]]\n[[!notes]]\n[[!div]]{size=small}\nN.\n[[/div]]\n[[/notes]]\n[[/div]]\n"
       `shouldReturn` ["\\begingroup\\fontsize{9}{10.95}\\selectfont", "\\par\\endgroup"]
 
+  it "keeps every slide's size when a slide holds a heading of HTML" $ do
+    bs <- blocksOf ToBeamer place "## A {size=small}\n\nText.\n\n<h2>Example</h2>\n\n## B {size=large}\n\nMore.\n"
+    [t | P.RawBlock _ t <- bs] `shouldBe` ["\\fontsize{9}{10.95}\\selectfont", "\\fontsize{12}{14.5}\\selectfont"]
+
+  it "sets an incremental box with a size in a group of its font, its items still one at a time" $ do
+    bs <- blocksOf ToBeamer place "## A\n\n[[!incremental]]{size=small}\n- one\n- two\n[[/incremental]]\n"
+    written <- writeDocument Nothing BeamerTex mempty False (slidesDocument "Deck" (beamerLook DeckOptions {theme = Beamer, aspect = Wide, size = NormalText}) bs)
+    let tex = either (panic . show) decodeUtf8 written
+        frame = fst (T.breakOn "\\end{frame}" (snd (T.breakOn "\\begin{frame}" (snd (T.breakOn "\\begin{document}" tex)))))
+    frame `shouldSatisfy` T.isInfixOf "\\begingroup\\fontsize{9}{10.95}\\selectfont\n\n\\begin{itemize}[<+->]"
+    frame `shouldSatisfy` T.isInfixOf "\\end{itemize}\n\n\\par\\endgroup"
+
   it "gives each slide's heading, however its size is written, the same size on the slides and in Beamer"
     $
     -- Pandoc's reader reads some braces otherwise than the wiki's: it

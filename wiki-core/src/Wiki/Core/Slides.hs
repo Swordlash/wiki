@@ -49,9 +49,11 @@
 -- (@[[!div]]{size=large}@ … @[[/div]]@). A size names the same size
 -- wherever it is written, not one relative to the size around it, and the
 -- innermost wins: @normal@ in a box on a small slide is the normal size
--- (the @size@ of a 'Slide', and 'sizedBox'). Only a box of @div@ takes
--- one ('takesSize'): not the speaker's notes, an incremental box, a
--- spoiler or a quotation. On a document page neither does anything.
+-- (the @size@ of a 'Slide', and 'sizedBox'). A box takes a size in its
+-- marker's braces, whatever its kind (@[[!incremental]]{size=small}@ too);
+-- a spoiler, an alert and a quotation have no braces for one. Boxes in
+-- the speaker's notes and in footnotes are not read ('readsSizes'). On a
+-- document page none of this does anything.
 --
 -- Steps are counted as Beamer counts them, so that a Beamer PDF has one
 -- page for each step the browser shows. Each block is shown from the step
@@ -128,7 +130,6 @@ module Wiki.Core.Slides
   , unknownOptions
   , sizeOf
   , unknownSize
-  , takesSize
   , readsSizes
   , openerSizes
 
@@ -299,15 +300,6 @@ unknownSize attrs = case attribute "size" attrs of
   Just value | isNothing (sizeOf attrs) -> Just value
   _ -> Nothing
 
--- | Whether a box with these attributes takes a size: a @[[!div]]@ does,
--- and the speaker's notes, an incremental box and the look do not. Only
--- the braces of the box's own marker give it a size: the parser drops a
--- @size@ from a line of attributes alone before a block
--- ("Wiki.Core.Markdown.Ast"), which pandoc's reader drops whole for
--- Beamer.
-takesSize :: Attributes -> Bool
-takesSize attrs = not (any (`elem` classes attrs) ["notes", "incremental", styleClass])
-
 -- | The size of each slide's heading ('sizeOf'), the slides' openers
 -- ('isOpener') in the order of the page. The Beamer export gives these to
 -- its frames ("Wiki.Server.Export.Document"), because pandoc's reader
@@ -320,7 +312,9 @@ openerSizes page = [sizeOf attrs | (_, b@(Heading _ attrs _)) <- deckLevel (map 
 -- | Whether the sizes of the boxes inside a block of a presentation's top
 -- level ('deckLevel') are read: in every block of a slide, but not in its
 -- speaker's notes (a @[[!notes]]@ at the top level, which are not on the
--- slide) nor in the footnotes. The slides ('deckOf'), the editor's
+-- slide) nor in the footnotes. A @[[!notes]]@ at the top level with a
+-- size of its own is not read either: its notes are shown at the size of
+-- the notes. The slides ('deckOf'), the editor's
 -- warnings ("Wiki.Core.Markdown.Problems") and the Beamer export
 -- ("Wiki.Server.Export.Document") all ask this, so that they read sizes
 -- in the same places.
@@ -358,15 +352,18 @@ withBody :: [Block] -> Slide -> Slide
 withBody body s = Slide {title = s.title, body, notes = s.notes, steps = s.steps, size = s.size}
 
 -- | A block of a slide with each box in it that has a size it knows
--- ('takesSize', 'sizeOf') given the size's class ('sizeClass'), which
--- the stylesheet sizes its content by. The @size@ attribute itself is
--- taken off every box that takes one. Boxes are found inside boxes,
+-- ('sizeOf') given the size's class ('sizeClass'), which the stylesheet
+-- sizes its content by. Any box takes one, whatever its classes: a
+-- @size@ comes only from its marker's braces, since the parser drops one
+-- from a line of attributes alone ("Wiki.Core.Markdown.Ast"), which
+-- pandoc's reader drops whole for Beamer. The @size@ attribute itself is
+-- taken off every box that has one. Boxes are found inside boxes,
 -- alerts, spoilers, quotations and list items. 'deckOf' sizes the blocks
 -- of the top level whose sizes are read ('readsSizes').
 sizedBox :: Block -> Block
 sizedBox = \case
   Div attrs bs
-    | takesSize attrs, isJust (attribute "size" attrs) -> Div (withoutSize attrs <> [("class", sizeClass s) | Just s <- [sizeOf attrs]]) (map sizedBox bs)
+    | isJust (attribute "size" attrs) -> Div (withoutSize attrs <> [("class", sizeClass s) | Just s <- [sizeOf attrs]]) (map sizedBox bs)
     | otherwise -> Div attrs (map sizedBox bs)
   Alert kind title bs -> Alert kind title (map sizedBox bs)
   BlockQuote bs -> BlockQuote (map sizedBox bs)

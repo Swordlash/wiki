@@ -3392,6 +3392,41 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   kept copy (a read made to confirm a write, a read of a version a
   list named), and whether the backend says so in the request or
   reads the header.
+- **WP5.149 Flip through the slides in the editor's preview (the
+  owner, 2026-12-08: "żeby można było zmieniać slajdy. Strzałki plus
+  przyciski lewo prawo. Jak edytor dostanie z powrotem focus to może
+  przeskoczyć do obecnie otwartego slajdu").** Where the preview of a
+  presentation shows one slide (the slide rows' preview, "One slide"
+  in Raw, and the preview's own window in the same modes) it has a
+  button to the slide before and one to the slide after, with the
+  slide's number out of the deck's between them; with the focus in the
+  preview the left and right arrows do the same. Browsing changes what
+  the preview shows and nothing else: not the text, not the editor's
+  cursor, not which rows are open. The preview shows the cursor's
+  slide again when the editor takes the focus back, and, as today,
+  when the cursor's slide changes; a change of the text that leaves
+  fewer slides than the one browsed to shows the last. With the whole
+  deck shown there are no buttons: every slide is there to scroll to.
+  Not in this package: a click on a slide in the preview moving the
+  cursor; steps (the preview shows every step, as now).
+- **WP5.150 The speaker's notes in a window of their own (the owner,
+  2026-12-08: "odpala się osobne małe okienko które mogę przesunąć na
+  inny ekran i z niego czytać"; and of the "Notes" box in "Present":
+  "nie wiem co on robi").** "Present" gets a button that opens a small
+  window with the notes of the slide being shown: the slide's number
+  and title, its notes, and buttons to the step before and after. The
+  window follows the presentation, slide by slide and step by step,
+  and the presentation follows the window: the arrows, Space, PageUp
+  and PageDown pressed in the notes window move the presentation, so
+  the speaker can keep the focus where they read. The window reads the
+  page itself, as "Present" does (in an encrypted space with the
+  reader's key); only the slide's and the step's numbers pass between
+  the two windows, never the page's text. When the presentation
+  closes, the notes window says so; a second click on the button
+  brings the open window forward. The "Notes" box stays, as the notes
+  under the slide in the same window, and its label and tooltip say
+  that. Not in this package: a clock or a timer, the next slide's
+  picture, notes for a deck embedded in another page.
 - **WP5.148 No setext headings (the owner, 2026-12-08: "Xxx, pod
   spodem `-`: markdown interpretuje Xxx jako tytuł ... zawsze przez
   chwilę mi miga jak robię listę"; "umówiliśmy się tylko na ##").** A

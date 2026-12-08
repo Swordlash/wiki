@@ -6,21 +6,20 @@
 -- ("Wiki.Core.Markdown.Toc"'s 'tableOfContents'), with the same ids, so
 -- that an anchor here is the one a link to the heading has in the rendered
 -- page. They are found by the wiki's own parser: a @#@ in a code block is
--- no heading, a setext heading (its title, then @===@ or @---@) is one, and
--- a heading inside a quotation, a list, a box or a footnote is part of
--- that block, not a section of the page, as the page's "Contents" list has
--- it.
+-- no heading, a line of text underlined with @===@ or @---@ is none (the
+-- wiki reads headings written with @#@ alone), and a heading inside a
+-- quotation, a list, a box or a footnote is part of that block, not a
+-- section of the page, as the page's "Contents" list has it.
 --
 -- = Bounds
 --
--- A section starts at the start of its heading's first line: the line of
--- a heading written with @#@, the title's first line of a setext heading.
--- Its own part ('ownEnd') ends where the next section of its outline
--- starts, whatever its level; the whole section ('end') where the next
--- section of the same or a higher level starts, so with its subsections.
--- The text before the first section is the outline's top. So the top and
--- every section's own part, in order, are the outline's whole text, cut at
--- the headings' lines, the blank lines at a section's end included.
+-- A section starts at the start of its heading's line. Its own part
+-- ('ownEnd') ends where the next section of its outline starts, whatever
+-- its level; the whole section ('end') where the next section of the same
+-- or a higher level starts, so with its subsections. The text before the
+-- first section is the outline's top. So the top and every section's own
+-- part, in order, are the outline's whole text, cut at the headings'
+-- lines, the blank lines at a section's end included.
 --
 -- = Spoilers
 --
@@ -332,9 +331,9 @@ data Refusal
 -- The body is ended with a line break when it has none. When text follows
 -- the part in the page and the body does not end with an empty line, and
 -- the body is refused as it is, one empty line is added and the body tried
--- again: a paragraph line directly before a title underlined with @===@
--- would become that title's first line, and the empty line keeps the two
--- apart. The empty line is added only when the body is then taken.
+-- again: a block of HTML at the body's end (@<div>@) runs up to the next
+-- empty line, so it would take in the heading after the part, and the
+-- empty line keeps the two apart. The empty line is added only when the body is then taken.
 -- Nothing else of the body changes. So a part written back as it was read
 -- gives the same page, but at the end of a page without a final line
 -- break, which gains one. An empty body is refused, but for the top, where

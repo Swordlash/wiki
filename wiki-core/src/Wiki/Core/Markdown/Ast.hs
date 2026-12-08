@@ -499,7 +499,7 @@ parseWithAllMarkers source =
       let read' = map snd (toList bs)
        in ( finished read'
           , sortOn (\m -> (m.markerLine, m.markerColumn)) (ordNub ms)
-          , sortOn (\s -> (s.lineAt, s.columnAt)) (ordNub ss)
+          , lineMarkers ss
           , WrittenIds {headings = writtenHeadings read', taken = concatMap writtenIds read'}
           )
   )
@@ -514,7 +514,7 @@ parseWithStartsAndMarkers source =
   ( \(Blocks bs (Markers ms ss _ _ _) _) ->
       ( map (first (fmap fst)) (finishedWith (toList bs))
       , sortOn (\m -> (m.markerLine, m.markerColumn)) (ordNub ms)
-      , sortOn (\s -> (s.lineAt, s.columnAt)) (ordNub ss)
+      , lineMarkers ss
       )
   )
     <$> parsed source
@@ -600,12 +600,11 @@ parseWithLines = fmap (map (first (fmap fst))) . parseWithSpans
 
 -- | Parse a page's Markdown, each block of the page (not those inside
 -- another) with the lines of the source it is written on, from 1: its
--- first line and its last, as the parser reads them. A heading written
--- the setext way (its title on one line or more, @===@ or @---@ under it)
--- runs from its title's first line to its underline; a heading written
--- with @#@ is one line. A heading spoiler has its heading's lines. Where a
--- heading's source begins and ends: what the editor's folds
--- ("Wiki.Core.Markdown.Folds") and a deck's slides are cut by.
+-- first line and its last, as the parser reads them. A heading is one
+-- line, written with @#@ ('coreBlockSpecs'). A heading spoiler has its
+-- heading's line. Where a heading's source begins and ends: what the
+-- editor's folds ("Wiki.Core.Markdown.Folds") and a deck's slides are cut
+-- by.
 parseWithSpans :: Text -> Either ParseError [(Maybe (Int, Int), Block)]
 parseWithSpans source =
   (\(Blocks bs _ _) -> finishedWith (toList bs)) <$> parsed source
@@ -616,7 +615,7 @@ parseWithSpans source =
 -- both (the editor's check of its text, "Wiki.Core.Markdown.Problems").
 parseWithLinesAndMarkers :: Text -> Either ParseError ([(Maybe Int, Block)], [MarkerLine])
 parseWithLinesAndMarkers source =
-  (\(Blocks bs (Markers _ ss _ _ _) _) -> (map (first (fmap fst)) (finishedWith (toList bs)), sortOn (\s -> (s.lineAt, s.columnAt)) (ordNub ss))) <$> parsed source
+  (\(Blocks bs (Markers _ ss _ _ _) _) -> (map (first (fmap fst)) (finishedWith (toList bs)), lineMarkers ss)) <$> parsed source
 
 -- | What every block of a page goes through once parsed.
 finished :: [Block] -> [Block]
@@ -667,7 +666,7 @@ parseWithLinesMarkersAndDeck :: Text -> Either ParseError ([(Maybe Int, Block)],
 parseWithLinesMarkersAndDeck source =
   ( \(Blocks bs (Markers _ ss _ hs _) _) ->
       let located = toList bs
-       in (map (first (fmap fst)) (finishedWith located), sortOn (\s -> (s.lineAt, s.columnAt)) (ordNub ss), map (first (fmap fst)) (finishedFlatWith located), hs)
+       in (map (first (fmap fst)) (finishedWith located), lineMarkers ss, map (first (fmap fst)) (finishedFlatWith located), hs)
   )
     <$> parsed source
 
@@ -837,12 +836,43 @@ data MarkerRole
     -- attributes went to (a quotation that starts with a fence takes them,
     -- not the fence), so the export asks it rather than read the text.
     TakesAttributes Attributes
+  | -- | A line of @-@ or @=@ alone right under a paragraph's line, which is
+    -- the paragraph's text: CommonMark would read it as the underline of a
+    -- heading (a setext heading), and the wiki reads no such heading
+    -- ('coreBlockSpecs'). Pandoc's reader reads one, so the export escapes
+    -- the line's first character. A line inside a code span, a formula or a
+    -- tag of HTML is not listed ('LiteralTo').
+    UnderlineText
+  | -- | A thematic break, @---@, @***@ or @___@. Pandoc's reader reads a
+    -- rule only after a blank line: right under a paragraph's line it reads
+    -- @---@ as a heading's underline, and the others as text. So the export
+    -- puts a blank line before it.
+    Rule
+  | -- | A code span, a formula or a tag of HTML inside a paragraph starts
+    -- here and runs on to this line. Pandoc reads no heading's underline
+    -- inside one, and its text must stay as written, so no line it runs
+    -- over is listed as 'UnderlineText'. The parser drops these markers
+    -- once it has used them ('lineMarkers'), so no caller sees one.
+    LiteralTo Int
   deriving stock (Eq, Ord, Show)
 
 -- | Every box's marker in a page's source, in the order of the source;
 -- none when the source cannot be parsed.
 boxMarkers :: Text -> [BoxMarker]
 boxMarkers = either (const []) snd . parseWithMarkers
+
+-- | A page's marker lines as the parser gives them to its callers: in the
+-- order of the source, each once. An 'UnderlineText' line that a code
+-- span, a formula or a tag of HTML runs over is left out, and so are the
+-- 'LiteralTo' markers that say where those run.
+lineMarkers :: [MarkerLine] -> [MarkerLine]
+lineMarkers ss = sortOn (\s -> (s.lineAt, s.columnAt)) (ordNub (filter kept ss))
+  where
+    literals = [(s.lineAt, end) | s <- ss, LiteralTo end <- [s.role]]
+    kept s = case s.role of
+      LiteralTo _ -> False
+      UnderlineText -> not (any (\(first', last') -> first' < s.lineAt && s.lineAt <= last') literals)
+      _ -> True
 
 -- | The source parsed, as the parser builds it.
 parsed :: Text -> Either ParseError Blocks
@@ -881,8 +911,108 @@ syntax =
     <> CME.wikilinksSpec CME.TitleAfterPipe
     <> CME.attributesSpec
     <> attributeLineSpec
-    <> CM.defaultSyntaxSpec
+    <> CM.defaultSyntaxSpec {CM.syntaxBlockSpecs = coreBlockSpecs}
     <> CME.pipeTableSpec
+    <> underlineSpec
+
+-- | 'coreBlockSpecs' are commonmark's own blocks, without the setext
+-- heading: the wiki reads headings written with @#@ alone (WP5.148 of
+-- docs/PLAN.md). A line of @-@ or @=@ under a paragraph's line is then
+-- what CommonMark makes of it without that rule: three dashes or more are
+-- a thematic break, which ends the paragraph, and anything else is the
+-- paragraph's text ('underlineSpec'). An empty list item still cannot end
+-- a paragraph, so a lone @-@ there is text too. Each thematic break is
+-- listed as a 'MarkerLine' of the role 'Rule', for the export.
+coreBlockSpecs :: [CM.BlockSpec Identity Inlines Blocks]
+coreBlockSpecs = concatMap core CM.defaultBlockSpecs
+  where
+    core spec = case CM.blockType spec of
+      "SetextHeading" -> []
+      "ThematicBreak" -> [ruleBlockSpec]
+      _ -> [spec]
+
+-- | commonmark's own thematic break, listed as a 'MarkerLine' of the role
+-- 'Rule' where it starts. commonmark makes the break's node with its own
+-- spec, which is then made this one, so that this one makes the block.
+ruleBlockSpec :: CM.BlockSpec Identity Inlines Blocks
+ruleBlockSpec =
+  CM.thematicBreakSpec
+    { CM.blockStart = do
+        started <- CM.blockStart CM.thematicBreakSpec
+        case started of
+          CM.BlockStartMatch -> do
+            st <- getState
+            case CM.nodeStack st of
+              top : rest -> Parsec.putState st {CM.nodeStack = top {rootLabel = (rootLabel top) {CM.blockSpec = ruleBlockSpec}} : rest}
+              [] -> pure ()
+          CM.BlockStartNoMatchBefore _ -> pure ()
+        pure started
+    , CM.blockConstructor = \node ->
+        pure (CM.thematicBreak <> Blocks Seq.empty (Markers [] [MarkerLine (Parsec.sourceLine p) (Parsec.sourceColumn p) Rule | p <- take 1 (CM.blockStartPos (rootLabel node))] [] [] []) Nothing)
+    }
+
+-- | 'underlineSpec' lists each line of the page that CommonMark would read
+-- as a setext heading's underline and the wiki reads as a paragraph's
+-- text: a line of @-@ or @=@ alone, not a thematic break, right under a
+-- line of a paragraph that goes on. Each is a 'MarkerLine' of the role
+-- 'UnderlineText', which the export needs: pandoc's reader reads such a
+-- line as a heading's underline.
+--
+-- The parse does not change. The spec's start matches such a line without
+-- reading any of it and without opening a block, so the line goes on to
+-- the paragraph as before; it only notes where the line starts, in the
+-- parser's state, and a start already noted does not match again. The
+-- spec comes after every other block's, pipe tables' too, so a line that
+-- starts another block is never noted. The notes are read once the page
+-- is parsed. A line inside a code span, a formula or a tag of HTML that
+-- runs over several lines is dropped then ('lineMarkers'): pandoc reads it
+-- as the inline's text, and an escape would change that text.
+underlineSpec :: CM.SyntaxSpec Identity Inlines Blocks
+underlineSpec = mempty {CM.syntaxBlockSpecs = [underlineBlockSpec], CM.syntaxFinalParsers = [underlinesRead]}
+
+underlineBlockSpec :: CM.BlockSpec Identity Inlines Blocks
+underlineBlockSpec =
+  CM.BlockSpec
+    { CM.blockType = "Underline"
+    , CM.blockStart = do
+        st <- getState
+        top : _ <- pure (CM.nodeStack st)
+        guard (CM.blockParagraph (CM.blockSpec (rootLabel top)))
+        pos <- Parsec.lookAhead $ do
+          CM.nonindentSpaces
+          p <- getPosition
+          CM.Tok (CM.Symbol c) _ _ <- CM.symbol '-' <|> CM.symbol '='
+          CM.skipWhile (CM.hasType (CM.Symbol c))
+          CM.skipWhile (CM.hasType CM.Spaces)
+          Parsec.eof <|> void CM.lineEnd
+          pure p
+        let at = (Parsec.sourceLine pos, Parsec.sourceColumn pos)
+            noted = underlinesNoted st
+        guard (at `notElem` noted)
+        Parsec.putState st {CM.counters = Map.insert underlinesKey (toDyn (at : noted)) (CM.counters st)}
+        pure CM.BlockStartMatch
+    , CM.blockCanContain = const False
+    , CM.blockContainsLines = False
+    , CM.blockParagraph = False
+    , CM.blockContinue = const mzero
+    , CM.blockConstructor = const (pure mempty)
+    , CM.blockFinalize = CM.defaultFinalizer
+    }
+
+-- | The lines 'underlineBlockSpec' noted, as 'MarkerLine's.
+underlinesRead :: CM.BlockParser Identity Inlines Blocks Blocks
+underlinesRead = do
+  st <- getState
+  pure (Blocks Seq.empty (Markers [] [MarkerLine line column UnderlineText | (line, column) <- reverse (underlinesNoted st)] [] [] []) Nothing)
+
+-- | Where 'underlineBlockSpec' keeps its notes in the parser's state.
+underlinesKey :: Text
+underlinesKey = "wiki-underlines"
+
+-- | The starts of the lines 'underlineBlockSpec' noted so far, the last
+-- first.
+underlinesNoted :: CM.BPState Identity Inlines Blocks -> [(Int, Int)]
+underlinesNoted st = maybe [] (`fromDyn` []) (Map.lookup underlinesKey (CM.counters st))
 
 -- | The formulas of some blocks, inline and display alike, in the order
 -- of the document: what KaTeX sets, and so where a page's own macro
@@ -1384,7 +1514,20 @@ instance CM.Rangeable Inlines where
                 InlinePause _ _ -> InlinePause (Parsec.sourceLine start) (Parsec.sourceColumn start)
                 other -> other
            in Inlines (placed <$> xs) bs NotFresh
+    Inlines xs bs _
+      | [x] <- toList xs
+      , literal x
+      , Just (start, _) <- head ranges
+      , Just (_, end) <- lastMay ranges
+      , Parsec.sourceLine end > Parsec.sourceLine start ->
+          Inlines xs (bs <> [MarkerLine (Parsec.sourceLine start) (Parsec.sourceColumn start) (LiteralTo (Parsec.sourceLine end))]) NotFresh
     Inlines xs bs _ -> Inlines xs bs NotFresh
+    where
+      literal = \case
+        Code _ _ -> True
+        Math _ _ -> True
+        RawHtml _ -> True
+        _ -> False
 
 -- | The parser says where each block is once it has made it, innermost
 -- first: a block without lines yet is written on the lines this range
@@ -1393,10 +1536,8 @@ instance CM.Rangeable Inlines where
 -- kept as the blocks' place ('startOf'), the outermost one said last.
 --
 -- A range is one part for each run of lines, each part from the start of
--- its first line to the start of the line after its last. The parts are
--- not always in the order of the source: a setext heading's underline
--- comes first, then its title's lines. So the block's lines run from the
--- first line of any part to the last line of any part.
+-- its first line to the start of the line after its last. The block's
+-- lines run from the first line of any part to the last line of any part.
 --
 -- The range is kept whole as the blocks' 'Shape': the shape of the
 -- block just made (the first block without lines yet), holding the
@@ -2151,9 +2292,7 @@ markerLineSpec =
 -- written, at the start of the text: escaped, spelled otherwise
 -- (@[[! spoiler ]]@), with a name that is not one ('validSpoilerName'),
 -- without a space and text after it, or anywhere later in the heading,
--- it is what the inline parser makes of it, a link. A setext heading has
--- no marker: its first line, starting with @[[!spoiler]]@, is a marker
--- line ('markerSpec').
+-- it is what the inline parser makes of it, a link.
 spoilerHeadingSpec :: CM.SyntaxSpec Identity Inlines Blocks
 spoilerHeadingSpec = mempty {CM.syntaxBlockSpecs = [spoilerHeadingBlockSpec]}
 

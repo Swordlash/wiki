@@ -419,6 +419,16 @@ data MarkerEdit
   | -- | A heading spoiler's marker, from its column up to this one,
     -- where the heading's text starts, taken out of the line.
     DropMarker Int
+  | -- | A backslash before the character at the column: a line of @-@ or
+    -- @=@ under a paragraph's line, which the wiki reads as the
+    -- paragraph's text ('UnderlineText') and pandoc's reader, unescaped,
+    -- as a heading's underline.
+    EscapeUnderline
+  | -- | An empty line before the line, of the quotation marks of its
+    -- prefix, unless the line above is empty already: a thematic break
+    -- ('Rule'), which pandoc's reader reads as a rule only after an empty
+    -- line.
+    RuleApart
   deriving stock (Eq, Show)
 
 -- | What becomes of each marker line of a page, by its line: a spoiler
@@ -462,6 +472,10 @@ markerEdits doc markers = Map.fromList [(m.lineAt, (m.columnAt, e)) | m <- marke
       -- would show as text.
       SetsAttributes -> Just DropAttributes
       TakesAttributes attrs -> Just (TakeAttributes attrs)
+      UnderlineText -> Just EscapeUnderline
+      Rule -> Just RuleApart
+      -- The parser keeps these to itself ('lineMarkers').
+      LiteralTo _ -> Nothing
 
 -- | Whether a fence opens at the start of a text: three backticks or
 -- three tildes. The text starts where the wiki's parser says a fence that
@@ -575,7 +589,12 @@ type Boxes = Map Text (BoxMarker, Text)
 -- before and after it. The deck's look, the table of contents' place and
 -- the end marker of a spoiler shown in red become an empty line. A
 -- heading spoiler's marker is taken out of its heading's line, with the
--- spaces after it, and nothing else of the line changes. The third
+-- spaces after it, and nothing else of the line changes. The wiki reads
+-- no heading underlined with @-@ or @=@, and pandoc's reader has no switch
+-- for one: so a line of @-@ or @=@ that the wiki reads as a paragraph's
+-- text gets a backslash before its first character ('UnderlineText'), and
+-- a thematic break an empty line before it where the line above is not
+-- empty ('Rule'). The third
 -- result is each marker line's placeholder, with its line and what it
 -- becomes.
 --
@@ -645,6 +664,8 @@ withBoxes source markers edits bars pauses = case family of
                           DropMarker end -> case indexAt text end of
                             Just j | markerAt (T.drop i text) == Just (Opening SpoilerName) -> [before <> T.drop j text]
                             _ -> [text]
+                          EscapeUnderline -> [before <> "\\" <> T.drop i text]
+                          RuleApart -> [quoteOnly before | maybe False (not . blank) (atMay lines' (n - 2))] <> [text]
                           _ -> around [before <> placeholder]
                 (Nothing, Nothing) -> [text]
      in ( T.intercalate "\n" (concat (zipWith rewrite [1 ..] lines'))
@@ -688,6 +709,9 @@ withBoxes source markers edits bars pauses = case family of
     -- line continues the same list item and quotation instead of starting
     -- another item.
     quoteOnly = T.stripEnd . T.map (\c -> if c == '>' || c == '\t' then c else ' ')
+    -- Whether a line is empty but for quotation marks and spaces: an
+    -- empty line of the blocks it is in.
+    blank = T.all (\c -> c == '>' || isSpace c)
     -- Whether a list's attributes make its items steps, or not, on a
     -- slide: what a document of slides needs of them.
     steppedList attrs = any (`elem` ["incremental", "nonincremental"]) (Ast.classes attrs)

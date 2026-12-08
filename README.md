@@ -3017,8 +3017,8 @@ curl -u editor:'my password' -X PUT -H 'If-Match: "2026-11-23T10:15:00.123456Z"'
   404. The server ends the body with a line break when it has none. When
   more of the page follows, the body does not end with an empty line, and
   it would be refused as it is, the server adds an empty line and tries
-  again: a last line of text right before a title underlined with `===`
-  would otherwise run into that title. Nothing else of the body changes. So
+  again: a block of HTML at the body's end (`<div>`) runs up to the next
+  empty line, and would otherwise take in the heading after it. Nothing else of the body changes. So
   a part read and written back as it was gives the same page, but at the
   end of a page without a final line break, which gains one. An empty body
   is refused (422), but for the top, which it takes out. The

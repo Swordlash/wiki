@@ -266,8 +266,6 @@ spec = describe "Markdown spoilers and listings" $ do
       "## *[[!spoiler]]* Q" `parses` [Heading 2 [("id", "spoiler-q")] [Emph [wikilink], Str " Q"]]
       "## \\[[!spoiler]] Q" `parses` [Heading 2 [("id", "spoiler-q")] [Str "[[!spoiler]] Q"]]
       "## [[spoiler]] Q" `parses` [Heading 2 [("id", "spoiler-q")] [Link [("class", "wikilink")] "spoiler" "" [Str "spoiler"], Str " Q"]]
-      -- A setext heading's first line is a marker pair's line.
-      spoilers (blocksOf "[[!spoiler]] Q\n---\n") `shouldBe` []
     it "reads the heading without the marker in the contents, the anchors, the plain text and the search text" $ do
       let marked = "# Page\n\n## [[!spoiler]]{a} What is X?\n\nx\n\n### [[!spoiler]] Why?\n\ny\n\n## After\n"
           plain = "# Page\n\n## What is X?\n\nx\n\n### Why?\n\ny\n\n## After\n"

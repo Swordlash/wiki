@@ -60,6 +60,7 @@ spec :: Backing -> Spec
 spec backing = describe "export with pandoc" $ do
   reading
   slides
+  underlines
   spaces
   overHttp backing
   oneAtATimeEach
@@ -627,6 +628,40 @@ reading = describe "a page's Markdown, as pandoc's document" $ do
         picture `shouldSatisfy` T.isInfixOf "\\draw (0,0) -- (1,1);"
       other' -> expectationFailure ("one picture, not " <> show other')
 
+-- | Pandoc's reader reads a line of @-@ or @=@ under a paragraph's line as
+-- a heading's underline; the wiki reads none, and the export protects the
+-- lines the wiki's parser lists ('Wiki.Core.Markdown.Ast.UnderlineText',
+-- 'Wiki.Core.Markdown.Ast.Rule').
+underlines :: Spec
+underlines = describe "a line of - or = under a paragraph's line" $ do
+  it "is the paragraph's text, as on the page, not a heading's underline" $
+    for_ ["-", "--", "=", "===", "-  ", "  ="] $ \line' ->
+      blocksOf ToOther place ("Xxx\n" <> line' <> "\n") `shouldReturn` [P.Para [P.Str "Xxx", P.LineBreak, P.Str (T.strip line')]]
+
+  it "is a rule after the paragraph for three dashes or more, and any other thematic break too" $
+    for_ ["---", "-----", "***", "___", "- - -"] $ \line' ->
+      blocksOf ToOther place ("Xxx\n" <> line' <> "\nMore.\n") `shouldReturn` [P.Para [P.Str "Xxx"], P.HorizontalRule, P.Para [P.Str "More."]]
+
+  it "is read as on the page in a quotation, a list's item and a box" $ do
+    blocksOf ToOther place "> Xxx\n> =\n" `shouldReturn` [P.BlockQuote [P.Para [P.Str "Xxx", P.LineBreak, P.Str "="]]]
+    blocksOf ToOther place "> Xxx\n> ---\n" `shouldReturn` [P.BlockQuote [P.Para [P.Str "Xxx"], P.HorizontalRule]]
+    -- The rule below a quotation is the page's, after it.
+    blocksOf ToOther place "> Xxx\n---\n" `shouldReturn` [P.BlockQuote [P.Para [P.Str "Xxx"]], P.HorizontalRule]
+    blocksOf ToOther place "- Xxx\n  -\n" `shouldReturn` [P.BulletList [[P.Plain [P.Str "Xxx", P.LineBreak, P.Str "-"]]]]
+    blocksOf ToOther place "- Xxx\n---\n" `shouldReturn` [P.BulletList [[P.Plain [P.Str "Xxx"]]], P.HorizontalRule]
+    -- A rule in a list's item: the empty line before it makes pandoc's
+    -- list loose, where the page's is tight.
+    blocksOf ToOther place "- Xxx\n  ---\n" `shouldReturn` [P.BulletList [[P.Para [P.Str "Xxx"], P.HorizontalRule]]]
+    boxed <- blocksOf ToOther place "> [!NOTE]\n> Xxx\n> -\n>\n> Yyy\n> ---\n"
+    headers boxed `shouldBe` []
+    [xs | P.Para xs <- query (\case b@P.Para {} -> [b]; _ -> []) boxed] `shouldSatisfy` elem [P.Str "Xxx", P.LineBreak, P.Str "-"]
+    query (\case P.HorizontalRule -> [()]; _ -> []) boxed `shouldBe` [()]
+
+  it "stays as written inside a code span or a formula" $ do
+    blocksOf ToOther place "`a\n=\nb`\n" `shouldReturn` [P.Para [P.Code ("", [], []) "a = b"]]
+    blocksOf ToOther place "$a\n-\nb$\n" `shouldReturn` [P.Para [P.Math P.InlineMath "a\n-\nb"]]
+    blocksOf ToOther place "$$a\n=\nb$$\n" `shouldReturn` [P.Para [P.Math P.DisplayMath "a\n=\nb"]]
+
 slides :: Spec
 slides = describe "a deck, as pandoc's slide writers read it" $ do
   it "cuts at the headings of level one and two, each its slide's title, keeps the notes, and a rule on its slide" $ do
@@ -641,6 +676,16 @@ slides = describe "a deck, as pandoc's slide writers read it" $ do
     [t | P.RawBlock (P.Format "latex") t <- out] `shouldBe` ["\\par\\noindent\\rule{\\linewidth}{0.4pt}\\par"]
     -- The heading in the quotation is below the slide level.
     query (\case P.Header l _ [P.Str "Quoted"] -> [l]; _ -> []) out `shouldBe` [3]
+
+  it "cuts a deck at the wiki's headings alone: a line of text with - or = under it opens no slide, and the sizes stay with their slides" $ do
+    bs <- blocksOf ToBeamer place "## A {size=small}\n\nTitle\n---\n\nText\n-\n\nMore\n===\n\n## B {size=large}\n\nEnd.\n"
+    let out = slideBlocks bs
+    query (\case P.Header l _ xs -> [(l, xs)]; _ -> []) out `shouldBe` [(2, [P.Str "A"]), (2, [P.Str "B"])]
+    [t | P.RawBlock _ t <- out]
+      `shouldBe` ["\\fontsize{9}{10.95}\\selectfont", "\\par\\noindent\\rule{\\linewidth}{0.4pt}\\par", "\\fontsize{12}{14.5}\\selectfont"]
+    [xs | P.Para xs <- out] `shouldBe` [[P.Str "Title"], [P.Str "Text", P.LineBreak, P.Str "-"], [P.Str "More", P.LineBreak, P.Str "==="], [P.Str "End."]]
+    pptx <- blocksOf ToPowerPoint place "## A\n\nTitle\n---\n\nText\n-\n\nMore\n===\n\n## B\n\nEnd.\n"
+    query (\case P.Header l _ xs -> [(l, xs)]; _ -> []) pptx `shouldBe` [(2, [P.Str "A"]), (2, [P.Str "B"])]
 
   it "puts a list after a line {.incremental} in an incremental box, for Beamer and PowerPoint" $
     for_ [ToBeamer, ToPowerPoint] $ \output -> do
@@ -791,7 +836,6 @@ slides = describe "a deck, as pandoc's slide writers read it" $ do
       , "## Plan {size=small size=large}\n\nText.\n"
       , "## Plan {size=small} ##\n\nText.\n"
       , "## Plan ## {size=small}\n\nText.\n"
-      , "Plan {size=small}\n----\n\nText.\n"
       , "# Talk {size=large}\n\nBy me.\n"
       , "{size=small}\n## Plan\n\nText.\n"
       , "## Plan {title=\" y\" size=small}\n\nText.\n"

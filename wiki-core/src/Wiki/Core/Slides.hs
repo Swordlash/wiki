@@ -942,8 +942,7 @@ instance NFData SlideSpan where
 -- and folds them: one for each opener among the blocks 'deckLevel' gives
 -- ('isOpener'), read from 'parseDeckSpans', so that the editor's slides
 -- are those 'deckOf' cuts; and, first, what comes before the first
--- opener, when 'deckOf' makes a slide of it. A setext heading's slide
--- starts at its title's first line.
+-- opener, when 'deckOf' makes a slide of it.
 --
 -- The parser and CodeMirror count lines differently in a text with a
 -- carriage return: for the parser a @\\r@ ends a line, with every line
@@ -1067,22 +1066,17 @@ slideChunks source = case slideSpans source of
 -- breaks a move adds are line feeds. (The editor moves rows with
 -- "Wiki.Core.SlideRows", which keeps a text's own line breaks.)
 --
--- Line breaks are added where the slides would otherwise run together,
--- and nowhere else. The last slide's text, which may end without one,
--- gets a line break when another slide comes after it. A slide whose
--- title is a setext heading (@Title@, then @---@) can still be read as the
--- end of the paragraph or the list above it: when the moved text does not
--- have the same slides in the new order, a blank line goes before each
--- such slide that the move put after another and that has none
--- ('joined'). When even that does not give the same slides (a last slide
--- with a fence or a box left open, which would take in the slides moved
--- after it), the move is no move.
+-- A line break is added where two slides would otherwise run together,
+-- and nowhere else: the last slide's text, which may end without one,
+-- gets a line break when another slide comes after it ('joined'). When
+-- the moved text does not have the same slides in the new order (a last
+-- slide with a fence or a box left open, which would take in the slides
+-- moved after it), the move is no move.
 moveSlide :: Int -> Int -> Text -> Text
 moveSlide i j source
   | T.any (== '\r') source = source
   | i == j || i < fixed || j < fixed || i >= count || j >= count = source
-  | sameSlides plain = plain
-  | sameSlides apart = apart
+  | sameSlides moved = moved
   | otherwise = source
   where
     spans = slideSpans source
@@ -1090,9 +1084,7 @@ moveSlide i j source
     fixed = fixedSlides spans
     (before, chunks) = slideChunks source
     order = reorder [0 .. count - 1]
-    placed = [(k, c) | k <- order, Just c <- [atMay chunks k]]
-    plain = before <> joined False placed
-    apart = before <> joined True placed
+    moved = before <> joined [c | k <- order, Just c <- [atMay chunks k]]
     -- The same slides, in the new order: each with its level, its title
     -- and its lines as they were.
     sameSlides text = map (written text) (slideSpans text) == map (written source) (reorder spans)
@@ -1102,28 +1094,13 @@ moveSlide i j source
       Nothing -> xs
       Just x -> let rest = take i xs <> drop (i + 1) xs in take j rest <> [x] <> drop j rest
 
--- | Slides' texts, each with its index in the text before the move, one
--- after the other, each but the last ending with a line break and, when
--- asked, with a blank line before a slide whose title is a setext
--- heading, where the move put it after another slide than before
--- ('moveSlide').
-joined :: Bool -> [(Int, Text)] -> Text
-joined apartSetext = \case
+-- | Slides' texts, one after the other, each but the last ending with a
+-- line break ('moveSlide').
+joined :: [Text] -> Text
+joined = \case
   [] -> ""
-  [(_, c)] -> c
-  (k, c) : next@(k', c') : rest ->
-    let ended = if "\n" `T.isSuffixOf` c then c else c <> "\n"
-        moved = k' /= k + 1
-        apart = if apartSetext && moved && setext c' && not (endsBlank ended) then ended <> "\n" else ended
-     in apart <> joined apartSetext (next : rest)
-  where
-    -- A slide's text starts with its opener's first line: an ATX heading
-    -- starts with a hash after at most three spaces, a setext one not.
-    setext c = not ("#" `T.isPrefixOf` T.dropWhile (== ' ') (T.take 4 c))
-    -- Whether a text that ends with a line break has a blank line last.
-    endsBlank t = case reverse (T.splitOn "\n" t) of
-      _ : lastLine : _ : _ -> T.all isSpace lastLine
-      _ -> False
+  [c] -> c
+  c : rest -> (if "\n" `T.isSuffixOf` c then c else c <> "\n") <> joined rest
 
 ----------------------------------------------------------------------
 -- Whether a slide's content fits

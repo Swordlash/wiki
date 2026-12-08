@@ -107,8 +107,34 @@ spec = describe "Markdown.Ast" $ do
       "# A\n\n# A" `parses` [Heading 1 [("id", "a")] [Str "A"], Heading 1 [("id", "a-2")] [Str "A"]]
     it "keeps an id given in braces" $
       "### Intro {#start .lead}" `parses` [Heading 3 [("id", "start"), ("class", "lead")] [Str "Intro"]]
-    it "reads setext headings" $
-      "Title\n=====" `parses` [Heading 1 [("id", "title")] [Str "Title"]]
+    it "reads no heading underlined with - or =: three dashes or more are a rule, anything else the paragraph's text" $ do
+      "Xxx\n-" `parses` para [Str "Xxx", SoftBreak, Str "-"]
+      "Xxx\n--" `parses` para [Str "Xxx", SoftBreak, Str "--"]
+      "Xxx\n=" `parses` para [Str "Xxx", SoftBreak, Str "="]
+      "Xxx\n===" `parses` para [Str "Xxx", SoftBreak, Str "==="]
+      "Xxx\n---" `parses` [Para [Str "Xxx"], ThematicBreak]
+      "Xxx\n-----\nMore" `parses` [Para [Str "Xxx"], ThematicBreak, Para [Str "More"]]
+      "Xxx\n- item" `parses` [Para [Str "Xxx"], List BulletList [ListItem Nothing [Plain [Str "item"]]]]
+      "## Xxx\n---" `parses` [Heading 2 [("id", "xxx")] [Str "Xxx"], ThematicBreak]
+    it "reads no heading underlined inside a list item, a quotation or a box either" $ do
+      "- Xxx\n  -" `parses` [List BulletList [ListItem Nothing [Plain [Str "Xxx", SoftBreak, Str "-"]]]]
+      "- Xxx\n  ---" `parses` [List BulletList [ListItem Nothing [Plain [Str "Xxx"], ThematicBreak]]]
+      "> Xxx\n> ===" `parses` [BlockQuote (para [Str "Xxx", SoftBreak, Str "==="])]
+      "> Xxx\n> ---" `parses` [BlockQuote [Para [Str "Xxx"], ThematicBreak]]
+      "> [!NOTE]\n> Xxx\n> -" `parses` [Alert Note (titled Note Nothing) (para [Str "Xxx", SoftBreak, Str "-"])]
+      "> [!NOTE]\n> Xxx\n> ---" `parses` [Alert Note (titled Note Nothing) [Para [Str "Xxx"], ThematicBreak]]
+    it "lists the lines of - or = under a paragraph's line and the rules, for the export" $ do
+      let roles source = either (const []) (\(_, _, ls, _) -> [(l.lineAt, l.columnAt, l.role) | l <- ls, l.role `elem` [UnderlineText, Rule]]) (parseWithAllMarkers source)
+      roles "Xxx\n-\n\nYyy\n  ===\n=\n\nZzz\n---\n\n***\n" `shouldBe` [(2, 1, UnderlineText), (5, 3, UnderlineText), (6, 1, UnderlineText), (9, 1, Rule), (11, 1, Rule)]
+      roles "- Xxx\n  --\n\n> Yyy\n> ---\n" `shouldBe` [(2, 3, UnderlineText), (5, 3, Rule)]
+      -- A delimiter row of a table, a list's item and a line of code are
+      -- none of them.
+      roles "| a |\n| - |\n\n    Xxx\n    ===\n\nXxx\n- item\n" `shouldBe` []
+      -- Nor is a line inside a code span, a formula or a tag of HTML,
+      -- whose text pandoc reads as the wiki does.
+      roles "`a\n=\nb`\n\n$a\n-\nb$\n\n$$a\n==\nb$$\n\n<span title=\"a\n=\nb\">c</span>\n" `shouldBe` []
+      roles "$$\na\n=\nb\n$$\n" `shouldBe` []
+      roles "`a`\n=\n" `shouldBe` [(2, 1, UnderlineText)]
 
   describe "blocks" $ do
     it "reads a block quote" $

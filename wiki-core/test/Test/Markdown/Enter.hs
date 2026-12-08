@@ -196,8 +196,6 @@ spec = describe "Wiki.Core.Markdown.Enter" $ do
           , ("in inline code over two lines", "- `a\n  b‸c`")
           , ("in emphasis over two lines", "- *a\n  b‸c*")
           , ("between a tag of HTML on an earlier line and its end", "- <span class=\"x\">a\n  b‸c</span>")
-          , ("where the first half would end in a heading's underline", "- a\n  -‸b")
-          , ("where the first half would end in a heading's other underline", "- a\n  =‸b")
           , ("on a later line of an item longer than the limit", "- a\n  b‸c" <> T.replicate textLimit "c")
           , ("in a paragraph", "text‸more")
           , ("in a quotation", "> a‸b")

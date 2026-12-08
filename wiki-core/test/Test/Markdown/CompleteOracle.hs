@@ -87,8 +87,8 @@ spec = describe "Wiki.Core.Markdown.Complete, by the wiki's parser" $ do
       map slashOpens ["Some text /ta‸", "- an item /‸", "> a quotation /‸", "> [!NOTE]\n> Its text /‸", "[[!spoiler]]{s}(More)\nIts body /‸", "/‸", "Text\n\n/‸   ", "Text\n/‸"]
         `shouldBe` replicate 8 True
     it "opens nowhere else: text after the cursor, code, math, HTML, a link, emphasis, a heading, a table's cell, a box's title, a spoiler's description, a footnote, a word, an address, a construct the lines below close" $
-      map slashOpens ["*Some /‸\nmore*", "[see /‸\nmore](https://example.com)", "Title /‸\n===", "| a | b /‸\n| --- | --- |", "Some /‸ text", "Some `code /‸` here", "```\n/‸", "Text\n\n    /‸", "Math $a /‸$ here", "[see /‸ more](https://example.com)", "[a]( /‸)", "<span title=\"a /‸\">b</span>", "*Some /‸*", "# Title /‸", "| a | b |\n| --- | --- |\n| x /‸", "> [!NOTE] Its title /‸", "[[!spoiler]]{s}(See /‸", "[^n]: A note /‸", "and/‸", "https://example.com/pa‸", "Text /a‸b"]
-        `shouldBe` replicate 21 False
+      map slashOpens ["*Some /‸\nmore*", "[see /‸\nmore](https://example.com)", "| a | b /‸\n| --- | --- |", "Some /‸ text", "Some `code /‸` here", "```\n/‸", "Text\n\n    /‸", "Math $a /‸$ here", "[see /‸ more](https://example.com)", "[a]( /‸)", "<span title=\"a /‸\">b</span>", "*Some /‸*", "# Title /‸", "| a | b |\n| --- | --- |\n| x /‸", "> [!NOTE] Its title /‸", "[[!spoiler]]{s}(See /‸", "[^n]: A note /‸", "and/‸", "https://example.com/pa‸", "Text /a‸b"]
+        `shouldBe` replicate 20 False
     it "opens before a text longer than the bound, and not in a paragraph still open where the text read is cut" $ do
       let lines' = T.intercalate "\n" (replicate 60 "More words of a paragraph that goes on and on.")
       slashOpens ("Text /‸\n\n" <> lines') `shouldBe` True

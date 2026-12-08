@@ -199,9 +199,8 @@ changedSince before after = [r.key | r <- after.rows, Map.lookup r.key old /= Ju
 -- A changed row that holds an opener after its first one is split there.
 -- A changed row that no longer starts with an opener (its heading was
 -- deleted or demoted, or text was put before it) gives the text before its
--- first opener to the row above, which is then cut again too: the joined
--- text can make a new opener of a setext heading (@Text@ then @---@). The
--- first row keeps what comes before the first opener.
+-- first opener to the row above, which is then cut again too. The first
+-- row keeps what comes before the first opener.
 --
 -- Keys: a row that still starts where a row started keeps that row's key.
 -- A row whose start is gone gives its key to the first new row inside its
@@ -297,17 +296,12 @@ applyEdits edits source = go 0 edits
 -- move, and none moves before them: 'Nothing' then, and for an index out
 -- of range or a move to the same place.
 --
--- Line breaks are added where the rows would otherwise run together, as
--- 'Wiki.Core.Slides.moveSlide' adds them: one at the end of the last row
--- when a row comes after it, and, when an opener would not stay an opener
--- after the row now above it, a blank line before each row whose title is
--- a setext heading and that follows another row than before. So the text
--- is 'moveSlide''s wherever 'moveSlide' moves, but for one case: a
--- preamble that is not a slide (blank lines, a look, a pause) is not one
--- of 'moveSlide''s slides, and 'moveSlide' puts no blank line after it,
--- where a move of rows does. 'moveSlide' also refuses a move after which a
--- block left open would take in other slides; a row moves all the same,
--- and 'swallowed' says what the presentation does with it.
+-- A line break is added where the rows would otherwise run together, as
+-- 'Wiki.Core.Slides.moveSlide' adds it: at the end of the last row when a
+-- row comes after it. So the text is 'moveSlide''s wherever 'moveSlide'
+-- moves. 'moveSlide' refuses a move after which a block left open would
+-- take in other slides; a row moves all the same, and 'swallowed' says
+-- what the presentation does with it.
 moveRow :: Int -> Int -> Rows -> Maybe (Rows, [Edit])
 moveRow i j r
   | i == j || i < fixed || j < fixed || i >= count || j >= count = Nothing
@@ -319,9 +313,7 @@ moveRow i j r
 -- | Delete the row at an index, as one edit: its text and the separator
 -- after it, or, for the last row, its text alone, so that the row above
 -- becomes the last and ends with the line break that came before the
--- deleted row. A blank line is added before the next row when its opener
--- is a setext heading that would otherwise join the row above. The rows
--- that stay first ('fixedRows') are not deleted, nor is the only row:
+-- deleted row. The rows that stay first ('fixedRows') are not deleted, nor is the only row:
 -- 'Nothing' then, and for an index out of range.
 deleteRow :: Int -> Rows -> Maybe (Rows, [Edit])
 deleteRow i r
@@ -370,33 +362,19 @@ chunks r moved =
 
 -- | The rows of chunks put one after the other, each chunk but the last
 -- ending with a line break, and the edits that make the old text the new.
--- When an opener does not stay an opener after a chunk that was not above
--- it before, a blank line goes before each such chunk whose opener is a
--- setext heading, and the chunk above it does not end with a blank line
--- ('Wiki.Core.Slides.moveSlide''s rule).
 joinedRows :: Rows -> [(Int, RowKey, [Piece])] -> (Rows, [Edit])
 joinedRows r placed = (rowsFrom new (zip (map fst groups) starts), toEdits (T.length old) (concatMap snd groups))
   where
     old = assemble r
     nl = lineEndingOf old
-    plain = joined False placed
-    groups = if all holds (zip plain (drop 1 plain)) then map dropIndex plain else map dropIndex (joined True placed)
-    dropIndex (_, key, ps) = (key, ps)
+    groups = joined [(key, ps) | (_, key, ps) <- placed]
     texts = [piecesText old ps | (_, ps) <- groups]
     new = T.concat texts
     starts = scanl (+) 0 (map T.length (fromMaybe [] (initMay texts)))
-    -- Whether the opener of a chunk put after another than before stays an
-    -- opener.
-    holds ((k, _, ps), (k', _, ps'))
-      | k' == k + 1 = True
-      | otherwise = let above = piecesText old ps in T.length above `elem` openerStarts (above <> piecesText old ps')
-    joined apart = \case
-      (k, key, ps) : rest@((k', _, ps') : _) ->
-        let t = piecesText old ps
-            ended = if lineEnded t then [] else [Put nl]
-            endedText = t <> T.concat [x | Put x <- ended]
-            gap = [Put nl | apart && k' /= k + 1 && setext (piecesText old ps') && not (endsBlank endedText)]
-         in (k, key, ps <> ended <> gap) : joined apart rest
+    joined = \case
+      (key, ps) : rest@(_ : _) ->
+        let ended = if lineEnded (piecesText old ps) then [] else [Put nl]
+         in (key, ps <> ended) : joined rest
       rest -> rest
 
 -- | The text of some pieces of a new text.
@@ -532,7 +510,7 @@ leftOpenAt row = case parseDeckSpans probe of
 
 -- | The character each opener of a text starts at: the first character of
 -- the line of each heading of level one or two at the presentation's top
--- level ('Wiki.Core.Slides.deckLevel'), a setext heading's first line.
+-- level ('Wiki.Core.Slides.deckLevel').
 -- None when the text cannot be parsed.
 openerStarts :: Text -> [Int]
 openerStarts source = [s | (s, _, _) <- openers source]
@@ -606,12 +584,6 @@ endsBlank t = case reverse (editorLines t) of
 -- @\\n@.
 editorLines :: Text -> [Text]
 editorLines = T.splitOn "\n" . T.replace "\r" "\n" . T.replace "\r\n" "\n"
-
--- | Whether a row's text starts with a setext heading rather than an ATX
--- one (a hash after at most three spaces), as 'Wiki.Core.Slides.moveSlide'
--- tells them apart.
-setext :: Text -> Bool
-setext t = not ("#" `T.isPrefixOf` T.dropWhile (== ' ') (T.take 4 t))
 
 -- | The characters of a text from one offset up to another.
 slice :: Int -> Int -> Text -> Text

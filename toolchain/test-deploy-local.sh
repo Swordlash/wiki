@@ -4071,7 +4071,9 @@ fake_xelatex() {
 # it was called, fails with FAKE_TLMGR_FAIL, fails as tlmgr.pl does for an
 # installation of an earlier release with FAKE_TLMGR_OLDER, refuses as
 # tlmgr.pl's critical_updates_warning does while the file FAKE_TLMGR_STALE
-# names exists (update --self deletes it), adds each package it installs
+# names exists (update --self deletes it), exits 0 without installing with
+# FAKE_TLMGR_NOOP, waits five minutes first with FAKE_TLMGR_HANG (a mirror
+# that sends nothing), adds each package it installs
 # to the database, as the real one does, and makes the working xelatex
 # (one that fails, with FAKE_XELATEX_BROKEN) beside itself when it is asked for the package xetex, as the real one
 # installs XeTeX. So a deploy that looked for xelatex before running tlmgr
@@ -4115,6 +4117,8 @@ printf 'tlmgr %s\n' "$*" >>"$EVENTS"
 printf 'tlmgr ran with perl=%s\n' "$(command -v perl || printf none)" >>"$EVENTS"
 [ -z "${FAKE_TLMGR_FAIL:-}" ] || { printf 'tlmgr: package repository unreachable\n' >&2; exit 1; }
 [ -z "${FAKE_TLMGR_OLDER:-}" ] || { printf 'Local TeX Live (2026) is older than remote repository (2027).\n' >&2; exit 1; }
+[ -z "${FAKE_TLMGR_NOOP:-}" ] || { printf 'tlmgr install: package %s not present in repository.\n' "$*" >&2; exit 0; }
+[ -z "${FAKE_TLMGR_HANG:-}" ] || { printf 'tlmgr: downloading from a mirror that sends nothing\n'; sleep 300; }
 [ "${1:-}" != --repository ] || shift 2
 if [ "${1:-} ${2:-}" = 'update --self' ]; then
   rm -f "${FAKE_TLMGR_STALE:-/nonexistent}"
@@ -4594,6 +4598,30 @@ assert_contains "$out" "PDF exports: $texlive_root/2026/bin/x86_64-linux/xelatex
 # and the deploy says to install TeX Live anew.
 FAKE_TLMGR_OLDER=1 deploy --no-build >"$out" 2>&1 || fail 'the redeploy of an older TeX Live stopped'
 assert_contains "$out" "extsizes stays missing, so the PDFs whose LaTeX loads it fail (extsizes: Beamer PDFs at 8pt, at 9pt or small, and at 14pt); the other PDFs are made as before. This TeX Live is older than the mirror's release and cannot take new packages: delete $texlive_root/2026 and deploy again to install TeX Live anew"
+# tlmgr exits 0 without installing the package: the database read again
+# still lacks it, which is said.
+: >"$EVENTS"
+FAKE_TLMGR_NOOP=1 deploy --no-build >"$out" 2>&1 || fail 'the redeploy whose tlmgr installed nothing stopped'
+assert_contains "$EVENTS" 'tlmgr --repository https://ctan.example/systems/texlive/tlnet install extsizes'
+assert_lacks "$out" 'tlmgr install failed'
+assert_contains "$out" 'extsizes stays missing, so the PDFs whose LaTeX loads it fail'
+# tlmgr hangs on a mirror that sends nothing: stopped at the deadline
+# (WIKI_TLMGR_TIMEOUT seconds), said, and the deploy goes on.
+: >"$EVENTS"
+FAKE_TLMGR_HANG=1 WIKI_TLMGR_TIMEOUT=2 deploy --no-build >"$out" 2>&1 || fail 'the redeploy whose tlmgr hung stopped'
+assert_contains "$out" 'tlmgr install did not finish within 2 seconds and was stopped'
+assert_contains "$out" 'extsizes stays missing, so the PDFs whose LaTeX loads it fail'
+assert_contains "$out" "PDF exports: $texlive_root/2026/bin/x86_64-linux/xelatex works, the toolchain's TeX Live"
+# The list cannot be read: the completion is skipped, said, and the deploy
+# goes on with the TeX that works.
+mv "$case_dir/repo/toolchain/texlive-packages.txt" "$case_dir/texlive-packages.txt"
+: >"$EVENTS"
+deploy --no-build >"$out" 2>&1 || fail 'the redeploy without texlive-packages.txt stopped'
+mv "$case_dir/texlive-packages.txt" "$case_dir/repo/toolchain/texlive-packages.txt"
+assert_lacks "$EVENTS" 'tlmgr'
+assert_contains "$out" "could not read $case_dir/repo/toolchain/texlive-packages.txt"
+assert_contains "$out" "so the completion of the toolchain's TeX Live in $texlive_root/2026 with its packages was skipped"
+assert_contains "$out" "PDF exports: $texlive_root/2026/bin/x86_64-linux/xelatex works, the toolchain's TeX Live"
 # The mirror has a newer tlmgr, which refuses to install until it is
 # updated: tlmgr update --self from the same mirror, then the install again,
 # once.

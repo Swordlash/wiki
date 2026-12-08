@@ -79,7 +79,6 @@ module Wiki.App.View.Slides
   , Loaded (..)
   , fetch
   , shapeOf
-  , position
   , Command (..)
   , commandOf
 

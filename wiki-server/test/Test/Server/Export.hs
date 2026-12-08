@@ -1333,6 +1333,12 @@ pdfs backing = describe "PDFs, typeset by xelatex" $ do
     pid <- newPageOf Presentation r "Steps" stepsDeck
     pdf <- getUrl r (r.admin <> "/admin/" <> links.pages.export pid BeamerPdf) >>= (`exported` BeamerPdf)
     pdfPages pdf `shouldReturn` (1 + sum (map (\s -> s.steps) (either (panic . show) deckOf (parseMarkdown stepsDeck)).slides))
+    -- A deck at the class's smallest and largest sizes, which Beamer reads
+    -- from extsizes' size8.clo and size14.clo (toolchain/texlive-packages.txt).
+    for_ ["8pt", "14pt"] $ \points -> do
+      sized <- newPageOf Presentation r ("Sized " <> points) ("[[!style]]{size=" <> points <> "}\n\n## A {size=9pt}\n\nText.\n")
+      sizedPdf <- getUrl r (r.admin <> "/admin/" <> links.pages.export sized BeamerPdf) >>= (`exported` BeamerPdf)
+      BS.take 5 sizedPdf `shouldBe` "%PDF-"
     -- The headers say nothing a browser would act on but the download.
     lookup "X-Content-Type-Options" reply.headers `shouldBe` Just "nosniff"
 

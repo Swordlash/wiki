@@ -1333,14 +1333,22 @@ pdfs backing = describe "PDFs, typeset by xelatex" $ do
     pid <- newPageOf Presentation r "Steps" stepsDeck
     pdf <- getUrl r (r.admin <> "/admin/" <> links.pages.export pid BeamerPdf) >>= (`exported` BeamerPdf)
     pdfPages pdf `shouldReturn` (1 + sum (map (\s -> s.steps) (either (panic . show) deckOf (parseMarkdown stepsDeck)).slides))
-    -- A deck at the class's smallest and largest sizes, which Beamer reads
-    -- from extsizes' size8.clo and size14.clo (toolchain/texlive-packages.txt).
+    -- The headers say nothing a browser would act on but the download.
+    lookup "X-Content-Type-Options" reply.headers `shouldBe` Just "nosniff"
+
+  it "are made of a deck at the class's smallest and largest sizes where it has their size files" $ withDemoRunning backing identity $ \r -> do
+    tex <- texEngine
+    when (isNothing tex) (pendingWith "xelatex is not on this machine: the PDFs were not tested")
+    -- Beamer reads the sizes 8pt and 14pt from extsizes' size8.clo and
+    -- size14.clo (toolchain/texlive-packages.txt), which a TeX with Beamer
+    -- may lack.
+    missing <- filterM (fmap not . texHas) ["beamer.cls", "size8.clo", "size14.clo"]
+    unless (null missing) $
+      pendingWith ("xelatex is on this machine, but without " <> toS (T.intercalate ", " missing) <> " (TeX Live: beamer, extsizes; Debian: texlive-latex-recommended), so the decks in points were not tested")
     for_ ["8pt", "14pt"] $ \points -> do
       sized <- newPageOf Presentation r ("Sized " <> points) ("[[!style]]{size=" <> points <> "}\n\n## A {size=9pt}\n\nText.\n")
       sizedPdf <- getUrl r (r.admin <> "/admin/" <> links.pages.export sized BeamerPdf) >>= (`exported` BeamerPdf)
       BS.take 5 sizedPdf `shouldBe` "%PDF-"
-    -- The headers say nothing a browser would act on but the download.
-    lookup "X-Content-Type-Options" reply.headers `shouldBe` Just "nosniff"
 
 -- | What the server last found of its TeX engine, as the administration
 -- reads it on the admin listener; and a check of it there.

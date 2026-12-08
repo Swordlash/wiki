@@ -3,6 +3,7 @@ packages:
   wiki-plugin-budget
   wiki-plugin-calendar
   wiki-plugin-errors
+  wiki-plugin-assistant
   wiki-api
   wiki-plugin-api
   wiki-app
@@ -49,6 +50,8 @@ package wiki-plugin-budget
 package wiki-plugin-calendar
   optimization: False
 package wiki-plugin-errors
+  optimization: False
+package wiki-plugin-assistant
   optimization: False
 package wiki-api
   optimization: False

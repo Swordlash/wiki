@@ -11,6 +11,8 @@ package wiki-plugin-calendar
   optimization: True
 package wiki-plugin-errors
   optimization: True
+package wiki-plugin-assistant
+  optimization: True
 package wiki-api
   optimization: True
 package wiki-plugin-api

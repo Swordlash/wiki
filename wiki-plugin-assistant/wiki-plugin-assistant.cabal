@@ -1,0 +1,127 @@
+cabal-version:      3.0
+name:               wiki-plugin-assistant
+version:            0.1.0.0
+synopsis:           The writing assistant plugin: chats with the model providers about the page in the editor
+license:            MIT
+license-file:       LICENSE
+author:             Mateusz Goślinowski
+maintainer:         mateusz.goslinowski@gmail.com
+category:           Web
+build-type:         Simple
+
+-- haskell-halogen's examples' stanza: the warnings every package here is built
+-- with (cabal.project makes them errors) and the extensions its code assumes.
+common shared
+  default-language: GHC2021
+  ghc-options: -Wall -Wextra -Wcompat -Wno-partial-type-signatures -Wterm-variable-capture -Wredundant-constraints -Wunused-packages
+
+  default-extensions:
+      RankNTypes
+      GeneralizedNewtypeDeriving
+      MultiParamTypeClasses
+      FunctionalDependencies
+      FlexibleContexts
+      FlexibleInstances
+      UndecidableInstances
+      GADTs
+      DeriveFunctor
+      DerivingStrategies
+      NoImplicitPrelude
+      KindSignatures
+      DataKinds
+      OverloadedStrings
+      TypeOperators
+      LambdaCase
+      TypeFamilies
+      OverloadedRecordDot
+      RecordWildCards
+      NamedFieldPuns
+      DuplicateRecordFields
+      PartialTypeSignatures
+      DefaultSignatures
+      StandaloneKindSignatures
+      NoFieldSelectors
+      DerivingVia
+      CPP
+      StrictData
+      RequiredTypeArguments
+      ExplicitNamespaces
+
+-- The plugin "assistant" (WP5.143 of docs/PLAN.md): the writing assistant.
+-- Its agent puts a button per provider in the editor and opens the chat
+-- panel (Wiki.Plugin.Assistant.Agent, with the providers' icons in
+-- Wiki.Plugin.Assistant.Icons, and Wiki.Plugin.Assistant.Panel); its
+-- section of the settings (Wiki.Plugin.Assistant.Options) keeps the keys
+-- and the options; Wiki.Plugin.Assistant.Settings is the machine of the
+-- settings as a surface holds them; Wiki.Plugin.Assistant.Surface is the
+-- plugin itself. Of the repository's packages this depends on wiki-core and
+-- the plugins' interface (wiki-plugin-api, its main library, never
+-- wiki-plugin-api:host) alone; wiki-app's Test.PluginImports checks it.
+-- The settings, the prompts and the edits (Wiki.Core.Assistant*) stay in
+-- wiki-core: the interface and the host name them. The host's side stays
+-- in wiki-app: the calls to the providers and the scripted provider
+-- (Wiki.App.Assistant, jsbits/assistant.js), the legacy places of the keys
+-- and the move from them (Wiki.App.Assistant.*). The tests that mount the
+-- surfaces in the host (Test.SecretFieldDom) or use the host
+-- (Test.Assistant, Test.AssistantMove, Test.AssistantSettings) are in
+-- wiki-app-test.
+library
+  import:           shared
+  hs-source-dirs:   src
+  exposed-modules:
+      Wiki.Plugin.Assistant.Agent
+      Wiki.Plugin.Assistant.Icons
+      Wiki.Plugin.Assistant.Options
+      Wiki.Plugin.Assistant.Panel
+      Wiki.Plugin.Assistant.Settings
+      Wiki.Plugin.Assistant.Surface
+  build-depends:
+      aeson,
+      base,
+      containers,
+      protolude,
+      row-types,
+      text,
+      time,
+      unliftio-core,
+      haskell-halogen-core,
+      haskell-halogen-jsbits,
+      haskell-halogen-th,
+      wiki-core,
+      wiki-plugin-api
+
+  -- The surfaces are written as HTML through haskell-halogen-th's hh
+  -- quoter, as wiki-app's views are. Natively its plugin expands each
+  -- quote as the module is parsed, so that an error inside one is
+  -- reported at its line and column; a plugin cannot run in the
+  -- WebAssembly cross compiler, where the quoter itself does the same
+  -- work.
+  if !arch(wasm32)
+    build-depends: haskell-halogen-th-plugin
+    ghc-options:   -fplugin=Halogen.TH.Plugin
+
+-- The pure tests: the machine of the settings as a surface holds them,
+-- and the buttons the agent gives the editor. Runs natively, and under
+-- Node on wasm, as wiki-core-test does.
+test-suite wiki-plugin-assistant-test
+  import:           shared
+  type:             exitcode-stdio-1.0
+  hs-source-dirs:   test
+  main-is:          Test.hs
+
+  if !arch(wasm32)
+    ghc-options: -threaded -rtsopts "-with-rtsopts=-N"
+
+  other-modules:
+      Test.Buttons
+      Test.Cases
+      Test.Settings
+  build-depends:
+      QuickCheck,
+      aeson,
+      containers,
+      hspec >= 2,
+      protolude,
+      wiki-core,
+      wiki-plugin-api,
+      wiki-plugin-assistant

@@ -14,10 +14,10 @@
 --
 -- A plugin's code is in a package of its own, @wiki-plugin-\<name\>@
 -- (WP5.143 of docs/PLAN.md), whose modules are @Wiki.Plugin.\<Name\>@ and
--- the modules under it. The plugin whose surface has not moved there yet
--- (the assistant) is also in the application,
--- under @Wiki.App.Plugin.\<Name\>@. A plugin's module, in
--- either place, may import the interface ("Wiki.Plugin"), the
+-- the modules under it. No plugin is left in the application, but a
+-- module under @Wiki.App.Plugin.\<Name\>@ is still taken for a plugin's
+-- (see the last paragraph). A plugin's module, in either place, may
+-- import the interface ("Wiki.Plugin"), the
 -- capabilities made for its own plugin, its own plugin's modules,
 -- wiki-core (@Wiki.Core.*@) and packages that are not the wiki's; not
 -- @Wiki.Plugin.Internal.*@, another plugin, another plugin's
@@ -72,10 +72,14 @@
 --
 -- For a plugin package the compiler keeps @Wiki.Plugin.Internal.*@ out:
 -- the package does not list the host library, so GHC hides its modules.
--- The budget, the calendar and the errors are such packages whole, their
--- surfaces included. The scan of the imports is still needed for the
--- plugin inside wiki-app (the assistant), which shares wiki-app's
--- dependencies, until it moves to a package of its own.
+-- Every built-in plugin (the budget, the calendar, the errors and the
+-- assistant) is such a package whole, its surface included, so the
+-- packages and the compiler keep the boundary. The scan of wiki-app's
+-- imports remains as a guard against a plugin's module returning to
+-- wiki-app: a module under @Wiki.App.Plugin.\<Name\>@ (but the host's,
+-- 'hostModules') is held to the rule of a plugin's imports, and the rest
+-- of the application but the registry may not import it. The scan does
+-- not refuse such a module outright.
 module Test.PluginImports (spec) where
 
 import Data.ByteString qualified as BS
@@ -508,7 +512,7 @@ spec = describe "the plugins' imports" $ do
     -- The packages are read from cabal.project, so that the next one is
     -- checked too; the known ones guard against a reading that finds
     -- nothing.
-    packages `shouldSatisfy` (\ps -> all (`elem` ps) ["wiki-core", "wiki-plugin-api", "wiki-plugin-budget", "wiki-plugin-calendar", "wiki-plugin-errors", "wiki-api", "wiki-app", "wiki-server", "wiki-smoke"])
+    packages `shouldSatisfy` (\ps -> all (`elem` ps) ["wiki-core", "wiki-plugin-api", "wiki-plugin-budget", "wiki-plugin-calendar", "wiki-plugin-errors", "wiki-plugin-assistant", "wiki-api", "wiki-app", "wiki-server", "wiki-smoke"])
     for_ packages $ \package -> do
       description <- readPackage package
       (package, length (components description)) `shouldBe` (package, treeCount description)
@@ -525,7 +529,9 @@ spec = describe "the plugins' imports" $ do
     let modules = app <> concat packaged
     -- The scan reads the plugins and the interface themselves, not an
     -- empty directory.
-    let expected = ["Wiki.App.Plugin.Assistant", "Wiki.App.Plugin.Assistant.Agent", "Wiki.App.Plugin.Assistant.Icons", "Wiki.App.Plugin.Assistant.Options", "Wiki.App.Plugin.Assistant.Panel", "Wiki.App.Plugin.Host", "Wiki.App.Plugin.Registry", "Wiki.Plugin", "Wiki.Plugin.Capability.Assistant", "Wiki.Plugin.Internal.Assistant", "Wiki.Plugin.Internal.Link", "Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Budget.Amount", "Wiki.Plugin.Budget.Format", "Wiki.Plugin.Budget.Machine", "Wiki.Plugin.Budget.Sums", "Wiki.Plugin.Budget.Surface", "Wiki.Plugin.Calendar.Brief", "Wiki.Plugin.Calendar.Brief.Machine", "Wiki.Plugin.Calendar.Island", "Wiki.Plugin.Calendar.Options", "Wiki.Plugin.Calendar.Surface", "Wiki.Plugin.Errors.Surface"]
+    -- No plugin's module is in the application any more: of wiki-app's,
+    -- the host's are expected.
+    let expected = ["Wiki.App.Plugin.Host", "Wiki.App.Plugin.Registry", "Wiki.Plugin", "Wiki.Plugin.Capability.Assistant", "Wiki.Plugin.Internal.Assistant", "Wiki.Plugin.Internal.Link", "Wiki.Plugin.Internal.Ref", "Wiki.Plugin.Budget.Amount", "Wiki.Plugin.Budget.Format", "Wiki.Plugin.Budget.Machine", "Wiki.Plugin.Budget.Sums", "Wiki.Plugin.Budget.Surface", "Wiki.Plugin.Calendar.Brief", "Wiki.Plugin.Calendar.Brief.Machine", "Wiki.Plugin.Calendar.Island", "Wiki.Plugin.Calendar.Options", "Wiki.Plugin.Calendar.Surface", "Wiki.Plugin.Errors.Surface", "Wiki.Plugin.Assistant.Agent", "Wiki.Plugin.Assistant.Icons", "Wiki.Plugin.Assistant.Options", "Wiki.Plugin.Assistant.Panel", "Wiki.Plugin.Assistant.Settings", "Wiki.Plugin.Assistant.Surface"]
     sort [name | (name, _) <- modules, name `elem` expected] `shouldBe` sort expected
     filter misnamedModule (map fst modules) `shouldBe` []
     scanned <- for modules $ \(name, path) -> do

@@ -3,7 +3,7 @@
 -- the one place they change (decision 82 of docs/PLAN.md). The settings
 -- are in three places ("Wiki.Core.Assistant.Split"): the options, which
 -- the host gives the surface with its input; the keys, the plugin's
--- secrets, read with 'Wiki.App.Plugin.get'; and what was learnt from the
+-- secrets, read with 'Wiki.Plugin.get'; and what was learnt from the
 -- providers, the plugin's cache in this browser. 'settings' puts them
 -- together.
 --
@@ -44,7 +44,7 @@
 -- forgotten, and read again for the new reader. An answer to an ask made
 -- for another reader is dropped, and a write of the cache that waits is
 -- dropped with its reader.
-module Wiki.App.Plugin.Assistant.Settings
+module Wiki.Plugin.Assistant.Settings
   ( Model (..)
   , Reader
   , Event (..)
@@ -200,7 +200,7 @@ keyElsewhere m p = case (m.keys, settings m) of
   _ -> Nothing
 
 -- | What a surface says when the server refused to keep a change of the
--- options ('Wiki.App.Plugin.OptionsInput''s @refused@): the server's
+-- options ('Wiki.Plugin.OptionsInput''s @refused@): the server's
 -- sentence, after the surface's own words.
 notKept :: Text -> Text
 notKept why = "Your change was not kept: " <> why

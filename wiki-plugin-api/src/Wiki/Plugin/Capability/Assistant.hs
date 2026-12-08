@@ -1,5 +1,5 @@
 -- | The capabilities only the writing assistant uses
--- ("Wiki.App.Plugin.Assistant"): its chats with the model providers
+-- ("Wiki.Plugin.Assistant.Surface"): its chats with the model providers
 -- ('Models'), and the services that speak a provider's API which the
 -- wiki's administrator lists.
 --

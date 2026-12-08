@@ -24,12 +24,12 @@
 -- sealed in the user's vault, and the browser sends it only to its
 -- provider. The rest of the settings are the plugin's options, which the
 -- server keeps in the clear, and the model lists its cache in this
--- browser ("Wiki.App.Plugin.Assistant.Settings"). The page says so, and
+-- browser ("Wiki.Plugin.Assistant.Settings"). The page says so, and
 -- also that every request sends the wiki's Markdown reference, about how
 -- many tokens it is ('Wiki.Core.Assistant.aboutTokens' of its length), and
 -- that the providers cache it where they can.
 --
--- Each provider's key is the host's field ('Wiki.App.Plugin.secretField'),
+-- Each provider's key is the host's field ('Wiki.Plugin.secretField'),
 -- which unlocks the vault where it is locked here. A typed key is kept
 -- only once it works (WP5.59): the field's check ('checkFor') fetches the
 -- model list with the typed key, then makes the smallest possible request
@@ -93,7 +93,7 @@
 -- the rest of the page does. There the copy is shown, until the reader
 -- goes to another address (the address the view then opens at is not
 -- adopted) or a change of the secrets is announced.
-module Wiki.App.Plugin.Assistant.Options
+module Wiki.Plugin.Assistant.Options
   ( component
   )
 where
@@ -114,8 +114,6 @@ import Halogen.Subscription qualified as HS
 import Halogen.Sync qualified as Sync
 import Halogen.TH (hh)
 import Protolude hiding (State)
-import Wiki.App.Plugin.Assistant.Settings (ModelOwner (..), modelFor, modelOwner, ownerKey)
-import Wiki.App.Plugin.Assistant.Settings qualified as Settings
 import Wiki.Core.Assistant
   ( AssistantError (..)
   , ErrorKind (BadKey, Unreachable)
@@ -164,6 +162,8 @@ import Wiki.Core.Assistant.Reference (markdownReference)
 import Wiki.Core.Assistant.Split (keptValue, secretOf, serviceFor, serviceText)
 import Wiki.Core.Url (Url (..))
 import Wiki.Plugin (Capabilities (..), FieldInput (..), FieldOutput (..), FieldSlot, Local (..), OptionsInput (..), OptionsOutput (..), SecretField (..), Secrets (..), Unavailable (Failed), attr, keepFieldText, secretField)
+import Wiki.Plugin.Assistant.Settings (ModelOwner (..), modelFor, modelOwner, ownerKey)
+import Wiki.Plugin.Assistant.Settings qualified as Settings
 import Wiki.Plugin.Capability.Assistant
   ( AssistantApi (..)
   , AssistantCapabilities (..)
@@ -171,7 +171,7 @@ import Wiki.Plugin.Capability.Assistant
   , Models (..)
   )
 
--- | What the settings page gives the view ('Wiki.App.Plugin.OptionsInput').
+-- | What the settings page gives the view ('Wiki.Plugin.OptionsInput').
 type Input m = OptionsInput m
 
 type Slots = ("secret" .== H.Slot (Const Void) FieldOutput FieldSlot)
@@ -189,7 +189,7 @@ data State m = State
   { input :: Input m
   , machine :: Machine.Machine () Settings.Event Settings.Model
   -- ^ The user's assistant settings, as read and changed
-  -- ("Wiki.App.Plugin.Assistant.Settings").
+  -- ("Wiki.Plugin.Assistant.Settings").
   , secure :: Bool
   , scripted :: Bool
   , typedModels :: Map ModelOwner Text
@@ -749,7 +749,7 @@ component =
               Nothing -> tell (CheckPassed p model) $> Right (keptValue (serviceFor p s) asked.key)
 
 -- | The service a key's check tries it against, as a key's field binds
--- the check to it ('Wiki.App.Plugin.FieldInput'): the provider, and the
+-- the check to it ('Wiki.Plugin.FieldInput'): the provider, and the
 -- address chosen, the provider's own included
 -- ('Wiki.Core.Assistant.Split.serviceFor'). A key checked against one
 -- service is then never kept for another, if the options change while the

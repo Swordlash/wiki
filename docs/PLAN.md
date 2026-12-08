@@ -3392,6 +3392,24 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   kept copy (a read made to confirm a write, a read of a version a
   list named), and whether the backend says so in the request or
   reads the header.
+- **WP5.148 No setext headings (the owner, 2026-12-08: "Xxx, pod
+  spodem `-`: markdown interpretuje Xxx jako tytuł ... zawsze przez
+  chwilę mi miga jak robię listę"; "umówiliśmy się tylko na ##").** A
+  line of text with a line of `-` or `=` under it is a heading in
+  CommonMark, and one `-` is enough, so a list started under a
+  paragraph is a heading until its space is typed; in a presentation
+  that heading opens a slide for a moment. The wiki reads headings
+  written with `#` only. A line of `-` or `=` under a paragraph is
+  what CommonMark makes of it without the setext rule: three or more
+  `-` are a rule, anything else is the paragraph's text. Everywhere a
+  page is read: the page, the preview, the slides and their rows, the
+  contents, search, sections and folds, the feed, and the exports,
+  where pandoc must not read a setext heading either. The code that
+  treats a setext heading apart (a slide's opener, a row's move before
+  a title underlined with `---`) goes. Existing pages that underline a
+  heading lose that heading; the changelog says how to write it
+  (`## Title`). Not in this package: a mark in the editor for an
+  underline that used to make a heading, unless it is free.
 - **WP5.147, third step: a deck's sizes of text in points (the second,
   a size for one slide or a box on it, is merged; the
   owner, 2026-12-02: "dobrze by było granularne").** The first step is

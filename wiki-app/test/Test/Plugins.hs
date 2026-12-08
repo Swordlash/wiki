@@ -1,9 +1,8 @@
 -- | The registry of plugins ("Wiki.App.Plugin.Registry"): what the
 -- plugins that are on contribute, among them the problems of the plugin
 -- "errors" while it is on (the plugin's own checks are in
--- wiki-plugin-errors' "Test.Errors"); and the writing assistant's buttons
--- ("Wiki.App.Plugin.Assistant.Agent"), as the editor drew them before the
--- plugins.
+-- wiki-plugin-errors' "Test.Errors"). The writing assistant's buttons are
+-- checked in wiki-plugin-assistant's "Test.Buttons".
 module Test.Plugins (spec) where
 
 import Data.Map.Strict qualified as Map
@@ -14,17 +13,15 @@ import Halogen.VDom.DOM.Monad (runMemDOM)
 import Protolude
 import Test.Hspec
 import Wiki.Api.Plugins (PluginChoice (..), PluginState (..), Plugins (..), noPlugins)
-import Wiki.App.Plugin.Assistant.Agent (buttonsOf)
 import Wiki.App.Plugin.Registry (Contributed (..), builtinIds, contributed, isOn, manifests, onAmong, optionsOf, plugins)
 import Wiki.App.Route (Route (..), route)
-import Wiki.Core.Assistant (Provider (..), Settings, chooseProvider, defaultSettings, serviceName, settingsOf, withBaseUrl, withKey, withReached)
 import Wiki.Core.Id (PageId (..), SpaceId (..))
 import Wiki.Core.Markdown.Problems (Checked (..), IslandPlace (..), Problem (..), ProblemKind (..), Severity (..), checkText)
 import Wiki.Core.Markdown.Render (IslandKey (..))
 import Wiki.Core.Page (PageSummary (..))
 import Wiki.Core.PageKind (PageKind (..), budgetKind, calendarKind, knownKinds)
 import Wiki.Core.Slug (mkSlug)
-import Wiki.Plugin (AgentButton (..), Child (..), Diagnostics (..), Drawn (..), Face (..), KindView (..), Manifest (..), PageText, Plugin (..), PluginId (..), builtin)
+import Wiki.Plugin (Child (..), Diagnostics (..), Drawn (..), KindView (..), Manifest (..), PageText, Plugin (..), PluginId (..), builtin)
 import Wiki.Plugin.Calendar.Island (Marked (..))
 import Wiki.Plugin.Calendar.Surface (marked)
 import Wiki.Plugin.Internal.Link (linkTo)
@@ -172,33 +169,3 @@ spec = describe "plugins" $ do
         `shouldBe` [ (fromGregorian 2026 11 27, Router.href router (place 0), "Friday, 27 November 2026")
                    , (fromGregorian 2026 11 25, Router.href router (place 2), "Wednesday, 25 November 2026")
                    ]
-
-  describe "the writing assistant's buttons" $ do
-    let neutral = AgentButton {key = "assistant", label = "Assistant", title = "Assistant", ariaLabel = "Assistant", selected = True, unreachable = False, face = ChatGlyph}
-        claude = withKey Anthropic (Just "a-key") defaultSettings
-        shown :: Settings -> [(Text, Text, Text, Bool, Bool)]
-        shown s = [(b.key, b.title, b.ariaLabel, b.selected, b.unreachable) | b <- buttonsOf False (Just (Right s))]
-    it "are none before the settings are read" $
-      buttonsOf False Nothing `shouldBe` []
-    it "are one button, \"Assistant\", without settings or without a key" $ do
-      buttonsOf False (Just (Left "Sign in to use the assistant.")) `shouldBe` [neutral]
-      buttonsOf False (Just (Right defaultSettings)) `shouldBe` [neutral]
-    it "are one per provider with a key, the provider in use selected" $ do
-      shown claude `shouldBe` [("anthropic", "Chat with Claude", "Chat with Claude", True, False)]
-      let both = withKey OpenAI (Just "o-key") claude
-      shown both `shouldBe` [("anthropic", "Chat with Claude", "Chat with Claude", True, False), ("openai", "Chat with ChatGPT", "Chat with ChatGPT", False, False)]
-      shown (chooseProvider OpenAI both) `shouldBe` [("anthropic", "Chat with Claude", "Chat with Claude", False, False), ("openai", "Chat with ChatGPT", "Chat with ChatGPT", True, False)]
-    it "say why a provider that could not be reached is dimmed" $ do
-      let blocked = withReached Anthropic False claude
-          cannot = "Cannot reach " <> serviceName Anthropic (settingsOf Anthropic blocked) <> " from this network"
-      shown blocked `shouldBe` [("anthropic", cannot, "Chat with Claude (" <> cannot <> ")", True, True)]
-    it "show each provider's face" $ do
-      [b.face | b <- buttonsOf False (Just (Right claude))] `shouldSatisfy` \case
-        [Logo _ (Just _)] -> True
-        _ -> False
-      [b.face | b <- buttonsOf False (Just (Right (withKey OpenAI (Just "o-key") defaultSettings)))] `shouldSatisfy` \case
-        [Logo _ Nothing] -> True
-        _ -> False
-      let gateway = withBaseUrl OpenAI "http://localhost:1234/v1" defaultSettings
-      [(b.key, b.label, b.face) | b <- buttonsOf False (Just (Right gateway))] `shouldBe` [("openai", "Chat through " <> serviceName OpenAI (settingsOf OpenAI gateway), ChatGlyph)]
-      [(b.key, b.label, b.face) | b <- buttonsOf True (Just (Right defaultSettings))] `shouldBe` [("scripted", "Chat with the scripted provider", Letter "S")]

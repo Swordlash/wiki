@@ -109,12 +109,6 @@ library
       Wiki.App.Islands
       Wiki.App.Islands.Monad
       Wiki.App.Live
-      Wiki.App.Plugin.Assistant
-      Wiki.App.Plugin.Assistant.Agent
-      Wiki.App.Plugin.Assistant.Icons
-      Wiki.App.Plugin.Assistant.Options
-      Wiki.App.Plugin.Assistant.Panel
-      Wiki.App.Plugin.Assistant.Settings
       Wiki.App.Plugin.External
       Wiki.App.Plugin.External.Frame
       Wiki.App.Plugin.External.Frames
@@ -263,6 +257,7 @@ library
       wiki-core,
       wiki-plugin-api,
       wiki-plugin-api:host,
+      wiki-plugin-assistant,
       wiki-plugin-budget,
       wiki-plugin-calendar,
       wiki-plugin-errors
@@ -487,6 +482,7 @@ test-suite wiki-app-test
         wiki-core,
         wiki-plugin-api,
         wiki-plugin-api:host,
+        wiki-plugin-assistant,
         wiki-plugin-budget,
         wiki-plugin-calendar
 

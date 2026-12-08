@@ -2,7 +2,7 @@
 -- ("Wiki.Plugin"), which the editor mounts for its whole life.
 --
 -- The agent holds the user's assistant settings for the editor
--- ("Wiki.App.Plugin.Assistant.Settings"): its options, as the host gives
+-- ("Wiki.Plugin.Assistant.Settings"): its options, as the host gives
 -- them; its keys, the plugin's secrets, read when the editor opens and
 -- again each time the secrets change; and what this browser learnt from
 -- the providers. Once they are read, it asks each provider with a key for
@@ -21,10 +21,10 @@
 -- user's vault is locked in this browser, the keys cannot be read: the
 -- panel says to unlock it. A provider's button opens the panel with that
 -- provider, or closes it if it is open with that provider. The panel
--- ("Wiki.App.Plugin.Assistant.Panel") is mounted the first time a button
+-- ("Wiki.Plugin.Assistant.Panel") is mounted the first time a button
 -- opens it, and kept with its conversation while the editor shows the
 -- page.
-module Wiki.App.Plugin.Assistant.Agent
+module Wiki.Plugin.Assistant.Agent
   ( component
   , buttonsOf
   , shownSettings
@@ -40,9 +40,6 @@ import Halogen.HTML qualified as HH
 import Halogen.Machine qualified as Machine
 import Halogen.Sync qualified as Sync
 import Protolude hiding (State)
-import Wiki.App.Plugin.Assistant.Icons (claudeColour, claudePath, openAiPath)
-import Wiki.App.Plugin.Assistant.Panel qualified as Panel
-import Wiki.App.Plugin.Assistant.Settings qualified as Settings
 import Wiki.Core.Assistant
   ( Provider (..)
   , ProviderSettings (..)
@@ -58,6 +55,9 @@ import Wiki.Core.Assistant
   , withReached
   )
 import Wiki.Plugin (AgentButton (..), AgentInput (..), AgentOutput (..), AgentQuery (..), Capabilities (..), Editing (..), Face (..), Local (..), SecretField (..), Secrets (..), Unavailable (..))
+import Wiki.Plugin.Assistant.Icons (claudeColour, claudePath, openAiPath)
+import Wiki.Plugin.Assistant.Panel qualified as Panel
+import Wiki.Plugin.Assistant.Settings qualified as Settings
 import Wiki.Plugin.Capability.Assistant qualified as Capability (AssistantCapabilities (..), Models (..))
 
 type Slots = ("panel" .== H.Slot Panel.Query Panel.Output ())
@@ -66,7 +66,7 @@ data State m = State
   { input :: AgentInput m
   , machine :: Machine.Machine () Settings.Event Settings.Model
   -- ^ The user's assistant settings, as read and changed
-  -- ("Wiki.App.Plugin.Assistant.Settings").
+  -- ("Wiki.Plugin.Assistant.Settings").
   , scripted :: Bool
   -- ^ Whether a test installed the scripted provider, which gets a button
   -- of its own.

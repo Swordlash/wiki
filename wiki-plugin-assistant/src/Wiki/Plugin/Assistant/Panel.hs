@@ -4,8 +4,8 @@
 -- | The assistant panel: the writing assistant's panel in the editor
 -- (WP4.19 of docs/PLAN.md), a chat with a model that edits the page, as
 -- in code editors. It is the assistant plugin's surface
--- ("Wiki.App.Plugin.Assistant"), mounted by the plugin's agent
--- ("Wiki.App.Plugin.Assistant.Agent") the first time the editor opens it.
+-- ("Wiki.Plugin.Assistant.Surface"), mounted by the plugin's agent
+-- ("Wiki.Plugin.Assistant.Agent") the first time the editor opens it.
 --
 -- The panel shows, under its header, the assistant's mode, Ask or Agent,
 -- and the provider's model and effort; then a list of messages, the
@@ -93,7 +93,7 @@
 -- unreachable, with "Try again" ('Retry'). A message that gets a response
 -- marks the provider as reachable again, and one that gets none marks it
 -- as unreachable ('Reached').
-module Wiki.App.Plugin.Assistant.Panel
+module Wiki.Plugin.Assistant.Panel
   ( Input (..)
   , Query (..)
   , Output (..)
@@ -121,7 +121,6 @@ import Halogen.TH (hh)
 import Protolude hiding (State)
 import Web.Event.Event (Event, EventType (..))
 import Web.UIEvent.KeyboardEvent (KeyboardEvent (..))
-import Wiki.App.Plugin.Assistant.Settings (ModelOwner, modelFor, modelOwner, ownerKey)
 import Wiki.Core.Assistant
   ( AssistantError (kind)
   , ErrorKind (BadKey, Unreachable)
@@ -182,6 +181,7 @@ import Wiki.Core.Assistant.Prompt
   )
 import Wiki.Core.Assistant.Prompt qualified as Prompt
 import Wiki.Plugin (Document (..), Link, LinkClick, attr, focusElement, followLink, keepFieldText, linkProps)
+import Wiki.Plugin.Assistant.Settings (ModelOwner, modelFor, modelOwner, ownerKey)
 import Wiki.Plugin.Capability.Assistant (Heard (..), Models (..), Opening (..), Talk)
 
 -- The time of day as the browser's language writes a short time: the one
@@ -200,7 +200,7 @@ data Input m = Input
   , keyElsewhere :: Provider -> Maybe Text
   -- ^ What to say of a provider whose key was kept for another address
   -- than the one the settings name, and which the settings therefore hold
-  -- no key for ("Wiki.App.Plugin.Assistant.Settings"'s @keyElsewhere@).
+  -- no key for ("Wiki.Plugin.Assistant.Settings"'s @keyElsewhere@).
   , problem :: Maybe Text
   -- ^ Why storing a change of the settings failed, if it did.
   , checking :: Set Provider

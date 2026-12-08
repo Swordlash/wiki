@@ -832,8 +832,8 @@ jobs:
 
   # The page, built and tested on the runner plan picked (see the top): the
   # wasm test suites, wiki-core's, wiki-plugin-budget's, wiki-plugin-calendar's,
-  # wiki-plugin-errors' and wiki-api's under Node and the browser suite in
-  # Chromium. Its steps are shared with smoke, wasm-warm and smoke-throttled below (the anchor wasm-steps); the steps
+  # wiki-plugin-errors', wiki-plugin-assistant's and wiki-api's under Node and
+  # the browser suite in Chromium. Its steps are shared with smoke, wasm-warm and smoke-throttled below (the anchor wasm-steps); the steps
   # that test the page, or keep it, run only here (github.job is wasm), but
   # for the smoke suites, which run in the smoke job, and smoke-throttled's
   # own.
@@ -1136,8 +1136,8 @@ jobs:
     # run's summary (toolchain/ci-suite-time.sh, through the suites'
     # wrapper toolchain/wasm-test-wrapper.sh). wiki-core-test,
     # wiki-plugin-budget-test, wiki-plugin-calendar-test,
-    # wiki-plugin-errors-test and wiki-api-test run under Node beside the
-    # browser suite's two shards.
+    # wiki-plugin-errors-test, wiki-plugin-assistant-test and wiki-api-test
+    # run under Node beside the browser suite's two shards.
     - name: Test
       if: github.job == 'wasm'
       env:

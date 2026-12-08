@@ -11,7 +11,8 @@ with persistence behind a backend interface the browser application is written a
 plan of work, with the decisions taken and the work packages, is `docs/PLAN.md`; read it
 before anything else. The repository layout, once it exists, is the one the plan describes:
 `wiki-core` (domain, Markdown rendering, permission rules), `wiki-plugin-<name>` (a
-plugin's code: `wiki-plugin-budget`, `wiki-plugin-calendar`, `wiki-plugin-errors`), `wiki-api` (shared request and response types),
+plugin's code: `wiki-plugin-budget`, `wiki-plugin-calendar`, `wiki-plugin-errors`,
+`wiki-plugin-assistant`), `wiki-api` (shared request and response types),
 `wiki-plugin-api` (the plugins' interface), `wiki-app` (the Halogen application),
 `wiki-server` (servant, SQLite), `web/` (page, bundle script, CSS) and `toolchain/` (build
 and test scripts).

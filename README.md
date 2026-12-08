@@ -602,9 +602,10 @@ It is [these nine slides](https://swordlash.github.io/wiki/s/docs/p/markdown-gui
   what changed in it since, so that the conversation, which goes whole with
   each message, holds one copy and Anthropic's cache covers all of it. Over `wiki-server`, the keys follow you
   to your other devices, unlocked by a passkey ([below](#keys-across-devices)).
-- **Plugins**: the writing assistant and the marking of formulas and
-  diagrams that cannot be drawn ("Errors of formulas and diagrams") are the
-  wiki's two built-in plugins, both on unless turned off. **Settings**,
+- **Plugins**: the writing assistant, the marking of formulas and diagrams
+  that cannot be drawn ("Errors of formulas and diagrams"), the calendar
+  and the budgets are the wiki's four built-in plugins, all on unless
+  turned off. **Settings**,
   **Plugins** lists them, each with a switch: turned off, the assistant's
   buttons and panel leave the editor, and the errors of formulas, Mermaid
   diagrams and TikZ pictures are no longer marked or counted in the text
@@ -4109,7 +4110,7 @@ They were set from the hosted runs of 2026-11-14, about one and a half times the
 longest time seen, and they warn only: the script's one switch, `budgets_fail`,
 makes a suite over its budget fail its job, and turning it on is the owner's to
 say. On the owner's machine the times are reported only. `wiki-core-test` runs a quarter of its
-properties' cases on wasm (`wiki-core/test/Test/Cases.hs`, and `wiki-plugin-budget-test`, `wiki-plugin-calendar-test` and `wiki-plugin-errors-test` their copies): the native jobs search
+properties' cases on wasm (`wiki-core/test/Test/Cases.hs`, and `wiki-plugin-budget-test`, `wiki-plugin-calendar-test`, `wiki-plugin-errors-test` and `wiki-plugin-assistant-test` their copies): the native jobs search
 the inputs at the full count, and the wasm run checks that the wasm build agrees.
 
 `native` runs as four jobs side by side. `unit`, `sqlite` and `postgres` run the
@@ -4436,6 +4437,7 @@ To run CI on a machine of your own (x86_64 Linux, Debian or Ubuntu):
 | [wiki-plugin-budget/](wiki-plugin-budget/) | `wiki-plugin-budget` | The plugin "budget": a budget's written format, its amounts and sums, the machine of a sheet's reads and writes, and the sheet's surface (`Wiki.Plugin.Budget.Surface`), over `wiki-core` and `wiki-plugin-api` alone. `wiki-plugin-budget-test` runs natively and on wasm, `wiki-plugin-budget-machine-test` (the machine's properties) natively; the surface's tests on the in-memory DOM, which need the host, are in `wiki-app-test`. |
 | [wiki-plugin-calendar/](wiki-plugin-calendar/) | `wiki-plugin-calendar` | The plugin "calendar": a calendar's page, its month (`Wiki.Plugin.Calendar.Island`, which forwards to the page's islands; FullCalendar's bundle stays in `web/`) and its list of days, the start page's "Today", the reader's calendars in the settings, the options they are kept in, and the machines of the three, over `wiki-core` and `wiki-plugin-api` alone. `wiki-plugin-calendar-test` runs natively and on wasm, `wiki-plugin-calendar-machine-test` (the machines' properties) natively; the surfaces' tests on the in-memory DOM, which need the host, are in `wiki-app-test`. |
 | [wiki-plugin-errors/](wiki-plugin-errors/) | `wiki-plugin-errors` | The plugin "errors": the formulas, Mermaid diagrams and TikZ pictures that cannot be drawn, made problems on their lines of the editor's text with the library's message (`Wiki.Plugin.Errors.Surface`), over `wiki-core` and `wiki-plugin-api` alone. `wiki-plugin-errors-test` runs natively and on wasm; the check that the editor gets the problems through the registry is in `wiki-app-test`. |
+| [wiki-plugin-assistant/](wiki-plugin-assistant/) | `wiki-plugin-assistant` | The plugin "assistant", the writing assistant: its buttons in the editor and its chat panel (`Wiki.Plugin.Assistant.Agent`, `.Panel`), its section of the settings with the keys and the options (`Wiki.Plugin.Assistant.Options`), and the machine of its settings (`Wiki.Plugin.Assistant.Settings`), over `wiki-core` and `wiki-plugin-api` alone. The calls to the providers, the scripted provider and the keys' legacy places stay in `wiki-app` (`Wiki.App.Assistant*`). `wiki-plugin-assistant-test` runs natively and on wasm; the surfaces' tests on the in-memory DOM, which need the host, are in `wiki-app-test`. |
 | [wiki-app/](wiki-app/) | `wiki-app` | The Halogen application: `wiki-app` (the wasm program) and `wiki-app-prerender` (native: writes the page with the application already rendered into it). |
 | [wiki-server/](wiki-server/) | `wiki-server` | The server, native only: servant over PostgreSQL or SQLite (Beam), rendering each page per request, with pandoc for the exports. |
 | [wiki-smoke/](wiki-smoke/) | `wiki-smoke` | The smoke suites in Haskell, native only: the built page driven in headless Chromium through haskell-halogen-playwright, which waits on the page's program. `wiki-smoke-screenshots` takes the README's screenshots; `wiki-smoke-waits` checks that the waits hold on the wiki; `wiki-smoke-demo` is the demo's smoke test, `wiki-smoke-passkeys` the vault's passkeys and the assistant's keys in it, with real passkeys against a real wiki-server, and `wiki-smoke-server` the server's smoke test, with the encrypted spaces' walk and their canary (`npm run smoke-test` runs the three), the demo's and the server's also run weekly with the processor four times slower. |

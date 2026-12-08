@@ -4,8 +4,8 @@
 -- the pages of a kind the plugin brings. A plugin cannot import this
 -- module, so it cannot make a reference to a page it was not handed, and
 -- read that page. The module is in the host's library,
--- wiki-plugin-api:host, which a plugin package does not list; for the
--- plugins still inside wiki-app, "Test.PluginImports" refuses the import.
+-- wiki-plugin-api:host, which a plugin package does not list
+-- ("Test.PluginImports").
 module Wiki.Plugin.Internal.Ref
   ( PageRef (..)
   )

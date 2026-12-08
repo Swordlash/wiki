@@ -225,7 +225,7 @@
 -- = The writing assistant
 --
 -- The writing assistant is a plugin's agent ("Wiki.Plugin",
--- "Wiki.App.Plugin.Assistant.Agent"; WP4.19 and WP5.84 of docs/PLAN.md),
+-- "Wiki.Plugin.Assistant.Agent"; WP4.19 and WP5.84 of docs/PLAN.md),
 -- which the editor mounts for its whole life when the plugin is on. The
 -- agent's buttons, round bubbles floating at the top right of the text
 -- (Claude's and ChatGPT's, each growing into a pill with its label on
@@ -1693,7 +1693,7 @@ component =
           | otherwise = Just (EmojiFocus (i + by))
 
     -- The agent's buttons, as the agent gives them (for the writing
-    -- assistant, its providers': "Wiki.App.Plugin.Assistant.Agent"); none
+    -- assistant, its providers': "Wiki.Plugin.Assistant.Agent"); none
     -- before the agent has read what it needs, and in a prerendered page.
     -- They are the text's first children, a row of zero height that the
     -- stylesheet keeps under the toolbar, with the bubbles hanging from it

@@ -54,8 +54,6 @@ import Wiki.App.Assistant (MonadAssistant (..), Opening (..))
 import Wiki.App.Assistant.Sync (MonadVault)
 import Wiki.App.Backend (anonymousIn)
 import Wiki.App.Backend qualified as B
-import Wiki.App.Plugin.Assistant.Agent qualified as AssistantAgent
-import Wiki.App.Plugin.Assistant.Options qualified as AssistantOptions
 import Wiki.App.Plugin.Host (capabilities)
 import Wiki.App.Plugin.Host.Secrets (putSecret, refreshSecrets, removeSecret)
 import Wiki.App.Plugin.Registry (assistantId, manifests, optionsFor, refusalFor)
@@ -71,6 +69,8 @@ import Wiki.Core.User (Login (..), User (..))
 import Wiki.Core.Vault (Item (..), ItemName (..), itemOf)
 import Wiki.Core.Vault.Plugin (decodeSecrets, pluginSealingData)
 import Wiki.Plugin (AgentInput (..), AgentQuery (..), Capabilities (..), Editing (..), Manifest (..), Options (..), OptionsInput (..), OptionsOutput (..), Plugin (..), SecretName (..), Secrets (..))
+import Wiki.Plugin.Assistant.Agent qualified as AssistantAgent
+import Wiki.Plugin.Assistant.Options qualified as AssistantOptions
 
 spec :: Spec
 spec = describe "Wiki.App.View.SecretField" $ do

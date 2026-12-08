@@ -81,6 +81,13 @@ budget_of() {
     # 2 s on 16 cores. The same budget as wiki-api-test's, whose suite is
     # as small, until the hosted runs give a measure.
     wiki-plugin-errors-test) echo 10 ;;
+    # wiki-plugin-assistant-test on wasm, under Node (WP5.143): the machine
+    # of the assistant's settings and its buttons, which were in
+    # wiki-app-test (native only) until then. Set on 2026-12-08 from one
+    # local run, not a hosted one: under one second on 16 cores. The same
+    # budget as wiki-api-test's, whose suite is as small, until the hosted
+    # runs give a measure.
+    wiki-plugin-assistant-test) echo 10 ;;
     # The browser suite, its two shards side by side: 277, 344, 363, 402
     # and 426 s in those runs. 1.5 x 426 = 639.
     wiki-app-browser-test) echo 650 ;;

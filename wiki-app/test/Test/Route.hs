@@ -60,6 +60,8 @@ genRoute =
         <*> oneof [pure Nothing, Just <$> elements [demoTime, addUTCTime 0.000123456789 demoTime, addUTCTime 86399.5 demoTime]]
         <*> elements [AgainstPrevious, AgainstCurrent]
     , PageSlides <$> genPath <*> genPagePath <*> oneof [pure 1, chooseInt (-3, 40)] <*> oneof [pure 1, chooseInt (-3, 9)]
+    , SpeakerNotes <$> genPath <*> genPagePath
+    , pure HomeSpeakerNotes
     , SpacePages <$> genPath
     , Posts <$> genPath <*> chooseInt (-3, 40)
     , Invite . InvitationToken <$> elements ["c2VjcmV0", "a-b_C9", "x"]
@@ -181,6 +183,15 @@ spec = describe "Wiki.App.Route" $ do
       -- the deck, or the slide, is the view's to bring back into it.
       parse route "/s/a/p/b/slides/?slide=last&step=next" `shouldBe` Right (PageSlides (slugs ["a"]) (slugs ["b"]) 1 1)
       parse route "/s/a/p/b/slides/?slide=99&step=99" `shouldBe` Right (PageSlides (slugs ["a"]) (slugs ["b"]) 99 99)
+      -- The speaker's notes are the slides' address with @notes@ (WP5.150):
+      -- read before the slides, which would read the address without it.
+      print route (SpeakerNotes (slugs ["docs"]) (slugs ["presentations"])) `shouldBe` "/s/docs/p/presentations/slides/?notes"
+      parse route "/s/docs/p/presentations/slides/?notes" `shouldBe` Right (SpeakerNotes (slugs ["docs"]) (slugs ["presentations"]))
+      parse route "/s/docs/p/presentations/slides?notes&slide=3" `shouldBe` Right (SpeakerNotes (slugs ["docs"]) (slugs ["presentations"]))
+      print route (SpeakerNotes (slugs ["docs"]) []) `shouldBe` "/s/docs/slides/?notes"
+      print route HomeSpeakerNotes `shouldBe` "/slides/?notes"
+      parse route "/slides/?notes" `shouldBe` Right HomeSpeakerNotes
+      parse route "/slides/?slide=2" `shouldBe` Right (HomeSlides 2 1)
       print route (Invite (InvitationToken "c2VjcmV0-_x")) `shouldBe` "/invite/c2VjcmV0-_x/"
       parse route "/invite/c2VjcmV0" `shouldBe` Right (Invite (InvitationToken "c2VjcmV0"))
       print route (ResetPassword (ResetToken "c2VjcmV0-_x")) `shouldBe` "/reset-password/c2VjcmV0-_x/"

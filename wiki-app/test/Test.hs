@@ -65,6 +65,7 @@ import Test.SecretFieldDom qualified as SecretFieldDom
 import Test.Server qualified as Server
 import Test.SettingsDom qualified as SettingsDom
 import Test.Shell qualified as Shell
+import Test.SpeakerNotesDom qualified as SpeakerNotesDom
 import Test.Threads qualified as Threads
 import Test.Ticking qualified as Ticking
 import Test.Users qualified as Users
@@ -112,6 +113,7 @@ main = do
       DeckDom.spec
       EditorDom.spec
       LivePreviewDom.spec
+      SpeakerNotesDom.spec
       Users.spec
       SettingsDom.spec
       Deck.spec

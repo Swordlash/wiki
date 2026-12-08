@@ -109,6 +109,7 @@ library
       Wiki.App.Islands
       Wiki.App.Islands.Monad
       Wiki.App.Live
+      Wiki.App.NotesChannel
       Wiki.App.Plugin.External
       Wiki.App.Plugin.External.Frame
       Wiki.App.Plugin.External.Frames
@@ -188,6 +189,8 @@ library
       Wiki.App.View.SignInMethods
       Wiki.App.View.SlideRow
       Wiki.App.View.Slides
+      Wiki.App.View.SpeakerNotes
+      Wiki.App.View.SpeakerNotes.Machine
       Wiki.App.View.History
       Wiki.App.View.HomeIcon
       Wiki.App.View.Source
@@ -390,6 +393,7 @@ test-suite wiki-app-test
         Test.DayPageDom
         Test.CommentsDom
         Test.LivePreviewDom
+        Test.SpeakerNotesDom
         Test.DeckDom
         Test.EditorDom
         Test.Counting

@@ -15,7 +15,7 @@ import Data.Text qualified as T
 import Halogen.JSBits (JSText, Safety (..), browserJS, fromJSText, toJSText)
 import Halogen.VDom.DOM.Monad.Class (MonadBrowserDOM)
 import Protolude hiding (find)
-import Test.Browser.Mount (slugs, start, startChanged)
+import Test.Browser.Mount (slugs, start, startChanged, startNotes, startWith)
 import Test.Hspec.Halogen
 import Wiki.App.Assistant (MonadAssistant)
 import Wiki.App.Backend.Mem.State (MemState (..), insertPageOf)
@@ -288,6 +288,43 @@ spec m = do
     press "ArrowRight"
     findAll ui ".slide-frame.current .slide-step > ul" >>= traverse isVisible >>= (`shouldBe` [True])
     gap (onSlide "p") (onSlide ".slide-step > ul") `shouldReturn` hidden
+
+  -- The notes window and "Present" on the browser's channel (WP5.150). A
+  -- test has one page, so the notes window is mounted beside the shell
+  -- ('startNotes') rather than opened by "Notes window", whose window
+  -- would load the test's page. Two channels of one name in one page hear
+  -- each other as two windows do. What a channel carries arrives when the
+  -- browser delivers it, which the program does not wait for: each wait is
+  -- for the view that hears it to show it.
+  it "keeps a notes window and Present together: the notes follow the slides, and the notes window's keys and buttons move them" $ runPage $ do
+    (ui, wiki) <- startWith m Nothing (PageSlides docs presentations 1 1)
+    _ <- find ui ".slides-view"
+    notes <- startNotes m wiki docs presentations
+    -- The window asked where the presentation is, and was told.
+    find notes ".speaker-notes-number" >>= (`shouldHaveText` "Slide 1 / 9")
+    find notes ".speaker-notes-title" >>= (`shouldHaveText` "Presentations")
+    find notes ".speaker-notes-text" >>= textContent >>= (`shouldSatisfy` T.isInfixOf "These are the speaker's notes")
+    -- "Present" steps on with its own key: the notes follow.
+    find ui ".slides-view" >>= focus
+    press "ArrowRight"
+    find ui ".slides-position" >>= (`shouldHaveText` "2 / 9")
+    find notes ".speaker-notes-number" >>= (`shouldHaveText` "Slide 2 / 9")
+    find notes ".speaker-notes-text" >>= textContent >>= (`shouldSatisfy` T.isInfixOf "a presentation with no")
+    -- The same key in the notes window moves "Present" once, through the
+    -- channel: "Present" does not take a key the notes window took.
+    find notes ".speaker-notes" >>= focus
+    press "ArrowRight"
+    find ui ".slides-position" >>= (`shouldHaveText` "3 / 9")
+    find notes ".speaker-notes-number" >>= (`shouldHaveText` "Slide 3 / 9")
+    -- Back, with the button. Had the key moved "Present" twice, it would
+    -- be at the fourth slide, and come back to the third.
+    find notes ".speaker-notes-previous" >>= click
+    find ui ".slides-position" >>= (`shouldHaveText` "2 / 9")
+    find notes ".speaker-notes-number" >>= (`shouldHaveText` "Slide 2 / 9")
+    -- "Present" closes: the window says so, and keeps its notes.
+    unmount ui
+    find notes ".speaker-notes-status" >>= textContent >>= (`shouldSatisfy` T.isPrefixOf "The presentation was closed")
+    find notes ".speaker-notes-number" >>= (`shouldHaveText` "Slide 2 / 9")
 
   it "says a page the reader may not read is not there, with no slides" $ runPage $ do
     ui <- start m (Just "user-reader") (PageSlides (slugs ["team"]) (slugs ["team-handbook"]) 1 1)

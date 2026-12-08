@@ -22,6 +22,7 @@ module Test.Browser.Mount
   , openSettings
   , showSection
   , signOut
+  , startNotes
   , slugs
   , testRouter
   , forgetStorage
@@ -39,6 +40,8 @@ import Halogen.VDom.DOM.Monad.Class (MonadBrowserDOM)
 import Protolude hiding (find)
 import Test.Hspec.Halogen
 import Web.Storage.IndexedDB (Database, MonadIndexedDB)
+import Wiki.Api.Plugins (noPlugins)
+import Wiki.Api.Plugins.External (noExternalPlugins)
 import Wiki.App (component, input)
 import Wiki.App.Assistant (MonadAssistant)
 import Wiki.App.Backend (MonadWiki (..))
@@ -46,6 +49,7 @@ import Wiki.App.Backend.Mem (Opened (..), newMemWiki, openMemWiki, runMemWiki, r
 import Wiki.App.Backend.Mem.State (MemState (..))
 import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Islands (MonadIslands)
+import Wiki.App.NotesChannel (browserLink)
 import Wiki.App.Route (Route (..), SettingsSection, settingsName)
 #if defined(wasm32_HOST_ARCH)
 import Halogen.VDom.DOM.Monad (runBrowserDOM)
@@ -54,6 +58,8 @@ import Web.Storage.Storage qualified as Storage
 import Wiki.App.Route (route)
 #endif
 import Wiki.App.Shell qualified as Shell
+import Wiki.App.View.Common (Context (..), PageWidth (..), ViewOutput)
+import Wiki.App.View.SpeakerNotes qualified as SpeakerNotes
 import Wiki.Core.Id (UserId (..))
 import Wiki.Core.Page (Page (id, updatedAt))
 import Wiki.Core.PageKind qualified as Kind
@@ -75,6 +81,31 @@ makePresentation wiki text = unsafeIOToPageM . runMemWiki wiki $ do
   hello <- either (panic . show) identity <$> getPage blog.id (slugs ["hello-world"])
   made <- either (panic . show) identity <$> setPageKind hello.id Kind.Presentation
   void (either (panic . show) identity <$> savePage made.id made.updatedAt "Deck" text)
+
+-- | The speaker's notes of a page ("Wiki.App.View.SpeakerNotes"), on the
+-- browser's channel, mounted beside a shell a test started already over
+-- this wiki ('startWith'): a presentation's notes window, in the same page,
+-- since a test has one page. Mounted alone rather than as a second shell:
+-- two shells in one page share the address, and the presentation's moves
+-- would take the second to the slides. Its context is the one the shell
+-- would give it, for whoever the wiki says is signed in.
+startNotes
+  :: forall m
+  ->(MonadBrowserTest m, MonadIslands m, MonadUUID m)
+  => IORef MemState
+  -> [Slug]
+  -> [Slug]
+  -> PageM s (Mounted s (Const Void) ViewOutput m)
+startNotes m wiki spacePath path = do
+  router <- unsafeIOToPageM testRouter
+  (me, spaces, space, pages) <- unsafeIOToPageM . runMemWiki wiki $ do
+    me <- session
+    spaces <- listSpaces
+    space <- either (panic . show) identity <$> getSpace spacePath
+    pages <- either (panic . show) identity <$> listPages space.id
+    pure (me, spaces, space, pages)
+  let ctx = Context {router, session = me, sessionNumber = 0, spaces, icons = mempty, revision = 0, pageWidth = Compact, plugins = noPlugins, external = noExternalPlugins, optionsRefused = mempty, optionsWriting = mempty, pluginsRead = True, settingsRead = True}
+  mount m (H.hoist (NT (runMemWiki wiki)) SpeakerNotes.component) SpeakerNotes.Input {context = ctx, space, pages, path, link = browserLink}
 
 -- | The shell, mounted over a fresh demo as someone (by user id, or nobody),
 -- at a route, with nothing in the browser's local storage.

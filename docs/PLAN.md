@@ -3544,7 +3544,15 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   and `jsbits` for `wiki-app`; its restart globs for `**/*.cabal` and
   `cabal-wasm.project` are outside every watched directory and never
   fire (ghciwatch 1.4.2: a restart glob needs a watched path).
-  **Next: (5),** the errors.
+  **(5) merged, #432 (2026-12-08; one round, clean):**
+  `wiki-plugin-errors` holds `Wiki.Plugin.Errors.Surface`, one module,
+  which depends on `wiki-core` and the interface alone. Its pure suite
+  (three examples) runs natively and under Node; the example that goes
+  through the registry stays in `wiki-app-test`. Of `wiki-app`'s
+  components only the library lists the package.
+  **Next: (6),** the assistant's six surface modules, the last; after
+  it `Test.PluginImports`' scan of the plugins inside `wiki-app` has
+  nothing to scan.
 - **WP5.147, second step: a size for one slide or a piece of one (the
   owner, 2026-12-02: "dobrze by było granularne").** The first step is
   merged (#422): `[[!style]]{size=small|normal|large}` for the whole

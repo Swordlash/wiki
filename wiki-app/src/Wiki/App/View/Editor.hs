@@ -2036,6 +2036,10 @@ component =
                      [ HP.class_ "editor-text"
                      , attr "aria-label" "The page's Markdown"
                      , HE.onValueInput (`Typed` Nothing)
+                     , -- The text taking the focus, as CodeMirror's
+                       -- wiki-text-focus tells it once CodeMirror is in
+                       -- place: here before it, or when it fails to load.
+                       HE.onFocus (const TextFocused)
                      , HP.autofocus True
                      ]
                      [HH.text work.loadedBody]
@@ -2586,9 +2590,10 @@ component =
         for_ st.hostElement $ \host -> H.liftEffect (slidesModeIn host (slidesShown st))
       OneSlide wanted -> modify (\st -> st {oneSlide = wanted})
       CursorAt line -> modify (\st -> st {cursorAt = line})
-      -- One of CodeMirror's views took the focus (the raw Markdown's, or
-      -- a row's): the preview shows the cursor's slide again, if the
-      -- writer had flipped to another one (WP5.149).
+      -- The text took the focus: one of CodeMirror's views (the raw
+      -- Markdown's, or a row's), or the textarea before CodeMirror is in
+      -- place or when it failed to load. The preview shows the cursor's
+      -- slide again, if the writer had flipped to another one (WP5.149).
       TextFocused -> H.tell "preview" () Preview.FollowCursor
       -- A row's header: it opens, or closes.
       -- A key the rows no longer have (a click on a row being taken away)

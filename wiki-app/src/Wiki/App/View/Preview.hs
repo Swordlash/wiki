@@ -81,7 +81,7 @@ import Wiki.App.Backend.Notifications (MonadNotifications)
 import Wiki.App.Browser (ArticleLink, followArticleLink)
 import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Islands qualified as Islands
-import Wiki.App.SlideFit (FitWatch, SlideFollow, followSlides, measureAgain, stopFits, stopFollowing, watchFits)
+import Wiki.App.SlideFit (FitWatch, SlideFollow, followSlides, keepFocusAfterStep, measureAgain, stopFits, stopFollowing, watchFits)
 import Wiki.App.View.Body (IslandSlots, Place (..))
 import Wiki.App.View.Body qualified as Body
 import Wiki.App.View.Common (Context (..))
@@ -89,7 +89,6 @@ import Wiki.App.View.Slides (deckClasses, position, slideCard)
 import Wiki.Core.Markdown.Ast (mentions, parseWithLinesMarkersAndDeck)
 import Wiki.Core.Markdown.Render (IslandKey)
 import Wiki.Core.Slides (Deck (..), Fit (..), Slide (..), SlideSpan, deckOf, fitOf, showingStep, slideAtLine, slideSpansParsed)
-import Wiki.Plugin (focusElement)
 
 -- | The preview's input: the draft's title and Markdown, the place it is
 -- read in, and, for a presentation, which of its slides are shown.
@@ -417,17 +416,19 @@ component =
         router <- gets (\st -> st.input.place.context.router)
         H.liftEffect (followArticleLink router target)
       FromIsland key out -> H.raise (IslandDrawn key out)
-      -- Another slide shown alone, and nothing else changed. A button that
-      -- the step disables loses the focus, and the arrows with it: the
-      -- cards' element takes the focus then, so that the arrows still work.
+      -- Another slide shown alone, and nothing else changed. The slide
+      -- left is hidden, and a button at the deck's end is disabled: an
+      -- element of either that had the focus loses it, and the arrows with
+      -- it. So after the render, without a wait, the cards' element takes
+      -- the focus unless it has it or an enabled button has it
+      -- ('keepFocusAfterStep').
       Browse s -> do
         st <- get
         let count = length st.parsed.deck.slides
             browsing = stepped s count st.cursorSlide st.browsing
         when (st.input.slides == Just CursorSlide && browsing /= st.browsing) $ do
           modify (\x -> x {browsing})
-          unless (canStep s count (shownSlide count st.cursorSlide browsing)) $
-            H.getRef st.root >>= traverse_ (H.liftEffect . focusElement)
+          H.getRef st.root >>= traverse_ (H.liftEffect . keepFocusAfterStep)
       -- The cards as they are laid out now, for the text rendered now.
       Measured json -> do
         st <- get

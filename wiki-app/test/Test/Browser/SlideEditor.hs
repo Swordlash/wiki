@@ -449,9 +449,12 @@ spec m = readsOnce Idle $ do
 
   -- WP5.149. Each step is followed as a move of the cursor is (the card
   -- brought into view: slide-fit.js's follow, outside the program), and
-  -- measures no card again.
+  -- measures no card again, though the slides' notes, and so the height
+  -- of the preview's cards, differ (round 1 of #436's review: the cards'
+  -- element growing measured every card; seen failing so, with three
+  -- measures).
   it "flips through the slides in the preview with its buttons and the arrows, nothing else changing, and shows the cursor's slide again when the text takes the focus" $ runPage $ do
-    (ui, _) <- openDeck deck
+    (ui, _) <- openDeck browseDeck
     find ui ".editor-side-by-side" >>= click
     waitQuiet
     cardTitles ui `shouldReturn` ["Deck"]
@@ -499,6 +502,14 @@ spec m = readsOnce Idle $ do
     cardTitles ui `shouldReturn` ["One"]
     followedAfter (find ui ".editor-cm .cm-content .cm-line" >>= click) `shouldReturn` 1
     cardTitles ui `shouldReturn` ["Deck"]
+    -- The focus on a link in the slide shown: each arrow is a step, though
+    -- the step hides the link (round 1 of #436's review: the focus went
+    -- to the page's body, and the second arrow did nothing).
+    followedAfter (forward >>= click) `shouldReturn` 2
+    find ui ".editor-preview .slide-frame:not(.slide-offstage) .slide-body a" >>= focus
+    followedAfter (press "ArrowRight") `shouldReturn` 3
+    followedAfter (press "ArrowRight") `shouldReturn` 4
+    cardTitles ui `shouldReturn` ["Three"]
 
   it "disables the toolbar's commands while no row is open, and runs them in the row with the cursor" $ runPage $ do
     (ui, _) <- openDeck deck
@@ -2600,6 +2611,12 @@ spec m = readsOnce Idle $ do
 -- with no line break at the end.
 deck :: Text
 deck = T.intercalate "\n" ["# Deck", "", "By me.", "", "## One", "", "First.", "", "## Two", "", "Second.", "", "## Three", "", "Third."]
+
+-- | 'deck' with a link on its second slide and notes on its third, for
+-- the steps through the preview's slides: a link to have the focus, and
+-- cards of different heights.
+browseDeck :: Text
+browseDeck = T.intercalate "\n" ["# Deck", "", "By me.", "", "## One", "", "[First](https://example.org/one).", "", "## Two", "", "Second.", "", "[[!notes]]", "Notes for the second slide, long enough to take a few lines under its card in the preview beside the rows. " <> T.replicate 6 "More of the notes, said as the slide is shown. ", "[[/notes]]", "", "## Three", "", "Third."]
 
 -- | A presentation whose second and fourth slides have notes longer than
 -- the preview beside the rows is tall, and whose fifth and last slide is

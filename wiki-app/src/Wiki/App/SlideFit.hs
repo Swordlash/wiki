@@ -14,6 +14,7 @@ module Wiki.App.SlideFit
   , SlideFollow
   , followSlides
   , stopFollowing
+  , keepFocusAfterStep
   )
 where
 
@@ -29,6 +30,7 @@ $( browserJS
      , ("js_fit_again", "wiki_fit_again", Safe, [t|Int -> IO ()|])
      , ("js_slides_follow", "wiki_slides_follow", Safe, [t|Element -> IO Int|])
      , ("js_slides_follow_stop", "wiki_slides_follow_stop", Safe, [t|Int -> IO ()|])
+     , ("js_slides_keep_focus", "wiki_slides_keep_focus", Safe, [t|Element -> IO ()|])
      ]
  )
 
@@ -82,3 +84,14 @@ followSlides element
 -- | Stop keeping it in sight.
 stopFollowing :: (MonadIO m) => SlideFollow -> m ()
 stopFollowing (SlideFollow i) = liftIO (js_slides_follow_stop i)
+
+-- | After a step through the slides shown alone, the element of the cards
+-- takes the focus unless it has it, or a button under the slide that is
+-- still enabled has it: the slide left is hidden, and a button at the
+-- deck's end is disabled, and either would lose the focus to the page's
+-- body, and the arrows with it. Called in the step that renders the new
+-- slide. Natively there is no focus to keep.
+keepFocusAfterStep :: (MonadIO m) => Element -> m ()
+keepFocusAfterStep element
+  | inBrowser = liftIO (js_slides_keep_focus element)
+  | otherwise = pass

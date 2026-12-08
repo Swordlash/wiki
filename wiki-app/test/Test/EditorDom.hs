@@ -38,6 +38,7 @@ import Halogen.VDom.DOM.Monad.Native qualified as N
 import Protolude hiding (find)
 import Servant.Client.Core (Response)
 import Test.Harness.MemDom
+import Test.Harness.MemDom qualified as MemDom
 import Test.Hspec
 import Test.Scripted (jsonResponse, methodOf)
 import Web.Event.Event (Event (..))
@@ -227,6 +228,12 @@ spec = describe "Wiki.App.View.Editor, mounted on the in-memory DOM" $ do
         N.dispatch "wiki-text-focus" (object []) host >> idle
         shownCards `shouldReturn` ["2"]
         valueOf field `shouldReturn` original
+        -- The textarea taking the focus, as when CodeMirror failed to load
+        -- (round 1 of #436's review): the same.
+        click view ".editor-preview .slides-preview-controls .deck-embed-forward" >> idle
+        shownCards `shouldReturn` ["3"]
+        MemDom.focus view ".editor-text" >> idle
+        shownCards `shouldReturn` ["2"]
       Router.stop router
 
   it "looks up other spaces' pages one at a time: a question asked while a lookup is out is looked up once it answers" $

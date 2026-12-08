@@ -119,7 +119,19 @@ function wiki_fit_watch(root, callback) {
   const schedule = () => {
     if (frame === 0) frame = requestAnimationFrame(measure);
   };
-  const sizes = new ResizeObserver(schedule);
+  // Of the cards' element, only a change of its width is measured again:
+  // the width sets the cards' scale. Its height follows the card shown
+  // and that card's notes, which change nothing a slide's fit depends on:
+  // a step to a slide with longer notes measured every card again. A
+  // child of a slide's body is measured again for any change of its size.
+  let rootWidth = null;
+  const sizes = new ResizeObserver((entries) => {
+    const width = root.clientWidth;
+    if (entries.some((entry) => entry.target !== root) || width !== rootWidth) {
+      rootWidth = width;
+      schedule();
+    }
+  });
   const observe = () => {
     sizes.disconnect();
     sizes.observe(root);
@@ -350,4 +362,20 @@ function wiki_slides_follow(root) {
 function wiki_slides_follow_stop(id) {
   wikiSlideFollows.get(id)?.();
   wikiSlideFollows.delete(id);
+}
+
+// The focus after a step through the slides shown alone (WP5.149 of
+// docs/PLAN.md), made in the step that renders it: the cards' element
+// takes the focus unless it has it already, or a button under the slide
+// that is still enabled has it. A step hides the slide it leaves, and a
+// button at the deck's end is disabled: an element of either loses the
+// focus to the page's body, a moment later, and the arrows would reach the
+// preview no more. A focus outside the preview is left where it is.
+function wiki_slides_keep_focus(root) {
+  if (!root.isConnected) return;
+  const active = document.activeElement;
+  if (active === root) return;
+  if (active !== null && active !== document.body && !root.contains(active)) return;
+  if (active instanceof HTMLButtonElement && !active.disabled && active.parentElement?.classList.contains("slides-preview-controls")) return;
+  root.focus({ preventScroll: true });
 }

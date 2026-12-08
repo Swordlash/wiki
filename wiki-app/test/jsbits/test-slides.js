@@ -344,7 +344,9 @@ function wiki_test_preview_to_end() {
 // where the top of the card numbered `slide` is below the pane's top
 // (negative when it is above, out of sight), how far the pane can be
 // scrolled below that card's foot, and the card's bottom margin, which the
-// pane may scroll past; the pane's scrollbar-gutter, which says whether
+// pane may scroll past. Under a slide shown alone, the foot and the margin
+// are those of the buttons under it (WP5.149), which come after the card;
+// the pane's scrollbar-gutter, which says whether
 // the room of its scrollbar is kept when it does not scroll; the height
 // the pane shows, and how far down it can still be scrolled. The browser
 // the tests run in hides its scrollbars, which then take no room: what
@@ -360,8 +362,9 @@ function wiki_test_preview_pane(slide) {
   if (!pane || !card) return JSON.stringify({ shown, top: 0, past: 0, margin: 0, gutter, height, end });
   const box = pane.getBoundingClientRect();
   const own = card.getBoundingClientRect();
-  const foot = own.bottom - box.top + pane.scrollTop;
-  return JSON.stringify({ shown, top: own.top - box.top, past: pane.scrollHeight - foot, margin: parseFloat(getComputedStyle(card).marginBottom), gutter, height, end });
+  const last = pane.querySelector(".slides-preview-controls") ?? card;
+  const foot = last.getBoundingClientRect().bottom - box.top + pane.scrollTop;
+  return JSON.stringify({ shown, top: own.top - box.top, past: pane.scrollHeight - foot, margin: parseFloat(getComputedStyle(last).marginBottom), gutter, height, end });
 }
 
 // Where in the row at an index a click on the middle of its text puts the

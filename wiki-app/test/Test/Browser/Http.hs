@@ -1276,10 +1276,11 @@ views m = describe "the application over it" $ do
   -- of the server, the vault included. The server's render runs where no
   -- assistant is (natively, 'Wiki.App.Assistant.assistantHere'), so what
   -- only a browser reads (the plugins' secrets, the vault) is never
-  -- carried, and must not be read as the page starts. The editor's preview
-  -- asks one thing (WP5.151): whether its page is plain now, before it
-  -- looks up the people its text mentions, which is never answered from
-  -- what the page carries.
+  -- carried, and must not be read as the page starts. The page view's
+  -- first lookup of the people the tour mentions asks whether the tour is
+  -- plain now (WP5.151), which the server's render carries too
+  -- ('asTheServerCarries'). The editor's preview, which would ask it of the
+  -- server, is not shown until the reader opens it.
   for_ reloaded $ \(what, at) ->
     it ("starts " <> what <> " from what the page carries, signed in, and asks nothing") $ runPage $ do
       serverStarts
@@ -1296,13 +1297,7 @@ views m = describe "the application over it" $ do
       perform (js_embed (toJSText preloadId) (toJSText (encodePreload carried)))
       env <- fromPage
       ui <- startServerOver m env at
-      let plainQuestion r = r.method == "GET" && "/plain" `T.isSuffixOf` r.url
-          previewing = case at of
-            EditPage _ _ -> True
-            _ -> False
-      asks' <- askedNow
-      map (\r -> r.method <> " " <> r.url) (filter (not . plainQuestion) asks') `shouldBe` []
-      length (filter plainQuestion asks') `shouldBe` (if previewing then 1 else 0)
+      map (\r -> r.method <> " " <> r.url) <$> askedNow `shouldReturn` []
       unmount ui
       perform (js_unembed (toJSText preloadId))
       serverStops

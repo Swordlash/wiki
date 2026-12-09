@@ -546,34 +546,45 @@ spec = describe "Wiki.Plugin.Budget.Machine" $ do
   -- The case the property found (CI, 2026-12-09), shrunk: the reader
   -- corrects a row of 0000, the page is read again, and the reader opens
   -- the new row and saves it with the same values, behind a correction of
-  -- 0001. The host runs the
-  -- second correction, which writes nothing and answers 0000 at the
-  -- version it was bound to. Someone else then deletes 0000, or deletes a
-  -- row of it, before the answer arrives. The correction leaves at once,
-  -- as it should: the reader's write did not change the page. The check
-  -- compared the row with the server at the answer, not when the write ran.
+  -- 0001. The host runs the second correction, which writes nothing and
+  -- answers 0000 at the version it was bound to. Someone else then deletes
+  -- 0000, or deletes a row of it, before the answer arrives. The
+  -- correction leaves in the step of its answer, and the read held of 0000
+  -- stays: the reader's write did not change the page. The property's
+  -- check compared the row with the server at the answer, not when the
+  -- write ran.
   describe "takes out at once a correction that wrote nothing, though someone else changed its page before its answer (a case the property found)" $ do
     let setUp = [OtherRow False True 1, Answer 0 True, Click True False 9, SaveOpen 9 0 10, Answer 0 True, WriteAnswer Written, Click True False 8, SaveOpen 1 0 1, Answer 0 True, Click True False 3, SaveOpen 3 0 4, WriteAnswer Written]
-        -- The correction out answers 0000 at the version it was bound to,
-        -- having left the page as read, and 0000 on the server now is not
-        -- that page ('changedNow').
-        ranThenChanged changedNow moves =
-          let (sim, _) = foldl' play (startWith (serverOf editPages startSettings)) moves
-              bound = head [(a.ticket, r) | a <- sim.model.adding, a.state == Sending, Replace r <- [a.change]]
-              page = PageId "0000"
-           in case (bound, sim.writesOut) of
+        page = PageId "0000"
+        -- Before the answer: the correction out has run, leaving 0000 as
+        -- read, and answers 0000 at the version it was bound to; 0000 on
+        -- the server now is not that page ('changedNow'); the read held of
+        -- 0000 is of the text and the version the correction was bound to.
+        -- In the step of the answer: the correction is gone, and that read
+        -- is held still. Then every check of the property holds, through
+        -- the drain.
+        leavesAtAnswer changedNow moves =
+          let played = foldl' play (startWith (serverOf editPages startSettings)) moves
+              ran = fst played
+              answered = play played (WriteAnswer Written)
+              left = fst answered
+              (_, checks) = drain answered
+              bound = head [(a.ticket, r) | a <- ran.model.adding, a.state == Sending, Replace r <- [a.change]]
+              readNow m = Map.lookup page m.model.reads
+              textRead m = case (\x -> x.answer) <$> readNow m of
+                Just (Table text version _) -> Just (text, version)
+                _ -> Nothing
+           in case (bound, ran.writesOut) of
                 (Just (t, r), (t', WriteSent {committed = Just (Right (p, _, v, _), _)}) : _) ->
-                  (t, p, v, Map.lookup t sim.ranOn, changedNow r (Map.lookup page sim.server.onServer)) === (t', page, r.version, Just (Just (r.text, r.version)), True)
-                _ -> counterexample (show (bound, map fst sim.writesOut)) False
-        holds moves =
-          let (_, checks) = drain (foldl' play (startWith (serverOf editPages startSettings)) moves)
-           in conjoin (reverse checks)
+                  (t, p, v, Map.lookup t ran.ranOn, changedNow r (Map.lookup page ran.server.onServer), textRead ran) === (t', page, r.version, Just (Just (r.text, r.version)), True, Just (r.text, r.version))
+                    .&&. counterexample "the correction still being added after its answer" (t `notElem` map (\a -> a.ticket) left.model.adding)
+                    .&&. counterexample "the read held of its page changed at its answer" (readNow left === readNow ran)
+                    .&&. conjoin (reverse checks)
+                _ -> counterexample (show (bound, map fst ran.writesOut)) False
     it "deleted" $
-      let moves = setUp <> [Commit, Delete 0]
-       in once (ranThenChanged (\_ now -> isNothing now) moves .&&. holds moves)
+      once (leavesAtAnswer (\_ now -> isNothing now) (setUp <> [Commit, Delete 0]))
     it "a row of it deleted" $
-      let moves = setUp <> [Answer 0 True, Commit, OtherRow True True 0]
-       in once (ranThenChanged (\r now -> maybe False (\x -> versionOf x.revision /= r.version) now) moves .&&. holds moves)
+      once (leavesAtAnswer (\r now -> maybe False (\x -> versionOf x.revision /= r.version) now) (setUp <> [Answer 0 True, Commit, OtherRow True True 0]))
 
   it "refuses a stale delete of the first of two equal last rows once someone deleted it and added an equal one, the text the same again, and deletes on the version read" $ do
     let pid = PageId "p"

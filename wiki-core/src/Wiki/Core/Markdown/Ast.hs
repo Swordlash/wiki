@@ -150,6 +150,7 @@ import Commonmark.Inlines qualified as CMI
 import Commonmark.TokParsers qualified as CM
 import Data.Char (isAsciiLower, isAsciiUpper)
 import Data.Dynamic (fromDyn, fromDynamic, toDyn)
+import Data.IntMap.Strict qualified as IntMap
 import Data.IntSet qualified as IntSet
 import Data.List (span)
 import Data.Map.Strict qualified as Map
@@ -847,8 +848,9 @@ data MarkerRole
     -- ('LiteralTo').
     UnderlineText
   | -- | The line needs an empty line before it where the line above is
-    -- not empty; the column is where the block on the line, or the list
-    -- above it, starts ('underlinesIn'). Pandoc's reader reads the lines
+    -- not empty; the column is where the outermost block that starts on
+    -- the line starts, after the marks of the blocks the line goes on
+    -- ('underlinesIn'). Pandoc's reader reads the lines
     -- otherwise than the wiki without one: a thematic break under a line of
     -- text (@-@ and @---@ as a heading's underline, @***@ as text), a list
     -- whose first item is an empty @-@ under one, and any line right under
@@ -913,8 +915,8 @@ rawUntil = \case
 -- the same way, on both sides: pandoc reads an empty @-@ right under a
 -- line as that line's underline, and the line right under an empty item
 -- (text, a quotation, a rule, a heading) as the item's. So the line after
--- a list whose last item is empty is 'BlankBefore' too, at the list's
--- column. An empty line after a list's last item changes nothing else of
+-- a list whose last item is empty is 'BlankBefore' too, where a block
+-- starts on it, at the column of the outermost block that does. An empty line after a list's last item changes nothing else of
 -- how pandoc reads the list.
 --
 -- One walk of the shapes, and each line looked at once.
@@ -924,8 +926,11 @@ underlinesIn source shapes = concatMap (go 0) shapes
     -- The line each block starts on. A paragraph's shape takes in the line
     -- of the block that ends it (a thematic break, a quotation): the
     -- parser reads that line as the paragraph's before it reads the block.
-    starts = IntSet.fromList (concatMap startsOf shapes)
-    startsOf s = [l | Just (l, _) <- [minimumMay (map fst s.parts)]] <> concatMap startsOf s.inner
+    -- Each line some block starts on, with the column the outermost of
+    -- them starts at: where the line's own text starts, after the marks
+    -- of the blocks it goes on (a quotation's @>@).
+    starts = IntMap.fromListWith min (concatMap startsOf shapes)
+    startsOf s = [p | Just p <- [minimumMay (map fst s.parts)]] <> concatMap startsOf s.inner
     sourceLines = Seq.fromList (T.splitOn "\n" (T.replace "\r" "\n" (T.replace "\r\n" "\n" source)))
     lineText l = fromMaybe "" (Seq.lookup (l - 1) sourceLines)
     -- The shape, and the line the innermost block around it starts on (0
@@ -935,23 +940,27 @@ underlinesIn source shapes = concatMap (go 0) shapes
           apart = [MarkerLine l c BlankBefore | Just (l, c) <- [start], l /= outer]
           -- A line of the shape's own: its first, or one no other block
           -- starts on.
-          own l = Just l == (fst <$> start) || l `IntSet.notMember` starts
+          own l = Just l == (fst <$> start) || l `IntMap.notMember` starts
           here = case s.kind of
             TextShape -> [MarkerLine l c UnderlineText | (l, c0) <- partLines s.parts, own l, Just (c, run) <- [contentAt c0 (lineText l)], underline run]
             RuleShape -> apart
             ListShape ->
               [m | Just (l, c0) <- [start], Just (_, "-") <- [contentAt c0 (lineText l)], m <- apart]
-                <> [MarkerLine next c BlankBefore | Just i <- [lastMay s.inner], null i.inner, Just (_, c) <- [start], let next = snd (shapeLines i) + 1, not (T.null (T.strip (lineText next)))]
+                <> [MarkerLine next c BlankBefore | Just i <- [lastMay s.inner], null i.inner, let next = snd (shapeLines i) + 1, Just c <- [IntMap.lookup next starts]]
             _ -> []
        in here <> concatMap (go (fst (shapeLines s))) s.inner
     -- Each line of some parts, with the column its part starts it at.
     partLines parts = concat [(l, c) : [(l', 1) | l' <- [l + 1 .. if c' == 1 then l2 - 1 else l2]] | ((l, c), (l2, c')) <- parts]
     -- Where the text from a column starts after spaces, and the text
-    -- there, without the spaces at its end.
-    contentAt c t = do
-      rest <- fromColumn c t
-      let (spaces, text) = T.span (\ch -> ch == ' ' || ch == '\t') rest
-      pure (T.foldl' (\col ch -> if ch == '\t' then col + 4 - (col - 1) `mod` 4 else col + 1) c spaces, T.stripEnd text)
+    -- there, without the spaces at its end. A column inside a tab (a
+    -- quotation's @>@ and a tab, of which the @>@ takes one column) starts
+    -- at the tab's end.
+    contentAt c = walk 1
+      where
+        walk col t = case T.uncons t of
+          Just (ch, rest) | col < c || ch == ' ' || ch == '\t' -> walk (if ch == '\t' then col + 4 - (col - 1) `mod` 4 else col + 1) rest
+          _ | col >= c -> Just (col, T.stripEnd t)
+          _ -> Nothing
     underline run = not (T.null run) && (T.all (== '=') run || T.all (== '-') run)
 
 -- | The text of a line from a column, as the parser counts columns (from
@@ -1547,7 +1556,8 @@ instance CM.Rangeable Inlines where
 -- lines run from the first line of any part to the last line of any part.
 --
 -- The range is kept whole as the blocks' 'Shape': the shape of the
--- block just made (the first block without lines yet), holding the
+-- block just made (the first block without lines yet; a paragraph cut
+-- around display math is text if any piece of it is), holding the
 -- shapes made before it among these blocks, which are those of the
 -- blocks inside it. When every block already has its lines, the range is
 -- a list item's (whose blocks are its own, each placed already), or that
@@ -1560,7 +1570,13 @@ instance CM.Rangeable Blocks where
       let firstLine = foldl' min (CM.sourceLine start) [CM.sourceLine s | (s, _) <- ranges]
           lastLine = foldl' max firstLine [if CM.sourceColumn e == 1 then CM.sourceLine e - 1 else CM.sourceLine e | (_, e) <- ranges]
           parts = [((CM.sourceLine s, CM.sourceColumn s), (CM.sourceLine e, CM.sourceColumn e)) | (s, e) <- ranges]
-          kind = maybe OtherShape shapeKind (head [b | (Nothing, b) <- toList xs])
+          made = [b | (Nothing, b) <- toList xs]
+          -- A paragraph cut around display math ('splitDisplayMath') is
+          -- text where any piece of it is: its lines are a paragraph's
+          -- lines, the formulas' too.
+          kind
+            | any (\case Para _ -> True; Plain _ -> True; _ -> False) made = TextShape
+            | otherwise = maybe OtherShape shapeKind (head made)
        in Blocks (first (<|> Just (firstLine, lastLine)) <$> xs) (Markers bs ss ts [Shape {kind, parts, inner = hs, attributes = []}] ps) (Just (CM.sourceLine start, CM.sourceColumn start))
     [] -> Blocks xs (Markers bs ss ts hs ps) at
 

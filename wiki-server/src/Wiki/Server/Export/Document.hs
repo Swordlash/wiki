@@ -640,10 +640,15 @@ withBoxes source markers edits apart bars pauses = case family of
         -- that each column is still the line's as written.
         withPlaceholders n text = foldl' place text (sortOn (Down . fst) (mapMaybe (\(c, p@(_, old)) -> (\i -> (i, p)) <$> writtenAt old text c) (Map.findWithDefault [] n barPlaceholders)))
         place text (i, (placeholder, old)) = T.take i text <> placeholder <> T.drop (i + T.length old) text
+        -- A line rewritten. The prefix kept before what is written in
+        -- place of a marker has its tabs written as the spaces they stand
+        -- for ('tabsAsSpaces'), on every line rewritten.
         rewrite n written =
           let text = withPlaceholders n written
            in case (Map.lookup n placed, Map.lookup n edits) of
-                (Just (placeholder, m, start, _), _) -> [T.take start text <> placeholder <> maybe "" (const (" " <> titleIn (T.drop start text))) m.boxTitle, quoteOnly (T.take start text)]
+                (Just (placeholder, m, start, _), _) ->
+                  let lead = tabsAsSpaces (T.take start text)
+                   in [lead <> placeholder <> maybe "" (const (" " <> titleIn (T.drop start text))) m.boxTitle, quoteOnly lead]
                 (Nothing, Just (column, e)) -> case indexAt text column of
                   -- No character at the marker's column, which the
                   -- wiki's parser never gives: the line stays as
@@ -651,7 +656,7 @@ withBoxes source markers edits apart bars pauses = case family of
                   -- marker line of its block as written too.
                   Nothing -> [text]
                   Just i ->
-                    let before = T.take i text
+                    let before = tabsAsSpaces (T.take i text)
                         placeholder = fromMaybe "" (Map.lookup n linePlaceholders)
                         around ls = [quoteOnly before] <> ls <> [quoteOnly before]
                      in case e of
@@ -676,10 +681,8 @@ withBoxes source markers edits apart bars pauses = case family of
         -- of the line's prefix, goes before the line's own text where
         -- neither that text nor the line written above it is empty. The
         -- prefix runs to the column, or is the whole line where the line
-        -- is shorter. Its tabs are written as the spaces they stand for:
-        -- after an empty line, pandoc reads a tab after a quotation's @>@
-        -- as the start of indented code, where the wiki reads one column of
-        -- it as the space after the @>@.
+        -- is shorter. Its tabs are written as spaces, as on every line
+        -- rewritten.
         rewriteApart above n written =
           let ls = rewrite n written
            in case (unsnoc ls, Map.lookup n apart) of
@@ -735,6 +738,10 @@ withBoxes source markers edits apart bars pauses = case family of
     blank = T.all (\c -> c == '>' || isSpace c)
     -- A line's start with each tab made the spaces up to the next column
     -- that is a multiple of four, plus one, as CommonMark counts it.
+    -- Pandoc reads a tab after a quotation's @>@ as the start of indented
+    -- code where the wiki reads one column of it as the space after the
+    -- @>@ (a line of @=@, a rule, a marker): the spaces read the same in
+    -- both.
     tabsAsSpaces = T.concat . snd . mapAccumL (\column c -> if c == '\t' then let width = 4 - (column - 1) `mod` 4 in (column + width, T.replicate width " ") else (column + 1, T.singleton c)) (1 :: Int) . T.unpack
     -- Whether an edit writes a placeholder, which 'withBoxesRead' looks for
     -- in what pandoc read.

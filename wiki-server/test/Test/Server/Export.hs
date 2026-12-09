@@ -421,12 +421,18 @@ reading = describe "a page's Markdown, as pandoc's document" $ do
 
   it "shows a marker as written where pandoc does not read a quotation, and no placeholder" $ do
     let boxClasses bs = query (\case P.Div (_, cls, _) _ | cls /= ["title"] -> [cls]; _ -> []) bs :: [[Text]]
-    -- A tab after the first quotation mark: the wiki reads a box, pandoc
-    -- code; the code shows the marker.
+    -- An item numbered with a parenthesis: the wiki reads a box in a
+    -- list, pandoc (without its fancy lists) a paragraph, which shows the
+    -- marker.
+    numbered <- blocksOf ToOther place "1) > [!NOTE] A\n"
+    boxClasses numbered `shouldBe` []
+    show numbered `shouldNotSatisfy` T.isInfixOf "wikibox"
+    show numbered `shouldSatisfy` T.isInfixOf "[!NOTE]"
+    -- A tab after the first quotation mark is written as the spaces the
+    -- wiki reads it as, so pandoc reads the box too, not code.
     tabbed <- blocksOf ToOther place ">\t> [!NOTE] A\n"
-    boxClasses tabbed `shouldBe` []
+    boxClasses tabbed `shouldBe` [["note", "alert"]]
     show tabbed `shouldNotSatisfy` T.isInfixOf "wikibox"
-    show tabbed `shouldSatisfy` T.isInfixOf "[!NOTE] A"
     -- A placeholder spelled with an entity is not one: its digits depend
     -- on the whole page, so the page cannot hold them, and the box keeps
     -- its own title.
@@ -697,6 +703,18 @@ underlines = describe "a line of - or = under a paragraph's line" $ do
 
   it "writes a tab after a quotation's > before a rule as the spaces the wiki reads" $
     blocksOf ToOther place "> Text\n>\t***\n" `shouldReturn` [P.BlockQuote [P.Para [P.Str "Text"], P.HorizontalRule]]
+
+  it "is text after display math, as on the page" $ do
+    bs <- blocksOf ToOther place "$$x$$\n===\n"
+    headers bs `shouldBe` []
+    query (\case P.Str t -> [t]; _ -> []) bs `shouldBe` ["==="]
+
+  it "is escaped after a quotation's > and a tab, which is written as spaces" $
+    blocksOf ToOther place "> Xxx\n>\t=\n" `shouldReturn` [P.BlockQuote [P.Para [P.Str "Xxx", P.LineBreak, P.Str "="]]]
+
+  it "keeps apart a line under an empty item with that line's own quotation marks" $
+    blocksOf ToOther place "> > > -\n- x > y\n"
+      `shouldReturn` [P.BlockQuote [P.BlockQuote [P.BlockQuote [P.BulletList [[]]]]], P.BulletList [[P.Plain [P.Str "x", P.Space, P.Str ">", P.Space, P.Str "y"]]]]
 
   it "is no escape inside a wiki link's label" $ do
     bs <- blocksOf ToOther place "[[Page|Hi\n=\nBye]]\n"

@@ -140,6 +140,13 @@ spec = describe "Markdown.Ast" $ do
       roles "> -\n> ## S\n" `shouldBe` [(2, 3, BlankBefore)]
       roles "- a\n-\nText\n" `shouldBe` [(3, 1, BlankBefore)]
       roles "- a\n-\n- b\n" `shouldBe` []
+      -- The gap's column is that of the outermost block starting on the
+      -- line, not the list's above it.
+      roles "> > > -\n- x > y\n" `shouldBe` [(2, 1, BlankBefore)]
+      -- A paragraph cut around display math is a paragraph still, and a
+      -- line after a quotation's > and a tab is found after the tab.
+      roles "$$x$$\n===\n" `shouldBe` [(2, 1, UnderlineText)]
+      roles "> Xxx\n>\t=\n" `shouldBe` [(2, 5, UnderlineText)]
       -- No mark where a block around starts on the line: an item, a
       -- quotation.
       roles "- First\n- > ---\n- ***\n- Last\n" `shouldBe` []

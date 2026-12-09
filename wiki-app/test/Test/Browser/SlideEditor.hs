@@ -502,14 +502,15 @@ spec m = readsOnce Idle $ do
     cardTitles ui `shouldReturn` ["One"]
     followedAfter (find ui ".editor-cm .cm-content .cm-line" >>= click) `shouldReturn` 1
     cardTitles ui `shouldReturn` ["Deck"]
-    -- The focus on a link in the slide shown: each arrow is a step, though
-    -- the step hides the link (round 1 of #436's review: the focus went
-    -- to the page's body, and the second arrow did nothing).
+    -- The focus on a link in the slide shown: the arrows are the link's,
+    -- and the preview shows the same slide (round 3 of #436's review: an
+    -- arrow on anything focused in a slide stepped, a listing that scrolls
+    -- sideways too; the walk stepped here before).
     followedAfter (forward >>= click) `shouldReturn` 2
     find ui ".editor-preview .slide-frame:not(.slide-offstage) .slide-body a" >>= focus
-    followedAfter (press "ArrowRight") `shouldReturn` 3
-    followedAfter (press "ArrowRight") `shouldReturn` 4
-    cardTitles ui `shouldReturn` ["Three"]
+    press "ArrowRight"
+    waitQuiet
+    cardTitles ui `shouldReturn` ["One"]
 
   it "disables the toolbar's commands while no row is open, and runs them in the row with the cursor" $ runPage $ do
     (ui, _) <- openDeck deck

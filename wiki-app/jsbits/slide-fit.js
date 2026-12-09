@@ -356,19 +356,21 @@ function wiki_slides_follow_stop(id) {
   wikiSlideFollows.delete(id);
 }
 
-// The focus after a step through the slides shown alone (WP5.149 of
-// docs/PLAN.md), made in the step that renders it: the box around the
-// cards and the buttons (Wiki.App.View.Preview) takes the focus unless it
-// has it already, or a button under the slide that is still enabled has
-// it. A step hides the slide it leaves, and a
-// button at the deck's end is disabled: an element of either loses the
-// focus to the page's body, a moment later, and the arrows would reach the
-// preview no more. A focus outside the preview is left where it is.
+// The focus after another slide is shown alone (WP5.149 of docs/PLAN.md):
+// a step, the return to the cursor's slide, or a new input. It is called in
+// the step that renders the slide. When the focus is inside the box around
+// the cards and the buttons (Wiki.App.View.Preview), the box takes it,
+// unless the box has it already, or a button under the slide that is
+// still enabled has it. The slide left is hidden, and a button at the
+// deck's end is disabled: an element of either loses the focus to the
+// page's body, a moment later, and the arrows would reach the preview no
+// more. A focus outside the box, the page's body included, is left where
+// it is: the box takes no focus the preview did not have.
 function wiki_slides_keep_focus(root) {
   if (!root.isConnected) return;
   const active = document.activeElement;
   if (active === root) return;
-  if (active !== null && active !== document.body && !root.contains(active)) return;
+  if (active === null || !root.contains(active)) return;
   if (active instanceof HTMLButtonElement && !active.disabled && active.parentElement?.classList.contains("slides-preview-controls")) return;
   root.focus({ preventScroll: true });
 }

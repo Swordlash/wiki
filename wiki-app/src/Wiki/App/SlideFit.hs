@@ -85,12 +85,14 @@ followSlides element
 stopFollowing :: (MonadIO m) => SlideFollow -> m ()
 stopFollowing (SlideFollow i) = liftIO (js_slides_follow_stop i)
 
--- | After a step through the slides shown alone, the element given (the
--- preview's box around the cards and the buttons) takes the focus unless
--- it has it, or a button under the slide that is still enabled has it:
--- the slide left is hidden, and a button at the deck's end is disabled, and either would lose the focus to the page's
--- body, and the arrows with it. Called in the step that renders the new
--- slide. Natively there is no focus to keep.
+-- | After another slide is shown alone, the element given (the preview's
+-- box around the cards and the buttons) takes the focus when the focus is
+-- inside it, unless it has it, or a button under the slide that is still
+-- enabled has it: the slide left is hidden, and a button at the deck's
+-- end is disabled, and either would lose the focus to the page's body,
+-- and the arrows with it. A focus outside the box is left alone. Called
+-- in the step that renders the new slide. Natively there is no focus to
+-- keep.
 keepFocusAfterStep :: (MonadIO m) => Element -> m ()
 keepFocusAfterStep element
   | inBrowser = liftIO (js_slides_keep_focus element)

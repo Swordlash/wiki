@@ -41,8 +41,10 @@
 -- cards' element in a box around both: the buttons keep their place in
 -- the DOM, and a button with the focus keeps it, whatever the number of
 -- cards, and a change of them measures no card again
--- (@jsbits/slide-fit.js@). Left and right in a slide's audio or video
--- player are the player's ('stepOfKey').
+-- (@jsbits/slide-fit.js@). The arrows step only when pressed on the box
+-- or on one of the buttons: a key pressed on anything focused inside a
+-- slide (a link, a field, a player, a listing that scrolls) is that
+-- element's ('stepOfKey').
 module Wiki.App.View.Preview
   ( Input (..)
   , Slides (..)
@@ -80,7 +82,7 @@ import Halogen.Subscription qualified as HS
 import Halogen.TH (hh)
 import Protolude hiding (State)
 import Web.DOM.Element qualified as Element
-import Web.Event.Event (EventType (..), defaultPreventedNow)
+import Web.Event.Event (EventType (..))
 import Web.Event.Event qualified as Web
 import Web.UIEvent.KeyboardEvent (KeyboardEvent (..))
 import Wiki.App.Backend (MonadLoad (..))
@@ -266,22 +268,25 @@ stepped step count cursor browsing
 hasButtons :: Slides -> Int -> Bool
 hasButtons shown count = shown == CursorSlide && count >= 1
 
--- | A key pressed in the preview, as 'stepOfKey' reads it: its name, and
--- whether Ctrl, Cmd, Alt or Shift was held, and whether it was pressed in
--- a slide's audio or video player.
+-- | A key pressed in the preview, as 'stepOfKey' reads it: its name,
+-- whether Ctrl, Cmd, Alt or Shift was held, and whether it was pressed on
+-- the preview's box or on one of the buttons under the slide, rather than
+-- on something focused inside a slide.
 data Pressed = Pressed
   { key :: Text
   , modified :: Bool
-  , inPlayer :: Bool
+  , onPreview :: Bool
   }
 
 -- | Which step a key pressed in the preview is: the left arrow the slide
 -- before, the right arrow the slide after. A key held with Ctrl, Cmd, Alt
--- or Shift is the browser's. An arrow in an audio or video player seeks
--- the player, and does not step too.
+-- or Shift is the browser's. A key pressed on anything focused inside a
+-- slide is that element's, whatever it is: a link, a field, an audio or
+-- video player, a listing that scrolls sideways. Most of these take the
+-- arrows themselves.
 stepOfKey :: Pressed -> Maybe Step
 stepOfKey pressed
-  | pressed.modified || pressed.inPlayer = Nothing
+  | pressed.modified || not pressed.onPreview = Nothing
   | otherwise = case pressed.key of
       "ArrowLeft" -> Just Before
       "ArrowRight" -> Just After
@@ -400,24 +405,31 @@ component =
             |]
 
     -- Which step a keydown in the preview is, while one slide is shown
-    -- with its buttons ('stepOfKey'). An arrow that a control inside the
-    -- slide took first is left to it.
+    -- with its buttons ('stepOfKey'). The key's target is the element with
+    -- the focus: the box, a button under the slide, or something inside
+    -- a slide.
     keyStep :: Bool -> Web.Event -> Maybe Action
     keyStep controls event
-      | not controls || defaultPreventedNow event = Nothing
-      | otherwise = Browse <$> stepOfKey Pressed {key = pressed.key, modified, inPlayer}
+      | not controls = Nothing
+      | otherwise = Browse <$> stepOfKey Pressed {key = pressed.key, modified, onPreview}
       where
         pressed = KeyboardEvent event
         modified = pressed.ctrlKey || pressed.metaKey || pressed.altKey || pressed.shiftKey
-        target = Web.target event >>= Element.fromEventTarget
-        inPlayer = isJust (target >>= (`Element.closestNow` "audio, video"))
+        onPreview = case Web.target event >>= Element.fromEventTarget of
+          Just target -> "slides-preview-box" `elem` maybe [] words (Element.getAttributeNow target "class") || isJust (Element.closestNow target ".slides-preview-controls button")
+          Nothing -> False
 
     handleQuery :: forall a. Query a -> H.HalogenM State Action IslandSlots Output m (Maybe a)
     handleQuery = \case
       -- Nothing is rendered while the preview follows the cursor already.
+      -- The cursor's slide may disable the button that had the focus (the
+      -- slide before, on the deck's first slide): the focus is kept in the
+      -- box as after a step ('keepFocusAfterStep').
       FollowCursor a -> do
-        browsed <- gets (\st -> st.browsing)
-        when (isJust browsed) $ modify (\st -> st {browsing = Nothing})
+        st <- get
+        when (isJust st.browsing) $ do
+          modify (\x -> x {browsing = Nothing})
+          H.getRef st.box >>= traverse_ (H.liftEffect . keepFocusAfterStep)
         pure (Just a)
 
     handleAction :: Action -> H.HalogenM State Action IslandSlots Output m ()
@@ -429,7 +441,9 @@ component =
       -- Another slide shown is only another card in sight: the deck is
       -- not parsed again, and the cards, laid out the same, are not
       -- measured again. A cursor moved within its slide changes nothing
-      -- drawn: the state is left as it is, and nothing is rendered.
+      -- drawn: the state is left as it is, and nothing is rendered. The
+      -- slide shown alone may change, and disable the button that had the
+      -- focus: the focus is kept in the box as after a step.
       Receive new -> do
         was <- get
         let old = was.input
@@ -438,6 +452,8 @@ component =
             browsing = afterInput old.slides new.slides (length parsed.deck.slides) was.cursorSlide cursorSlide was.browsing
         unless (same old new && cursorSlide == was.cursorSlide) $ do
           modify (\s -> s {input = new, parsed, cursorSlide, browsing})
+          when (new.slides == Just CursorSlide) $
+            H.getRef was.box >>= traverse_ (H.liftEffect . keepFocusAfterStep)
           startWatch
           unless (sameDraft old new) $ do
             resolvePeople

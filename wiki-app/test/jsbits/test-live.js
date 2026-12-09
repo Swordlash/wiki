@@ -52,6 +52,16 @@ function wiki_test_live_caret(line) {
   wikiTestLive?.channel.postMessage({ key: wikiTestLive.hello, line, caret: line });
 }
 
+// The editor's text took the focus, as the editor tells it.
+function wiki_test_live_focus() {
+  wikiTestLive?.channel.postMessage({ key: wikiTestLive.hello, focus: true });
+}
+
+// Whether the element with the focus matches a selector.
+function wiki_test_live_focused(selector) {
+  return document.activeElement?.matches(selector) ?? false;
+}
+
 function wiki_test_live_close() {
   wikiTestLive?.channel.postMessage({ key: wikiTestLive.hello, closed: true });
 }

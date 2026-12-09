@@ -178,6 +178,14 @@ mounted = describe "Wiki.App.View.Preview, mounted on the in-memory DOM" $ do
       -- Another key: nothing.
       press view ".slides-preview-box" "ArrowDown" >> settle view
       shownCards view `shouldReturn` ["3"]
+      -- An arrow on a button under the slide steps; one on anything
+      -- inside a slide is that element's.
+      press view forward "ArrowLeft" >> settle view
+      shownCards view `shouldReturn` ["2"]
+      press view ".slides-preview .slide-frame[data-slide='2'] .slide-body p" "ArrowRight" >> settle view
+      shownCards view `shouldReturn` ["2"]
+      press view forward "ArrowRight" >> settle view
+      shownCards view `shouldReturn` ["3"]
       -- The cursor moved within its slide: the slide browsed to stays.
       at Preview.CursorSlide 7 deck
       shownCards view `shouldReturn` ["3"]
@@ -264,12 +272,12 @@ browsing = describe "Wiki.App.View.Preview's flipping through the slides" $ do
   it "has buttons with one slide shown, and none with the whole deck or a deck without slides" $ do
     [hasButtons s n | s <- [Preview.CursorSlide, Preview.WholeDeck], n <- [0, 1, 4]] `shouldBe` [False, True, True, False, False, False]
 
-  it "steps with the left and right arrows alone, not with a modifier held, nor in an audio or video player, which seeks" $ do
-    let key k = Pressed {key = k, modified = False, inPlayer = False}
+  it "steps with the left and right arrows alone, pressed on the preview's box or its buttons, not on anything inside a slide nor with a modifier held" $ do
+    let key k = Pressed {key = k, modified = False, onPreview = True}
     map (stepOfKey . key) ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "a"] `shouldBe` [Just Before, Just After, Nothing, Nothing, Nothing, Nothing]
     stepOfKey (key "ArrowRight") {modified = True} `shouldBe` Nothing
-    stepOfKey (key "ArrowLeft") {inPlayer = True} `shouldBe` Nothing
-    stepOfKey (key "ArrowRight") {inPlayer = True} `shouldBe` Nothing
+    stepOfKey (key "ArrowLeft") {onPreview = False} `shouldBe` Nothing
+    stepOfKey (key "ArrowRight") {onPreview = False} `shouldBe` Nothing
 
   it "keeps the slide browsed to through a new text, the deck's last if it has fewer slides now" $ do
     let alone = Just Preview.CursorSlide

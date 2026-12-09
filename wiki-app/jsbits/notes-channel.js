@@ -52,9 +52,10 @@ function wiki_notes_leave(handle) {
 // it forward if it is open: window.open with an empty address finds the
 // window of that name without loading it again, or opens a blank one.
 // Unless the window shows the notes' address already, it is sent there:
-// a blank window just opened, and one where the speaker followed a link
-// in the notes to another page. A window that went to another origin
-// cannot be read, and is sent back too. Run from the click on the button,
+// a blank window just opened, and one the speaker sent to another page
+// (the links in the notes open in a tab of their own, wiki_notes_away).
+// A window that went to another origin cannot be read, and is sent back
+// too. Run from the click on the button,
 // so that the browser allows it. Whether a window is there now (a browser
 // that blocks pop-ups answers null).
 function wiki_notes_open(address, name) {
@@ -83,4 +84,12 @@ function wiki_notes_detach() {
   } catch {
     // Nothing to forget.
   }
+}
+
+// Open a link of the notes in a new tab, which gets no window.opener
+// (noopener). The notes window stays on the notes: a window sent to another
+// site loses its name in some browsers, and the presentation would then
+// not find it by its name, but open a second one.
+function wiki_notes_away(address) {
+  window.open(new URL(address, document.baseURI).href, "_blank", "noopener");
 }

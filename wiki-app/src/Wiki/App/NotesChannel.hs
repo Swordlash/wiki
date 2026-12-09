@@ -25,6 +25,7 @@ $( browserJS
      , ("js_notes_leave", "wiki_notes_leave", Safe, [t|Int -> IO ()|])
      , ("js_notes_open", "wiki_notes_open", Safe, [t|JSText -> JSText -> IO Bool|])
      , ("js_notes_detach", "wiki_notes_detach", Safe, [t|IO ()|])
+     , ("js_notes_away", "wiki_notes_away", Safe, [t|JSText -> IO ()|])
      ]
  )
 
@@ -39,10 +40,14 @@ $( browserJS
 -- the window that opened it, so that a page the speaker reaches from the
 -- notes (a link to another site) cannot reach the presentation's tab
 -- through @window.opener@. The two windows speak on the channel alone.
+-- 'openAway' is for the notes window too: it opens a link of the notes at
+-- an address in a new tab, with no @window.opener@, so that the notes
+-- window stays on the notes and keeps its name.
 data NotesLink = NotesLink
   { join :: Text -> Text -> (Text -> IO ()) -> IO Joined
   , openWindow :: Text -> Text -> IO Bool
   , detach :: IO ()
+  , openAway :: Text -> IO ()
   }
 
 -- | 'Joined' is a window's place on the channel: how to post a message on
@@ -64,6 +69,7 @@ browserLink
             pure Joined {post = js_notes_post number . toJSText, leave = js_notes_leave number >> freeCallback callback}
         , openWindow = \address name -> js_notes_open (toJSText address) (toJSText name)
         , detach = js_notes_detach
+        , openAway = js_notes_away . toJSText
         }
   | otherwise = noLink
 
@@ -74,4 +80,5 @@ noLink =
     { join = \_ _ _ -> pure Joined {post = const pass, leave = pass}
     , openWindow = \_ _ -> pure False
     , detach = pass
+    , openAway = const pass
     }

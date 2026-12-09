@@ -138,8 +138,9 @@ import Wiki.Core.Version (Author)
 
 -- | The slides view's input: the page at a path in a space the shell has
 -- loaded, with the space's pages (for the links between them), the
--- requested slide and step of it, each counted from 1, and how the view
--- reaches the notes window ("Wiki.App.NotesChannel").
+-- requested slide and step of it, each counted from 1, how the view
+-- reaches the notes window ("Wiki.App.NotesChannel"), and the route the
+-- shell shows the view for.
 data Input = Input
   { context :: Context
   , space :: Space
@@ -148,6 +149,11 @@ data Input = Input
   , slide :: Int
   , step :: Int
   , link :: NotesLink
+  , route :: Route
+  -- ^ The route the shell shows the view for, as the router gave it. An
+  -- old address of the page (with the home page's slug first) gives a
+  -- route whose path is not 'path', which the shell has made the page's
+  -- path as it is now.
   }
 
 type Slots = Body.IslandSlots
@@ -412,7 +418,7 @@ component =
                 -- The notes window of the page left says so; the next
                 -- page's channel is another.
                 leaveNotes
-                modify (\s -> s {loaded = Loading, current = 1, step = 1, notesOpen = False, overview = False, asked = [], said = Nothing})
+                modify (\s -> s {loaded = Loading, current = 1, step = 1, notesOpen = False, overview = False, asked = [], said = Nothing, blocked = Nothing})
                 joinNotes
                 load
             | old.context.revision /= input.context.revision -> load
@@ -507,7 +513,10 @@ component =
     -- to. For the same reason the address is written only if it still
     -- shows this presentation, read in the same step: a move the notes
     -- window asked for can arrive after the reader left the slides and
-    -- before this view is told. Then the view does not move.
+    -- before this view is told. Then the view does not move. The address
+    -- shows this presentation when its route is the one the shell showed
+    -- the view for, at any slide (an old address's included), or the one
+    -- the view writes, before the shell has passed that one on.
     goTo :: (Int, Int) -> H.HalogenM State Action Slots ViewOutput m ()
     goTo wanted = do
       st <- get
@@ -519,7 +528,7 @@ component =
         put st {current = n, step = k, asked = take 20 ((n, k) : st.asked)}
         wrote <- H.liftEffect $ do
           now <- Router.current router
-          let here = sameDeck now target
+          let here = sameDeck now input.route || sameDeck now target
           when here (Router.redirect router target)
           pure here
         if wrote then announceHere else put st

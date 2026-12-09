@@ -64,6 +64,7 @@ module Wiki.App.View.SpeakerNotes.Machine
 
     -- * The notes window
   , Presenter (..)
+  , takesMoves
   , Model (..)
   , Event (..)
   , Effect (..)
@@ -74,10 +75,13 @@ where
 
 import Data.Aeson (Value (..), eitherDecodeStrict, encode, object, withObject, (.:), (.=))
 import Data.Aeson.Types (Parser, parseFail, parseMaybe)
+import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
 import Data.Text qualified as T
 import Protolude hiding (First, Last)
 import Wiki.Core.Id (SpaceId (..))
-import Wiki.Core.Markdown.Ast (Block (Footnotes), Footnote (..))
+import Wiki.Core.Markdown.Ast (Block, Footnote (..), ListItem (..))
+import Wiki.Core.Markdown.Ast qualified as Ast
 import Wiki.Core.Slides (Deck (..), Slide (..), drawnFootnoteRefs)
 import Wiki.Core.Slug (Slug, slugText)
 
@@ -137,18 +141,59 @@ goes = \case
 -- block of footnotes from its first, one by one, so the definitions are
 -- cut into blocks of consecutive numbers: notes that refer to footnotes 1
 -- and 3 get two blocks, and each definition keeps its number.
+--
+-- The definitions are found at any depth of a body ('everyBlock'): a
+-- slide whose first reference comes after a pause has its footnotes in a
+-- box of that step. A definition that refers to another footnote brings
+-- that one's definition too, and so on, until no new one is referred to.
 withNotesFootnotes :: Deck -> Deck
 withNotesFootnotes deck = deck {slides = map withDefinitions deck.slides}
   where
-    defined = [f | s <- deck.slides, Footnotes fs <- s.body, f <- fs]
-    withDefinitions s = case sortOn number [f | f@(Footnote k _ _) <- defined, k `elem` drawnFootnoteRefs s.notes] of
+    defined = Map.fromList [(k, f) | s <- deck.slides, Ast.Footnotes fs <- everyBlock s.body, f@(Footnote k _ _) <- fs]
+    withDefinitions s = case Map.elems (Map.restrictKeys defined (cited Set.empty (drawnFootnoteRefs s.notes))) of
       [] -> s
-      fs -> s {notes = s.notes <> map Footnotes (consecutive fs)}
+      fs -> s {notes = s.notes <> map Ast.Footnotes (consecutive fs)}
+    -- The footnotes some references lead to, through the references in
+    -- their definitions too.
+    cited seen = \case
+      [] -> seen
+      k : more
+        | Set.member k seen -> cited seen more
+        | otherwise -> cited (Set.insert k seen) (maybe [] (\(Footnote _ _ bs) -> drawnFootnoteRefs bs) (Map.lookup k defined) <> more)
     number (Footnote k _ _) = k
     consecutive = foldr joinRun []
     joinRun f = \case
       run@(next : _) : runs | number next == number f + 1 -> (f : run) : runs
       runs -> [f] : runs
+
+-- | 'everyBlock' is every block of some blocks and every block inside them,
+-- at any depth, each before those inside it. Every kind of block is named
+-- below, with no wildcard: a new kind of block, with blocks inside it or
+-- not, does not compile until it is named here.
+everyBlock :: [Block] -> [Block]
+everyBlock = concatMap (\b -> b : everyBlock (inside b))
+  where
+    inside = \case
+      Ast.BlockQuote bs -> bs
+      Ast.List _ items -> concat [bs | ListItem _ bs <- items]
+      Ast.Div _ bs -> bs
+      Ast.Alert _ _ bs -> bs
+      Ast.Spoiler _ bs -> bs
+      Ast.Footnotes fs -> concat [bs | Footnote _ _ bs <- fs]
+      Ast.Para _ -> []
+      Ast.Plain _ -> []
+      Ast.Heading {} -> []
+      Ast.ThematicBreak -> []
+      Ast.Pause -> []
+      Ast.CodeBlock {} -> []
+      Ast.Mermaid _ -> []
+      Ast.Tikz _ -> []
+      Ast.MathBlock _ -> []
+      Ast.HtmlBlock {} -> []
+      Ast.Table {} -> []
+      Ast.MarkerError {} -> []
+      Ast.RawHtmlBlock _ -> []
+      Ast.TableOfContents -> []
 
 -- | 'Go' is a move a notes window asks the presentation for.
 data Go = Next | Previous | First | Last
@@ -251,6 +296,13 @@ data Presenter
     Gone
   deriving stock (Eq, Show)
 
+-- | 'takesMoves' is whether the window takes the keys that move the
+-- presentation from the browser: only while it follows one, the only time
+-- a 'Pressed' move is posted. Otherwise the browser keeps them, and the
+-- arrows, Space, PageUp and PageDown scroll long notes.
+takesMoves :: Model x -> Bool
+takesMoves model = model.presenter == Following
+
 -- | 'Model' is what a notes window knows: where the presentation was last
 -- heard to be, as it said it (the window's own deck brings it within range
 -- when it is drawn, so that a position heard before the page has loaded is
@@ -330,7 +382,7 @@ step event m = case event of
   Heard Hello -> (m, [])
   Heard (Command _) -> (m, [])
   Pressed go
-    | m.presenter == Following -> (m, [Post (Command go)])
+    | takesMoves m -> (m, [Post (Command go)])
     | otherwise -> (m, [])
   Elsewhere -> want m {at = Nothing, presenter = Waiting, page = Nothing}
   Reread -> want m

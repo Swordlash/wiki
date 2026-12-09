@@ -44,9 +44,14 @@ where
 import Control.Monad.IO.Unlift (MonadUnliftIO)
 import Control.Monad.UUID (MonadUUID)
 import Data.Coerce (coerce)
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.Map.Strict qualified as Map
+import Data.Text qualified as T
 import Halogen qualified as H
+import Halogen.HTML qualified as HH
+import Halogen.HTML.Events qualified as HE
 import Halogen.Query.Event.Window qualified as Window
+import Halogen.Router (Router)
 import Halogen.Router qualified as Router
 import Halogen.Subscription (Emitter)
 import Halogen.Subscription qualified as HS
@@ -54,13 +59,14 @@ import Halogen.TH (hh)
 import Halogen.VDom.DOM.Monad.Class (MonadBrowserDOM)
 import Protolude hiding (First, Last, State)
 import Web.DOM.Element (ScrollBlock (..), scrollIntoViewBlock)
+import Web.DOM.Element qualified as Element
 import Web.DOM.Internal.Types (Element (..), HTMLElement (..))
-import Web.Event.Event (preventDefault)
+import Web.Event.Event (EventType (..), preventDefault)
 import Web.HTML.HTMLElement qualified as HTMLElement
 import Web.UIEvent.KeyboardEvent qualified as KeyboardEvent
 import Wiki.App.Backend (MonadLoad (..), UrlOwner, noUrlOwner)
 import Wiki.App.Backend.Notifications (MonadNotifications)
-import Wiki.App.Browser (ArticleLink, followArticleLink)
+import Wiki.App.Browser (ArticleLink (..), articleLink, clickedLink, followArticleLink)
 import Wiki.App.Islands (MonadIslands)
 import Wiki.App.NotesChannel (Joined (..), NotesLink (..))
 import Wiki.App.Route (Route (Home))
@@ -68,7 +74,7 @@ import Wiki.App.View.Body qualified as Body
 import Wiki.App.View.Common
 import Wiki.App.View.Slides (Loaded (..), commandOf, fetch, position, shapeOf)
 import Wiki.App.View.Slides qualified as Slides
-import Wiki.App.View.SpeakerNotes.Machine (Effect (..), Go (..), Model, Presenter (..), decodeMessage, encodeMessage, notesKey, withNotesFootnotes, within)
+import Wiki.App.View.SpeakerNotes.Machine (Effect (..), Go (..), Model, Presenter (..), decodeMessage, encodeMessage, notesKey, takesMoves, withNotesFootnotes, within)
 import Wiki.App.View.SpeakerNotes.Machine qualified as Machine
 import Wiki.Core.Page (Page (attachments, title), PageSummary)
 import Wiki.Core.Slides (Deck (..), RenderedSlide (..), Slide (..))
@@ -100,6 +106,10 @@ data State = State
   , keys :: Maybe H.SubscriptionId
   -- ^ The subscription to the keys pressed in the window: made when the
   -- window starts, and let go when it closes.
+  , moving :: IORef Bool
+  -- ^ Whether the window takes the keys that move the presentation from
+  -- the browser ('takesMoves'), as of the machine's last step: the keys'
+  -- listener reads it while the browser dispatches a key.
   , reading :: Map Int UrlOwner
   -- ^ The owner of the addresses each read out makes, by the read's
   -- number (the machine's 'Fetch'), until the read answers.
@@ -120,6 +130,7 @@ data Action
   | Heard Text
   | Pressed Go
   | FollowLink ArticleLink
+  | OpenAway Text
 
 component :: forall query m. (MonadLoad m, MonadNotifications m, MonadIslands m, MonadUUID m, MonadBrowserDOM m, MonadUnliftIO m) => H.Component query Input ViewOutput m
 component =
@@ -132,7 +143,9 @@ component =
           view <- H.newRefLabel "speaker-notes"
           top <- H.newRefLabel "speaker-notes-top"
           loaded <- atOnce (fetch noUrlOwner input.space input.path)
-          pure State {input, model = Machine.initial loaded, joined = Nothing, keys = Nothing, reading = mempty, view, top, owners = Body.ownersOf noUrlOwner}
+          let model = Machine.initial loaded
+          moving <- liftIO (newIORef (takesMoves model))
+          pure State {input, model, joined = Nothing, keys = Nothing, moving, reading = mempty, view, top, owners = Body.ownersOf noUrlOwner}
       , render
       , eval =
           H.mkEval
@@ -163,7 +176,7 @@ component =
             -- show what earlier slides give them (a footnote's number, a
             -- formula's macros); only the slide shown is put in the page.
             slide = shown >>= \(n, _) -> (n,,) <$> atMay deck.slides (n - 1) <*> atMay (Body.slides place (withNotesFootnotes deck)) (n - 1)
-            following = st.model.presenter == Following
+            following = takesMoves st.model
          in [hh|
               <div
                 ref={{ st.view }}
@@ -184,7 +197,7 @@ component =
                   {% if null s.notes %}
                     <p class="speaker-notes-empty">No notes for this slide</p>
                   {% else %}
-                    <div class="speaker-notes-text page-body" {{ Body.followingLinks FollowLink place }}>{{ html.notes }}</div>
+                    <div class="speaker-notes-text page-body" {{ notesLinks st.input.context.router }}>{{ html.notes }}</div>
                   {% end %}
                 {% end %}
                 <nav class="speaker-notes-controls" aria-label="Slides">
@@ -204,7 +217,7 @@ component =
       -- the deck once there is one.
       Initialize -> do
         gets (\st -> st.input.link) >>= \notes -> H.liftEffect (liftIO notes.detach)
-        keys <- H.liftEffect notesKeys
+        keys <- gets (\st -> st.moving) >>= H.liftEffect . notesKeys
         subscription <- H.subscribe (Pressed <$> keys)
         modify (\st -> st {keys = Just subscription})
         joinChannel
@@ -238,13 +251,16 @@ component =
       FollowLink target -> do
         router <- gets (\st -> st.input.context.router)
         H.liftEffect (followArticleLink router target)
+      OpenAway address -> gets (\st -> st.input.link) >>= \notes -> H.liftEffect (liftIO (notes.openAway address))
 
     -- The machine's step, in one step of the program, and its effects
     -- carried out at once, with no wait between them: a read is forked,
-    -- and its answer comes back as an event.
+    -- and its answer comes back as an event. Whether the keys' listener
+    -- takes the moving keys is written in the same step.
     run :: Machine.Event Loaded -> H.HalogenM State Action Slots ViewOutput m ()
     run event = do
-      effects <- state $ \st -> let (model, effects) = Machine.step event st.model in (effects, st {model})
+      (effects, moving, taking) <- state $ \st -> let (model, effects) = Machine.step event st.model in ((effects, st.moving, takesMoves model), st {model})
+      H.liftEffect (liftIO (writeIORef moving taking))
       for_ effects $ \case
         Post message -> gets (\st -> st.joined) >>= traverse_ (\(joined, _) -> H.liftEffect (liftIO (joined.post (encodeMessage message))))
         Fetch n -> do
@@ -302,15 +318,19 @@ component =
 -- element that had it is gone. A key that is a move is kept from the
 -- browser, and from "Present"'s own listener in a page where both are,
 -- while the browser dispatches it. Enter goes on, as it does in "Present"
--- outside its overview.
-notesKeys :: (MonadBrowserDOM n, MonadUnliftIO n) => n (Emitter IO Go)
-notesKeys = do
+-- outside its overview. The keys are taken only while the window follows
+-- a presentation, as the machine says ('takesMoves'): otherwise
+-- they scroll the notes, as the browser's own keys.
+notesKeys :: (MonadBrowserDOM n, MonadUnliftIO n) => IORef Bool -> n (Emitter IO Go)
+notesKeys moving = do
   HS.Emitter register <- Window.keyDown
   pure . HS.makeEmitter $ \push -> do
     HS.Subscription stop <- register $ \pressed -> do
       for_ (moveOf =<< commandOf pressed) $ \go -> do
-        preventDefault (KeyboardEvent.toEvent pressed)
-        push go
+        taking <- readIORef moving
+        when taking $ do
+          preventDefault (KeyboardEvent.toEvent pressed)
+          push go
     pure stop
   where
     moveOf = \case
@@ -320,6 +340,24 @@ notesKeys = do
       Slides.ToFirst -> Just First
       Slides.ToLast -> Just Last
       _ -> Nothing
+
+-- | The links of the notes, as the window follows them. A link to a place
+-- in the notes (a footnote, a heading) is followed in the window; any other
+-- link, to a page of the wiki or to another site, opens in a new tab
+-- (the input's 'openAway'), so that the window stays on the notes. Decided
+-- in the listener, as 'Body.followingLinks' decides: a 'Just' is what stops
+-- the browser from following the link here.
+notesLinks :: Router Route -> HH.IProp r Action
+notesLinks router = HE.preventingDefault (HE.handler' (EventType "click") clicked)
+  where
+    clicked event = case articleLink router event of
+      Just (ToRoute _ _) -> away event
+      Just inNotes -> Just $! FollowLink inNotes
+      Nothing -> away event
+    away event = do
+      anchor <- clickedLink event
+      address <- mfilter (not . T.null) (Element.getAttributeNow anchor "href")
+      Just $! OpenAway address
 
 -- | What the window says of the presentation, when it follows none.
 statusText :: Presenter -> Maybe Text

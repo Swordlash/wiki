@@ -18,6 +18,7 @@
 -- its buttons and keys.
 module Test.SpeakerNotesDom (spec) where
 
+import Data.Aeson (object, (.=))
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as T
@@ -225,6 +226,61 @@ rules = describe "Wiki.App.View.SpeakerNotes.Machine" $ do
       Right blocks ->
         map (mapMaybe numbers . (\sl -> sl.notes)) (withNotesFootnotes (deckOf blocks)).slides `shouldBe` [[[1], [3]]]
 
+  it "finds a definition the deck put in a box of a later step, where the body refers to it after a pause" $ do
+    let text =
+          T.unlines
+            [ "## One"
+            , ""
+            , "First."
+            , ""
+            , "[[!pause]]"
+            , ""
+            , "Later.[^a]"
+            , ""
+            , "[[!notes]]"
+            , "Notes.[^a]"
+            , "[[/notes]]"
+            , ""
+            , "[^a]: Shown with the second step."
+            ]
+        numbers = \case
+          Footnotes fs -> Just [k | Footnote k _ _ <- fs]
+          _ -> Nothing
+    case parseMarkdown text of
+      Left e -> expectationFailure ("not parsed: " <> show e)
+      Right blocks -> do
+        let deck' = deckOf blocks
+        -- The definitions are not among the body's own blocks, but inside
+        -- the box of the step they are shown from.
+        map (mapMaybe numbers . (\sl -> sl.body)) deck'.slides `shouldBe` [[]]
+        map (mapMaybe numbers . (\sl -> sl.notes)) (withNotesFootnotes deck').slides `shouldBe` [[[1]]]
+
+  it "copies the definitions that the copied definitions refer to, and theirs, once each" $ do
+    let text =
+          T.unlines
+            [ "## One"
+            , ""
+            , "Body."
+            , ""
+            , "[[!notes]]"
+            , "Notes.[^a]"
+            , "[[/notes]]"
+            , ""
+            , "## Two"
+            , ""
+            , "Body."
+            , ""
+            , "[^a]: First, after the second.[^b]"
+            , "[^b]: Second, after the first.[^a]"
+            ]
+        numbers = \case
+          Footnotes fs -> Just [k | Footnote k _ _ <- fs]
+          _ -> Nothing
+    case parseMarkdown text of
+      Left e -> expectationFailure ("not parsed: " <> show e)
+      Right blocks ->
+        map (mapMaybe numbers . (\sl -> sl.notes)) (withNotesFootnotes (deckOf blocks)).slides `shouldBe` [[[1, 2]], []]
+
   it "has one read out at a time, settles each read once, and shows the read of the last reading wanted, in any order of wants and answers" $
     forAll (listOf genRead) $ \acts ->
       let outcome = simulate acts
@@ -302,10 +358,12 @@ data Wire = Wire
   -- ^ Whether the browser blocks the windows the view opens.
   , detached :: IORef Int
   -- ^ How many times the view forgot the window that opened it.
+  , away :: IORef [Text]
+  -- ^ The addresses the view opened in a new tab, in order.
   }
 
 newWire :: IO Wire
-newWire = Wire <$> newIORef Nothing <*> newIORef [] <*> newIORef [] <*> newIORef [] <*> newIORef False <*> newIORef 0
+newWire = Wire <$> newIORef Nothing <*> newIORef [] <*> newIORef [] <*> newIORef [] <*> newIORef False <*> newIORef 0 <*> newIORef []
 
 linkOf :: Wire -> NotesLink
 linkOf wire =
@@ -322,6 +380,7 @@ linkOf wire =
         atomicModifyIORef' wire.opened (\os -> (os <> [(address, name)], ()))
         not <$> readIORef wire.blocking
     , detach = atomicModifyIORef' wire.detached (\n -> (n + 1, ()))
+    , openAway = \address -> atomicModifyIORef' wire.away (\as -> (as <> [address], ()))
     }
 
 -- | What the view posted, read as messages, and forgotten.
@@ -342,7 +401,7 @@ deck =
   [ "# Deck"
   , ""
   , "[[!notes]]"
-  , "Welcome everyone."
+  , "Welcome everyone. Read [the guide](https://example.com/guide) and [the post](/s/blog/p/hello-world/)."
   , "[[/notes]]"
   , ""
   , "## One"
@@ -398,15 +457,19 @@ withDeck encrypted body = do
 
 -- | "Present" at a slide, its wire, and the view, once it is quiet.
 withPresenting :: Int -> (Wire -> View (Const Void) Slides.Input ViewOutput -> IO a) -> IO a
-withPresenting at body = withPresentingOver at (const body)
+withPresenting at body = withPresentingOver (PageSlides (slugs ["blog"]) (slugs ["hello-world"]) at 1) (const body)
 
--- | 'withPresenting', with what the view was given: the router, whose
--- address shows the slides, as the shell's does when it shows them.
-withPresentingOver :: Int -> (Over -> Wire -> View (Const Void) Slides.Input ViewOutput -> IO a) -> IO a
-withPresentingOver at body = withDeck False $ \over -> do
+-- | 'withPresenting' at a route, with what the view was given: the
+-- router, whose address shows the route, as the shell's does when it
+-- shows the slides.
+withPresentingOver :: Route -> (Over -> Wire -> View (Const Void) Slides.Input ViewOutput -> IO a) -> IO a
+withPresentingOver shown body = withDeck False $ \over -> do
   wire <- newWire
-  Router.redirect over.router (PageSlides (slugs ["blog"]) (slugs ["hello-world"]) at 1)
-  let input = Slides.Input {context = over.context, space = over.space, pages = over.pages, path = slugs ["hello-world"], slide = at, step = 1, link = linkOf wire}
+  Router.redirect over.router shown
+  let at = case shown of
+        PageSlides _ _ n _ -> n
+        _ -> 1
+      input = Slides.Input {context = over.context, space = over.space, pages = over.pages, path = slugs ["hello-world"], slide = at, step = 1, link = linkOf wire, route = shown}
   withView (runMemWiki over.wiki) Slides.component input $ \view -> do
     settle view
     body over wire view
@@ -491,7 +554,7 @@ presenting = describe "Wiki.App.View.Slides, with its notes window, on the in-me
       present view ".slides-notes-blocked" `shouldReturn` False
 
   it "does not move, nor write the address, for a move asked after the reader left the slides" $
-    withPresentingOver 1 $ \over wire view -> do
+    withPresentingOver (PageSlides (slugs ["blog"]) (slugs ["hello-world"]) 1 1) $ \over wire view -> do
       void (takePosted wire)
       -- The reader followed "Back to page": the address shows the page,
       -- and the shell has not yet told this view.
@@ -508,6 +571,39 @@ presenting = describe "Wiki.App.View.Slides, with its notes window, on the in-me
       settle view
       textOf view ".slides-position" `shouldReturn` "2 / 3"
       Router.current over.router `shouldReturn` PageSlides (slugs ["blog"]) (slugs ["hello-world"]) 2 1
+
+  it "moves at an old address of the page, with the home page's slug first, and writes the page's address as it is now" $
+    withPresentingOver (PageSlides (slugs ["blog"]) (slugs ["welcome", "hello-world"]) 1 1) $ \over wire view -> do
+      void (takePosted wire)
+      -- By its own key.
+      pressNode view.container "ArrowRight"
+      settle view
+      textOf view ".slides-position" `shouldReturn` "2 / 3"
+      Router.current over.router `shouldReturn` PageSlides (slugs ["blog"]) (slugs ["hello-world"]) 2 1
+      takePosted wire `shouldReturn` [Just (At 2 1)]
+      -- As the notes window asks, before the shell has passed the new
+      -- route on.
+      say wire (encodeMessage (Command Next))
+      settle view
+      Router.current over.router `shouldReturn` PageSlides (slugs ["blog"]) (slugs ["hello-world"]) 2 2
+      takePosted wire `shouldReturn` [Just (At 2 2)]
+
+  it "forgets that the browser blocked the notes window when it shows another page" $
+    withPresentingOver (PageSlides (slugs ["blog"]) (slugs ["hello-world"]) 1 1) $ \over wire view -> do
+      let shown = PageSlides (slugs ["blog"]) (slugs ["hello-world"]) 1 1
+          inputAt path = Slides.Input {context = over.context, space = over.space, pages = over.pages, path, slide = 1, step = 1, link = linkOf wire, route = shown}
+      atomicModifyIORef' wire.blocking (const (True, ()))
+      click view ".slides-notes-window"
+      settle view
+      present view ".slides-notes-blocked" `shouldReturn` True
+      -- Another page, then this one again: the notice, which linked to
+      -- the notes of the page left, is gone.
+      setInput view (inputAt (slugs ["elsewhere"]))
+      settle view
+      setInput view (inputAt (slugs ["hello-world"]))
+      settle view
+      textOf view ".slides-position" `shouldReturn` "1 / 3"
+      present view ".slides-notes-blocked" `shouldReturn` False
 
   it "says that it closed when it closes, and leaves the channel" $ do
     wire <- withPresenting 2 $ \wire _ -> do
@@ -610,6 +706,46 @@ notesWindow = describe "Wiki.App.View.SpeakerNotes, on the in-memory DOM" $ do
       pressNode view.container "ArrowRight"
       settle view
       takePosted wire `shouldReturn` [Just (Command Next)]
+
+  it "takes the moving keys from the browser only while it follows a presentation, so that they scroll the notes otherwise" $
+    withNotes False $ \wire view -> do
+      let taken key = do
+            notes <- element view ".speaker-notes"
+            outcome <- N.dispatchOutcome "keydown" (object ["key" .= (key :: Text)]) notes
+            settle view
+            pure outcome.defaultPrevented
+          keys = ["ArrowRight", "ArrowLeft", "ArrowDown", " ", "PageDown", "PageUp", "Home", "End"]
+      void (takePosted wire)
+      -- Waiting for a presentation.
+      for_ keys $ \key -> (key,) <$> taken key `shouldReturn` (key, False)
+      takePosted wire `shouldReturn` []
+      say wire (encodeMessage (At 1 1))
+      settle view
+      for_ keys $ \key -> (key,) <$> taken key `shouldReturn` (key, True)
+      void (takePosted wire)
+      say wire (encodeMessage Closed)
+      settle view
+      void (takePosted wire)
+      for_ keys $ \key -> (key,) <$> taken key `shouldReturn` (key, False)
+      takePosted wire `shouldReturn` []
+
+  it "opens the links of the notes to pages and to other sites in a new tab, and follows a link to a footnote in place" $
+    withNotes False $ \wire view -> do
+      say wire (encodeMessage (At 1 1))
+      settle view
+      links <- findAll view ".speaker-notes-text a"
+      hrefs <- traverse (N.attribute "href") links
+      hrefs `shouldBe` [Just "https://example.com/guide", Just "/s/blog/p/hello-world/"]
+      traverse_ clickNode links
+      settle view
+      readIORef wire.away `shouldReturn` ["https://example.com/guide", "/s/blog/p/hello-world/"]
+      -- The notes of the next slide refer to a footnote, whose
+      -- definition they show: its link stays in the window.
+      say wire (encodeMessage (At 2 1))
+      settle view
+      element view ".speaker-notes-text sup a" >>= clickNode
+      settle view
+      readIORef wire.away `shouldReturn` ["https://example.com/guide", "/s/blog/p/hello-world/"]
 
   it "says when the presentation has closed, keeps the notes it showed last, and follows again when Present opens again" $
     withNotes False $ \wire view -> do

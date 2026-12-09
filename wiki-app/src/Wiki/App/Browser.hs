@@ -16,6 +16,7 @@
 module Wiki.App.Browser
   ( ArticleLink (..)
   , articleLink
+  , clickedLink
   , followArticleLink
   , markFragment
   , redirectKeepingFragment

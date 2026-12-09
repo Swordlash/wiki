@@ -30,7 +30,8 @@ title: The speaker's notes in a window of their own, to read on another screen
   The two windows move together. When the slides move on, the notes
   follow; and the arrows, Space, PageUp, PageDown, Home and End pressed
   in the notes window move the slides, so you can keep your eyes on your
-  notes. Clicking "Notes window" again brings the window forward. When
+  notes. A link in the notes opens in a new tab, so the window stays on
+  the notes. Clicking "Notes window" again brings the window forward. When
   you close "Present", the notes window says "The presentation was
   closed" and keeps the last notes; open "Present" again and it follows
   again.

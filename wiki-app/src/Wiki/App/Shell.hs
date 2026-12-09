@@ -808,6 +808,10 @@ component =
     render :: State m -> H.ComponentHTML Action Slots m
     render st
       | isShut st = closedFrame st
+      -- The speaker's notes in a window of their own cover the whole
+      -- window: the frame's header, sidebar and footer are not rendered,
+      -- so that Tab does not reach their controls behind the notes.
+      | notesWindow st.route = [hh|<div class="wiki wiki-notes-window"><main class="wiki-content">{{ content st }}</main></div>|]
       | otherwise =
           [hh|
         <div class="wiki">
@@ -1637,7 +1641,7 @@ component =
                 EditHome -> HH.slot "editor" (space.id, homePath) Editor.component Editor.Input {context = context st, space, pages, path = homePath, feed = st.feed, home = True} FromView
                 HomeSource -> HH.slot "view" SourceSlot SourceView.component SourceView.Input {context = context st, space, path = homePath} FromView
                 HomeHistory version against -> HH.slot "view" HistorySlot HistoryView.component HistoryView.Input {context = context st, space, path = homePath, version, against} FromView
-                HomeSlides slide step -> HH.slot "view" SlidesSlot SlidesView.component SlidesView.Input {context = context st, space, pages, path = homePath, slide, step, link = browserLink} FromView
+                HomeSlides slide step -> HH.slot "view" SlidesSlot SlidesView.component SlidesView.Input {context = context st, space, pages, path = homePath, slide, step, link = browserLink, route = st.route} FromView
                 HomeSpeakerNotes -> HH.slot "view" SpeakerNotesSlot SpeakerNotesView.component SpeakerNotesView.Input {context = context st, space, pages, path = homePath, link = browserLink} FromView
                 -- Entering a blog shows its posts, at the requested page of them.
                 Space _ | space.blog -> blogView space pages 1
@@ -1653,7 +1657,7 @@ component =
                   HH.slot "view" HistorySlot HistoryView.component HistoryView.Input {context = context st, space, path = here' path, version, against} FromView
                 PageAtVersion _ path version -> pageViewOf space pages (here' path) (Just version)
                 PageSlides _ path slide step ->
-                  HH.slot "view" SlidesSlot SlidesView.component SlidesView.Input {context = context st, space, pages, path = here' path, slide, step, link = browserLink} FromView
+                  HH.slot "view" SlidesSlot SlidesView.component SlidesView.Input {context = context st, space, pages, path = here' path, slide, step, link = browserLink, route = st.route} FromView
                 SpeakerNotes _ path ->
                   HH.slot "view" SpeakerNotesSlot SpeakerNotesView.component SpeakerNotesView.Input {context = context st, space, pages, path = here' path, link = browserLink} FromView
                 -- One editor per page edited: another page's editor is a
@@ -2744,6 +2748,14 @@ lookingFor pid = \case
 -- which keeps its wiki in the browser.
 overNetwork :: State m -> Bool
 overNetwork st = isJust st.accounts
+
+-- | Whether a route is the speaker's notes in a window of their own
+-- ("Wiki.App.View.SpeakerNotes"), which the shell shows with no frame.
+notesWindow :: Route -> Bool
+notesWindow = \case
+  HomeSpeakerNotes -> True
+  SpeakerNotes {} -> True
+  _ -> False
 
 -- | Whether the shell shows the closed wiki's frame: the wiki is closed to
 -- the current user, and the route is not the page of a mailed link.

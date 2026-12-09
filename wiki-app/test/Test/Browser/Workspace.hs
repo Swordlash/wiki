@@ -472,6 +472,32 @@ spec m = do
     shown `shouldReturn` Just "2"
     unmount ui
     unsafeIOToPageM js_live_stop
+
+  -- Round 4 of #436's review: a new text that leaves the slide shown as it
+  -- was leaves the focus where it was. The box took the focus from a link
+  -- in the slide at each new text (seen failing so).
+  it "leaves the focus on a link in the slide a window of its own shows alone when a new text shows the same slide" $ runPage $ do
+    unsafeIOToPageM js_live_start
+    (ui, _) <- startWith m (Just "user-editor") helloWindow
+    find ui ".live-preview .page-body h1" >>= (`shouldHaveText` "Hello, world")
+    eventually $ unsafeIOToPageM (fromJSText <$> js_live_hello) >>= (`shouldSatisfy` T.isSuffixOf "/hello-world")
+    -- One slide, the caret's: the second ("First.", line 7), with a link.
+    let linked = T.replace "First." "[First](https://example.org/one)." deckText
+        again = T.replace "Second." "Second, again." linked
+        focusedOn selector = unsafeIOToPageM (js_live_focused (toJSText selector))
+        theLink = ".live-preview .slide-frame[data-slide='2'] .slide-body a"
+    unsafeIOToPageM (js_live_send_slides (toJSText linked) (toJSText "Deck") 7 (toJSText "\"slide\""))
+    eventually $ find ui ".live-preview .slides-preview" >>= (`getAttribute` "data-cursor-slide") >>= (`shouldBe` Just "2")
+    settle
+    find ui theLink >>= focus
+    focusedOn theLink `shouldReturn` True
+    -- The editor's text changed on the third slide, the caret where it was.
+    unsafeIOToPageM (js_live_send_slides (toJSText again) (toJSText "Deck") 7 (toJSText "\"slide\""))
+    eventually $ find ui ".live-preview .slide-frame[data-slide='3']" >>= textContent >>= (`shouldSatisfy` T.isInfixOf "Second, again.")
+    settle
+    focusedOn theLink `shouldReturn` True
+    unmount ui
+    unsafeIOToPageM js_live_stop
   where
     hello = Page (slugs ["blog"]) (slugs ["hello-world"])
     helloEditor = EditPage (slugs ["blog"]) (slugs ["hello-world"])

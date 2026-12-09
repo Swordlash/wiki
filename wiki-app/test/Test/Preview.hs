@@ -225,6 +225,26 @@ mounted = describe "Wiki.App.View.Preview, mounted on the in-memory DOM" $ do
       at Preview.CursorSlide 1 shorter
       shownCards view `shouldReturn` ["1"]
 
+  -- Round 4 of #436's review: the box was told by its class, which a
+  -- slide's content can carry too.
+  it "steps for an arrow on the preview's own box, not on an element of the slide that carries the box's class" $ do
+    let deck = T.intercalate "\n" ["# Deck", "", "By me.", "", "## One", "", "[[!div]]{.slides-preview-box}", "Inside.", "[[/div]]", "", "## Two", "", "Second."]
+        input place = Preview.Input {place, title = "Deck", body = deck, titled = False, slides = Just Preview.CursorSlide, measureFits = True, cursorLine = Just 8}
+        shownCards view = do
+          cards <- findAll view ".slides-preview > .slide-frame"
+          shown <- filterM (fmap (maybe True (not . T.isInfixOf "slide-offstage")) . N.attribute "class") cards
+          catMaybes <$> traverse (N.attribute "data-slide") shown
+        inSlide = ".slides-preview .slide-frame[data-slide='2'] .slides-preview-box"
+    withPreview input $ \_ view -> do
+      settle view
+      shownCards view `shouldReturn` ["2"]
+      isJust <$> find view inSlide `shouldReturn` True
+      press view inSlide "ArrowRight" >> settle view
+      shownCards view `shouldReturn` ["2"]
+      -- The preview's own box, the first of the class in the page.
+      press view ".slides-preview-box" "ArrowRight" >> settle view
+      shownCards view `shouldReturn` ["3"]
+
 -- | The preview mounted on the in-memory DOM, with the input made for a
 -- place in the demo's docs space; the body runs with that place and the
 -- view.

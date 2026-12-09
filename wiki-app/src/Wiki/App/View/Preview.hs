@@ -72,6 +72,7 @@ where
 
 import Control.Monad.UUID (MonadUUID)
 import Data.Aeson (decodeStrict)
+import Data.Foreign (foreignToInt, readProp)
 import Data.Set qualified as Set
 import Halogen qualified as H
 import Halogen.HTML qualified as HH
@@ -81,7 +82,6 @@ import Halogen.JSBits (inBrowser)
 import Halogen.Subscription qualified as HS
 import Halogen.TH (hh)
 import Protolude hiding (State)
-import Web.DOM.Element qualified as Element
 import Web.Event.Event (EventType (..))
 import Web.Event.Event qualified as Web
 import Web.UIEvent.KeyboardEvent (KeyboardEvent (..))
@@ -90,7 +90,7 @@ import Wiki.App.Backend.Notifications (MonadNotifications)
 import Wiki.App.Browser (ArticleLink, followArticleLink)
 import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Islands qualified as Islands
-import Wiki.App.SlideFit (FitWatch, SlideFollow, followSlides, keepFocusAfterStep, measureAgain, stopFits, stopFollowing, watchFits)
+import Wiki.App.SlideFit (FitWatch, SlideFollow, focusInside, followSlides, keepFocus, measureAgain, stopFits, stopFollowing, watchFits)
 import Wiki.App.View.Body (IslandSlots, Place (..))
 import Wiki.App.View.Body qualified as Body
 import Wiki.App.View.Common (Context (..))
@@ -388,7 +388,7 @@ component =
             controls = hasButtons shown count
             can s = canStep s count current
          in [hh|
-              <div ref={{ st.box }} class="slides-preview-box" {{ concat [[HP.attr (HH.AttrName "tabindex") "0", HP.attr (HH.AttrName "role") "region", HP.attr (HH.AttrName "aria-label") "Preview of the slide"] | controls] }} {{ HE.stoppingPropagation (HE.preventingDefault (HE.handler' (EventType "keydown") (keyStep controls))) }}>
+              <div ref={{ st.box }} class="slides-preview-box" {{ concat [[HP.attr (HH.AttrName "tabindex") "0", HP.attr (HH.AttrName "role") "region", HP.attr (HH.AttrName "aria-label") "Preview of the slide"] | controls] }} {{ HE.stoppingPropagation (HE.preventingDefault (HE.handler' (EventType "keydown") (keyStep controls onItself))) }}>
                 <div ref={{ st.root }} class="preview slides-preview {{ deckClasses d }}{% if not measureFits %} slides-fluid{% end %}" data-cursor-slide={{ if isJust st.input.cursorLine || isJust st.browsing then show followed else "" :: Text }} data-cursor-shows={{ showing }} {{ Body.followingLinks FollowLink withPlace }}>
                   {% for ((n, s), html) in zip (zip [1 ..] d.slides) rendered %}
                     {{ slideCard title count n (picked n) (fitAt n) s html }}
@@ -396,40 +396,54 @@ component =
                 </div>
                 {% if controls %}
                   <div class="deck-embed-controls slides-preview-controls" role="group" aria-label="The slide the preview shows">
-                    <button type="button" class="deck-embed-back" title="The slide before" aria-label="The slide before" disabled={{ not (can Before) }} onClick={{ const (Browse Before) }}>◀</button>
+                    <button type="button" class="deck-embed-back" title="The slide before" aria-label="The slide before" disabled={{ not (can Before) }} onClick={{ const (Browse Before) }} {{ HE.stoppingPropagation (HE.preventingDefault (HE.handler' (EventType "keydown") (keyStep controls (const True)))) }}>◀</button>
                     <span class="deck-embed-position" role="status">{{ position current count }}</span>
-                    <button type="button" class="deck-embed-forward" title="The slide after" aria-label="The slide after" disabled={{ not (can After) }} onClick={{ const (Browse After) }}>▶</button>
+                    <button type="button" class="deck-embed-forward" title="The slide after" aria-label="The slide after" disabled={{ not (can After) }} onClick={{ const (Browse After) }} {{ HE.stoppingPropagation (HE.preventingDefault (HE.handler' (EventType "keydown") (keyStep controls (const True)))) }}>▶</button>
                   </div>
                 {% end %}
               </div>
             |]
 
     -- Which step a keydown in the preview is, while one slide is shown
-    -- with its buttons ('stepOfKey'). The key's target is the element with
-    -- the focus: the box, a button under the slide, or something inside
-    -- a slide.
-    keyStep :: Bool -> Web.Event -> Maybe Action
-    keyStep controls event
+    -- with its buttons ('stepOfKey'). Each button has a handler of its own,
+    -- for the keys pressed on it. The box's handler hears those that reach
+    -- it from inside too, and steps only for a key pressed on the box
+    -- itself ('onItself').
+    keyStep :: Bool -> (Web.Event -> Bool) -> Web.Event -> Maybe Action
+    keyStep controls onPreview event
       | not controls = Nothing
-      | otherwise = Browse <$> stepOfKey Pressed {key = pressed.key, modified, onPreview}
+      | otherwise = Browse <$> stepOfKey Pressed {key = pressed.key, modified, onPreview = onPreview event}
       where
         pressed = KeyboardEvent event
         modified = pressed.ctrlKey || pressed.metaKey || pressed.altKey || pressed.shiftKey
-        onPreview = case Web.target event >>= Element.fromEventTarget of
-          Just target -> "slides-preview-box" `elem` maybe [] words (Element.getAttributeNow target "class") || isJust (Element.closestNow target ".slides-preview-controls button")
-          Nothing -> False
+
+    -- Whether an event was dispatched to the element listening itself,
+    -- rather than to an element inside it: its phase is the target's
+    -- (@eventPhase@ 2), which compares the elements themselves, not a class
+    -- a slide's content may carry too.
+    onItself :: Web.Event -> Bool
+    onItself (Web.Event event) = readProp "eventPhase" (Just . foreignToInt) event == Just 2
+
+    -- A change of the slide shown alone, made with the focus kept in the
+    -- box ('keepFocus'): when the focus was inside the box before the
+    -- render, and the element that had it is gone, hidden or disabled
+    -- after it, the box takes it. One rule for a step, the return to the
+    -- cursor's slide and a new input.
+    keepingFocus :: H.HalogenM State Action IslandSlots Output m () -> H.HalogenM State Action IslandSlots Output m ()
+    keepingFocus change = do
+      box <- gets (\st -> st.box) >>= H.getRef
+      wasInside <- maybe (pure False) (H.liftEffect . focusInside) box
+      change
+      for_ box $ \element -> H.liftEffect (keepFocus element wasInside)
 
     handleQuery :: forall a. Query a -> H.HalogenM State Action IslandSlots Output m (Maybe a)
     handleQuery = \case
       -- Nothing is rendered while the preview follows the cursor already.
       -- The cursor's slide may disable the button that had the focus (the
-      -- slide before, on the deck's first slide): the focus is kept in the
-      -- box as after a step ('keepFocusAfterStep').
+      -- slide before, on the deck's first slide) ('keepingFocus').
       FollowCursor a -> do
-        st <- get
-        when (isJust st.browsing) $ do
-          modify (\x -> x {browsing = Nothing})
-          H.getRef st.box >>= traverse_ (H.liftEffect . keepFocusAfterStep)
+        browsed <- gets (\st -> st.browsing)
+        when (isJust browsed) $ keepingFocus (modify (\st -> st {browsing = Nothing}))
         pure (Just a)
 
     handleAction :: Action -> H.HalogenM State Action IslandSlots Output m ()
@@ -443,7 +457,7 @@ component =
       -- measured again. A cursor moved within its slide changes nothing
       -- drawn: the state is left as it is, and nothing is rendered. The
       -- slide shown alone may change, and disable the button that had the
-      -- focus: the focus is kept in the box as after a step.
+      -- focus ('keepingFocus').
       Receive new -> do
         was <- get
         let old = was.input
@@ -451,9 +465,7 @@ component =
             cursorSlide = cursorSlideIn parsed new
             browsing = afterInput old.slides new.slides (length parsed.deck.slides) was.cursorSlide cursorSlide was.browsing
         unless (same old new && cursorSlide == was.cursorSlide) $ do
-          modify (\s -> s {input = new, parsed, cursorSlide, browsing})
-          when (new.slides == Just CursorSlide) $
-            H.getRef was.box >>= traverse_ (H.liftEffect . keepFocusAfterStep)
+          keepingFocus (modify (\s -> s {input = new, parsed, cursorSlide, browsing}))
           startWatch
           unless (sameDraft old new) $ do
             resolvePeople
@@ -469,17 +481,13 @@ component =
       -- Another slide shown alone, and nothing else changed. The slide
       -- left is hidden, and a button at the deck's end is disabled: an
       -- element of either that had the focus loses it, and the arrows with
-      -- it. So after the render, without a wait, the box around the cards
-      -- and the buttons takes the focus unless it has it or an enabled
-      -- button has it
-      -- ('keepFocusAfterStep').
+      -- it ('keepingFocus').
       Browse s -> do
         st <- get
         let count = length st.parsed.deck.slides
             browsing = stepped s count st.cursorSlide st.browsing
         when (st.input.slides == Just CursorSlide && browsing /= st.browsing) $ do
-          modify (\x -> x {browsing})
-          H.getRef st.box >>= traverse_ (H.liftEffect . keepFocusAfterStep)
+          keepingFocus (modify (\x -> x {browsing}))
       -- The cards as they are laid out now, for the text rendered now.
       Measured json -> do
         st <- get

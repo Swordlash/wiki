@@ -14,7 +14,8 @@ module Wiki.App.SlideFit
   , SlideFollow
   , followSlides
   , stopFollowing
-  , keepFocusAfterStep
+  , focusInside
+  , keepFocus
   )
 where
 
@@ -30,7 +31,8 @@ $( browserJS
      , ("js_fit_again", "wiki_fit_again", Safe, [t|Int -> IO ()|])
      , ("js_slides_follow", "wiki_slides_follow", Safe, [t|Element -> IO Int|])
      , ("js_slides_follow_stop", "wiki_slides_follow_stop", Safe, [t|Int -> IO ()|])
-     , ("js_slides_keep_focus", "wiki_slides_keep_focus", Safe, [t|Element -> IO ()|])
+     , ("js_slides_focus_inside", "wiki_slides_focus_inside", Safe, [t|Element -> IO Bool|])
+     , ("js_slides_keep_focus", "wiki_slides_keep_focus", Safe, [t|Element -> Bool -> IO ()|])
      ]
  )
 
@@ -85,15 +87,23 @@ followSlides element
 stopFollowing :: (MonadIO m) => SlideFollow -> m ()
 stopFollowing (SlideFollow i) = liftIO (js_slides_follow_stop i)
 
--- | After another slide is shown alone, the element given (the preview's
--- box around the cards and the buttons) takes the focus when the focus is
--- inside it, unless it has it, or a button under the slide that is still
--- enabled has it: the slide left is hidden, and a button at the deck's
--- end is disabled, and either would lose the focus to the page's body,
--- and the arrows with it. A focus outside the box is left alone. Called
--- in the step that renders the new slide. Natively there is no focus to
--- keep.
-keepFocusAfterStep :: (MonadIO m) => Element -> m ()
-keepFocusAfterStep element
-  | inBrowser = liftIO (js_slides_keep_focus element)
+-- | Whether the focus is inside the element given (the preview's box
+-- around the cards and the buttons), the element included. Read before a
+-- render that may change the slide shown alone, for 'keepFocus' after it.
+-- Natively there is no focus: never.
+focusInside :: (MonadIO m) => Element -> m Bool
+focusInside element
+  | inBrowser = liftIO (js_slides_focus_inside element)
+  | otherwise = pure False
+
+-- | After a render of the preview's box, when the focus was inside it
+-- before ('focusInside'): the box takes the focus if the element that has
+-- it is gone, hidden in a slide no longer shown, or disabled (a button at
+-- the deck's end). The browser would give the focus to the page's body,
+-- and the arrows would no longer reach the preview. An element still
+-- there, shown and enabled keeps the focus. Called in the step that
+-- renders, without a wait.
+keepFocus :: (MonadIO m) => Element -> Bool -> m ()
+keepFocus element wasInside
+  | inBrowser = liftIO (js_slides_keep_focus element wasInside)
   | otherwise = pass

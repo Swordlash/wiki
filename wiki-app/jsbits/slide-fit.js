@@ -356,21 +356,25 @@ function wiki_slides_follow_stop(id) {
   wikiSlideFollows.delete(id);
 }
 
-// The focus after another slide is shown alone (WP5.149 of docs/PLAN.md):
-// a step, the return to the cursor's slide, or a new input. It is called in
-// the step that renders the slide. When the focus is inside the box around
-// the cards and the buttons (Wiki.App.View.Preview), the box takes it,
-// unless the box has it already, or a button under the slide that is
-// still enabled has it. The slide left is hidden, and a button at the
-// deck's end is disabled: an element of either loses the focus to the
-// page's body, a moment later, and the arrows would reach the preview no
-// more. A focus outside the box, the page's body included, is left where
-// it is: the box takes no focus the preview did not have.
-function wiki_slides_keep_focus(root) {
-  if (!root.isConnected) return;
+// Whether the focus is inside the box around a preview's cards and buttons
+// (Wiki.App.View.Preview), the box included: read before a render that may
+// change the slide shown alone, for wiki_slides_keep_focus after it.
+function wiki_slides_focus_inside(root) {
+  return root.isConnected && root.contains(document.activeElement);
+}
+
+// The focus after a render of the box around a preview's cards and buttons
+// (WP5.149 of docs/PLAN.md), when the focus was inside the box before it
+// (wiki_slides_focus_inside). The element with the focus may be gone,
+// hidden (in a slide no longer shown) or disabled (a button at the deck's
+// end) now: the browser gives the focus to the page's body a moment later,
+// and the arrows would reach the preview no more. The box takes the focus
+// then. An element still there, shown and enabled keeps it: a link in the
+// slide through a new text that shows the same slide.
+function wiki_slides_keep_focus(root, wasInside) {
+  if (!wasInside || !root.isConnected) return;
   const active = document.activeElement;
-  if (active === root) return;
-  if (active === null || !root.contains(active)) return;
-  if (active instanceof HTMLButtonElement && !active.disabled && active.parentElement?.classList.contains("slides-preview-controls")) return;
-  root.focus({ preventScroll: true });
+  if (active !== null && active !== document.body && !root.contains(active)) return;
+  const usable = active !== null && root.contains(active) && !active.matches(":disabled") && active.checkVisibility({ visibilityProperty: true });
+  if (!usable) root.focus({ preventScroll: true });
 }

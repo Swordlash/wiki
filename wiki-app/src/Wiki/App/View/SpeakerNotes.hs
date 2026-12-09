@@ -175,7 +175,11 @@ component =
             -- The deck rendered as "Present" renders it, so that the notes
             -- show what earlier slides give them (a footnote's number, a
             -- formula's macros); only the slide shown is put in the page.
-            slide = shown >>= \(n, _) -> (n,,) <$> atMay deck.slides (n - 1) <*> atMay (Body.slides place (withNotesFootnotes deck)) (n - 1)
+            -- The slides with the footnotes their notes and title refer to
+            -- ('withNotesFootnotes'): a slide with no notes of its own may
+            -- still have those.
+            notesDeck = withNotesFootnotes deck
+            slide = shown >>= \(n, _) -> (n,,) <$> atMay notesDeck.slides (n - 1) <*> atMay (Body.slides place notesDeck) (n - 1)
             following = takesMoves st.model
          in [hh|
               <div
@@ -277,6 +281,11 @@ component =
           H.raise Loaded
         Drop n -> settle n False
         ToTop -> gets (\st -> st.top) >>= H.getRef >>= traverse_ (\e -> H.liftEffect (liftIO (scrollIntoViewBlock e ToStart)))
+        -- The owners of the reads out go too: their answers find none
+        -- ('settle'), and the backend lets go of what they would make.
+        Release -> do
+          Body.releaseOwned (\st -> st.owners) (\owners st -> st {owners})
+          modify (\st -> st {reading = mempty})
 
     -- The owner of a read's addresses, settled: shown, or let go.
     settle :: Int -> Bool -> H.HalogenM State Action Slots ViewOutput m ()

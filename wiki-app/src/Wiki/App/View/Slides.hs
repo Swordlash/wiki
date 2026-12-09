@@ -809,7 +809,7 @@ sameDeck = curry $ \case
   _ -> False
 
 -- | The name of the channel to the notes window of the page shown, which
--- is also the window's name ('notesKey'): under the wiki's own address,
+-- is also the key the tab keeps that window under ('notesKey'): under the wiki's own address,
 -- its front page's.
 notesKeyOf :: Input -> Text
 notesKeyOf input = notesKey (Router.href input.context.router Home) input.space.id input.path

@@ -53,36 +53,37 @@ function wiki_notes_leave(handle) {
 const wikiNotesWindows = new Map();
 
 // Open the notes window of a deck, a small window of its own, or bring it
-// forward if this tab opened one that is still open. One rule, which does
-// not depend on finding the window by its name: some browsers (WebKit) do
-// not find a window by its name once it has let go of its opener. The
-// window kept is sent to the notes' address only when it shows another
-// address, its fragment aside: a jump to a footnote (#fn-1) is still the
-// notes, and loading them again would lose the place the speaker scrolled
-// to. A window that went to another origin cannot be read, and is sent
-// back too. The window is still named by the key, which lets a browser
-// that finds it by its name reuse it after this tab reloads. Run from the
-// click on the button, so that the browser allows it. Whether a window is
-// there now (a browser that blocks pop-ups answers null).
+// forward if this tab opened one that is still open. One rule, on the
+// handle kept: some browsers (WebKit) do not find a window by its name once
+// it has let go of its opener, so the window is not found, nor named, by
+// its name. The window kept is sent to the notes' address when it shows
+// another page of this origin; a jump to a footnote (#fn-1) changes only
+// the fragment, which is still the notes, and loading them again would
+// lose the place the speaker scrolled to. A window whose address cannot be
+// read is on another origin, and this tab may not send it anywhere: the
+// window let go of its opener (wiki_notes_detach). That window is
+// forgotten, and so is one the browser refuses anything else of; a new
+// one is opened. Run from the click on the button, so that the browser
+// allows it. Whether a window is there now (a browser that blocks pop-ups
+// answers null).
 function wiki_notes_open(address, key) {
   const target = new URL(address, document.baseURI);
   const kept = wikiNotesWindows.get(key);
-  if (kept !== undefined && !kept.closed) {
-    let there = false;
+  if (kept !== undefined) {
     try {
-      there = kept.location.pathname + kept.location.search === target.pathname + target.search;
+      if (!kept.closed) {
+        const shown = kept.location.pathname + kept.location.search;
+        if (shown !== target.pathname + target.search) kept.location.replace(target.href);
+        kept.focus();
+        return true;
+      }
     } catch {
-      there = false;
+      // Another origin, or refused: forgotten below.
     }
-    if (!there) kept.location.replace(target.href);
-    kept.focus();
-    return true;
-  }
-  const opened = window.open(target.href, key, "popup,width=480,height=640");
-  if (opened === null) {
     wikiNotesWindows.delete(key);
-    return false;
   }
+  const opened = window.open(target.href, "_blank", "popup,width=480,height=640");
+  if (opened === null) return false;
   wikiNotesWindows.set(key, opened);
   opened.focus();
   return true;
@@ -91,8 +92,8 @@ function wiki_notes_open(address, key) {
 // Forget the window that opened this one (the notes window's own start).
 // A page reached from the notes, another site's included, then finds no
 // window.opener to send the presentation's tab elsewhere with. The
-// presentation still finds this window by its name, and the two speak on
-// the channel.
+// presentation keeps this window's handle, and the two speak on the
+// channel.
 function wiki_notes_detach() {
   try {
     window.opener = null;

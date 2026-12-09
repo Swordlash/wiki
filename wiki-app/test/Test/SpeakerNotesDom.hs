@@ -154,9 +154,9 @@ rules = describe "Wiki.App.View.SpeakerNotes.Machine" $ do
     let m3 = fst (step (Heard (At 1 1)) m2)
     (m3.at, m3.presenter) `shouldBe` (Just (1, 1), Following)
     -- Sent to another page: the presentation and the page are forgotten,
-    -- and the new page is read.
+    -- the page's addresses let go, and the new page is read.
     let (m4, e4) = step Elsewhere m3
-    ((m4.at, m4.presenter, m4.page), e4) `shouldBe` ((Nothing, Waiting, Nothing), [Fetch 1])
+    ((m4.at, m4.presenter, m4.page), e4) `shouldBe` ((Nothing, Waiting, Nothing), [Release, Fetch 1])
 
   it "follows the last presentation heard, and posts only what a move asked for, whatever comes in between" $
     forAll (listOf genEvent) $ \events ->
@@ -194,7 +194,9 @@ rules = describe "Wiki.App.View.SpeakerNotes.Machine" $ do
     -- answers.
     let (m2, e2) = step Elsewhere m1
         (m3, e3) = step Elsewhere m2
-    (e2, e3) `shouldBe` ([], [])
+    -- Each change of page lets go of the page shown and of the read out,
+    -- which still answers under its number.
+    (e2, e3) `shouldBe` ([Release], [Release])
     -- A's first read answers with an equal page: still another reading,
     -- so it is dropped, and A is read again.
     let (m4, e4) = step (Answered 1 "A, as first read") m3
@@ -202,6 +204,13 @@ rules = describe "Wiki.App.View.SpeakerNotes.Machine" $ do
     m4.page `shouldBe` Nothing
     let (m5, e5) = step (Answered 2 "A") m4
     (m5.page, e5) `shouldBe` (Just "A", [Adopt 2])
+
+  it "lets go of the page shown when the window shows another page, in the step that changes it" $ do
+    let m0 = initial (Just "A") :: Model Text
+        (m1, e1) = step Elsewhere m0
+    (m1.page, e1) `shouldBe` (Nothing, [Release, Fetch 1])
+    let (m2, e2) = step (Answered 1 "B") m1
+    (m2.page, e2) `shouldBe` (Just "B", [Adopt 1])
 
   it "copies into a slide's notes the definitions of the footnotes they refer to, each keeping its number" $ do
     let text =
@@ -363,6 +372,7 @@ simulate acts = finish (foldl' act begin acts)
       Drop n -> (sim {settled = sim.settled <> [n]}, out, asked)
       Post _ -> (sim, out, asked)
       ToTop -> (sim, out, asked)
+      Release -> (sim, out, asked)
     finish (sim, out, asked) = case out of
       Nothing -> sim
       Just n -> finish (answerRead sim n asked)
@@ -456,7 +466,11 @@ data Over = Over
   }
 
 withDeck :: Bool -> (Over -> IO a) -> IO a
-withDeck encrypted body = do
+withDeck = withDeckOf deck
+
+-- | 'withDeck' with the page's text given.
+withDeckOf :: [Text] -> Bool -> (Over -> IO a) -> IO a
+withDeckOf text encrypted body = do
   wiki <- newMemWiki ((demoState demoNow) {current = Just (UserId "user-admin")})
   let run :: MemWiki MemDOM a -> MemDOM a
       run = runMemWiki wiki
@@ -468,7 +482,7 @@ withDeck encrypted body = do
     blog <- orPanic <$> getSpace (slugs ["blog"])
     post <- orPanic <$> getPage blog.id (slugs ["hello-world"])
     made <- orPanic <$> setPageKind post.id Presentation
-    void (orPanic <$> savePage made.id made.updatedAt "Deck" (T.unlines deck))
+    void (orPanic <$> savePage made.id made.updatedAt "Deck" (T.unlines text))
     ps <- orPanic <$> listPages blog.id
     pure (me, spaces, blog, ps)
   let space = if encrypted then blog {encryption = Just (KeyId "key-1")} else blog
@@ -508,7 +522,7 @@ presenting = describe "Wiki.App.View.Slides, with its notes window, on the in-me
       readIORef wire.opened >>= \case
         [(address, name)] -> do
           address `shouldSatisfy` T.isSuffixOf "/s/blog/p/hello-world/slides/?notes"
-          -- The window's name is the channel's: the page's, under the
+          -- The window's key is the channel's name: the page's, under the
           -- wiki's own address.
           name `shouldSatisfy` T.isPrefixOf "wiki-speaker-notes:/:"
           map fst <$> readIORef wire.joins `shouldReturn` [name]
@@ -653,7 +667,11 @@ presenting = describe "Wiki.App.View.Slides, with its notes window, on the in-me
 -- | The notes window, its wire, and the view, once it is quiet; the space
 -- marked encrypted when asked.
 withNotes :: Bool -> (Wire -> View (Const Void) SpeakerNotes.Input ViewOutput -> IO a) -> IO a
-withNotes encrypted body = withDeck encrypted $ \over -> do
+withNotes = withNotesOf deck
+
+-- | 'withNotes' over a page of this text.
+withNotesOf :: [Text] -> Bool -> (Wire -> View (Const Void) SpeakerNotes.Input ViewOutput -> IO a) -> IO a
+withNotesOf text encrypted body = withDeckOf text encrypted $ \over -> do
   wire <- newWire
   let input = SpeakerNotes.Input {context = over.context, space = over.space, pages = over.pages, path = slugs ["hello-world"], link = linkOf wire}
   withView (runMemWiki over.wiki) SpeakerNotes.component input $ \view -> do
@@ -784,6 +802,18 @@ notesWindow = describe "Wiki.App.View.SpeakerNotes, on the in-memory DOM" $ do
       element view ".speaker-notes-text sup a" >>= clickNode
       settle view
       readIORef wire.away `shouldReturn` ["https://example.com/guide", "/s/blog/p/hello-world/"]
+
+  it "shows the footnote a slide's title refers to, on a slide with no notes" $
+    withNotesOf ["## One[^a]", "", "Body.", "", "## Two", "", "Body.", "", "[^a]: In the title."] False $ \wire view -> do
+      say wire (encodeMessage (At 1 1))
+      settle view
+      textOf view ".speaker-notes-title" >>= (`shouldSatisfy` T.isPrefixOf "One")
+      textOf view ".speaker-notes-text" >>= (`shouldSatisfy` T.isInfixOf "In the title.")
+      -- The slide after, with neither notes nor a footnote.
+      say wire (encodeMessage (At 2 1))
+      settle view
+      present view ".speaker-notes-text" `shouldReturn` False
+      textOf view ".speaker-notes-empty" `shouldReturn` "No notes for this slide"
 
   it "opens a link in the slide's title in a new tab, as one in the notes" $
     withNotes False $ \wire view -> do

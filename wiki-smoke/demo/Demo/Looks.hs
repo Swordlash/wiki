@@ -221,6 +221,17 @@ spec site = do
     waitQuiet notes
     eventually notes (number notes `shouldReturn` "Slide 1 / 9")
     nothingWrong notes
+    -- The window went to another origin (the same server, under its other
+    -- name), where this tab may not send it, since it let go of its
+    -- opener: the button opens a new notes window, and tries nothing the
+    -- browser refuses.
+    let swap = if "://127.0.0.1:" `Text.isInfixOf` site.demo.url then Text.replace "://127.0.0.1:" "://localhost:" else Text.replace "://localhost:" "://127.0.0.1:"
+    goto notes (swap (address site.demo "/s/docs/"))
+    ((), notes') <- waitForPopup page (click (locator page "#app .slides-notes-window"))
+    waitStarted notes'
+    waitQuiet notes'
+    eventually notes' (number notes' `shouldReturn` "Slide 1 / 9")
+    nothingWrong notes'
     nothingWrong page
 
   -- Copy puts the Markdown on the clipboard, as written. Headless Chromium

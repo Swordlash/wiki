@@ -250,9 +250,9 @@ goName = \case
   Last -> "last"
 
 -- | The name of the channel between the presentations of a page and its
--- notes window, which is also the notes window's own name: the wiki's own
--- address (its front page's, with the base path it is served under), the
--- page's space's id and its path. So each page has one notes window, the
+-- notes window, which is also the key a tab keeps the notes window under:
+-- the wiki's own address (its front page's, with the base path it is
+-- served under), the page's space's id and its path. So each page has one notes window, the
 -- windows of two pages do not hear each other, and neither do those of two
 -- wikis served from one origin under two base paths.
 notesKey :: Text -> SpaceId -> [Slug] -> Text
@@ -358,6 +358,10 @@ data Effect
     -- are read from their start. Another step of the same slide keeps the
     -- place the speaker scrolled to.
     ToTop
+  | -- | Let go of the addresses of the page shown and of the reads out:
+    -- the window shows another page. A read out still answers, under its
+    -- number, and is dropped then.
+    Release
   deriving stock (Eq, Show)
 
 -- | A notes window that has heard nothing, with the page read already
@@ -385,7 +389,7 @@ step event m = case event of
   Pressed go
     | takesMoves m -> (m, [Post (Command go)])
     | otherwise -> (m, [])
-  Elsewhere -> want m {at = Nothing, presenter = Waiting, page = Nothing}
+  Elsewhere -> second (Release :) (want m {at = Nothing, presenter = Waiting, page = Nothing})
   Reread -> want m
   Retried -> want m {page = Nothing}
   Answered n x -> case m.out of

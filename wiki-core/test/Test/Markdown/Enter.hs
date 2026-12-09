@@ -97,6 +97,9 @@ spec = describe "Wiki.Core.Markdown.Enter" $ do
     "-     a‸" `becomes` "-     a\n‸"
     "```\n- a‸\n```" `becomes` "```\n- a\n‸\n```"
     "> ```\n> ‸" `becomes` "> ```\n> \n‸"
+    -- Inside display math that a paragraph is cut around (the export
+    -- reads the paragraph's lines as text; the editor reads math).
+    "> $$x‸\n> y$$ tail" `becomes` "> $$x\n‸\n> y$$ tail"
     "<div>\n- a‸\n</div>" `becomes` "<div>\n- a\n‸\n</div>"
     "1.\tone‸" `becomes` "1.\tone\n‸"
     "- [ ]\tone‸" `becomes` "- [ ]\tone\n‸"

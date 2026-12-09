@@ -733,9 +733,10 @@ withBoxes source markers edits apart bars pauses = case family of
     -- line continues the same list item and quotation instead of starting
     -- another item.
     quoteOnly = T.stripEnd . T.map (\c -> if c == '>' || c == '\t' then c else ' ')
-    -- Whether a line is empty but for quotation marks and spaces: an
-    -- empty line of the blocks it is in.
-    blank = T.all (\c -> c == '>' || isSpace c)
+    -- Whether a line is empty but for quotation marks, spaces and tabs:
+    -- an empty line of the blocks it is in. Pandoc counts no other space
+    -- (a no-break space) as empty.
+    blank = T.all (\c -> c == '>' || c == ' ' || c == '\t')
     -- Whether a line is an empty line of the quotations a prefix opens:
     -- empty, with as many quotation marks as the prefix. A line of more
     -- quotations (@>@ above a rule at the top level) is text to pandoc,

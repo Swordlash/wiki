@@ -705,6 +705,10 @@ underlines = describe "a line of - or = under a paragraph's line" $ do
     bs <- blocksOf ToBeamer place "## A\n>\n---\n## B\n"
     query (\case P.Header l _ xs -> [(l, xs)]; _ -> []) bs `shouldBe` [(2, [P.Str "A"]), (2, [P.Str "B"])]
 
+  it "keeps a rule under a line of a no-break space apart from it, so no slide is added, in Beamer" $ do
+    bs <- blocksOf ToBeamer place "## A\n\x00A0\n---\n## B\n"
+    query (\case P.Header l _ xs -> [(l, xs)]; _ -> []) bs `shouldBe` [(2, [P.Str "A"]), (2, [P.Str "B"])]
+
   it "keeps a footnote's definition under an empty item out of the item, and the list under it out of the footnote" $ do
     bs <- blocksOf ToOther place "1.\n[^n]: Note.\n- Visible item\n\nText[^n]\n"
     [items | P.BulletList items <- bs] `shouldBe` [[[P.Plain [P.Str "Visible", P.Space, P.Str "item"]]]]

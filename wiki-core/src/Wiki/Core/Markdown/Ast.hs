@@ -945,7 +945,7 @@ underlinesIn source shapes = concatMap (go 0) shapes
           -- starts on.
           own l = Just l == (fst <$> start) || l `IntMap.notMember` starts
           here = case s.kind of
-            TextShape -> [MarkerLine l c UnderlineText | (l, c0) <- partLines s.parts, own l, Just (c, run) <- [contentAt c0 (lineText l)], underline run]
+            _ | s.kind == TextShape || s.textLines -> [MarkerLine l c UnderlineText | (l, c0) <- partLines s.parts, own l, Just (c, run) <- [contentAt c0 (lineText l)], underline run]
             RuleShape -> apart
             ListShape ->
               [m | Just (l, c0) <- [start], Just (_, "-") <- [contentAt c0 (lineText l)], m <- apart]
@@ -1438,6 +1438,12 @@ data Shape = Shape
   , parts :: [((Int, Int), (Int, Int))]
   , inner :: [Shape]
   , attributes :: Attributes
+  , textLines :: Bool
+  -- ^ Whether the block's lines are a paragraph's text, for the export's
+  -- underlines ('underlinesIn') only. A paragraph cut around display math
+  -- is text here whatever its 'kind', which is that of its first piece:
+  -- pandoc reads a line of @=@ under its formula as an underline. The
+  -- editor's Enter reads the 'kind'.
   }
   deriving stock (Eq, Show)
 
@@ -1568,8 +1574,7 @@ instance CM.Rangeable Inlines where
 -- lines run from the first line of any part to the last line of any part.
 --
 -- The range is kept whole as the blocks' 'Shape': the shape of the
--- block just made (the first block without lines yet; a paragraph cut
--- around display math is text if any piece of it is), holding the
+-- block just made (the first block without lines yet), holding the
 -- shapes made before it among these blocks, which are those of the
 -- blocks inside it. When every block already has its lines, the range is
 -- a list item's (whose blocks are its own, each placed already), or that
@@ -1583,13 +1588,12 @@ instance CM.Rangeable Blocks where
           lastLine = foldl' max firstLine [if CM.sourceColumn e == 1 then CM.sourceLine e - 1 else CM.sourceLine e | (_, e) <- ranges]
           parts = [((CM.sourceLine s, CM.sourceColumn s), (CM.sourceLine e, CM.sourceColumn e)) | (s, e) <- ranges]
           made = [b | (Nothing, b) <- toList xs]
-          -- A paragraph cut around display math ('splitDisplayMath') is
-          -- text where any piece of it is: its lines are a paragraph's
-          -- lines, the formulas' too.
-          kind
-            | any (\case Para _ -> True; Plain _ -> True; _ -> False) made = TextShape
-            | otherwise = maybe OtherShape shapeKind (head made)
-       in Blocks (first (<|> Just (firstLine, lastLine)) <$> xs) (Markers bs ss ts [Shape {kind, parts, inner = hs, attributes = []}] ps) (Just (CM.sourceLine start, CM.sourceColumn start))
+          kind = maybe OtherShape shapeKind (head made)
+          -- A paragraph cut around display math ('splitDisplayMath') has
+          -- text lines where any piece of it is text, the formulas' lines
+          -- too.
+          textLines = any (\case Para _ -> True; Plain _ -> True; _ -> False) made
+       in Blocks (first (<|> Just (firstLine, lastLine)) <$> xs) (Markers bs ss ts [Shape {kind, parts, inner = hs, attributes = [], textLines}] ps) (Just (CM.sourceLine start, CM.sourceColumn start))
     [] -> Blocks xs (Markers bs ss ts hs ps) at
 
 -- | The kind of a block's 'Shape'.
@@ -1614,7 +1618,7 @@ shapeKind = \case
 -- | The shapes of a list's items made 'ItemShape's of the list's kind:
 -- each item's shape is the outermost of its blocks' ('CM.Rangeable').
 itemShapes :: CM.ListType -> Bool -> Markers -> Markers
-itemShapes kind task (Markers bs ss ts hs ps) = Markers bs ss ts [Shape {kind = ItemShape mark task, parts = h.parts, inner = h.inner, attributes = h.attributes} | h <- hs] ps
+itemShapes kind task (Markers bs ss ts hs ps) = Markers bs ss ts [Shape {kind = ItemShape mark task, parts = h.parts, inner = h.inner, attributes = h.attributes, textLines = False} | h <- hs] ps
   where
     mark = case kind of
       CM.BulletList c -> Bullet c
@@ -1639,7 +1643,7 @@ instance CM.HasAttributes Blocks where
       -- attributes onto another block ("Wiki.Core.Markdown.Enter").
       owned (Markers bs ss ts hs ps) = Markers bs ss ts (ownShapes hs) ps
       ownShapes hs = case (at, hs) of
-        (Just _, [s]) -> [Shape {kind = s.kind, parts = s.parts, inner = s.inner, attributes = s.attributes <> new}]
+        (Just _, [s]) -> [Shape {kind = s.kind, parts = s.parts, inner = s.inner, attributes = s.attributes <> new, textLines = s.textLines}]
         _ -> hs
       -- Blocks the parser has placed ('startOf') take the attributes of a
       -- line before them; a fence's own, after its info word, come before
@@ -1757,7 +1761,7 @@ instance CME.HasTaskList Inlines Blocks where
 instance CME.HasFootnote Inlines Blocks where
   footnote number label inside =
     let Blocks xs (Markers bs ss ts hs ps) at = around (Footnotes . pure . Footnote number label) inside
-     in Blocks xs (Markers bs ss ts [Shape {kind = NoteShape, parts = [], inner = hs, attributes = []}] ps) at
+     in Blocks xs (Markers bs ss ts [Shape {kind = NoteShape, parts = [], inner = hs, attributes = [], textLines = False}] ps) at
   footnoteList notes =
     let all' = mconcat notes
      in Blocks (Seq.singleton . (Nothing,) $ (Footnotes (concat [ns | Footnotes ns <- blocks all']))) (markersOf all') Nothing

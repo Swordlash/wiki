@@ -112,7 +112,7 @@ spec = describe "Slides" $ do
             openerLines = sort [l | (l, m) <- warned, "A heading of level one or two" `T.isPrefixOf` m]
             styleLines = sort [l | (l, m) <- warned, "[[!style]]" `T.isInfixOf` m]
             topStyles = [(l, t) | (l, Look t) <- atStart]
-            expectedOptions = maybe defaultDeckOptions (\(_, t) -> DeckOptions {theme = t, aspect = Standard, size = NormalText}) (head topStyles)
+            expectedOptions = maybe defaultDeckOptions (\(_, t) -> DeckOptions {theme = t, aspect = Standard, size = Pt11}) (head topStyles)
          in conjoin
               [ [plainText t.text | s <- d.slides, Just t <- [s.title]] === [w | (_, Opener _ w) <- atStart]
               , openerLines === sort [l | (l, Nested) <- atStart]
@@ -581,20 +581,20 @@ spec = describe "Slides" $ do
 
   describe "options" $ do
     it "are Beamer's look on a wide slide unless the page says otherwise" $
-      (deck "## A\n\n## B").options `shouldBe` DeckOptions {theme = Beamer, aspect = Wide, size = NormalText}
+      (deck "## A\n\n## B").options `shouldBe` DeckOptions {theme = Beamer, aspect = Wide, size = Pt11}
 
     it "are read from the line [[!style]], which shows nothing" $ do
       let d = deck "[[!style]]{theme=dark aspect=4:3}\n\n## A\n\n## B"
-      d.options `shouldBe` DeckOptions {theme = Dark, aspect = Standard, size = NormalText}
+      d.options `shouldBe` DeckOptions {theme = Dark, aspect = Standard, size = Pt11}
       map (\(t, b, _) -> (t, b)) (outline d) `shouldBe` [(Just "A", []), (Just "B", [])]
 
     it "are read from the first look only, and not from a box of another name" $ do
-      (deck "[[!style]]{theme=light}\n\n[[!style]]{theme=dark}").options `shouldBe` DeckOptions {theme = Light, aspect = Wide, size = NormalText}
+      (deck "[[!style]]{theme=light}\n\n[[!style]]{theme=dark}").options `shouldBe` DeckOptions {theme = Light, aspect = Wide, size = Pt11}
       (deck "[[!div]]{.slides theme=dark}\n[[/div]]\n\n[[!div]]{.style theme=dark}\n[[/div]]").options `shouldBe` defaultDeckOptions
 
     it "read a theme and an aspect written in other ways" $ do
-      (deck "[[!style]]{theme=\"Light\" aspect=\"4/3\"}").options `shouldBe` DeckOptions {theme = Light, aspect = Standard, size = NormalText}
-      (deck "[[!style]]{aspect=16:9}").options `shouldBe` DeckOptions {theme = Beamer, aspect = Wide, size = NormalText}
+      (deck "[[!style]]{theme=\"Light\" aspect=\"4/3\"}").options `shouldBe` DeckOptions {theme = Light, aspect = Standard, size = Pt11}
+      (deck "[[!style]]{aspect=16:9}").options `shouldBe` DeckOptions {theme = Beamer, aspect = Wide, size = Pt11}
 
     it "fall back to the default for a name they do not know" $
       (deck "[[!style]]{theme=madrid aspect=21:9}").options `shouldBe` defaultDeckOptions
@@ -602,37 +602,58 @@ spec = describe "Slides" $ do
     it "are named as the attributes write them" $ do
       map themeName [minBound .. maxBound] `shouldBe` ["beamer", "light", "dark"]
       map aspectName [minBound .. maxBound] `shouldBe` ["16:9", "4:3"]
-      map sizeName [minBound .. maxBound] `shouldBe` ["small", "normal", "large"]
+      map sizeName [minBound .. maxBound] `shouldBe` ["8pt", "9pt", "10pt", "11pt", "12pt", "14pt"]
+
+    it "read a size from each of its spellings, written exactly, a name as its points" $ do
+      map sizePoints [minBound .. maxBound] `shouldBe` [8, 9, 10, 11, 12, 14]
+      sizeSpellings `shouldBe` ["small", "normal", "large", "8pt", "9pt", "10pt", "11pt", "12pt", "14pt"]
+      map readSize sizeSpellings `shouldBe` map Just [Pt9, Pt11, Pt12, Pt8, Pt9, Pt10, Pt11, Pt12, Pt14]
+      -- Each size reads back from its points.
+      [readSize (sizeName s) | s <- [minBound .. maxBound]] `shouldBe` map Just [minBound .. maxBound]
+      -- Anything else is no size: another case, a space, another number or unit.
+      map readSize ["9PT", " 9pt", "9 pt", "9pt ", "9", "9.0pt", "13pt", "16pt", "17pt", "11px", "Small"] `shouldBe` replicate 11 Nothing
+      -- A name and its points are the same slide, to the last attribute.
+      deck "## A {size=small}\n\n[[!div]]{size=large}\nX.\n[[/div]]\n" `shouldBe` deck "## A {size=9pt}\n\n[[!div]]{size=12pt}\nX.\n[[/div]]\n"
 
     it "read the size of the text, normal when the look leaves it out or names none, in any case" $ do
       let deckSize source = (deck source).options.size
-      deckSize "[[!style]]{size=small}" `shouldBe` SmallText
-      deckSize "[[!style]]{size=normal}" `shouldBe` NormalText
-      deckSize "[[!style]]{theme=dark size=large aspect=4:3}" `shouldBe` LargeText
-      deckSize "[[!style]]{size=\" Large \"}" `shouldBe` LargeText
-      deckSize "[[!style]]{size=SMALL}" `shouldBe` SmallText
-      deckSize "[[!style]]{theme=dark}" `shouldBe` NormalText
-      deckSize "## A" `shouldBe` NormalText
-      deckSize "[[!style]]{size=huge}" `shouldBe` NormalText
+      deckSize "[[!style]]{size=small}" `shouldBe` Pt9
+      deckSize "[[!style]]{size=normal}" `shouldBe` Pt11
+      deckSize "[[!style]]{theme=dark size=large aspect=4:3}" `shouldBe` Pt12
+      deckSize "[[!style]]{size=\" Large \"}" `shouldBe` Pt12
+      deckSize "[[!style]]{size=SMALL}" `shouldBe` Pt9
+      deckSize "[[!style]]{theme=dark}" `shouldBe` Pt11
+      deckSize "## A" `shouldBe` Pt11
+      deckSize "[[!style]]{size=huge}" `shouldBe` Pt11
+      -- Points, written exactly.
+      deckSize "[[!style]]{size=8pt}" `shouldBe` Pt8
+      deckSize "[[!style]]{size=10pt}" `shouldBe` Pt10
+      deckSize "[[!style]]{size=14pt}" `shouldBe` Pt14
+      deckSize "[[!style]]{size=\" 10pt \"}" `shouldBe` Pt11
+      deckSize "[[!style]]{size=10PT}" `shouldBe` Pt11
       -- The other options are read as they were.
-      (deck "[[!style]]{theme=dark aspect=4:3 size=small}").options `shouldBe` DeckOptions {theme = Dark, aspect = Standard, size = SmallText}
+      (deck "[[!style]]{theme=dark aspect=4:3 size=small}").options `shouldBe` DeckOptions {theme = Dark, aspect = Standard, size = Pt9}
 
     it "name an unknown size for the editor's warning, read as the size is read" $ do
       let unknown attrs = [(k, v) | (k, v, _, _) <- unknownOptions attrs]
       unknown [("size", "huge")] `shouldBe` [("size", "huge")]
       unknown [("size", " Small ")] `shouldBe` []
+      unknown [("size", "14pt")] `shouldBe` []
+      unknown [("size", "14PT")] `shouldBe` [("size", "14PT")]
       unknown [("theme", "madrid"), ("aspect", "21:9")] `shouldBe` []
       unknown [] `shouldBe` []
-      [(names, fallback) | (_, _, names, fallback) <- unknownOptions [("size", "x")]] `shouldBe` [(["small", "normal", "large"], "normal")]
+      [(names, fallback) | (_, _, names, fallback) <- unknownOptions [("size", "x")]] `shouldBe` [(sizeSpellings, "normal")]
 
   describe "a slide's and a box's size of text" $ do
     let sizes d = [s.size | s <- d.slides]
     it "is read from the slide's heading, in place of the deck's, and the other slides keep the deck's" $ do
       let d = deck "[[!style]]{size=small}\n\n# Talk {size=large}\n\nBy me.\n\n## Plan {size=normal}\n\nA.\n\n## Rest\n\nB.\n"
-      d.options.size `shouldBe` SmallText
-      sizes d `shouldBe` [Just LargeText, Just NormalText, Nothing]
+      d.options.size `shouldBe` Pt9
+      sizes d `shouldBe` [Just Pt12, Just Pt11, Nothing]
       -- Beside an id and a class, and quoted.
-      sizes (deck "## A {#a .x size=small}\n\n## B {size=\"large\"}\n") `shouldBe` [Just SmallText, Just LargeText]
+      sizes (deck "## A {#a .x size=small}\n\n## B {size=\"large\"}\n") `shouldBe` [Just Pt9, Just Pt12]
+      -- In points, and not in points written otherwise.
+      sizes (deck "## A {size=8pt}\n\n## B {size=14pt}\n\n## C {size=10PT}\n") `shouldBe` [Just Pt8, Just Pt14, Nothing]
 
     it "is read only as one of the three names written exactly, as pandoc's reader reads it for Beamer too" $
       -- Pandoc reads no braces whose quoted value starts with a space:
@@ -645,14 +666,15 @@ spec = describe "Slides" $ do
       (slide "## A\n\n{size=large}\n[[!div]]\nX.\n[[/div]]\n").body `shouldBe` [Div [] [Para [Str "X."]]]
       (slide "## A\n\n{size=large}\n- a\n").body `shouldBe` [List BulletList [ListItem Nothing [Plain [Str "a"]]]]
       -- The line's other attributes stay.
-      (slide "## A\n\n{.x size=large}\n[[!div]]{size=small}\nX.\n[[/div]]\n").body `shouldBe` [Div [("class", "x"), ("class", "slides-size-small")] [Para [Str "X."]]]
+      (slide "## A\n\n{.x size=large}\n[[!div]]{size=small}\nX.\n[[/div]]\n").body `shouldBe` [Div [("class", "x"), ("class", "slides-size-9pt")] [Para [Str "X."]]]
+      (slide "## A\n\n[[!div]]{size=8pt}\nX.\n[[/div]]\n").body `shouldBe` [Div [("class", "slides-size-8pt")] [Para [Str "X."]]]
 
     it "is the deck's for a size it does not know, for a heading that opens no slide, and before the first heading" $ do
       sizes (deck "## A {size=huge}\n\nText.\n") `shouldBe` [Nothing]
       sizes (deck "Before.\n\n## A\n\n### Small {size=small}\n\n> ## Quoted {size=small}\n") `shouldBe` [Nothing, Nothing]
 
     it "is read from a setext heading as from an ATX one" $
-      sizes (deck "Plan {size=small}\n---\n\nText.\n") `shouldBe` [Just SmallText]
+      sizes (deck "Plan {size=small}\n---\n\nText.\n") `shouldBe` [Just Pt9]
 
     it "is not in the slide's title: its attributes, its id, its text" $ do
       let titled source = [(t.attributes, plainText t.text) | s <- (deck source).slides, Just t <- [s.title]]
@@ -665,13 +687,13 @@ spec = describe "Slides" $ do
     it "of a [[!div]] gives the box the size's class, the innermost box its own" $ do
       let body source = (slide source).body
       body "## A\n\n[[!div]]{size=small}\nText.\n[[/div]]\n"
-        `shouldBe` [Div [("class", "slides-size-small")] [Para [Str "Text."]]]
+        `shouldBe` [Div [("class", "slides-size-9pt")] [Para [Str "Text."]]]
       -- normal inside a small box is the normal size: its own class.
       body "## A {size=small}\n\n[[!div]]{#b .x size=large}\nOuter.\n\n[[!div]]{size=normal}\nInner.\n[[/div]]\n[[/div]]\n"
-        `shouldBe` [Div [("id", "b"), ("class", "x"), ("class", "slides-size-large")] [Para [Str "Outer."], Div [("class", "slides-size-normal")] [Para [Str "Inner."]]]]
+        `shouldBe` [Div [("id", "b"), ("class", "x"), ("class", "slides-size-12pt")] [Para [Str "Outer."], Div [("class", "slides-size-11pt")] [Para [Str "Inner."]]]]
       -- Inside a quotation and a list item too.
       body "## A\n\n> [[!div]]{size=large}\n> Q.\n> [[/div]]\n"
-        `shouldBe` [BlockQuote [Div [("class", "slides-size-large")] [Para [Str "Q."]]]]
+        `shouldBe` [BlockQuote [Div [("class", "slides-size-12pt")] [Para [Str "Q."]]]]
 
     it "of a [[!div]] it does not know changes nothing, and a box in the notes takes none" $ do
       (slide "## A\n\n[[!div]]{size=huge}\nText.\n[[/div]]\n").body `shouldBe` [Div [] [Para [Str "Text."]]]
@@ -683,16 +705,16 @@ spec = describe "Slides" $ do
     it "is taken by any box in its marker's braces, whatever its classes, and an incremental box keeps its steps" $ do
       let sized = slide "## A\n\n[[!incremental]]{size=small}\n- a\n- b\n[[/incremental]]\n"
           plain = slide "## A\n\n[[!incremental]]\n- a\n- b\n[[/incremental]]\n"
-      [classes attrs | Div attrs _ <- sized.body] `shouldBe` [["incremental", "slides-size-small"]]
+      [classes attrs | Div attrs _ <- sized.body] `shouldBe` [["incremental", "slides-size-9pt"]]
       sized.steps `shouldBe` plain.steps
       [bs | Div _ bs <- sized.body] `shouldBe` [bs | Div _ bs <- plain.body]
       -- A class from the line before the marker does not stop it.
-      [classes attrs | Div attrs _ <- (slide "## A\n\n{.incremental}\n[[!div]]{size=large}\n- a\n[[/div]]\n").body] `shouldBe` [["incremental", "slides-size-large"]]
+      [classes attrs | Div attrs _ <- (slide "## A\n\n{.incremental}\n[[!div]]{size=large}\n- a\n[[/div]]\n").body] `shouldBe` [["incremental", "slides-size-12pt"]]
 
     it "of a [[!div]] keeps its steps" $ do
       let s = slide "## A\n\n[[!div]]{size=small}\nOne.\n\n[[!pause]]\n\nTwo.\n[[/div]]\n"
       s.steps `shouldBe` 2
-      s.body `shouldBe` [Div [("class", "slides-size-small")] [Para [Str "One."], stepMark 2 [Para [Str "Two."]]]]
+      s.body `shouldBe` [Div [("class", "slides-size-9pt")] [Para [Str "One."], stepMark 2 [Para [Str "Two."]]]]
 
     it "is in neither the contents nor the text a search reads" $ do
       let source = "## Plan {size=small}\n\n[[!div]]{size=large}\nText.\n[[/div]]\n"

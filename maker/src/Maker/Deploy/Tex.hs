@@ -9,6 +9,10 @@
 -- With @pdf@ @no@ the unit runs wiki-server with @--no-pdf@. It never stops
 -- the deploy: without a TeX that works, the server offers no PDFs.
 --
+-- A TeX Live the deploy installed gets, on each later deploy that still
+-- uses it, the packages toolchain/texlive-packages.txt names and it lacks
+-- ('completePackages'): the list grows as the exports load more.
+--
 -- With @pdf_exports@ @no@ (the deploy's @--no-pdf@, remembered until
 -- @--pdf@) the step checks nothing, installs nothing and asks nothing: it
 -- says so in one line and answers @pdf@ @no@. The state's TeX Live and
@@ -24,11 +28,11 @@ module Maker.Deploy.Tex
   )
 where
 
-import Control.Exception (IOException, try)
+import Control.Exception (IOException, SomeAsyncException, SomeException, fromException, throwIO, try)
 import Control.Monad (filterM, forM_, unless, when)
 import Data.Char (isDigit)
 import Data.IORef
-import Data.List (isPrefixOf, isSuffixOf, sort, stripPrefix)
+import Data.List (isInfixOf, isPrefixOf, isSuffixOf, sort, stripPrefix)
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Time (defaultTimeLocale, formatTime, getZonedTime)
 import Maker.Deploy.Manager (managerEnvironment)
@@ -36,9 +40,10 @@ import Maker.Deploy.Plan
 import Maker.Deploy.Sqlite (unitBasePath)
 import System.Directory
 import System.Environment (getEnvironment, lookupEnv)
-import System.FilePath ((</>))
+import System.FilePath (takeDirectory, (</>))
 import System.IO
 import System.Process.Typed
+import Text.Read (readMaybe)
 
 -- | The CTAN mirror TeX Live is installed from when --texlive-mirror names
 -- none; it redirects to a mirror near the machine.
@@ -106,6 +111,9 @@ step p t = do
         then do
           say ("PDF exports: " <> without "working " c.line <> " works, the toolchain's TeX Live; the unit puts " <> bin <> " first on its PATH")
           writeIORef t.texBin bin >> writeIORef t.pdf "yes"
+          -- Asked for TeX Live under the toolchain (--texlive, or its
+          -- answer remembered), as a fresh install is.
+          when (texlive0 == "yes") (completePackages p t dir0 mirror)
           pure True
         else do
           warn ("PDF exports: the toolchain's TeX Live in " <> dir0 <> " does not work:")
@@ -225,6 +233,125 @@ offer p t root' perlRoot mirror offerOff = do
                       writeIORef t.pdf "yes"
                       say ("PDF exports: " <> without "working " c.line <> " works, the toolchain's TeX Live; the unit puts " <> newBin <> " first on its PATH")
 
+-- | The packages of toolchain/texlive-packages.txt that the toolchain's
+-- TeX Live in a directory lacks, installed with its own tlmgr from the
+-- mirror: a package the list gained after that TeX Live was installed
+-- (extsizes, for Beamer's 8pt, 9pt and 14pt). The check of the TeX does
+-- not load every package the exports load, so it passes without them.
+-- What is installed is read from the installation's package database
+-- (tlpkg/texlive.tlpdb, a line @name ...@ for each package), so a deploy
+-- that finds nothing missing runs no tlmgr and needs no network. It runs
+-- only for the toolchain's own TeX Live, never for the machine's TeX.
+--
+-- Nothing of it stops the deploy: an exception anywhere in the install
+-- (the log, tlmgr, its update; 'installLacking') is one warning. After the
+-- install the database is read again, and what is still missing, whatever
+-- tlmgr's exit said, is said with what fails without it; the deploy goes on with
+-- the TeX that passed the check: it makes every PDF but those that load a
+-- missing package. A failed tlmgr during a fresh install leaves the PDFs
+-- off instead, since nothing works yet then. The next deploy tries again.
+completePackages :: Plan -> Tex -> FilePath -> String -> IO ()
+completePackages p t dir mirror = do
+  let manifest = get p "root" </> "toolchain" </> "texlive-packages.txt"
+      logFile = takeDirectory dir </> "install.log"
+      repository = dropSlash mirror <> "/systems/texlive/tlnet"
+  listed <- trySync (texlivePackages <$> readWhole manifest)
+  case listed of
+    Left e -> warn ("could not read " <> manifest <> " (" <> show e <> "), so the completion of the toolchain's TeX Live in " <> dir <> " with its packages was skipped")
+    Right packages -> do
+      lacking <- missingFrom dir packages
+      unless (null lacking) $ do
+        say ("installing " <> joinComma lacking <> ", which toolchain/texlive-packages.txt names and the toolchain's TeX Live in " <> dir <> " lacks, from " <> repository <> " with its tlmgr (its output also goes to " <> logFile <> ")")
+        -- Whatever the install throws (the log, tlmgr, the update) is one
+        -- warning, and the deploy goes on with the TeX that works.
+        out <-
+          trySync (installLacking t dir repository logFile lacking) >>= \case
+            Right out -> pure out
+            Left e -> do
+              warn ("could not install the packages with tlmgr: " <> show e)
+              pure ""
+        -- What is missing now, read again: tlmgr can exit 0 without
+        -- installing a package, and fail after installing some.
+        missing <- missingFrom dir packages
+        let uses = concat [" (" <> package <> ": " <> use <> ")" | (package, use) <- packageUses, package `elem` missing]
+            one = length missing == 1
+            -- tlmgr.pl's words for an installation of an earlier release.
+            older = "is older than remote repository" `isInfixOf` out
+            next
+              | older = ". This TeX Live is older than the mirror's release and cannot take new packages: delete " <> dir <> " and deploy again to install TeX Live anew"
+              | otherwise = ", and the next deploy tries again (a mirror this machine reaches: --texlive-mirror URL)"
+        unless (null missing) $
+          warn (joinComma missing <> (if one then " stays" else " stay") <> " missing, so the PDFs whose LaTeX loads " <> (if one then "it" else "them") <> " fail" <> uses <> "; the other PDFs are made as before" <> next)
+
+-- | The packages of a list that a TeX Live installation's package
+-- database does not name; all of them when the database cannot be read.
+missingFrom :: FilePath -> [String] -> IO [String]
+missingFrom dir packages = do
+  db <- either (const "") id <$> trySync (readWhole (dir </> "tlpkg" </> "texlive.tlpdb"))
+  let installed = [n | l <- lines db, Just n <- [stripPrefix "name " l]]
+  pure (filter (`notElem` installed) packages)
+
+-- | tlmgr install of the packages a TeX Live lacks, with its own tlmgr,
+-- under a deadline: a mirror that takes the connection and sends nothing
+-- would hold the deploy for ever (tlmgr's downloads have no deadline of
+-- their own). coreutils' timeout stops tlmgr and what it started, as the
+-- Tailscale commands are stopped ("Maker.Deploy.Tailscale"); the deadline
+-- is WIKI_TLMGR_TIMEOUT seconds, ten minutes unless set. When tlmgr
+-- refuses because the repository has a newer tlmgr (critical_updates_warning
+-- in tlmgr.pl), it is updated with tlmgr update --self and the install
+-- tried once more. Answers what tlmgr printed.
+installLacking :: Tex -> FilePath -> String -> FilePath -> [String] -> IO String
+installLacking t dir repository logFile lacking = do
+  perl <- readIORef t.perlDir
+  (perlBin, perlBuild) <- perlPlan perl
+  tlmgr <- texliveBin dir "tlmgr"
+  case tlmgr of
+    _ | perlBuild -> do
+      warn "tlmgr needs a Perl with its standard modules, which this machine no longer has"
+      pure ""
+    Nothing -> do
+      warn ("the toolchain's TeX Live in " <> dir <> " has no bin/<platform>/tlmgr")
+      pure ""
+    Just tlmgrBin -> do
+      path <- fromMaybe "" <$> lookupEnv "PATH"
+      environment <- tlEnvironment ((if null perlBin then "" else perlBin <> ":") <> path)
+      deadline <- fromMaybe (600 :: Int) . (>>= readMaybe) <$> lookupEnv "WIKI_TLMGR_TIMEOUT"
+      let tlmgrRun name args = do
+            let config = setWorkingDir (takeDirectory dir) (setEnv environment (proc "timeout" (["--kill-after=30", show deadline, tlmgrBin </> "tlmgr"] <> args)))
+            (code, out) <- texliveRun logFile name config (unwords ((tlmgrBin </> "tlmgr") : args))
+            when (code `elem` [ExitFailure 124, ExitFailure 137]) $
+              warn (name <> " did not finish within " <> show deadline <> " seconds and was stopped: the mirror " <> repository <> " may take connections and send nothing")
+            pure (code, out)
+          install = tlmgrRun "tlmgr install" (["--repository", repository, "install"] <> lacking)
+      first <- install
+      case first of
+        (ExitFailure _, out) | "tlmgr itself needs to be updated" `isInfixOf` out -> do
+          say "tlmgr must update itself from the mirror first: tlmgr update --self, then the install again"
+          (updated, _) <- tlmgrRun "tlmgr update --self" ["--repository", repository, "update", "--self"]
+          snd <$> if updated == ExitSuccess then install else pure first
+        (_, out) -> pure out
+
+-- | 'try' for every exception but the asynchronous ones (Ctrl-C, a killed
+-- thread), which go on as they came.
+trySync :: IO a -> IO (Either SomeException a)
+trySync action = do
+  result <- try action
+  case result of
+    Left e | Just (_ :: SomeAsyncException) <- fromException e -> throwIO e
+    _ -> pure result
+
+-- | A file's text, read to its end at once, so that an error while reading
+-- comes here and not later.
+readWhole :: FilePath -> IO String
+readWhole file = do
+  s <- readFile file
+  length s `seq` pure s
+
+-- | What fails without a package of toolchain/texlive-packages.txt, where
+-- that is not plain from its name, for the warning of 'completePackages'.
+packageUses :: [(String, String)]
+packageUses = [("extsizes", "Beamer PDFs at 8pt, at 9pt or small, and at 14pt")]
+
 -- | The PATH the user's systemd manager gives a unit that sets none, which
 -- the service sees, with systemd's quoting undone ("Maker.Deploy.Manager");
 -- systemd's usual default when systemctl says nothing, or says it in a
@@ -297,15 +424,20 @@ sourceWords source tag
 -- | One step of the install: the command's output shown as it comes and
 -- appended to the install's log; a failure shows the log's end.
 texliveStep :: FilePath -> String -> ProcessConfig () () () -> String -> IO Bool
-texliveStep logFile name config shown = do
+texliveStep logFile name config shown = (== ExitSuccess) . fst <$> texliveRun logFile name config shown
+
+-- | 'texliveStep', answering the command's exit and what it printed, for a
+-- caller that acts on a failure's reason.
+texliveRun :: FilePath -> String -> ProcessConfig () () () -> String -> IO (ExitCode, String)
+texliveRun logFile name config shown = do
   appendFile logFile ("+ " <> shown <> "\n")
-  (code, _) <- withBinaryFile logFile AppendMode $ \h -> relay (Just h) config
+  (code, out) <- withBinaryFile logFile AppendMode $ \h -> relay (Just h) config
   case code of
-    ExitSuccess -> pure True
+    ExitSuccess -> pure ()
     ExitFailure n -> do
       warn (name <> " failed (exit " <> show n <> "); the end of " <> logFile <> ":")
       tailLog 20 logFile
-      pure False
+  pure (code, decodeFs out)
 
 -- | Build Perl from its source into the toolchain, for TeX Live's
 -- installer: a shallow clone of its tag (or a copy of a directory),

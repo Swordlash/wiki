@@ -45,8 +45,12 @@ soul
 cancel
 csquotes
 
-# Slides: Beamer, its Madrid theme included.
+# Slides: Beamer, its Madrid theme included, and the class's sizes 8pt,
+# 9pt and 14pt (size8.clo, size9.clo, size14.clo), which Beamer loads for
+# a deck of that size and which are extsizes', not Beamer's or LaTeX's:
+# tlmgr does not know Beamer needs them.
 beamer
+extsizes
 
 # The wiki's own preamble: TikZ pictures (pgf), commutative diagrams
 # (tikz-cd, which tlmgr does not know needs pgf), plots, and chemistry in

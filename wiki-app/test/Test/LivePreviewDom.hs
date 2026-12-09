@@ -357,12 +357,12 @@ mounted = describe "Wiki.App.View.LivePreview, mounted on the in-memory DOM" $ d
       settle rig.view
       cardsShown rig.view `shouldReturn` ["1", "2", "3", "4"]
       present rig.view ".page-contents" `shouldReturn` False
-      present rig.view ".slides-preview.slides-size-normal" `shouldReturn` True
+      present rig.view ".slides-preview.slides-size-11pt" `shouldReturn` True
       -- The deck's size of text, on the element around the cards, as in
       -- the editor's own preview.
       speak rig.editor (object ["text" .= T.unlines ("[[!style]]{size=large}" : "" : deck), "title" .= ("Deck" :: Text), "line" .= (14 :: Int), "slides" .= ("deck" :: Text)])
       settle rig.view
-      present rig.view ".slides-preview.slides-fluid.slides-size-large" `shouldReturn` True
+      present rig.view ".slides-preview.slides-fluid.slides-size-12pt" `shouldReturn` True
       -- An editor's tab loaded before the field existed sends none: the
       -- same text is shown as a document, as it was then, with its
       -- "Contents" panel worked out now.

@@ -495,7 +495,7 @@ A `[[!style]]` line at the top level of the page says how the slides look:
 [[!style]]{theme=dark aspect=4:3 size=small}
 ```
 
-Themes are `beamer` (the default), `light` and `dark`; slides are `16:9` (the default) or `4:3`. The text of every slide, and of the PDF, is `small`, `normal` (the default) or `large`; one slide's heading takes a size too, `## Plan {size=small}`, and so does `[[!div]]{size=large}`.
+Themes are `beamer` (the default), `light` and `dark`; slides are `16:9` (the default) or `4:3`. The text of every slide, and of the PDF, is `small`, `normal` (the default) or `large`, or `8pt` to `14pt`; one slide's heading takes a size too, `## Plan {size=10pt}`, and so does `[[!div]]{size=large}`.
 
 [^steps]: A footnote is shown from the step of the text that refers to it: this one from the first, a footnote after a pause with what follows the pause.
 ````
@@ -509,7 +509,8 @@ It is [these nine slides](https://swordlash.github.io/wiki/s/docs/p/markdown-gui
   looks and shows nothing itself: `theme=beamer` (the default: a title bar,
   and a footer with the page's title and the slide's number), `light` or
   `dark`, `aspect=16:9` (the default) or `4:3`, and `size=normal` (the
-  default), `small` or `large` for the text of every slide. One slide takes
+  default), `small` or `large`, or in points from `8pt` to `14pt`
+  (`small` is `9pt`), for the text of every slide. One slide takes
   a size of its own in its heading's braces (`## Plan {size=small}`), and a
   part of a slide in `[[!div]]{size=large}` … `[[/div]]`.
 - **Slides.** Each `##` heading of the page's top level starts a slide and is
@@ -1911,8 +1912,20 @@ shown as it comes and kept in `<toolchain>/.wiki-toolchain/texlive/install.log`.
   that run only, and not remembered: a later run that installs again clones from GitHub
   unless they are given again.
 - The answer, the installation and the mirror are kept in the state file (`texlive`,
-  `texlive_dir`, `texlive_mirror`). A later run checks the installation and installs
-  nothing while it works; when it fails, it is installed again. One installation is
+  `texlive_dir`, `texlive_mirror`). A later run checks the installation and keeps it
+  while it works; when it fails, it is installed again. A working installation that
+  lacks a package `toolchain/texlive-packages.txt` names (the list gained it after the
+  install, as `extsizes`, for Beamer's 8pt, 9pt and 14pt, did) gets that package with
+  its own `tlmgr` from the mirror; the deploy reads what is installed from the
+  installation's `tlpkg/texlive.tlpdb`, so a run that finds nothing missing runs no
+  `tlmgr` and needs no network. When `tlmgr` refuses because the mirror has a newer
+  `tlmgr`, the deploy runs `tlmgr update --self` once and tries again. When `tlmgr`
+  fails, or the install's log cannot be written, the deploy says which packages stay
+  missing and which PDFs fail without them, keeps the PDFs on with the TeX that works,
+  and tries again at the next run; a TeX Live older than the mirror's release cannot
+  take new packages, and the deploy says to delete it so that the next run installs
+  TeX Live anew. The machine's own TeX never gets packages from the
+  deploy. One installation is
   kept: a newer year replaces the older one once it works. `--no-texlive` on a
   deployment that has one leaves it on disk and takes its `PATH` out of the unit;
   `--texlive` uses it again.

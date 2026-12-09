@@ -39,7 +39,8 @@
 -- The deck's look is set once, at the top level of the page, by the line
 -- @[[!style]]{theme=dark aspect=4:3 size=small}@ (themes: @beamer@, the
 -- default, @light@ and @dark@; aspects: @16:9@, the default, and @4:3@;
--- sizes of the text: @small@, @normal@, the default, and @large@), an
+-- sizes of the text: @small@, @normal@, the default, and @large@, or
+-- one of Beamer's in points, @8pt@ to @14pt@ ('TextSize')), an
 -- empty box of the class 'styleClass'. It shows nothing, on the page or on
 -- a slide. The first one counts; the editor warns of any other, and of a
 -- size it does not know ("Wiki.Core.Markdown.Problems").
@@ -127,6 +128,10 @@ module Wiki.Core.Slides
   , aspectName
   , sizeName
   , sizeClass
+  , sizePoints
+  , sizeSpellings
+  , readSize
+  , classNormalSize
   , unknownOptions
   , sizeOf
   , unknownSize
@@ -161,6 +166,7 @@ where
 
 import Data.IntMap.Strict qualified as IntMap
 import Data.IntSet qualified as IntSet
+import Data.List (lookup)
 import Data.Sequence qualified as Seq
 import Data.Text qualified as T
 import Halogen.HTML qualified as HH
@@ -237,19 +243,66 @@ data Aspect
   deriving stock (Eq, Show, Enum, Bounded)
 
 -- | 'TextSize': the size of the text of a deck, of one slide or of a box
--- on a slide. In the browser it is a factor of every font size on a
--- slide, or in the box; in Beamer's PDF the deck's is the document
--- class's size in points, and a slide's or a box's a font size of those
--- points (WP5.147 of docs/PLAN.md).
+-- on a slide, one of the sizes of Beamer's document class in points. In
+-- the browser it is a factor of every font size on a slide, or in the
+-- box: that many elevenths of the normal size ('sizePoints'). In Beamer's
+-- PDF the deck's is the document class's option, and a slide's or a box's
+-- that class size's own @\\normalsize@ ('classNormalSize') (WP5.147 of
+-- docs/PLAN.md). The names @small@, @normal@ and @large@ are 'Pt9',
+-- 'Pt11' and 'Pt12' ('sizeSpellings'), so a name and its points are the
+-- same size everywhere.
 data TextSize
-  = SmallText
-  | -- | The size every deck had before the attribute existed. The default.
-    NormalText
-  | LargeText
-  deriving stock (Eq, Show, Enum, Bounded)
+  = Pt8
+  | Pt9
+  | Pt10
+  | -- | The size every deck had before the attribute existed, Beamer's
+    -- own. The default.
+    Pt11
+  | Pt12
+  | Pt14
+  deriving stock (Eq, Ord, Show, Enum, Bounded)
 
 defaultDeckOptions :: DeckOptions
-defaultDeckOptions = DeckOptions {theme = Beamer, aspect = Wide, size = NormalText}
+defaultDeckOptions = DeckOptions {theme = Beamer, aspect = Wide, size = Pt11}
+
+-- | The table of sizes: each size's points, and its class size's
+-- @\\normalsize@ in the Beamer class's size files (@size8.clo@ …
+-- @size14.clo@ of LaTeX and of the @extsizes@ package, which the class
+-- loads for its options @8pt@ … @14pt@): the font's size and the
+-- baseline's skip, in points. LaTeX's 11pt is 10.95pt and its 14pt
+-- 14.4pt. Everything else of a size is made from these
+-- ('sizeName', 'sizeClass', 'readSize'), and the stylesheet has a class
+-- for each with the factor @sizePoints / 11@ (a test reads it).
+sizePoints :: TextSize -> Int
+sizePoints = fst . sizeRow
+
+-- | A size's @\\normalsize@ in its Beamer class size ('sizePoints').
+classNormalSize :: TextSize -> (Text, Text)
+classNormalSize = snd . sizeRow
+
+sizeRow :: TextSize -> (Int, (Text, Text))
+sizeRow = \case
+  Pt8 -> (8, ("8", "9.5"))
+  Pt9 -> (9, ("9", "10.95"))
+  Pt10 -> (10, ("10", "12"))
+  Pt11 -> (11, ("10.95", "13.6"))
+  Pt12 -> (12, ("12", "14.5"))
+  Pt14 -> (14, ("14.4", "17"))
+
+-- | The three names of sizes, each the size it stands for.
+sizeWords :: [(Text, TextSize)]
+sizeWords = [("small", Pt9), ("normal", Pt11), ("large", Pt12)]
+
+-- | Every way a size is written, as the editor's warnings list them: the
+-- three names, then the sizes in points.
+sizeSpellings :: [Text]
+sizeSpellings = map fst sizeWords <> map sizeName [minBound .. maxBound]
+
+-- | The size a value of @size@ names, written exactly: one of the three
+-- names, or a size in points (@9pt@), in lower case with nothing around
+-- it.
+readSize :: Text -> Maybe TextSize
+readSize value = lookup value sizeWords <|> find (\s -> sizeName s == value) [minBound .. maxBound]
 
 -- | A theme's name, as written in the @theme@ attribute and at the end of
 -- the stylesheet's class.
@@ -265,23 +318,19 @@ aspectName = \case
   Wide -> "16:9"
   Standard -> "4:3"
 
--- | A size's name, as written in the @size@ attribute and at the end of
--- the stylesheet's class (@slides-size-…@).
+-- | A size in points, as written in the @size@ attribute (@9pt@) and at
+-- the end of the stylesheet's class (@slides-size-9pt@).
 sizeName :: TextSize -> Text
-sizeName = \case
-  SmallText -> "small"
-  NormalText -> "normal"
-  LargeText -> "large"
+sizeName s = show (sizePoints s) <> "pt"
 
--- | The stylesheet's class of a size (@slides-size-small@): on the
+-- | The stylesheet's class of a size (@slides-size-9pt@): on the
 -- element around a deck's slides for the deck's size, on a slide for its
 -- own, and on a box for the box's ('sizedBox').
 sizeClass :: TextSize -> Text
 sizeClass s = "slides-size-" <> sizeName s
 
--- | The size the @size@ attribute of a slide's heading or of a box names:
--- one of the three names ('sizeName') written exactly, in lower case and
--- with nothing around it. A slide's size is read again from pandoc's
+-- | The size the @size@ attribute of a slide's heading or of a box names,
+-- written exactly ('readSize'). A slide's size is read again from pandoc's
 -- reading of the heading for Beamer ("Wiki.Server.Export.Document"),
 -- which reads no braces whose quoted value starts with a space: with
 -- the names exactly, the two readings agree, and anything else is a size
@@ -289,9 +338,7 @@ sizeClass s = "slides-size-" <> sizeName s
 -- @[[!style]]@, is read more loosely ('optionsOf'), since only the wiki's
 -- reader reads it.
 sizeOf :: Attributes -> Maybe TextSize
-sizeOf attrs = do
-  value <- attribute "size" attrs
-  find (\s -> sizeName s == value) [minBound .. maxBound]
+sizeOf attrs = readSize =<< attribute "size" attrs
 
 -- | The value of the @size@ attribute, as written, when it names no size
 -- ('sizeOf'): the editor warns of it, and the size around it stays.
@@ -451,11 +498,17 @@ optionsOf attrs =
   DeckOptions
     { theme = fromMaybe defaultDeckOptions.theme (named themeName =<< attribute "theme" attrs)
     , aspect = fromMaybe defaultDeckOptions.aspect (named aspectName . T.replace "/" ":" =<< attribute "aspect" attrs)
-    , size = fromMaybe defaultDeckOptions.size (named sizeName =<< attribute "size" attrs)
+    , size = fromMaybe defaultDeckOptions.size (deckSize =<< attribute "size" attrs)
     }
 
+-- | The size the deck's @size@ names: one of the three names in any case,
+-- with spaces around it, as the deck's size was read before sizes in
+-- points existed; or a size written exactly ('readSize').
+deckSize :: Text -> Maybe TextSize
+deckSize value = lookup (T.toLower (T.strip value)) sizeWords <|> readSize value
+
 -- | The value an option's attribute names, if it names one: its name
--- ('themeName', 'sizeName') in any case, with spaces around it.
+-- ('themeName', 'aspectName') in any case, with spaces around it.
 named :: (Enum a, Bounded a) => (a -> Text) -> Text -> Maybe a
 named name value = find (\a -> name a == T.toLower (T.strip value)) [minBound .. maxBound]
 
@@ -464,13 +517,13 @@ named name value = find (\a -> name a == T.toLower (T.strip value)) [minBound ..
 -- takes and the default's name, which the slides show instead. Only the
 -- size is checked. A theme or an aspect this program does not know falls
 -- back to the default without a word, as it did before the size existed.
--- The check reads a value as 'optionsOf' does ('named'), so that the
+-- The check reads a value as 'optionsOf' does ('deckSize'), so that the
 -- warning and the slides never disagree.
 unknownOptions :: Attributes -> [(Text, Text, [Text], Text)]
 unknownOptions attrs =
-  [ ("size", value, map sizeName [minBound .. maxBound], sizeName defaultDeckOptions.size)
+  [ ("size", value, sizeSpellings, "normal")
   | Just value <- [attribute "size" attrs]
-  , isNothing (named sizeName value)
+  , isNothing (deckSize value)
   ]
 
 -- | Each footnote placed at the end of the first slide that refers to it,

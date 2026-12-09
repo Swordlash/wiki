@@ -336,7 +336,7 @@ kindProblemsParsed pageKind (deck, markers) = case pageKind of
            , Just value <- [Slides.unknownSize attrs]
            , maybe False (Slides.readsSizes . snd) (lastMay (sortOn fst [(l, b) | (Just l, b) <- located, l <= line]))
            ]
-    sizes = oneOf (map Slides.sizeName [minBound .. maxBound])
+    sizes = oneOf Slides.sizeSpellings
     oneOf names = case unsnoc names of
       Just (start@(_ : _), final) -> T.intercalate ", " start <> " or " <> final
       _ -> T.concat names

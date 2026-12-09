@@ -35,7 +35,7 @@ import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Route (Route (..), route)
 import Wiki.App.View.Body (Place (..))
-import Wiki.App.View.Preview (Parsed (..), Step (..), afterInput, canStep, hasButtons, parse, reparsed, shownSlide, stepped)
+import Wiki.App.View.Preview (Parsed (..), Pressed (..), Step (..), afterInput, canStep, hasButtons, parse, reparsed, shownSlide, stepOfKey, stepped)
 import Wiki.App.View.Preview qualified as Preview
 import Wiki.Core.Slides (Deck (..), sizeClass, sizePoints)
 import Wiki.Core.Slug (mkSlug)
@@ -155,8 +155,13 @@ mounted = describe "Wiki.App.View.Preview, mounted on the in-memory DOM" $ do
       shownCards view `shouldReturn` ["2"]
       textOf view ".slides-preview-controls .deck-embed-position" `shouldReturn` "2 / 4"
       (,) <$> disabled view back <*> disabled view forward `shouldReturn` (False, False)
-      -- The cards' element takes the focus, for the arrows.
-      (find view ".slides-preview" >>= fmap join . traverse (N.attribute "tabindex")) `shouldReturn` Just "0"
+      -- The box around the cards and the buttons takes the focus, for the
+      -- arrows. The buttons are beside the cards' element, not among the
+      -- cards, and the slide's number is told as a status.
+      (find view ".slides-preview-box" >>= fmap join . traverse (N.attribute "tabindex")) `shouldReturn` Just "0"
+      findAll view ".slides-preview > .slides-preview-controls" >>= (`shouldBe` 0) . length
+      findAll view ".slides-preview-box > .slides-preview-controls" >>= (`shouldBe` 1) . length
+      (find view ".slides-preview-controls .deck-embed-position" >>= fmap join . traverse (N.attribute "role")) `shouldReturn` Just "status"
       -- Two steps on: the last slide, kept in sight, its "after" disabled.
       click view forward >> settle view
       click view forward >> settle view
@@ -168,10 +173,10 @@ mounted = describe "Wiki.App.View.Preview, mounted on the in-memory DOM" $ do
       click view forward >> settle view
       shownCards view `shouldReturn` ["4"]
       -- The left arrow, pressed in the preview: back one.
-      press view ".slides-preview" "ArrowLeft" >> settle view
+      press view ".slides-preview-box" "ArrowLeft" >> settle view
       shownCards view `shouldReturn` ["3"]
       -- Another key: nothing.
-      press view ".slides-preview" "ArrowDown" >> settle view
+      press view ".slides-preview-box" "ArrowDown" >> settle view
       shownCards view `shouldReturn` ["3"]
       -- The cursor moved within its slide: the slide browsed to stays.
       at Preview.CursorSlide 7 deck
@@ -181,7 +186,7 @@ mounted = describe "Wiki.App.View.Preview, mounted on the in-memory DOM" $ do
       shownCards view `shouldReturn` ["2"]
       kept view `shouldReturn` Just "2"
       -- Browsing again, then the cursor goes to another slide: that slide.
-      press view ".slides-preview" "ArrowRight" >> settle view
+      press view ".slides-preview-box" "ArrowRight" >> settle view
       shownCards view `shouldReturn` ["3"]
       at Preview.CursorSlide 1 deck
       shownCards view `shouldReturn` ["1"]
@@ -192,17 +197,22 @@ mounted = describe "Wiki.App.View.Preview, mounted on the in-memory DOM" $ do
       click view forward >> settle view
       click view forward >> settle view
       shownCards view `shouldReturn` ["4"]
+      -- The same buttons, the same nodes, though the deck lost a card: a
+      -- button with the focus keeps it.
+      buttons <- (,) <$> find view back <*> find view forward
       at Preview.CursorSlide 1 shorter
       shownCards view `shouldReturn` ["3"]
+      buttonsNow <- (,) <$> find view back <*> find view forward
+      (isJust (fst buttons), isJust (snd buttons), buttonsNow == buttons) `shouldBe` (True, True, True)
       textOf view ".slides-preview-controls .deck-embed-position" `shouldReturn` "3 / 3"
       -- The whole deck: every card, no buttons, and the cursor's slide
       -- kept in sight; back to one slide, the cursor's.
       at Preview.WholeDeck 1 shorter
       shownCards view `shouldReturn` ["1", "2", "3"]
       findAll view ".slides-preview-controls" >>= (`shouldBe` 0) . length
-      (find view ".slides-preview" >>= fmap join . traverse (N.attribute "tabindex")) `shouldReturn` Nothing
+      (find view ".slides-preview-box" >>= fmap join . traverse (N.attribute "tabindex")) `shouldReturn` Nothing
       kept view `shouldReturn` Just "1"
-      press view ".slides-preview" "ArrowRight" >> settle view
+      press view ".slides-preview-box" "ArrowRight" >> settle view
       kept view `shouldReturn` Just "1"
       at Preview.CursorSlide 1 shorter
       shownCards view `shouldReturn` ["1"]
@@ -253,6 +263,13 @@ browsing = describe "Wiki.App.View.Preview's flipping through the slides" $ do
 
   it "has buttons with one slide shown, and none with the whole deck or a deck without slides" $ do
     [hasButtons s n | s <- [Preview.CursorSlide, Preview.WholeDeck], n <- [0, 1, 4]] `shouldBe` [False, True, True, False, False, False]
+
+  it "steps with the left and right arrows alone, not with a modifier held, nor in an audio or video player, which seeks" $ do
+    let key k = Pressed {key = k, modified = False, inPlayer = False}
+    map (stepOfKey . key) ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "a"] `shouldBe` [Just Before, Just After, Nothing, Nothing, Nothing, Nothing]
+    stepOfKey (key "ArrowRight") {modified = True} `shouldBe` Nothing
+    stepOfKey (key "ArrowLeft") {inPlayer = True} `shouldBe` Nothing
+    stepOfKey (key "ArrowRight") {inPlayer = True} `shouldBe` Nothing
 
   it "keeps the slide browsed to through a new text, the deck's last if it has fewer slides now" $ do
     let alone = Just Preview.CursorSlide

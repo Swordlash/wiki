@@ -101,10 +101,12 @@
 //   presentation shows the cursor's slide. After a change of the text it
 //   tells the line "wiki-input" told already, which changes nothing.
 // - each time one of the editor's views takes the focus (the master, or a
-//   row of the slide mode), a "wiki-text-focus" event on the master's host
-//   says so, and the preview in a window of its own is told too: a preview
-//   flipped to another slide than the cursor's shows the cursor's again
-//   (WP5.149).
+//   row of the slide mode), or a pointer is pressed in its text, a
+//   "wiki-text-focus" event on the master's host says so, and the preview
+//   in a window of its own is told too: a preview flipped to another slide
+//   than the cursor's shows the cursor's again (WP5.149). The press counts
+//   because the editor keeps the page's focus while the writer uses the
+//   window of the preview: a click back in the text then focuses nothing.
 // - once CodeMirror is in place, a "wiki-ready" event on the host says so:
 //   the component gives a presentation's rows to it then, which it cannot
 //   do before. Its detail is 1 when the text had the focus as CodeMirror
@@ -2907,6 +2909,13 @@ export function attachRow(masterHost, rowHost, key, focus) {
             masterHost.wikiEditor?.textFocused();
             return false;
           },
+          // A press in the row's text, which may have the focus already
+          // (the preview's window was used meanwhile): the preview shows
+          // the cursor's slide again, as on a focus.
+          pointerdown: () => {
+            masterHost.wikiEditor?.textFocused();
+            return false;
+          },
           // Selected text dragged out of this row: where it is in the
           // master's text, and the text it is in, for a drop in another
           // row (below). CodeMirror keeps a drag in the view it started in,
@@ -3268,9 +3277,10 @@ function following(host) {
       scrollPane();
       later(scrollPane, 400);
     },
-    // One of the editor's views took the focus: the preview beside the
-    // text is told by an event on the host, and the window by a message of
-    // its own, with nothing else in it. A window of an older release reads
+    // One of the editor's views took the focus, or a pointer was pressed in
+    // its text: the preview beside the text is told by an event on the
+    // host, and the window by a message of its own, with nothing else in
+    // it. A window of an older release reads
     // it as a message without a text or a line, which changes nothing.
     focused: () => {
       if (stopped) return;
@@ -3425,6 +3435,12 @@ export function attach(textarea, host, original, codeTokens) {
       // plugins of the focus some milliseconds later (focusTelling).
       EditorView.domEventHandlers({
         focus: () => {
+          follow.focused();
+          return false;
+        },
+        // A press in the text, which may have the focus already (the
+        // preview's window was used meanwhile): as a focus.
+        pointerdown: () => {
           follow.focused();
           return false;
         },

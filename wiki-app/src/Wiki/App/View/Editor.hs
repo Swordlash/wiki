@@ -2590,10 +2590,11 @@ component =
         for_ st.hostElement $ \host -> H.liftEffect (slidesModeIn host (slidesShown st))
       OneSlide wanted -> modify (\st -> st {oneSlide = wanted})
       CursorAt line -> modify (\st -> st {cursorAt = line})
-      -- The text took the focus: one of CodeMirror's views (the raw
-      -- Markdown's, or a row's), or the textarea before CodeMirror is in
-      -- place or when it failed to load. The preview shows the cursor's
-      -- slide again, if the writer had flipped to another one (WP5.149).
+      -- The text took the focus, or a pointer was pressed in it: one of
+      -- CodeMirror's views (the raw Markdown's, or a row's), or the
+      -- textarea before CodeMirror is in place or when it failed to load
+      -- (the focus only). The preview shows the cursor's slide again, if
+      -- the writer had flipped to another one (WP5.149).
       TextFocused -> H.tell "preview" () Preview.FollowCursor
       -- A row's header: it opens, or closes.
       -- A key the rows no longer have (a click on a row being taken away)

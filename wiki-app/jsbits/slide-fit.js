@@ -137,15 +137,7 @@ function wiki_fit_watch(root, callback) {
     sizes.observe(root);
     for (const child of root.querySelectorAll(".slide-body > *")) sizes.observe(child);
   };
-  // The buttons under a slide shown alone, and the slide's number between
-  // them (.slides-preview-controls), are no slide's: a change there alone,
-  // at each step through the deck, measures nothing again.
-  const inControls = (record) => {
-    const at = record.target instanceof Element ? record.target : record.target.parentElement;
-    return at?.closest(".slides-preview-controls") != null;
-  };
-  const changes = new MutationObserver((records) => {
-    if (records.every(inControls)) return;
+  const changes = new MutationObserver(() => {
     observe();
     schedule();
   });
@@ -365,9 +357,10 @@ function wiki_slides_follow_stop(id) {
 }
 
 // The focus after a step through the slides shown alone (WP5.149 of
-// docs/PLAN.md), made in the step that renders it: the cards' element
-// takes the focus unless it has it already, or a button under the slide
-// that is still enabled has it. A step hides the slide it leaves, and a
+// docs/PLAN.md), made in the step that renders it: the box around the
+// cards and the buttons (Wiki.App.View.Preview) takes the focus unless it
+// has it already, or a button under the slide that is still enabled has
+// it. A step hides the slide it leaves, and a
 // button at the deck's end is disabled: an element of either loses the
 // focus to the page's body, a moment later, and the arrows would reach the
 // preview no more. A focus outside the preview is left where it is.

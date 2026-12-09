@@ -37,8 +37,12 @@
 -- cursor's slide, the way the deck is shown, and the editor taking the
 -- focus back, which the parent tells with 'FollowCursor'. A new text keeps
 -- the slide browsed to, the deck's last if it has fewer slides now. The
--- buttons and the number are inside the cards' element, but a change of
--- them measures no card again (@jsbits/slide-fit.js@).
+-- buttons and the number are in an element of their own, beside the
+-- cards' element in a box around both: the buttons keep their place in
+-- the DOM, and a button with the focus keeps it, whatever the number of
+-- cards, and a change of them measures no card again
+-- (@jsbits/slide-fit.js@). Left and right in a slide's audio or video
+-- player are the player's ('stepOfKey').
 module Wiki.App.View.Preview
   ( Input (..)
   , Slides (..)
@@ -53,6 +57,8 @@ module Wiki.App.View.Preview
   , stepped
   , afterInput
   , hasButtons
+  , Pressed (..)
+  , stepOfKey
 
     -- * The draft parsed
   , Parsed (..)
@@ -73,6 +79,7 @@ import Halogen.JSBits (inBrowser)
 import Halogen.Subscription qualified as HS
 import Halogen.TH (hh)
 import Protolude hiding (State)
+import Web.DOM.Element qualified as Element
 import Web.Event.Event (EventType (..), defaultPreventedNow)
 import Web.Event.Event qualified as Web
 import Web.UIEvent.KeyboardEvent (KeyboardEvent (..))
@@ -148,6 +155,9 @@ data State = State
   -- ^ The people the draft mentions, as far as they have been looked up.
   , root :: H.RefLabel
   -- ^ A presentation's cards, which are measured.
+  , box :: H.RefLabel
+  -- ^ The box around a presentation's cards and the buttons under the
+  -- slide shown alone, which takes the focus for the arrows.
   , watch :: Maybe FitWatch
   -- ^ The measuring of a presentation's cards, once started.
   , follow :: Maybe SlideFollow
@@ -256,6 +266,27 @@ stepped step count cursor browsing
 hasButtons :: Slides -> Int -> Bool
 hasButtons shown count = shown == CursorSlide && count >= 1
 
+-- | A key pressed in the preview, as 'stepOfKey' reads it: its name, and
+-- whether Ctrl, Cmd, Alt or Shift was held, and whether it was pressed in
+-- a slide's audio or video player.
+data Pressed = Pressed
+  { key :: Text
+  , modified :: Bool
+  , inPlayer :: Bool
+  }
+
+-- | Which step a key pressed in the preview is: the left arrow the slide
+-- before, the right arrow the slide after. A key held with Ctrl, Cmd, Alt
+-- or Shift is the browser's. An arrow in an audio or video player seeks
+-- the player, and does not step too.
+stepOfKey :: Pressed -> Maybe Step
+stepOfKey pressed
+  | pressed.modified || pressed.inPlayer = Nothing
+  | otherwise = case pressed.key of
+      "ArrowLeft" -> Just Before
+      "ArrowRight" -> Just After
+      _ -> Nothing
+
 -- | The slide browsed to after a new input, from how the slides were and
 -- are shown, the deck's count of slides now, and the cursor's slide before
 -- and now. The preview follows the cursor again when the cursor goes to
@@ -294,8 +325,9 @@ component =
     H.ComponentSpec
       { initialState = \input -> do
           root <- H.newRefLabel "slides-preview"
+          box <- H.newRefLabel "slides-preview-box"
           let parsed = parse input.body
-          pure State {input, parsed, known = Body.noPeople, root, watch = Nothing, follow = Nothing, cursorSlide = cursorSlideIn parsed input, browsing = Nothing, measured = Nothing}
+          pure State {input, parsed, known = Body.noPeople, root, box, watch = Nothing, follow = Nothing, cursorSlide = cursorSlideIn parsed input, browsing = Nothing, measured = Nothing}
       , render
       , eval =
           H.mkEval
@@ -342,41 +374,43 @@ component =
             fitAt n = fromMaybe Unmeasured (atMay fits (n - 1))
             -- The buttons under the slide shown alone, in the markup and
             -- classes of the deck viewer in a page
-            -- ("Wiki.App.View.DeckViewer"). The cards' element takes the
-            -- focus (tabindex) while they are there: a click on a button
-            -- in a browser that does not focus buttons focuses it, and the
-            -- arrows work from there.
+            -- ("Wiki.App.View.DeckViewer"). They come after the cards'
+            -- element, not after the cards, so that a deck that gains or
+            -- loses a slide does not move them. The box around both takes
+            -- the focus (tabindex) while they are there: a click on a
+            -- button in a browser that does not focus buttons focuses it,
+            -- and the arrows work from there.
             controls = hasButtons shown count
             can s = canStep s count current
          in [hh|
-              <div ref={{ st.root }} class="preview slides-preview {{ deckClasses d }}{% if not measureFits %} slides-fluid{% end %}" data-cursor-slide={{ if isJust st.input.cursorLine || isJust st.browsing then show followed else "" :: Text }} data-cursor-shows={{ showing }} {{ concat [[HP.attr (HH.AttrName "tabindex") "0", HP.attr (HH.AttrName "role") "region", HP.attr (HH.AttrName "aria-label") "Preview of the slide"] | controls] }} {{ HE.stoppingPropagation (HE.preventingDefault (HE.handler' (EventType "keydown") (keyStep controls))) }} {{ Body.followingLinks FollowLink withPlace }}>
-                {% for ((n, s), html) in zip (zip [1 ..] d.slides) rendered %}
-                  {{ slideCard title count n (picked n) (fitAt n) s html }}
-                {% end %}
+              <div ref={{ st.box }} class="slides-preview-box" {{ concat [[HP.attr (HH.AttrName "tabindex") "0", HP.attr (HH.AttrName "role") "region", HP.attr (HH.AttrName "aria-label") "Preview of the slide"] | controls] }} {{ HE.stoppingPropagation (HE.preventingDefault (HE.handler' (EventType "keydown") (keyStep controls))) }}>
+                <div ref={{ st.root }} class="preview slides-preview {{ deckClasses d }}{% if not measureFits %} slides-fluid{% end %}" data-cursor-slide={{ if isJust st.input.cursorLine || isJust st.browsing then show followed else "" :: Text }} data-cursor-shows={{ showing }} {{ Body.followingLinks FollowLink withPlace }}>
+                  {% for ((n, s), html) in zip (zip [1 ..] d.slides) rendered %}
+                    {{ slideCard title count n (picked n) (fitAt n) s html }}
+                  {% end %}
+                </div>
                 {% if controls %}
                   <div class="deck-embed-controls slides-preview-controls" role="group" aria-label="The slide the preview shows">
                     <button type="button" class="deck-embed-back" title="The slide before" aria-label="The slide before" disabled={{ not (can Before) }} onClick={{ const (Browse Before) }}>◀</button>
-                    <span class="deck-embed-position">{{ position current count }}</span>
+                    <span class="deck-embed-position" role="status">{{ position current count }}</span>
                     <button type="button" class="deck-embed-forward" title="The slide after" aria-label="The slide after" disabled={{ not (can After) }} onClick={{ const (Browse After) }}>▶</button>
                   </div>
                 {% end %}
               </div>
             |]
 
-    -- Which step a keydown in the preview is: the left or the right arrow,
-    -- without a modifier, while one slide is shown with its buttons. Any
-    -- other key, and an arrow that a control inside the slide took first,
-    -- is left to the browser and to the elements around the preview.
+    -- Which step a keydown in the preview is, while one slide is shown
+    -- with its buttons ('stepOfKey'). An arrow that a control inside the
+    -- slide took first is left to it.
     keyStep :: Bool -> Web.Event -> Maybe Action
     keyStep controls event
       | not controls || defaultPreventedNow event = Nothing
-      | pressed.ctrlKey || pressed.metaKey || pressed.altKey || pressed.shiftKey = Nothing
-      | otherwise = case pressed.key of
-          "ArrowLeft" -> Just (Browse Before)
-          "ArrowRight" -> Just (Browse After)
-          _ -> Nothing
+      | otherwise = Browse <$> stepOfKey Pressed {key = pressed.key, modified, inPlayer}
       where
         pressed = KeyboardEvent event
+        modified = pressed.ctrlKey || pressed.metaKey || pressed.altKey || pressed.shiftKey
+        target = Web.target event >>= Element.fromEventTarget
+        inPlayer = isJust (target >>= (`Element.closestNow` "audio, video"))
 
     handleQuery :: forall a. Query a -> H.HalogenM State Action IslandSlots Output m (Maybe a)
     handleQuery = \case
@@ -419,8 +453,9 @@ component =
       -- Another slide shown alone, and nothing else changed. The slide
       -- left is hidden, and a button at the deck's end is disabled: an
       -- element of either that had the focus loses it, and the arrows with
-      -- it. So after the render, without a wait, the cards' element takes
-      -- the focus unless it has it or an enabled button has it
+      -- it. So after the render, without a wait, the box around the cards
+      -- and the buttons takes the focus unless it has it or an enabled
+      -- button has it
       -- ('keepFocusAfterStep').
       Browse s -> do
         st <- get
@@ -428,7 +463,7 @@ component =
             browsing = stepped s count st.cursorSlide st.browsing
         when (st.input.slides == Just CursorSlide && browsing /= st.browsing) $ do
           modify (\x -> x {browsing})
-          H.getRef st.root >>= traverse_ (H.liftEffect . keepFocusAfterStep)
+          H.getRef st.box >>= traverse_ (H.liftEffect . keepFocusAfterStep)
       -- The cards as they are laid out now, for the text rendered now.
       Measured json -> do
         st <- get

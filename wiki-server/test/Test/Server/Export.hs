@@ -60,6 +60,7 @@ spec :: Backing -> Spec
 spec backing = describe "export with pandoc" $ do
   reading
   slides
+  underlines
   spaces
   overHttp backing
   oneAtATimeEach
@@ -420,12 +421,18 @@ reading = describe "a page's Markdown, as pandoc's document" $ do
 
   it "shows a marker as written where pandoc does not read a quotation, and no placeholder" $ do
     let boxClasses bs = query (\case P.Div (_, cls, _) _ | cls /= ["title"] -> [cls]; _ -> []) bs :: [[Text]]
-    -- A tab after the first quotation mark: the wiki reads a box, pandoc
-    -- code; the code shows the marker.
+    -- An item numbered with a parenthesis: the wiki reads a box in a
+    -- list, pandoc (without its fancy lists) a paragraph, which shows the
+    -- marker.
+    numbered <- blocksOf ToOther place "1) > [!NOTE] A\n"
+    boxClasses numbered `shouldBe` []
+    show numbered `shouldNotSatisfy` T.isInfixOf "wikibox"
+    show numbered `shouldSatisfy` T.isInfixOf "[!NOTE]"
+    -- A tab after the first quotation mark is written as the spaces the
+    -- wiki reads it as, so pandoc reads the box too, not code.
     tabbed <- blocksOf ToOther place ">\t> [!NOTE] A\n"
-    boxClasses tabbed `shouldBe` []
+    boxClasses tabbed `shouldBe` [["note", "alert"]]
     show tabbed `shouldNotSatisfy` T.isInfixOf "wikibox"
-    show tabbed `shouldSatisfy` T.isInfixOf "[!NOTE] A"
     -- A placeholder spelled with an entity is not one: its digits depend
     -- on the whole page, so the page cannot hold them, and the box keeps
     -- its own title.
@@ -627,6 +634,111 @@ reading = describe "a page's Markdown, as pandoc's document" $ do
         picture `shouldSatisfy` T.isInfixOf "\\draw (0,0) -- (1,1);"
       other' -> expectationFailure ("one picture, not " <> show other')
 
+-- | Pandoc's reader reads a line of @-@ or @=@ under a paragraph's line as
+-- a heading's underline; the wiki reads none, and the export protects the
+-- lines the wiki's parser lists ('Wiki.Core.Markdown.Ast.UnderlineText',
+-- 'Wiki.Core.Markdown.Ast.Rule').
+underlines :: Spec
+underlines = describe "a line of - or = under a paragraph's line" $ do
+  it "is the paragraph's text, as on the page, not a heading's underline" $
+    for_ ["-", "--", "=", "===", "-  ", "  ="] $ \line' ->
+      blocksOf ToOther place ("Xxx\n" <> line' <> "\n") `shouldReturn` [P.Para [P.Str "Xxx", P.LineBreak, P.Str (T.strip line')]]
+
+  it "is a rule after the paragraph for three dashes or more, and any other thematic break too" $
+    for_ ["---", "-----", "***", "___", "- - -"] $ \line' ->
+      blocksOf ToOther place ("Xxx\n" <> line' <> "\nMore.\n") `shouldReturn` [P.Para [P.Str "Xxx"], P.HorizontalRule, P.Para [P.Str "More."]]
+
+  it "is read as on the page in a quotation, a list's item and a box" $ do
+    blocksOf ToOther place "> Xxx\n> =\n" `shouldReturn` [P.BlockQuote [P.Para [P.Str "Xxx", P.LineBreak, P.Str "="]]]
+    blocksOf ToOther place "> Xxx\n> ---\n" `shouldReturn` [P.BlockQuote [P.Para [P.Str "Xxx"], P.HorizontalRule]]
+    -- The rule below a quotation is the page's, after it.
+    blocksOf ToOther place "> Xxx\n---\n" `shouldReturn` [P.BlockQuote [P.Para [P.Str "Xxx"]], P.HorizontalRule]
+    blocksOf ToOther place "- Xxx\n  -\n" `shouldReturn` [P.BulletList [[P.Plain [P.Str "Xxx", P.LineBreak, P.Str "-"]]]]
+    blocksOf ToOther place "- Xxx\n---\n" `shouldReturn` [P.BulletList [[P.Plain [P.Str "Xxx"]]], P.HorizontalRule]
+    -- A rule in a list's item: the empty line before it makes pandoc's
+    -- list loose, where the page's is tight.
+    blocksOf ToOther place "- Xxx\n  ---\n" `shouldReturn` [P.BulletList [[P.Para [P.Str "Xxx"], P.HorizontalRule]]]
+    boxed <- blocksOf ToOther place "> [!NOTE]\n> Xxx\n> -\n>\n> Yyy\n> ---\n"
+    headers boxed `shouldBe` []
+    [xs | P.Para xs <- query (\case b@P.Para {} -> [b]; _ -> []) boxed] `shouldSatisfy` elem [P.Str "Xxx", P.LineBreak, P.Str "-"]
+    query (\case P.HorizontalRule -> [()]; _ -> []) boxed `shouldBe` [()]
+
+  it "stays as written inside a code span or a formula" $ do
+    blocksOf ToOther place "`a\n=\nb`\n" `shouldReturn` [P.Para [P.Code ("", [], []) "a = b"]]
+    blocksOf ToOther place "$a\n-\nb$\n" `shouldReturn` [P.Para [P.Math P.InlineMath "a\n-\nb"]]
+    blocksOf ToOther place "$$a\n=\nb$$\n" `shouldReturn` [P.Para [P.Math P.DisplayMath "a\n=\nb"]]
+
+  it "is text, a rule or a list under a heading, never the heading's underline" $ do
+    let title = P.Header 2 ("title", [], []) [P.Str "Title"]
+    blocksOf ToOther place "## Title\n=\n" `shouldReturn` [title, P.Para [P.Str "="]]
+    blocksOf ToOther place "## Title\n---\n" `shouldReturn` [title, P.HorizontalRule]
+    blocksOf ToOther place "## Title\n-\n" `shouldReturn` [title, P.BulletList [[]]]
+
+  it "is read as on the page under a quotation's or an item's line: the text its paragraph takes in lazily, or an empty list" $ do
+    blocksOf ToOther place "> Xxx\n===\n" `shouldReturn` [P.BlockQuote [P.Para [P.Str "Xxx", P.LineBreak, P.Str "==="]]]
+    blocksOf ToOther place "- Xxx\n=\n" `shouldReturn` [P.BulletList [[P.Plain [P.Str "Xxx", P.LineBreak, P.Str "="]]]]
+    -- An empty item ends the quotation, on the page as here.
+    blocksOf ToOther place "> Xxx\n-\n" `shouldReturn` [P.BlockQuote [P.Para [P.Str "Xxx"]], P.BulletList [[]]]
+
+  it "is escaped harmlessly where pandoc would not read an underline either" $
+    blocksOf ToOther place "Xxx\nYyy\n=\n" `shouldReturn` [P.Para [P.Str "Xxx", P.LineBreak, P.Str "Yyy", P.LineBreak, P.Str "="]]
+
+  it "gets no empty line before a rule where a block around it starts on its line" $
+    blocksOf ToOther place "- First\n- > ---\n- ***\n- Last\n"
+      `shouldReturn` [P.BulletList [[P.Plain [P.Str "First"]], [P.BlockQuote [P.HorizontalRule]], [P.HorizontalRule], [P.Plain [P.Str "Last"]]]]
+
+  it "keeps an empty item at a list's end apart from the block under it, as on the page" $ do
+    blocksOf ToOther place "-\nText\n" `shouldReturn` [P.BulletList [[]], P.Para [P.Str "Text"]]
+    blocksOf ToOther place "-\n> q\n" `shouldReturn` [P.BulletList [[]], P.BlockQuote [P.Para [P.Str "q"]]]
+    blocksOf ToOther place "-\n---\n" `shouldReturn` [P.BulletList [[]], P.HorizontalRule]
+    blocksOf ToOther place "- a\n-\nText\n" `shouldReturn` [P.BulletList [[P.Plain [P.Str "a"]], []], P.Para [P.Str "Text"]]
+    blocksOf ToOther place "> -\n> ## S\n" `shouldReturn` [P.BlockQuote [P.BulletList [[]], P.Header 2 ("s", [], []) [P.Str "S"]]]
+    -- Items stay one tight list.
+    blocksOf ToOther place "-\n- b\n" `shouldReturn` [P.BulletList [[], [P.Plain [P.Str "b"]]]]
+
+  it "keeps a slide's heading after an empty item a slide's heading, in Beamer and PowerPoint" $
+    for_ [ToBeamer, ToPowerPoint] $ \output -> do
+      bs <- blocksOf output place "## First\n-\n## Second\n"
+      query (\case P.Header l _ xs -> [(l, xs)]; _ -> []) bs `shouldBe` [(2, [P.Str "First"]), (2, [P.Str "Second"])]
+
+  it "keeps a rule under an empty quotation apart from it, so no slide is added, in Beamer" $ do
+    bs <- blocksOf ToBeamer place "## A\n>\n---\n## B\n"
+    query (\case P.Header l _ xs -> [(l, xs)]; _ -> []) bs `shouldBe` [(2, [P.Str "A"]), (2, [P.Str "B"])]
+
+  it "keeps a rule under a line of a no-break space apart from it, so no slide is added, in Beamer" $ do
+    bs <- blocksOf ToBeamer place "## A\n\x00A0\n---\n## B\n"
+    query (\case P.Header l _ xs -> [(l, xs)]; _ -> []) bs `shouldBe` [(2, [P.Str "A"]), (2, [P.Str "B"])]
+
+  it "keeps a footnote's definition under an empty item out of the item, and the list under it out of the footnote" $ do
+    bs <- blocksOf ToOther place "1.\n[^n]: Note.\n- Visible item\n\nText[^n]\n"
+    [items | P.BulletList items <- bs] `shouldBe` [[[P.Plain [P.Str "Visible", P.Space, P.Str "item"]]]]
+    query (\case P.Note n -> [n]; _ -> []) bs `shouldBe` [[P.Para [P.Str "Note."]]]
+
+  it "writes a tab after a quotation's > before a rule as the spaces the wiki reads" $
+    blocksOf ToOther place "> Text\n>\t***\n" `shouldReturn` [P.BlockQuote [P.Para [P.Str "Text"], P.HorizontalRule]]
+
+  it "is text after display math, as on the page" $ do
+    bs <- blocksOf ToOther place "$$x$$\n===\n"
+    headers bs `shouldBe` []
+    query (\case P.Str t -> [t]; _ -> []) bs `shouldBe` ["==="]
+
+  it "is escaped after a quotation's > and a tab, which is written as spaces" $
+    blocksOf ToOther place "> Xxx\n>\t=\n" `shouldReturn` [P.BlockQuote [P.Para [P.Str "Xxx", P.LineBreak, P.Str "="]]]
+
+  it "keeps apart a line under an empty item with that line's own quotation marks" $
+    blocksOf ToOther place "> > > -\n- x > y\n"
+      `shouldReturn` [P.BlockQuote [P.BlockQuote [P.BlockQuote [P.BulletList [[]]]]], P.BulletList [[P.Plain [P.Str "x", P.Space, P.Str ">", P.Space, P.Str "y"]]]]
+
+  it "is no escape inside a wiki link's label" $ do
+    bs <- blocksOf ToOther place "[[Page|Hi\n=\nBye]]\n"
+    query (\case P.Str t -> [t]; _ -> []) bs `shouldSatisfy` (\ts -> "=" `elem` ts && not (any ("\\" `T.isInfixOf`) ts))
+
+  it "keeps a list's attributes on the line of a rule or of an empty item" $
+    for_ ["## A\n\n{.incremental}\n- ***\n- Text\n", "## A\n{.incremental}\n-\n- Text\n"] $ \source -> do
+      bs <- blocksOf ToBeamer place source
+      [(cls, length items) | P.Div (_, cls, _) [P.BulletList items] <- query (\case b@P.Div {} -> [b]; _ -> []) bs] `shouldBe` [(["incremental"], 2)]
+      [xs | P.Plain xs <- query (\case b@P.Plain {} -> [b]; _ -> []) bs] `shouldBe` [[P.Str "Text"]]
+
 slides :: Spec
 slides = describe "a deck, as pandoc's slide writers read it" $ do
   it "cuts at the headings of level one and two, each its slide's title, keeps the notes, and a rule on its slide" $ do
@@ -641,6 +753,16 @@ slides = describe "a deck, as pandoc's slide writers read it" $ do
     [t | P.RawBlock (P.Format "latex") t <- out] `shouldBe` ["\\par\\noindent\\rule{\\linewidth}{0.4pt}\\par"]
     -- The heading in the quotation is below the slide level.
     query (\case P.Header l _ [P.Str "Quoted"] -> [l]; _ -> []) out `shouldBe` [3]
+
+  it "cuts a deck at the wiki's headings alone: a line of text with - or = under it opens no slide, and the sizes stay with their slides" $ do
+    bs <- blocksOf ToBeamer place "## A {size=small}\n\nTitle\n---\n\nText\n-\n\nMore\n===\n\n## B {size=large}\n\nEnd.\n"
+    let out = slideBlocks bs
+    query (\case P.Header l _ xs -> [(l, xs)]; _ -> []) out `shouldBe` [(2, [P.Str "A"]), (2, [P.Str "B"])]
+    [t | P.RawBlock _ t <- out]
+      `shouldBe` ["\\fontsize{9}{10.95}\\selectfont", "\\par\\noindent\\rule{\\linewidth}{0.4pt}\\par", "\\fontsize{12}{14.5}\\selectfont"]
+    [xs | P.Para xs <- out] `shouldBe` [[P.Str "Title"], [P.Str "Text", P.LineBreak, P.Str "-"], [P.Str "More", P.LineBreak, P.Str "==="], [P.Str "End."]]
+    pptx <- blocksOf ToPowerPoint place "## A\n\nTitle\n---\n\nText\n-\n\nMore\n===\n\n## B\n\nEnd.\n"
+    query (\case P.Header l _ xs -> [(l, xs)]; _ -> []) pptx `shouldBe` [(2, [P.Str "A"]), (2, [P.Str "B"])]
 
   it "puts a list after a line {.incremental} in an incremental box, for Beamer and PowerPoint" $
     for_ [ToBeamer, ToPowerPoint] $ \output -> do
@@ -791,7 +913,6 @@ slides = describe "a deck, as pandoc's slide writers read it" $ do
       , "## Plan {size=small size=large}\n\nText.\n"
       , "## Plan {size=small} ##\n\nText.\n"
       , "## Plan ## {size=small}\n\nText.\n"
-      , "Plan {size=small}\n----\n\nText.\n"
       , "# Talk {size=large}\n\nBy me.\n"
       , "{size=small}\n## Plan\n\nText.\n"
       , "## Plan {title=\" y\" size=small}\n\nText.\n"

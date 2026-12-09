@@ -65,25 +65,10 @@ spec = describe "Wiki.Core.Markdown.Folds" $ do
     ranges "## A\n\nText.\n\n[[!spoiler]]{b}(B)\n## B\n\nMore.\n[[/spoiler]]{b}\n"
       `shouldBe` [(1, 3, Section 2), (5, 9, BlockSpoiler)]
 
-  it "takes no heading in a fence or a quotation, and reads a setext heading" $ do
+  it "takes no heading in a fence or a quotation, nor a line of text with --- or === under it" $ do
     ranges "## A\n\n```\n# not a heading\n```\n\n> ## Quoted\n> Text.\n\nEnd." `shouldBe` [(1, 10, Section 2)]
-    -- A setext heading's fold starts at its title, the first line of its
-    -- source: the title stays in sight, and the underline folds with the
-    -- section.
-    ranges "Title\n=====\n\nText.\n\nSub\n---\nMore." `shouldBe` [(1, 8, Section 1), (6, 8, Section 2)]
-
-  it "ends a fold before the first line of the next heading of the same or a higher level, a setext heading too" $ do
-    -- The same level, a higher one, and a lower one, which the spoiler's
-    -- section holds.
-    ranges "## [[!spoiler]] Q\n\nAnswer.\n\nNext\n----\n\nMore." `shouldBe` [(1, 3, HeadingSpoiler 2), (5, 8, Section 2)]
-    ranges "## [[!spoiler]] Q\n\nAnswer.\n\nTop\n===\n\nMore." `shouldBe` [(1, 3, HeadingSpoiler 2), (5, 8, Section 1)]
-    ranges "# [[!spoiler]] Q\n\nAnswer.\n\nSub\n---\n\nMore." `shouldBe` [(1, 8, HeadingSpoiler 1), (5, 8, Section 2)]
-    -- A setext title of two lines: both are the heading's.
-    ranges "## [[!spoiler]] Q\n\nAnswer.\n\nNext one\ncontinued\n---\n\nMore." `shouldBe` [(1, 3, HeadingSpoiler 2), (5, 9, Section 2)]
-    ranges "Part one\nof the title\n---\n\nBody.\n\n## Next\n" `shouldBe` [(1, 5, Section 2)]
-
-  it "reads no setext heading as a heading spoiler: its first line is a marker line" $
-    spoilers "[[!spoiler]] Q\n---\n\nAnswer.\n" `shouldBe` []
+    ranges "Title\n=====\n\nText.\n\nSub\n---\nMore." `shouldBe` []
+    ranges "## [[!spoiler]] Q\n\nAnswer.\n\nNext\n----\n\nMore." `shouldBe` [(1, 8, HeadingSpoiler 2)]
 
   it "never folds a line of another page-level heading of the same or a higher level into a section" $
     property $
@@ -103,11 +88,10 @@ spec = describe "Wiki.Core.Markdown.Folds" $ do
             atx n = "#" `T.isPrefixOf` lineOf n
             letters = T.filter isAlphaNum
          in conjoin
-              -- Each heading's lines start where its title does, so that the
-              -- check below does not take the parser's word for it: the
-              -- first line's letters start the title's, and a setext heading
-              -- has its title above its underline.
-              ( [ counterexample (show (source, (lo, hi), title)) (letters (titleOn lo) `T.isPrefixOf` letters title && (atx lo || lo < hi))
+              -- Each heading is one line, written with #, where its title is,
+              -- so that the check below does not take the parser's word for
+              -- it: the line's letters start the title's.
+              ( [ counterexample (show (source, (lo, hi), title)) (letters (titleOn lo) `T.isPrefixOf` letters title && atx lo && lo == hi)
                 | (lo, hi, _, title) <- headings
                 ]
                   <> [ counterexample (show (source, f, (lo, hi, level))) (hi < f.from || lo > f.to || lo == f.from)
@@ -131,8 +115,9 @@ headingLevel = \case
   Section n -> Just n
   BlockSpoiler -> Nothing
 
--- | Lines a page is made of, for texts made at random: headings of either
--- form, a heading spoiler, text a setext underline turns into a title,
--- fences and spoiler markers that may or may not close.
+-- | Lines a page is made of, for texts made at random: headings, a
+-- heading spoiler, text with a line of dashes or equals signs under it,
+-- which makes no title, fences and spoiler markers that may or may not
+-- close.
 pieces :: [Text]
 pieces = ["# One", "## Two", "### Three", "## [[!spoiler]] Hidden", "Title", "Text.", "", "---", "===", "```", "[[!spoiler]]{s}(S)", "[[/spoiler]]{s}", "[[!div]]{.box}", "[[/div]]"]

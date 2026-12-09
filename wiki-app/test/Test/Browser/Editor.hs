@@ -860,13 +860,16 @@ spec m = readsOnce Idle $ around withTestClock $ do
     (ui, wiki) <- startWith m (Just "user-editor") helloEditor
     text <- editorText ui
     clearBody ui
-    typeText text "Some **bold** and _it_.\n\n```python\ndef f():\n```"
-    let typed = "# Hello, world\n\nSome **bold** and _it_.\n\n```python\ndef f():\n```"
+    typeText text "Some **bold** and _it_.\n\n```python\ndef f():\n```\n\nNo title\n-"
+    let typed = "# Hello, world\n\nSome **bold** and _it_.\n\n```python\ndef f():\n```\n\nNo title\n-"
         -- The text of every element of a class, in order.
         classed cls = mconcat <$> (findAll ui (".editor-cm ." <> cls) >>= traverse textContent)
     -- The title line is a level-one heading.
     eventually $ classed "cm-md-h1" `shouldReturn` "# Hello, world"
     classed "cm-md-h1.cm-md-syntax" `shouldReturn` "#"
+    -- A line with a dash under it is no heading, as on the page: headings
+    -- are written with # alone.
+    classed "cm-md-heading" `shouldReturn` "# Hello, world"
     classed "cm-md-strong" `shouldReturn` "**bold**"
     classed "cm-md-strong.cm-md-syntax" `shouldReturn` "****"
     classed "cm-md-emphasis" `shouldReturn` "_it_"

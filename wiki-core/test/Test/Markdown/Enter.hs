@@ -97,6 +97,9 @@ spec = describe "Wiki.Core.Markdown.Enter" $ do
     "-     a‸" `becomes` "-     a\n‸"
     "```\n- a‸\n```" `becomes` "```\n- a\n‸\n```"
     "> ```\n> ‸" `becomes` "> ```\n> \n‸"
+    -- Inside display math that a paragraph is cut around (the export
+    -- reads the paragraph's lines as text; the editor reads math).
+    "> $$x‸\n> y$$ tail" `becomes` "> $$x\n‸\n> y$$ tail"
     "<div>\n- a‸\n</div>" `becomes` "<div>\n- a\n‸\n</div>"
     "1.\tone‸" `becomes` "1.\tone\n‸"
     "- [ ]\tone‸" `becomes` "- [ ]\tone\n‸"
@@ -196,8 +199,6 @@ spec = describe "Wiki.Core.Markdown.Enter" $ do
           , ("in inline code over two lines", "- `a\n  b‸c`")
           , ("in emphasis over two lines", "- *a\n  b‸c*")
           , ("between a tag of HTML on an earlier line and its end", "- <span class=\"x\">a\n  b‸c</span>")
-          , ("where the first half would end in a heading's underline", "- a\n  -‸b")
-          , ("where the first half would end in a heading's other underline", "- a\n  =‸b")
           , ("on a later line of an item longer than the limit", "- a\n  b‸c" <> T.replicate textLimit "c")
           , ("in a paragraph", "text‸more")
           , ("in a quotation", "> a‸b")

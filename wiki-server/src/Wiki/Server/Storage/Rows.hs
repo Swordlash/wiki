@@ -2216,8 +2216,13 @@ storeServerSettings s = do
 -- HTML parser reads as text ends at the element's own end tag, so a link
 -- after one that held a tag of its own name (a style with @"<style>"@ in a
 -- string) is read where it was swallowed before.
+--
+-- 3: a line of @=@ or @-@ under a paragraph no longer makes it a heading
+-- (WP5.148): the paragraph keeps the line as text, so a link written
+-- across such a line (@[a@, @===@, @](b)@) is one link now, where the
+-- heading cut it in two before.
 linksVersion :: Int
-linksVersion = 2
+linksVersion = 3
 
 -- | The setting that says which 'linksVersion' filled @page_links@.
 linksVersionSetting :: Text

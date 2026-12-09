@@ -361,6 +361,12 @@ data PageRead = PageRead
   -- ^ What becomes of each of the page's marker lines (those of its
   -- spoilers and of its other blocks of the wiki's own), by its line, with
   -- the column its marker starts at ('markerEdits').
+  , blankBefore :: Map Int Int
+  -- ^ The lines that get an empty line before them where the line above
+  -- is not empty, with a column ('BlankBefore'): a thematic break, a list
+  -- whose first item is an empty @-@, and the line after a list whose last
+  -- item is empty. Apart from 'lineEdits', since the same line may have
+  -- one of those too (a list's attributes).
   , written :: WrittenIds
   -- ^ The identifiers written in the page's source, and which of its
   -- headings have one written ('reidentified').
@@ -380,6 +386,7 @@ readPage raw =
     , blocks = (\(bs, _, _, _) -> bs) <$> parsedPage
     , markers = either (const []) (\(_, ms, _, _) -> ms) parsedPage
     , lineEdits = either (const mempty) (\(bs, _, ss, _) -> markerEdits bs ss) parsedPage
+    , blankBefore = either (const mempty) (\(_, _, ss, _) -> Map.fromList [(s.lineAt, s.columnAt) | s <- ss, s.role == BlankBefore]) parsedPage
     , written = either (const (WrittenIds [] [])) (\(_, _, _, w) -> w) parsedPage
     , bars = either (const []) (\(_, _, ss, _) -> [((s.lineAt, s.columnAt), (l, c)) | s <- ss, InlineBars l c <- [s.role]]) parsedPage
     , pauses = either (const []) (\(bs, _, _, _) -> [(l, c) | Ast.InlinePause l c <- Ast.allInlines bs]) parsedPage
@@ -419,6 +426,11 @@ data MarkerEdit
   | -- | A heading spoiler's marker, from its column up to this one,
     -- where the heading's text starts, taken out of the line.
     DropMarker Int
+  | -- | A backslash before the character at the column: a line of @-@ or
+    -- @=@ alone, which the wiki reads as a paragraph's text
+    -- ('UnderlineText') and pandoc's reader, unescaped, as a heading's
+    -- underline.
+    EscapeUnderline
   deriving stock (Eq, Show)
 
 -- | What becomes of each marker line of a page, by its line: a spoiler
@@ -462,6 +474,11 @@ markerEdits doc markers = Map.fromList [(m.lineAt, (m.columnAt, e)) | m <- marke
       -- would show as text.
       SetsAttributes -> Just DropAttributes
       TakesAttributes attrs -> Just (TakeAttributes attrs)
+      UnderlineText -> Just EscapeUnderline
+      -- An empty line before the line ('blankBefore').
+      BlankBefore -> Nothing
+      -- The parser keeps these to itself ('lineMarkers').
+      LiteralTo _ -> Nothing
 
 -- | Whether a fence opens at the start of a text: three backticks or
 -- three tildes. The text starts where the wiki's parser says a fence that
@@ -504,7 +521,7 @@ withBoxesRead :: [BoxKind] -> Numbering -> PageRead -> Either PandocError [P.Blo
 withBoxesRead defined numbering page = go page.markers page.lineEdits
   where
     go markers edits = do
-      let (marked, boxes, markedLines, bars, paused) = withBoxes page.source markers edits page.bars page.pauses
+      let (marked, boxes, markedLines, bars, paused) = withBoxes page.source markers edits page.blankBefore page.bars page.pauses
       -- Without pandoc's automatic identifiers, so that a heading's
       -- identifier is one written in the source ('reidentified').
       P.Pandoc _ read' <- runPure (readMarkdown def {readerExtensions = disableExtension Ext_auto_identifiers wikiExtensions} marked)
@@ -575,9 +592,15 @@ type Boxes = Map Text (BoxMarker, Text)
 -- before and after it. The deck's look, the table of contents' place and
 -- the end marker of a spoiler shown in red become an empty line. A
 -- heading spoiler's marker is taken out of its heading's line, with the
--- spaces after it, and nothing else of the line changes. The third
--- result is each marker line's placeholder, with its line and what it
--- becomes.
+-- spaces after it, and nothing else of the line changes. The wiki reads
+-- no heading underlined with @-@ or @=@, and pandoc's reader has no switch
+-- for one: so a line of @-@ or @=@ that the wiki reads as a paragraph's
+-- text gets a backslash before its first character ('UnderlineText'), and
+-- a thematic break, a list whose first item is an empty @-@, and the line
+-- after a list whose last item is empty, an empty line before it where
+-- the line written above is not empty ('BlankBefore'). The third result is each marker line's placeholder,
+-- with its line and what it becomes; only the edits that write a
+-- placeholder get one.
 --
 -- The bars of each inline spoiler the wiki's parser found are replaced
 -- too, each pair by a placeholder ('Bars', the fourth result), which
@@ -590,8 +613,8 @@ type Boxes = Map Text (BoxMarker, Text)
 -- nothing added around it, so that what stood around the marker stands
 -- around the pause, byte for byte; 'pauseSpans' makes it the pause once
 -- pandoc has read the page.
-withBoxes :: Text -> [BoxMarker] -> Map Int (Int, MarkerEdit) -> [((Int, Int), (Int, Int))] -> [(Int, Int)] -> (Text, Boxes, Map Text (Int, MarkerEdit), Maybe Bars, Maybe Text)
-withBoxes source markers edits bars pauses = case family of
+withBoxes :: Text -> [BoxMarker] -> Map Int (Int, MarkerEdit) -> Map Int Int -> [((Int, Int), (Int, Int))] -> [(Int, Int)] -> (Text, Boxes, Map Text (Int, MarkerEdit), Maybe Bars, Maybe Text)
+withBoxes source markers edits apart bars pauses = case family of
   Nothing -> (source, mempty, mempty, Nothing, Nothing)
   Just prefix ->
     let placed =
@@ -601,7 +624,7 @@ withBoxes source markers edits bars pauses = case family of
             , Just text <- [atMay lines' (m.markerLine - 1)]
             , Just start <- [markerStart m text]
             ]
-        linePlaceholders = Map.fromList [(line, prefix <> "s" <> show n <> "z") | (n, line) <- zip [1 :: Int ..] (Map.keys edits)]
+        linePlaceholders = Map.fromList [(line, prefix <> "s" <> show n <> "z") | (n, line) <- zip [1 :: Int ..] (Map.keys (Map.filter (writesPlaceholder . snd) edits))]
         -- Each pair of bars, by its line, with its column and its
         -- placeholder.
         barPlaceholders =
@@ -617,10 +640,15 @@ withBoxes source markers edits bars pauses = case family of
         -- that each column is still the line's as written.
         withPlaceholders n text = foldl' place text (sortOn (Down . fst) (mapMaybe (\(c, p@(_, old)) -> (\i -> (i, p)) <$> writtenAt old text c) (Map.findWithDefault [] n barPlaceholders)))
         place text (i, (placeholder, old)) = T.take i text <> placeholder <> T.drop (i + T.length old) text
+        -- A line rewritten. The prefix kept before what is written in
+        -- place of a marker has its tabs written as the spaces they stand
+        -- for ('tabsAsSpaces'), on every line rewritten.
         rewrite n written =
           let text = withPlaceholders n written
            in case (Map.lookup n placed, Map.lookup n edits) of
-                (Just (placeholder, m, start, _), _) -> [T.take start text <> placeholder <> maybe "" (const (" " <> titleIn (T.drop start text))) m.boxTitle, quoteOnly (T.take start text)]
+                (Just (placeholder, m, start, _), _) ->
+                  let lead = tabsAsSpaces (T.take start text)
+                   in [lead <> placeholder <> maybe "" (const (" " <> titleIn (T.drop start text))) m.boxTitle, quoteOnly lead]
                 (Nothing, Just (column, e)) -> case indexAt text column of
                   -- No character at the marker's column, which the
                   -- wiki's parser never gives: the line stays as
@@ -628,7 +656,7 @@ withBoxes source markers edits bars pauses = case family of
                   -- marker line of its block as written too.
                   Nothing -> [text]
                   Just i ->
-                    let before = T.take i text
+                    let before = tabsAsSpaces (T.take i text)
                         placeholder = fromMaybe "" (Map.lookup n linePlaceholders)
                         around ls = [quoteOnly before] <> ls <> [quoteOnly before]
                      in case e of
@@ -645,9 +673,26 @@ withBoxes source markers edits bars pauses = case family of
                           DropMarker end -> case indexAt text end of
                             Just j | markerAt (T.drop i text) == Just (Opening SpoilerName) -> [before <> T.drop j text]
                             _ -> [text]
+                          EscapeUnderline -> [before <> "\\" <> T.drop i text]
                           _ -> around [before <> placeholder]
                 (Nothing, Nothing) -> [text]
-     in ( T.intercalate "\n" (concat (zipWith rewrite [1 ..] lines'))
+        -- The line rewritten, for a line that asks for an empty line
+        -- before it ('BlankBefore'): the empty line, of the quotation marks
+        -- of the line's prefix, goes before the line's own text where
+        -- that text is not empty and the line written above it is not an
+        -- empty line of the same quotations. The prefix runs to the
+        -- column, or is the whole line where the line is shorter. Its tabs
+        -- are written as spaces, as on every line rewritten.
+        rewriteApart above n written =
+          let ls = rewrite n written
+           in case (unsnoc ls, Map.lookup n apart) of
+                (Just (earlier, own), Just column) ->
+                  let i = fromMaybe (T.length written) (indexAt written column)
+                      gap = [quoteOnly (T.take i written) | not (blank own), maybe False (not . emptyIn (T.take i written)) (lastMay earlier <|> above)]
+                   in earlier <> gap <> [tabsAsSpaces (T.take i own) <> T.drop i own]
+                _ -> ls
+        rewritten = snd (mapAccumL (\above (n, written) -> let ls = rewriteApart above n written in (lastMay ls <|> above, ls)) Nothing (zip [1 ..] lines'))
+     in ( T.intercalate "\n" (concat rewritten)
         , Map.fromList [(placeholder, (m, original)) | (placeholder, m, _, original) <- Map.elems placed]
         , Map.fromList [(placeholder, (line, e)) | (line, placeholder) <- Map.toList linePlaceholders, Just (_, e) <- [Map.lookup line edits]]
         , Bars (prefix <> "h") <$ guard (not (null bars))
@@ -688,6 +733,32 @@ withBoxes source markers edits bars pauses = case family of
     -- line continues the same list item and quotation instead of starting
     -- another item.
     quoteOnly = T.stripEnd . T.map (\c -> if c == '>' || c == '\t' then c else ' ')
+    -- Whether a line is empty but for quotation marks, spaces and tabs:
+    -- an empty line of the blocks it is in. Pandoc counts no other space
+    -- (a no-break space) as empty.
+    blank = T.all (\c -> c == '>' || c == ' ' || c == '\t')
+    -- Whether a line is an empty line of the quotations a prefix opens:
+    -- empty, with as many quotation marks as the prefix. A line of more
+    -- quotations (@>@ above a rule at the top level) is text to pandoc,
+    -- which an underline below it would make a heading; a line of fewer
+    -- is not in the prefix's quotation.
+    emptyIn prefix line = blank line && T.count ">" line == T.count ">" prefix
+    -- A line's start with each tab made the spaces up to the next column
+    -- that is a multiple of four, plus one, as CommonMark counts it.
+    -- Pandoc reads a tab after a quotation's @>@ as the start of indented
+    -- code where the wiki reads one column of it as the space after the
+    -- @>@ (a line of @=@, a rule, a marker): the spaces read the same in
+    -- both.
+    tabsAsSpaces = T.concat . snd . mapAccumL (\column c -> if c == '\t' then let width = 4 - (column - 1) `mod` 4 in (column + width, T.replicate width " ") else (column + 1, T.singleton c)) (1 :: Int) . T.unpack
+    -- Whether an edit writes a placeholder, which 'withBoxesRead' looks for
+    -- in what pandoc read.
+    writesPlaceholder = \case
+      DropLine -> False
+      DropAttributes -> False
+      DropMarker _ -> False
+      EscapeUnderline -> False
+      TakeAttributes attrs -> steppedList attrs
+      _ -> True
     -- Whether a list's attributes make its items steps, or not, on a
     -- slide: what a document of slides needs of them.
     steppedList attrs = any (`elem` ["incremental", "nonincremental"]) (Ast.classes attrs)

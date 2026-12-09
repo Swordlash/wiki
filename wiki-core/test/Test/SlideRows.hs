@@ -20,8 +20,8 @@ spec :: Spec
 spec = describe "SlideRows" $ do
   describe "cutRows" $ do
     it "starts a row at each opener's first line, the line break before it a separator" $ do
-      let r = cut "Notes first.\n\n# Deck\n\nBy me.\n\n## One\n\nText.\n\n\nTwo\n---\n- a\n"
-      textsOf r `shouldBe` ["Notes first.\n", "# Deck\n\nBy me.\n", "## One\n\nText.\n\n", "Two\n---\n- a\n"]
+      let r = cut "Notes first.\n\n# Deck\n\nBy me.\n\n## One\n\nText.\n\n\n## Two\n- a\n"
+      textsOf r `shouldBe` ["Notes first.\n", "# Deck\n\nBy me.\n", "## One\n\nText.\n\n", "## Two\n- a\n"]
       r.separators `shouldBe` ["\n", "\n", "\n"]
       keysOf r `shouldBe` map RowKey [0 .. 3]
       snd (cutRows (RowKey 7) "## A\n## B\n") `shouldBe` RowKey 9
@@ -136,14 +136,12 @@ spec = describe "SlideRows" $ do
       keysOf (fst (recut (RowKey 3) (Just start) [RowKey 2] deleted)) `shouldBe` [RowKey 0, RowKey 2]
       keysOf (fst (recut (RowKey 3) Nothing [RowKey 2] deleted)) `shouldBe` [RowKey 0, RowKey 1]
 
-    it "cuts the joined row again, where the joined text makes a setext heading" $ do
+    it "opens no row where the joined text has a line of dashes under a paragraph's line" $ do
       let rows0 = cut "## A\n\nfoo\n## B\n---\nbar\n"
           deleted = withRowText 1 (T.drop 5) rows0
           cursor = rowStarts deleted `nth` 1
           (rows1, _) = recut (RowKey 2) (Just cursor) [RowKey 1] deleted
-      textsOf rows0 `shouldBe` ["## A\n\nfoo", "## B\n---\nbar\n"]
-      textsOf rows1 `shouldBe` ["## A\n", "foo\n---\nbar\n"]
-      keysOf rows1 `shouldBe` [RowKey 0, RowKey 1]
+      textsOf rows1 `shouldBe` ["## A\n\nfoo\n---\nbar\n"]
 
     it "gives the preamble a row whose opener is gone" $ do
       let rows0 = cut "Intro.\n\n## A\nText\n"
@@ -187,10 +185,10 @@ spec = describe "SlideRows" $ do
       map (keysOf . fst) (moveRow 1 0 r) `shouldBe` Just [RowKey 1, RowKey 0]
       map (assemble . fst) (moveRow 0 1 (cut "## A\n\nOne.\n\n## B\nTwo.")) `shouldBe` Just "## B\nTwo.\n## A\n\nOne.\n\n"
 
-    it "put a blank line after a preamble that is not a slide, where 'moveSlide' puts none" $ do
-      let source = "[[!pause]]\nS\n---\n## A\nM\n---\nbar\n## B\n"
-      moveSlide 2 0 source `shouldBe` "[[!pause]]\nM\n---\nbar\n\nS\n---\n## A\n## B\n"
-      map (assemble . fst) (moveRow 3 1 (cut source)) `shouldBe` Just "[[!pause]]\n\nM\n---\nbar\n\nS\n---\n## A\n## B\n"
+    it "move a row after a preamble that is not a slide as 'moveSlide' moves its slide" $ do
+      let source = "[[!pause]]\n## S\n## A\nM\n---\nbar\n## B\n"
+      moveSlide 1 0 source `shouldBe` "[[!pause]]\n## A\nM\n---\nbar\n## S\n## B\n"
+      map (assemble . fst) (moveRow 2 1 (cut source)) `shouldBe` Just "[[!pause]]\n## A\nM\n---\nbar\n## S\n## B\n"
 
     it "move a row whose block is left open, where 'moveSlide' does not" $ do
       let source = "## A\n\nOne.\n\n## B\n\n```\nopen"
@@ -204,9 +202,6 @@ spec = describe "SlideRows" $ do
       map (assemble . fst) (deleteRow 2 r) `shouldBe` Just "# T\n\n## A\n\nOne.\n\n"
       map fst (deleteRow 0 r) `shouldBe` Nothing
       map fst (deleteRow 0 (cut "## A\n")) `shouldBe` Nothing
-
-    it "put a blank line before a setext title that would join the row above" $
-      map (assemble . fst) (deleteRow 1 (cut "## A\n\nfoo\n## B\n\nC\n---\n")) `shouldBe` Just "## A\n\nfoo\n\nC\n---\n"
 
     it "put a new row apart by blank lines, after the rows that stay first" $ do
       let r = cut "# T\n\n## A\nOne."
@@ -238,7 +233,7 @@ spec = describe "SlideRows" $ do
                               .&&. map rowHeading (take 1 (drop at' r'.rows)) === [Just (2, title)]
                       ]
 
-    prop "move as 'moveSlide' moves, wherever it moves, but for a blank line after a preamble that is not a slide" $
+    prop "move as 'moveSlide' moves, wherever it moves" $
       coverage $
         forAll aMove $ \(source, i, j) ->
           let r = cut source
@@ -246,13 +241,10 @@ spec = describe "SlideRows" $ do
               -- A preamble that is not a slide is a row all the same.
               offset = fromEnum (any (isNothing . rowHeading) (take 1 r.rows)) - fromEnum (any (isNothing . (.level)) spans)
               moved = moveSlide i j source
-              afterPreamble = rowStarts r `nth` 1
-              apart = T.take afterPreamble moved <> "\n" <> T.drop afterPreamble moved
-              expected = if offset == 1 then [Just moved, Just apart] else [Just moved]
               got = map (assemble . fst) (moveRow (i + offset) (j + offset) r)
            in cover 30 (moved /= source) "moveSlide moves" $
                 fixedRows r === fixedSlides spans + offset
-                  .&&. counterexample (show got) (moved == source || got `elem` expected)
+                  .&&. counterexample (show got) (moved == source || got == Just moved)
 
     prop "never move or delete the rows that stay first, and put nothing before them" $
       forAll anyDeck $ \source ->
@@ -285,7 +277,7 @@ spec = describe "SlideRows" $ do
                 ]
 
     it "reads a row's level and title from its opener alone" $ do
-      map rowHeading (cut "Intro.\n\n# The *big* `idea`\n\nAlpha\n---\nText.\n").rows
+      map rowHeading (cut "Intro.\n\n# The *big* `idea`\n\n## Alpha\nText.\n").rows
         `shouldBe` [Nothing, Just (1, "The big idea"), Just (2, "Alpha")]
       rowTitle (Row (RowKey 0) "##\n") `shouldBe` ""
 
@@ -506,10 +498,10 @@ anyDeck = oneof [aDeck, mixed]
       pure (T.concat (zipWith (<>) ls (endings <> [""])))
 
 -- | An edit of one row, as an author typing in it or an undo makes one: a
--- piece put in at the start of one of its lines (an opener, a setext
--- underline, a block's opening or closing line, text), its first line
--- taken out, a hash or a letter put before it, or all of its text
--- deleted. With the row's index, the rows after the edit, and maybe a
+-- piece put in at the start of one of its lines (an opener, a line of
+-- text with dashes under it, a block's opening or closing line, text), its
+-- first line taken out, a hash or a letter put before it, or all of its
+-- text deleted. With the row's index, the rows after the edit, and maybe a
 -- cursor in the edited row.
 anEditOf :: Rows -> Gen (Int, Rows, Maybe Int)
 anEditOf r = do

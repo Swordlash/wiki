@@ -483,9 +483,15 @@ const texMath = {
 const noFold = () => null;
 const noSyntaxFolds = { props: [foldNodeProp.add(() => noFold)] };
 
-// The wiki's Markdown: CodeMirror's (GFM) with the math above, and without
-// its folds.
-const wikiMarkdown = new Language(markdownLanguage.data, markdownLanguage.parser.configure([texMath, noSyntaxFolds]), [], "markdown");
+// The wiki reads no setext heading (a line of text with a line of - or =
+// under it): headings are written with #. So CodeMirror's parser of them
+// is removed, and a line of - or = under a paragraph is the paragraph's
+// text, or a rule for three dashes or more, as the wiki reads it.
+const noSetextHeadings = { remove: ["SetextHeading"] };
+
+// The wiki's Markdown: CodeMirror's (GFM) with the math above, without its
+// folds and without setext headings.
+const wikiMarkdown = new Language(markdownLanguage.data, markdownLanguage.parser.configure([texMath, noSyntaxFolds, noSetextHeadings]), [], "markdown");
 
 // The folds the editor offers (WP5.96 of docs/PLAN.md): the spoilers'
 // ranges of lines, as Haskell finds them with the wiki's own parser
@@ -885,7 +891,7 @@ const definedLabels = (state, tree = syntaxTree(state)) => {
         if (label) labels.add(labelKey(state.sliceDoc(label.from + 1, label.to - 1)));
         return false;
       }
-      if (/^(Paragraph|ATXHeading|SetextHeading|FencedCode|CodeBlock|HTMLBlock|Table)/.test(node.name)) return false;
+      if (/^(Paragraph|ATXHeading|FencedCode|CodeBlock|HTMLBlock|Table)/.test(node.name)) return false;
       return undefined;
     },
   });

@@ -50,8 +50,10 @@ spec = describe "Slides" $ do
       map (\(t, _, _) -> t) (outline (deck "# Talk\n\nBy me.\n\n## One\n\nA.\n\n## Two\n\n# Part two\n\n## Three"))
         `shouldBe` [Just "Talk", Just "One", Just "Two", Just "Part two", Just "Three"]
 
-    it "takes a setext heading of level two for an opener, as an ATX one" $
-      outline (deck "Title\n---\n\nText") `shouldBe` [(Just "Title", [Para [Str "Text"]], [])]
+    it "opens no slide at a line of text with --- under it: the text is a paragraph, the dashes a rule on its slide" $ do
+      outline (deck "Title\n---\n\nText") `shouldBe` [(Nothing, [Para [Str "Title"], ThematicBreak, Para [Str "Text"]], [])]
+      outline (deck "## One\n\nTitle\n---\nText")
+        `shouldBe` [(Just "One", [Para [Str "Title"], ThematicBreak, Para [Str "Text"]], [])]
 
     it "leaves a thematic break a rule on its slide" $
       outline (deck "## One\n\nA\n\n---\n\nB")
@@ -369,7 +371,7 @@ spec = describe "Slides" $ do
 
   describe "slideSpans" $ do
     it "finds each slide's lines, its level and its title, and what comes before the first" $ do
-      let spans = slideSpans "Notes first.\n\n# Deck\n\nBy me.\n\n## One\n\nText.\n\n\nTwo\n---\n- a\n"
+      let spans = slideSpans "Notes first.\n\n# Deck\n\nBy me.\n\n## One\n\nText.\n\n\n## Two\n\n- a\n"
       map (\sp -> (sp.from, sp.to, sp.level, sp.title)) spans
         `shouldBe` [(1, 1, Nothing, ""), (3, 5, Just 1, "Deck"), (7, 9, Just 2, "One"), (12, 14, Just 2, "Two")]
       fixedSlides spans `shouldBe` 2
@@ -459,9 +461,6 @@ spec = describe "Slides" $ do
     it "ends the last slide's text with a line break when another comes after it, and adds nothing else" $
       moveSlide 1 0 "## A\n\nOne.\n\n## B\nTwo." `shouldBe` "## B\nTwo.\n## A\n\nOne.\n\n"
 
-    it "puts a blank line before a setext title that would end the paragraph above it" $
-      moveSlide 1 2 "## A\n\nB\n---\n## C\nText." `shouldBe` "## A\n\n## C\nText.\n\nB\n---\n"
-
     it "moves neither the preamble nor the title slide, nor any slide before them" $ do
       let source = "Notes.\n\n# Deck\n\n## A\n\n## B\n"
       map (\(i, j) -> moveSlide i j source) [(0, 2), (1, 3), (3, 1), (2, 0), (2, 2), (2, 4), (4, 2)]
@@ -505,13 +504,10 @@ spec = describe "Slides" $ do
          in map (linesOf (moveSlide i j source)) kept === map (linesOf source) fixed
               .&&. map (\sp -> sp.from) kept === map (\sp -> sp.from) fixed
 
-    prop "adds at most one line break, and one more before a setext title at each of the three places a move joins slides" $
+    prop "adds at most one line break" $
       forAll aMove $ \(source, i, j) ->
         let added = T.length (moveSlide i j source) - T.length source
-            firstLine sp = fromMaybe "" (atMay (T.splitOn "\n" source) (sp.from - 1))
-            setextTitles = [sp | sp <- slideSpans source, isJust sp.level, not ("#" `T.isPrefixOf` T.stripStart (firstLine sp))]
-         in counterexample (show added) $
-              added >= 0 && added <= (if null setextTitles then 1 else 4)
+         in counterexample (show added) $ added >= 0 && added <= 1
 
     prop "moves every slide of a deck whose blocks are all closed" $
       forAll aClosedMove $ \(source, i, j) ->
@@ -673,9 +669,6 @@ spec = describe "Slides" $ do
       sizes (deck "## A {size=huge}\n\nText.\n") `shouldBe` [Nothing]
       sizes (deck "Before.\n\n## A\n\n### Small {size=small}\n\n> ## Quoted {size=small}\n") `shouldBe` [Nothing, Nothing]
 
-    it "is read from a setext heading as from an ATX one" $
-      sizes (deck "Plan {size=small}\n---\n\nText.\n") `shouldBe` [Just Pt9]
-
     it "is not in the slide's title: its attributes, its id, its text" $ do
       let titled source = [(t.attributes, plainText t.text) | s <- (deck source).slides, Just t <- [s.title]]
       titled "## Plan {size=small}\n\nText.\n" `shouldBe` [([("id", "plan")], "Plan")]
@@ -746,7 +739,8 @@ aPiece = do
   elements
     [ Opener ("# " <> word) word
     , Opener ("## " <> word) word
-    , Opener (word <> "\n---") word
+    , Opener ("## " <> word <> " ##") word
+    , Other (word <> "\n---")
     , Opener ("## [[!spoiler]] " <> word <> "\n\nInside.") word
     , Opener ("# [[!spoiler]] " <> word) word
     , Nested
@@ -777,14 +771,15 @@ render i = \case
 -- title: the openers in every way they are written, and blocks that look
 -- like openers and are not (a heading inside a quotation, a list or a
 -- box, two hashes in code, a level-three heading, a thematic break, text
--- under it that is a paragraph).
+-- under it that is a paragraph, a line of text with a rule under it).
 piece :: Gen (Text, Maybe Text)
 piece = do
   word <- elements ["Alpha", "Beta", "Gamma", "Delta"]
   elements
     [ ("# " <> word, Just word)
     , ("## " <> word, Just word)
-    , (word <> "\n---", Just word)
+    , ("## " <> word <> " ##", Just word)
+    , (word <> "\n---", Nothing)
     , ("## [[!spoiler]] " <> word <> "\n\nInside.", Just word)
     , ("### " <> word, Nothing)
     , ("> ## " <> word, Nothing)

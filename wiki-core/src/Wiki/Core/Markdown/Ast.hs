@@ -100,6 +100,7 @@ module Wiki.Core.Markdown.Ast
   , parseShapes
   , parseShapesAndSpans
   , shapeLines
+  , fromColumn
 
     -- * Markers
   , MarkerName (..)
@@ -149,6 +150,8 @@ import Commonmark.Inlines qualified as CMI
 import Commonmark.TokParsers qualified as CM
 import Data.Char (isAsciiLower, isAsciiUpper)
 import Data.Dynamic (fromDyn, fromDynamic, toDyn)
+import Data.IntMap.Strict qualified as IntMap
+import Data.IntSet qualified as IntSet
 import Data.List (span)
 import Data.Map.Strict qualified as Map
 import Data.Sequence qualified as Seq
@@ -495,11 +498,11 @@ parseWithMarkers = fmap (\(bs, ms, _, _) -> (bs, ms)) . parseWithAllMarkers
 -- identifiers the wiki gives them ("Wiki.Server.Export.Document").
 parseWithAllMarkers :: Text -> Either ParseError ([Block], [BoxMarker], [MarkerLine], WrittenIds)
 parseWithAllMarkers source =
-  ( \(Blocks bs (Markers ms ss _ _ _) _) ->
+  ( \(Blocks bs (Markers ms ss _ hs _) _) ->
       let read' = map snd (toList bs)
        in ( finished read'
           , sortOn (\m -> (m.markerLine, m.markerColumn)) (ordNub ms)
-          , sortOn (\s -> (s.lineAt, s.columnAt)) (ordNub ss)
+          , lineMarkers (ss <> underlinesIn source hs)
           , WrittenIds {headings = writtenHeadings read', taken = concatMap writtenIds read'}
           )
   )
@@ -514,7 +517,7 @@ parseWithStartsAndMarkers source =
   ( \(Blocks bs (Markers ms ss _ _ _) _) ->
       ( map (first (fmap fst)) (finishedWith (toList bs))
       , sortOn (\m -> (m.markerLine, m.markerColumn)) (ordNub ms)
-      , sortOn (\s -> (s.lineAt, s.columnAt)) (ordNub ss)
+      , lineMarkers ss
       )
   )
     <$> parsed source
@@ -600,12 +603,11 @@ parseWithLines = fmap (map (first (fmap fst))) . parseWithSpans
 
 -- | Parse a page's Markdown, each block of the page (not those inside
 -- another) with the lines of the source it is written on, from 1: its
--- first line and its last, as the parser reads them. A heading written
--- the setext way (its title on one line or more, @===@ or @---@ under it)
--- runs from its title's first line to its underline; a heading written
--- with @#@ is one line. A heading spoiler has its heading's lines. Where a
--- heading's source begins and ends: what the editor's folds
--- ("Wiki.Core.Markdown.Folds") and a deck's slides are cut by.
+-- first line and its last, as the parser reads them. A heading is one
+-- line, written with @#@ ('coreBlockSpecs'). A heading spoiler has its
+-- heading's line. Where a heading's source begins and ends: what the
+-- editor's folds ("Wiki.Core.Markdown.Folds") and a deck's slides are cut
+-- by.
 parseWithSpans :: Text -> Either ParseError [(Maybe (Int, Int), Block)]
 parseWithSpans source =
   (\(Blocks bs _ _) -> finishedWith (toList bs)) <$> parsed source
@@ -616,7 +618,7 @@ parseWithSpans source =
 -- both (the editor's check of its text, "Wiki.Core.Markdown.Problems").
 parseWithLinesAndMarkers :: Text -> Either ParseError ([(Maybe Int, Block)], [MarkerLine])
 parseWithLinesAndMarkers source =
-  (\(Blocks bs (Markers _ ss _ _ _) _) -> (map (first (fmap fst)) (finishedWith (toList bs)), sortOn (\s -> (s.lineAt, s.columnAt)) (ordNub ss))) <$> parsed source
+  (\(Blocks bs (Markers _ ss _ _ _) _) -> (map (first (fmap fst)) (finishedWith (toList bs)), lineMarkers ss)) <$> parsed source
 
 -- | What every block of a page goes through once parsed.
 finished :: [Block] -> [Block]
@@ -667,7 +669,7 @@ parseWithLinesMarkersAndDeck :: Text -> Either ParseError ([(Maybe Int, Block)],
 parseWithLinesMarkersAndDeck source =
   ( \(Blocks bs (Markers _ ss _ hs _) _) ->
       let located = toList bs
-       in (map (first (fmap fst)) (finishedWith located), sortOn (\s -> (s.lineAt, s.columnAt)) (ordNub ss), map (first (fmap fst)) (finishedFlatWith located), hs)
+       in (map (first (fmap fst)) (finishedWith located), lineMarkers ss, map (first (fmap fst)) (finishedFlatWith located), hs)
   )
     <$> parsed source
 
@@ -837,12 +839,155 @@ data MarkerRole
     -- attributes went to (a quotation that starts with a fence takes them,
     -- not the fence), so the export asks it rather than read the text.
     TakesAttributes Attributes
+  | -- | A line of a paragraph (or of an item's text) that is a run of @=@
+    -- or a run of @-@ alone, from here, where the run starts. Pandoc's
+    -- reader reads such a line as the underline of a heading of the line
+    -- above, and the wiki reads no such heading ('coreBlockSpecs'), so the
+    -- export escapes the run's first character ('underlinesIn'). A line
+    -- inside a code span, a formula or a tag of HTML is not listed
+    -- ('LiteralTo').
+    UnderlineText
+  | -- | The line needs an empty line before it where the line above is
+    -- not empty; the column is where the outermost block that starts on
+    -- the line starts, after the marks of the blocks the line goes on
+    -- ('underlinesIn'). Pandoc's reader reads the lines
+    -- otherwise than the wiki without one: a thematic break under a line of
+    -- text (@-@ and @---@ as a heading's underline, @***@ as text), a list
+    -- whose first item is an empty @-@ under one, and any line right under
+    -- an empty item, which it takes into the item.
+    BlankBefore
+  | -- | A code span, a formula or a tag of HTML inside a paragraph starts
+    -- here and runs on to this line. Pandoc reads no heading's underline
+    -- inside one, and its text must stay as written, so no line it runs
+    -- over is listed as 'UnderlineText'. The parser drops these markers
+    -- once it has used them ('lineMarkers'), so no caller sees one.
+    LiteralTo Int
   deriving stock (Eq, Ord, Show)
 
 -- | Every box's marker in a page's source, in the order of the source;
 -- none when the source cannot be parsed.
 boxMarkers :: Text -> [BoxMarker]
 boxMarkers = either (const []) snd . parseWithMarkers
+
+-- | A page's marker lines as the parser gives them to its callers: in the
+-- order of the source, each once. An 'UnderlineText' line inside an
+-- inline whose text pandoc reads as written ('rawUntil') is left out, and
+-- so are the 'LiteralTo' markers, which only say where some of those run.
+lineMarkers :: [MarkerLine] -> [MarkerLine]
+lineMarkers ss = sortOn (\s -> (s.lineAt, s.columnAt)) (ordNub (filter kept ss))
+  where
+    -- The lines after the first that such an inline runs over.
+    covered = IntSet.fromList (concat [[s.lineAt + 1 .. end] | s <- ss, Just end <- [rawUntil s.role]])
+    kept s = case s.role of
+      LiteralTo _ -> False
+      UnderlineText -> s.lineAt `IntSet.notMember` covered
+      _ -> True
+
+-- | The last line of an inline that starts at a marker of this role and
+-- whose text pandoc reads as written, with no Markdown in it: a code span,
+-- a formula, a tag of HTML ('LiteralTo'), and a wiki link, whose label
+-- the export writes as it is ('WikiLinkTo'). An escape written into such
+-- a text would show. 'Nothing' for any other role.
+rawUntil :: MarkerRole -> Maybe Int
+rawUntil = \case
+  LiteralTo end -> Just end
+  WikiLinkTo end _ -> Just end
+  _ -> Nothing
+
+-- | The lines of a page that pandoc's reader would read otherwise than
+-- the wiki, found from the shapes of the page's blocks ('Shape'), as
+-- marker lines for the export. Pandoc reads a run of @=@ or of @-@ alone
+-- on a line as the underline of a heading of the line above, whatever
+-- that line is: a paragraph's, a heading's, or one of a quotation's whose
+-- paragraph takes the run in lazily. The wiki reads no such heading. What
+-- the wiki reads on such a line is a paragraph's text, a thematic break,
+-- or a list whose first item is an empty @-@:
+--
+-- * each line of a paragraph or of an item's text that is such a run is
+--   'UnderlineText', which the export escapes;
+-- * a thematic break, and such a list, is 'BlankBefore', unless a block
+--   around it (a quotation, an item) starts on its line: the export puts
+--   an empty line before it, which pandoc needs before a rule. A block
+--   around it that starts on its line ends what is above, so pandoc needs
+--   none there, and an empty line would make it read an empty quotation.
+--
+-- An empty item at a list's edge is kept apart from the block next to it
+-- the same way, on both sides: pandoc reads an empty @-@ right under a
+-- line as that line's underline, and the line right under an empty item
+-- (text, a quotation, a rule, a heading) as the item's. So the line after
+-- a list whose last item is empty is 'BlankBefore' too, where a block
+-- starts on it, at the column of the outermost block that does. An empty line after a list's last item changes nothing else of
+-- how pandoc reads the list. A line that starts with a footnote's
+-- definition gets no empty line before it: pandoc reads the definition
+-- after an empty item as the wiki does, and an empty line before it
+-- makes pandoc take the blocks under it into the footnote.
+--
+-- One walk of the shapes, and each line looked at once.
+underlinesIn :: Text -> [Shape] -> [MarkerLine]
+underlinesIn source shapes = concatMap (go 0) shapes
+  where
+    -- The line each block starts on. A paragraph's shape takes in the line
+    -- of the block that ends it (a thematic break, a quotation): the
+    -- parser reads that line as the paragraph's before it reads the block.
+    -- Each line some block starts on, with the column the outermost of
+    -- them starts at: where the line's own text starts, after the marks
+    -- of the blocks it goes on (a quotation's @>@).
+    starts = IntMap.fromListWith min (concatMap startsOf shapes)
+    startsOf s = [p | Just p <- [minimumMay (map fst s.parts)]] <> concatMap startsOf s.inner
+    sourceLines = Seq.fromList (T.splitOn "\n" (T.replace "\r" "\n" (T.replace "\r\n" "\n" source)))
+    lineText l = fromMaybe "" (Seq.lookup (l - 1) sourceLines)
+    -- The shape, and the line the innermost block around it starts on (0
+    -- at the top).
+    go outer s =
+      let start = minimumMay (map fst s.parts)
+          apart = [MarkerLine l c BlankBefore | Just (l, c) <- [start], l /= outer]
+          -- A line of the shape's own: its first, or one no other block
+          -- starts on.
+          own l = Just l == (fst <$> start) || l `IntMap.notMember` starts
+          here = case s.kind of
+            _ | s.kind == TextShape || s.textLines -> [MarkerLine l c UnderlineText | (l, c0) <- partLines s.parts, own l, Just (c, run) <- [contentAt c0 (lineText l)], underline run]
+            RuleShape -> apart
+            ListShape ->
+              [m | Just (l, c0) <- [start], Just (_, "-") <- [contentAt c0 (lineText l)], m <- apart]
+                <> [MarkerLine next c BlankBefore | Just i <- [lastMay s.inner], null i.inner, let next = snd (shapeLines i) + 1, Just c <- [IntMap.lookup next starts]]
+            _ -> []
+       in filter apartFromMarks here <> concatMap (go (fst (shapeLines s))) s.inner
+    -- Whether a line that asks for an empty line before it has nothing
+    -- before its column but quotation marks and spaces. A footnote's
+    -- definition (@[^n]: ---@) has no shape, so its first block starts
+    -- after the label: pandoc reads the definition right where nothing
+    -- comes between it and the line above, and with an empty line before
+    -- it takes the blocks under it into the footnote.
+    apartFromMarks = \case
+      MarkerLine l c BlankBefore | Just rest <- fromColumn c (lineText l) -> T.all (\ch -> ch == '>' || isSpace ch) (T.dropEnd (T.length rest) (lineText l))
+      _ -> True
+    -- Each line of some parts, with the column its part starts it at.
+    partLines parts = concat [(l, c) : [(l', 1) | l' <- [l + 1 .. if c' == 1 then l2 - 1 else l2]] | ((l, c), (l2, c')) <- parts]
+    -- Where the text from a column starts after spaces, and the text
+    -- there, without the spaces at its end. A column inside a tab (a
+    -- quotation's @>@ and a tab, of which the @>@ takes one column) starts
+    -- at the tab's end.
+    contentAt c = walk 1
+      where
+        walk col t = case T.uncons t of
+          Just (ch, rest) | col < c || ch == ' ' || ch == '\t' -> walk (if ch == '\t' then col + 4 - (col - 1) `mod` 4 else col + 1) rest
+          _ | col >= c -> Just (col, T.stripEnd t)
+          _ -> Nothing
+    underline run = not (T.null run) && (T.all (== '=') run || T.all (== '-') run)
+
+-- | The text of a line from a column, as the parser counts columns (from
+-- 1, a tab to the next multiple of four, 'Shape'), or 'Nothing' where the
+-- column falls inside a tab or past the line's end.
+fromColumn :: Int -> Text -> Maybe Text
+fromColumn c = go 1
+  where
+    go col t
+      | col == c = Just t
+      | col > c = Nothing
+      | otherwise = case T.uncons t of
+          Just ('\t', rest) -> go (col + 4 - (col - 1) `mod` 4) rest
+          Just (_, rest) -> go (col + 1) rest
+          Nothing -> Nothing
 
 -- | The source parsed, as the parser builds it.
 parsed :: Text -> Either ParseError Blocks
@@ -881,8 +1026,19 @@ syntax =
     <> CME.wikilinksSpec CME.TitleAfterPipe
     <> CME.attributesSpec
     <> attributeLineSpec
-    <> CM.defaultSyntaxSpec
+    <> CM.defaultSyntaxSpec {CM.syntaxBlockSpecs = coreBlockSpecs}
     <> CME.pipeTableSpec
+
+-- | 'coreBlockSpecs' are commonmark's own blocks, without the setext
+-- heading: the wiki reads headings written with @#@ alone (WP5.148 of
+-- docs/PLAN.md). A line of @-@ or @=@ under a paragraph's line is then
+-- what CommonMark makes of it without that rule: three dashes or more are
+-- a thematic break, which ends the paragraph, and anything else is the
+-- paragraph's text. An empty list item still cannot end a paragraph, so a
+-- lone @-@ there is text too. Pandoc's reader reads such lines otherwise,
+-- and the export is told where they are ('underlinesIn').
+coreBlockSpecs :: [CM.BlockSpec Identity Inlines Blocks]
+coreBlockSpecs = filter (\spec -> CM.blockType spec /= "SetextHeading") CM.defaultBlockSpecs
 
 -- | The formulas of some blocks, inline and display alike, in the order
 -- of the document: what KaTeX sets, and so where a page's own macro
@@ -1282,6 +1438,12 @@ data Shape = Shape
   , parts :: [((Int, Int), (Int, Int))]
   , inner :: [Shape]
   , attributes :: Attributes
+  , textLines :: Bool
+  -- ^ Whether the block's lines are a paragraph's text, for the export's
+  -- underlines ('underlinesIn') only. A paragraph cut around display math
+  -- is text here whatever its 'kind', which is that of its first piece:
+  -- pandoc reads a line of @=@ under its formula as an underline. The
+  -- editor's Enter reads the 'kind'.
   }
   deriving stock (Eq, Show)
 
@@ -1315,8 +1477,10 @@ data ShapeKind
     -- until the page's end), so its shape has no parts of its own: its
     -- lines are its blocks'.
     NoteShape
-  | -- | Anything else: a table, a rule, the wiki's own blocks and marker
-    -- lines, a link's definition.
+  | -- | A thematic break, @---@, @***@ or @___@.
+    RuleShape
+  | -- | Anything else: a table, the wiki's own blocks and marker lines, a
+    -- link's definition.
     OtherShape
   deriving stock (Eq, Show)
 
@@ -1384,7 +1548,20 @@ instance CM.Rangeable Inlines where
                 InlinePause _ _ -> InlinePause (Parsec.sourceLine start) (Parsec.sourceColumn start)
                 other -> other
            in Inlines (placed <$> xs) bs NotFresh
+    Inlines xs bs _
+      | [x] <- toList xs
+      , literal x
+      , Just (start, _) <- head ranges
+      , Just (_, end) <- lastMay ranges
+      , Parsec.sourceLine end > Parsec.sourceLine start ->
+          Inlines xs (bs <> [MarkerLine (Parsec.sourceLine start) (Parsec.sourceColumn start) (LiteralTo (Parsec.sourceLine end))]) NotFresh
     Inlines xs bs _ -> Inlines xs bs NotFresh
+    where
+      literal = \case
+        Code _ _ -> True
+        Math _ _ -> True
+        RawHtml _ -> True
+        _ -> False
 
 -- | The parser says where each block is once it has made it, innermost
 -- first: a block without lines yet is written on the lines this range
@@ -1393,10 +1570,8 @@ instance CM.Rangeable Inlines where
 -- kept as the blocks' place ('startOf'), the outermost one said last.
 --
 -- A range is one part for each run of lines, each part from the start of
--- its first line to the start of the line after its last. The parts are
--- not always in the order of the source: a setext heading's underline
--- comes first, then its title's lines. So the block's lines run from the
--- first line of any part to the last line of any part.
+-- its first line to the start of the line after its last. The block's
+-- lines run from the first line of any part to the last line of any part.
 --
 -- The range is kept whole as the blocks' 'Shape': the shape of the
 -- block just made (the first block without lines yet), holding the
@@ -1412,8 +1587,13 @@ instance CM.Rangeable Blocks where
       let firstLine = foldl' min (CM.sourceLine start) [CM.sourceLine s | (s, _) <- ranges]
           lastLine = foldl' max firstLine [if CM.sourceColumn e == 1 then CM.sourceLine e - 1 else CM.sourceLine e | (_, e) <- ranges]
           parts = [((CM.sourceLine s, CM.sourceColumn s), (CM.sourceLine e, CM.sourceColumn e)) | (s, e) <- ranges]
-          kind = maybe OtherShape shapeKind (head [b | (Nothing, b) <- toList xs])
-       in Blocks (first (<|> Just (firstLine, lastLine)) <$> xs) (Markers bs ss ts [Shape {kind, parts, inner = hs, attributes = []}] ps) (Just (CM.sourceLine start, CM.sourceColumn start))
+          made = [b | (Nothing, b) <- toList xs]
+          kind = maybe OtherShape shapeKind (head made)
+          -- A paragraph cut around display math ('splitDisplayMath') has
+          -- text lines where any piece of it is text, the formulas' lines
+          -- too.
+          textLines = any (\case Para _ -> True; Plain _ -> True; _ -> False) made
+       in Blocks (first (<|> Just (firstLine, lastLine)) <$> xs) (Markers bs ss ts [Shape {kind, parts, inner = hs, attributes = [], textLines}] ps) (Just (CM.sourceLine start, CM.sourceColumn start))
     [] -> Blocks xs (Markers bs ss ts hs ps) at
 
 -- | The kind of a block's 'Shape'.
@@ -1432,12 +1612,13 @@ shapeKind = \case
   HtmlBlock _ _ -> CodeShape
   RawHtmlBlock _ -> CodeShape
   Footnotes _ -> NoteShape
+  ThematicBreak -> RuleShape
   _ -> OtherShape
 
 -- | The shapes of a list's items made 'ItemShape's of the list's kind:
 -- each item's shape is the outermost of its blocks' ('CM.Rangeable').
 itemShapes :: CM.ListType -> Bool -> Markers -> Markers
-itemShapes kind task (Markers bs ss ts hs ps) = Markers bs ss ts [Shape {kind = ItemShape mark task, parts = h.parts, inner = h.inner, attributes = h.attributes} | h <- hs] ps
+itemShapes kind task (Markers bs ss ts hs ps) = Markers bs ss ts [Shape {kind = ItemShape mark task, parts = h.parts, inner = h.inner, attributes = h.attributes, textLines = False} | h <- hs] ps
   where
     mark = case kind of
       CM.BulletList c -> Bullet c
@@ -1462,7 +1643,7 @@ instance CM.HasAttributes Blocks where
       -- attributes onto another block ("Wiki.Core.Markdown.Enter").
       owned (Markers bs ss ts hs ps) = Markers bs ss ts (ownShapes hs) ps
       ownShapes hs = case (at, hs) of
-        (Just _, [s]) -> [Shape {kind = s.kind, parts = s.parts, inner = s.inner, attributes = s.attributes <> new}]
+        (Just _, [s]) -> [Shape {kind = s.kind, parts = s.parts, inner = s.inner, attributes = s.attributes <> new, textLines = s.textLines}]
         _ -> hs
       -- Blocks the parser has placed ('startOf') take the attributes of a
       -- line before them; a fence's own, after its info word, come before
@@ -1580,7 +1761,7 @@ instance CME.HasTaskList Inlines Blocks where
 instance CME.HasFootnote Inlines Blocks where
   footnote number label inside =
     let Blocks xs (Markers bs ss ts hs ps) at = around (Footnotes . pure . Footnote number label) inside
-     in Blocks xs (Markers bs ss ts [Shape {kind = NoteShape, parts = [], inner = hs, attributes = []}] ps) at
+     in Blocks xs (Markers bs ss ts [Shape {kind = NoteShape, parts = [], inner = hs, attributes = [], textLines = False}] ps) at
   footnoteList notes =
     let all' = mconcat notes
      in Blocks (Seq.singleton . (Nothing,) $ (Footnotes (concat [ns | Footnotes ns <- blocks all']))) (markersOf all') Nothing
@@ -2151,9 +2332,7 @@ markerLineSpec =
 -- written, at the start of the text: escaped, spelled otherwise
 -- (@[[! spoiler ]]@), with a name that is not one ('validSpoilerName'),
 -- without a space and text after it, or anywhere later in the heading,
--- it is what the inline parser makes of it, a link. A setext heading has
--- no marker: its first line, starting with @[[!spoiler]]@, is a marker
--- line ('markerSpec').
+-- it is what the inline parser makes of it, a link.
 spoilerHeadingSpec :: CM.SyntaxSpec Identity Inlines Blocks
 spoilerHeadingSpec = mempty {CM.syntaxBlockSpecs = [spoilerHeadingBlockSpec]}
 

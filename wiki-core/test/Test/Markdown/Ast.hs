@@ -107,8 +107,61 @@ spec = describe "Markdown.Ast" $ do
       "# A\n\n# A" `parses` [Heading 1 [("id", "a")] [Str "A"], Heading 1 [("id", "a-2")] [Str "A"]]
     it "keeps an id given in braces" $
       "### Intro {#start .lead}" `parses` [Heading 3 [("id", "start"), ("class", "lead")] [Str "Intro"]]
-    it "reads setext headings" $
-      "Title\n=====" `parses` [Heading 1 [("id", "title")] [Str "Title"]]
+    it "reads no heading underlined with - or =: three dashes or more are a rule, anything else the paragraph's text" $ do
+      "Xxx\n-" `parses` para [Str "Xxx", SoftBreak, Str "-"]
+      "Xxx\n--" `parses` para [Str "Xxx", SoftBreak, Str "--"]
+      "Xxx\n=" `parses` para [Str "Xxx", SoftBreak, Str "="]
+      "Xxx\n===" `parses` para [Str "Xxx", SoftBreak, Str "==="]
+      "Xxx\n---" `parses` [Para [Str "Xxx"], ThematicBreak]
+      "Xxx\n-----\nMore" `parses` [Para [Str "Xxx"], ThematicBreak, Para [Str "More"]]
+      "Xxx\n- item" `parses` [Para [Str "Xxx"], List BulletList [ListItem Nothing [Plain [Str "item"]]]]
+      "## Xxx\n---" `parses` [Heading 2 [("id", "xxx")] [Str "Xxx"], ThematicBreak]
+    it "reads no heading underlined inside a list item, a quotation or a box either" $ do
+      "- Xxx\n  -" `parses` [List BulletList [ListItem Nothing [Plain [Str "Xxx", SoftBreak, Str "-"]]]]
+      "- Xxx\n  ---" `parses` [List BulletList [ListItem Nothing [Plain [Str "Xxx"], ThematicBreak]]]
+      "> Xxx\n> ===" `parses` [BlockQuote (para [Str "Xxx", SoftBreak, Str "==="])]
+      "> Xxx\n> ---" `parses` [BlockQuote [Para [Str "Xxx"], ThematicBreak]]
+      "> [!NOTE]\n> Xxx\n> -" `parses` [Alert Note (titled Note Nothing) (para [Str "Xxx", SoftBreak, Str "-"])]
+      "> [!NOTE]\n> Xxx\n> ---" `parses` [Alert Note (titled Note Nothing) [Para [Str "Xxx"], ThematicBreak]]
+    it "lists the lines pandoc would read as a heading's underline, and the blocks it reads only after an empty line, for the export" $ do
+      let roles source = either (const []) (\(_, _, ls, _) -> [(l.lineAt, l.columnAt, l.role) | l <- ls, l.role `elem` [UnderlineText, BlankBefore]]) (parseWithAllMarkers source)
+      roles "Xxx\n-\n\nYyy\n  ===\n=\n\nZzz\n---\n\n***\n" `shouldBe` [(2, 1, UnderlineText), (5, 3, UnderlineText), (6, 1, UnderlineText), (9, 1, BlankBefore), (11, 1, BlankBefore)]
+      roles "- Xxx\n  --\n\n> Yyy\n> ---\n" `shouldBe` [(2, 3, UnderlineText), (5, 3, BlankBefore)]
+      -- A paragraph's first line, under a heading, and a line its
+      -- paragraph takes in lazily.
+      roles "## Title\n=\n" `shouldBe` [(2, 1, UnderlineText)]
+      roles "> Xxx\n===\n\n- Yyy\n=\n" `shouldBe` [(2, 1, UnderlineText), (5, 1, UnderlineText)]
+      -- A list whose first item is an empty dash, under a heading.
+      roles "## Title\n-\n" `shouldBe` [(2, 1, BlankBefore)]
+      roles "> Xxx\n-\n" `shouldBe` [(2, 1, BlankBefore)]
+      -- The line right under a list whose last item is empty, at the
+      -- list's column.
+      roles "## First\n-\n## Second\n" `shouldBe` [(2, 1, BlankBefore), (3, 1, BlankBefore)]
+      roles "> -\n> ## S\n" `shouldBe` [(2, 3, BlankBefore)]
+      roles "- a\n-\nText\n" `shouldBe` [(3, 1, BlankBefore)]
+      roles "- a\n-\n- b\n" `shouldBe` []
+      -- The gap's column is that of the outermost block starting on the
+      -- line, not the list's above it.
+      roles "> > > -\n- x > y\n" `shouldBe` [(2, 1, BlankBefore)]
+      -- A footnote's definition under an empty item gets no gap: its
+      -- first block starts after the label.
+      roles "1.\n[^n]: Note.\n- Visible item\n\nText[^n]\n" `shouldBe` []
+      -- A paragraph cut around display math is a paragraph still, and a
+      -- line after a quotation's > and a tab is found after the tab.
+      roles "$$x$$\n===\n" `shouldBe` [(2, 1, UnderlineText)]
+      roles "> Xxx\n>\t=\n" `shouldBe` [(2, 5, UnderlineText)]
+      -- No mark where a block around starts on the line: an item, a
+      -- quotation.
+      roles "- First\n- > ---\n- ***\n- Last\n" `shouldBe` []
+      -- A delimiter row of a table, a list's item and a line of code are
+      -- none of them.
+      roles "| a |\n| - |\n\n    Xxx\n    ===\n\nXxx\n- item\n" `shouldBe` []
+      -- Nor is a line inside a code span, a formula or a tag of HTML,
+      -- whose text pandoc reads as the wiki does.
+      roles "`a\n=\nb`\n\n$a\n-\nb$\n\n$$a\n==\nb$$\n\n<span title=\"a\n=\nb\">c</span>\n" `shouldBe` []
+      roles "$$\na\n=\nb\n$$\n" `shouldBe` []
+      roles "[[Page|Hi\n    =\nBye]]\n" `shouldBe` []
+      roles "`a`\n=\n" `shouldBe` [(2, 1, UnderlineText)]
 
   describe "blocks" $ do
     it "reads a block quote" $

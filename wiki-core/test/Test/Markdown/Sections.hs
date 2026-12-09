@@ -82,12 +82,6 @@ spec = describe "Markdown.Sections" $ do
       headings source `shouldBe` [("a", 1, "A"), ("b", 2, "B")]
       part source "a" True `shouldBe` Just "# A\n\n```\n# not a heading\n```\n\n    # nor indented\n\n"
 
-    it "starts a setext heading's section at its title's first line" $ do
-      let source = "Top.\n\nThe title\n=========\n\nText.\n\nA part\nof it\n------\n\nMore."
-      headings source `shouldBe` [("the-title", 1, "The title"), ("a-part-of-it", 2, "A part of it")]
-      part source "the-title" True `shouldBe` Just "The title\n=========\n\nText.\n\n"
-      part source "a-part-of-it" False `shouldBe` Just "A part\nof it\n------\n\nMore."
-
     it "gives duplicate headings the distinct anchors the page gives them" $ do
       let source = "# Notes\n\nA.\n\n# Notes\n\nB.\n\n## Notes {#own}\n\nC.\n\n# Notes\n"
       map (\(i, _, _) -> i) (headings source) `shouldBe` ["notes", "notes-2", "own", "notes-3"]
@@ -122,16 +116,6 @@ spec = describe "Markdown.Sections" $ do
           map (\s -> s.id) a.below `shouldBe` ["next"]
         other -> expectationFailure ("not one section: " <> show other)
 
-    it "places the headings in a block spoiler by the one parse of the page, where a piece read alone would read otherwise" $ do
-      -- In the page, the second end marker names no open spoiler: it is a
-      -- marker error, and the --- after it a rule. Read alone, without the
-      -- spoiler around it, the same lines are a setext heading.
-      let source = "# A\n\n[[!spoiler]]{s}(More)\n## B\n\n[[/spoiler]]{t}\n---\n\n[[/spoiler]]{s}\n\n## C\n"
-      headings source `shouldBe` expected source
-      headings source `shouldBe` [("a", 1, "A"), ("b", 2, "B"), ("c", 2, "C")]
-      part source "b" False `shouldBe` Just "## B\n\n[[/spoiler]]{t}\n---\n\n"
-      part source "a" True `shouldBe` Just (T.dropEnd 5 source)
-
     it "places the headings of a spoiler in a spoiler, each within its own spoiler" $ do
       let source = "[[!spoiler]]{a}(A)\n# X\n[[!spoiler]]{b}(B)\n## Y\n[[/spoiler]]{b}\n### Z\n[[/spoiler]]{a}\n"
       headings source `shouldBe` [("x", 1, "X"), ("y", 2, "Y"), ("z", 3, "Z")]
@@ -147,12 +131,12 @@ spec = describe "Markdown.Sections" $ do
       part source "top" True `shouldBe` Just source
 
     it "cuts a text with carriage returns at the lines the parser reads" $ do
-      let source = "Top.\r\n\r\n# A\r\n\r\nText.\r\rB\r\n---\r\nMore.\r\n"
+      let source = "Top.\r\n\r\n# A\r\n\r\nText.\r\r## B\r\nMore.\r\n"
       headings source `shouldBe` [("a", 1, "A"), ("b", 2, "B")]
       topOf source `shouldBe` "Top.\r\n\r\n"
       -- Two carriage returns are two line breaks: a blank line.
       part source "a" True `shouldBe` Just "# A\r\n\r\nText.\r\r"
-      part source "b" False `shouldBe` Just "B\r\n---\r\nMore.\r\n"
+      part source "b" False `shouldBe` Just "## B\r\nMore.\r\n"
 
     it "names the first of two headings that have the same id written out" $
       part "# A {#x}\n\nOne.\n\n# B {#x}\n\nTwo." "x" False `shouldBe` Just "# A {#x}\n\nOne.\n\n"
@@ -205,13 +189,17 @@ spec = describe "Markdown.Sections" $ do
       replaceSection (WholeSection "install") page "## Install\n\nOther steps."
         `shouldBe` Right Replaced {text = "# A\n\nLead.\n\n## Install\n\nOther steps.\n## Use\n\nRun it.\n", anchor = Just "install"}
 
-    it "adds an empty line where the body's last paragraph would run into a title underlined after it" $ do
-      let source = "## One\n\nA.\n\nTitle\n---\n\nB.\n"
-      -- Without the empty line, the paragraph's line would be the title's
-      -- first line: one heading, "New text Title".
-      headings "## One\n\nNew text\nTitle\n---\n\nB.\n" `shouldBe` [("one", 2, "One"), ("new-text-title", 2, "New text Title")]
-      replaceSection (WholeSection "one") source "## One\n\nNew text"
-        `shouldBe` Right Replaced {text = "## One\n\nNew text\n\nTitle\n---\n\nB.\n", anchor = Just "one"}
+    it "adds an empty line where the body's last block of HTML would take in the heading after it" $ do
+      let source = "## One\n\nA.\n\n## Two\n\nB.\n"
+      -- Without the empty line, the block of HTML would run on to the
+      -- next empty line, the heading after it included.
+      headings "## One\n\n<div>x</div>\n## Two\n\nB.\n" `shouldBe` [("one", 2, "One")]
+      replaceSection (WholeSection "one") source "## One\n\n<div>x</div>"
+        `shouldBe` Right Replaced {text = "## One\n\n<div>x</div>\n\n## Two\n\nB.\n", anchor = Just "one"}
+
+    it "reads no title underlined with --- or ===: a line of text and a rule, or the text's own line" $ do
+      headings "## One\n\nTitle\n---\n\nMore\n===\n" `shouldBe` [("one", 2, "One")]
+      part "## One\n\nTitle\n---\n\n## Two\n" "one" False `shouldBe` Just "## One\n\nTitle\n---\n\n"
 
     it "takes a new text for the section's heading, and answers its new anchor" $ do
       let written = replaceSection (WholeSection "install") page "## Setup\n\nSteps.\n"
@@ -530,17 +518,14 @@ spec = describe "Markdown.Sections" $ do
         _ -> Nothing
       _ -> Nothing
 
--- | A page to cut into sections: headings of every level, written both
--- ways, some the same; blocks that hold a heading that is no section (a
--- quotation, a list, a box), and code with a @#@ in it; spoilers of both
--- kinds; a numbered box (the links to definitions and the footnotes are
--- in 'aSpoiledPage', whose line breaks are all line feeds: here a
--- definition or a reference could end up in a title underlined, which
--- 'firstHeading' reads apart from the rest of the page); with or without
--- text before the first
--- heading, its pieces apart
--- by one to three line breaks, and its line breaks line feeds, carriage
--- returns or both.
+-- | A page to cut into sections: headings of every level, some the same,
+-- and lines of text underlined with @===@ or @---@, which are none;
+-- blocks that hold a heading that is no section (a quotation, a list, a
+-- box), and code with a @#@ in it; spoilers of both kinds; a numbered box
+-- (the links to definitions and the footnotes are in 'aSpoiledPage'); with
+-- or without text before the first heading, its pieces apart by one to
+-- three line breaks, and its line breaks line feeds, carriage returns or
+-- both.
 aPage :: Gen Text
 aPage = do
   top <- elements ["", "Notes first.\n\n", "\n"]
@@ -557,6 +542,7 @@ aPage = do
       hashes <- elements ["#", "##", "###", "####"]
       elements
         [ hashes <> " " <> word
+        , "   " <> hashes <> " " <> word <> " " <> hashes
         , word <> "\n" <> "==="
         , word <> "\n" <> "---"
         , "Text of " <> word <> "."
@@ -626,13 +612,14 @@ aSpoiledPage = do
 -- breaks. For a section the
 -- start is mostly its heading as the page has it, its whole text as read,
 -- or a heading of its level with a new text; sometimes a heading of another
--- level, a title underlined, a heading with another section's text, a
+-- level, a line of its text underlined (no heading), a heading with
+-- another section's text, a
 -- paragraph, or nothing. For the top, mostly nothing, a paragraph or its
 -- text as read. The pieces are mostly plain (a paragraph, a closed code
 -- block, a deeper heading, a spoiler with a heading inside) and sometimes
 -- awkward: a code fence or a spoiler left open, an end marker of a
 -- spoiler the page has or of none, a heading of the same or a higher
--- level, a title underlined, a lone @---@ or @===@, a heading in a
+-- level, a line of text underlined, a lone @---@ or @===@, a heading in a
 -- quotation or a list with an id written out: @alpha@, or, more often,
 -- one an element after the part has written out, which it would take.
 aBody :: Text -> Target -> Gen Text
@@ -673,11 +660,8 @@ aBody source target = do
     level = maybe 2 (\s -> s.level) section
     marks n = T.replicate n "#"
     original = maybe (sectionText source (topRange o)) (\s -> sectionText source (s.start, if target == OwnPart s.id then s.ownEnd else s.end)) section
-    -- The heading's own lines in the page: one for a heading written with
-    -- #, two for a title underlined.
-    heading =
-      let ls = T.lines original
-       in T.intercalate "\n" (take (if maybe False ("#" `T.isPrefixOf`) (head ls) then 1 else 2) ls)
+    -- The heading's own line in the page.
+    heading = fromMaybe "" (head (T.lines original))
     others = marks level <> " Alpha" : [marks level <> " " <> s.text | s <- outlineSections o, Just s.id /= ((\x -> x.id) <$> section)]
     plain = ["Para.", "More text\nover two lines.", "```\ncode\n```", "[[!spoiler]]{q}(Q)\n" <> marks (level + 1) <> " Inner {#in-q}\n[[/spoiler]]{q}", marks (level + 1) <> " Deeper", "- a list", "> [!TIP]\n> Boxed.", "See [it][r]."]
     awkward = ["[r]: /elsewhere", "[^n]: Another note.", "```\nopen", "[[!spoiler]]{z}(Z)\nnever closed", "[[/spoiler]]{s0}", "[[/spoiler]]{s}", "[[/spoiler]]{x}", marks level <> " Sibling", marks (max 1 (level - 1)) <> " Higher", "Alpha\n===", "Beta\n---", "---", "===", "> # Quoted {#alpha}", "- ## Listed {#beta}"]

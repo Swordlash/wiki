@@ -3307,6 +3307,13 @@ body:has(.speaker-notes) {
   font-size: 1.4rem;
 }
 
+/* The slide's title is its own heading (h1 or h2), as on the slide, sized
+   as the window's line. */
+.speaker-notes-title > :is(h1, h2) {
+  margin: 0;
+  font-size: inherit;
+}
+
 .speaker-notes-number {
   color: var(--muted);
   font-size: 1rem;

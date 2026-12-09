@@ -52,6 +52,7 @@ module Wiki.App.View.Body
   , noPeople
   , unasked
   , askPeople
+  , askPeopleOfRead
   , answered
   , withPeople
   , IslandSlots
@@ -94,7 +95,7 @@ import Wiki.App.Islands qualified as Islands
 import Wiki.App.Route (PageLink (..), Route (Search), resolvePageLink)
 import Wiki.App.View.Common
 import Wiki.Core.Attachment (Attachment (..), FileName (..), MimeType (..), findAttachment)
-import Wiki.Core.Id (AttachmentId, UserId (..))
+import Wiki.Core.Id (AttachmentId, PageId, SpaceId, UserId (..))
 import Wiki.Core.Markdown qualified as Md
 import Wiki.Core.Markdown.Box (Numbering (..), noNumbers)
 import Wiki.Core.Math (spaceMacros)
@@ -264,17 +265,34 @@ unasked p bodies = Set.toList (foldMap mentionedIn bodies `Set.difference` p.ask
 -- ('spaceReaders'): a login found in decrypted text never reaches the
 -- server, and one not among them is shown as it is written.
 askPeople :: (MonadWiki n, MonadNotifications n) => Space -> [Text] -> n (Map Text Author)
-askPeople space = \case
+askPeople space = lookUpPeople (pure (isNothing space.encryption)) space.id
+
+-- | 'askPeople' for the text of a page just read, which may be newer than
+-- the space a view holds: the space may have been encrypted since the view
+-- was given it, and the read may have decrypted the page. The logins are
+-- sent to the server only if the backend says now that the page is plain
+-- ('plainNow'), which the HTTP backend answers without asking for a page
+-- it read encrypted. Any other answer, a failure included, looks the
+-- logins up among the space's readers.
+askPeopleOfRead :: (MonadWiki n, MonadNotifications n) => PageId -> Space -> [Text] -> n (Map Text Author)
+askPeopleOfRead pid space = lookUpPeople (if isJust space.encryption then pure False else isRight <$> plainNow pid) space.id
+
+-- | Look up logins for someone signed in: by the logins themselves when
+-- the check says the text is plain, among the space's readers otherwise.
+-- The check runs only when there is something to look up.
+lookUpPeople :: (MonadWiki n, MonadNotifications n) => n Bool -> SpaceId -> [Text] -> n (Map Text Author)
+lookUpPeople plain sid = \case
   [] -> pure mempty
   logins ->
     session >>= \s -> case s.user of
       Nothing -> pure mempty
-      Just _
-        | isJust space.encryption ->
-            spaceReaders space.id <&> \case
+      Just _ ->
+        plain >>= \case
+          True -> mentionable logins
+          False ->
+            spaceReaders sid <&> \case
               Right users -> Map.fromList [(u.login.text, authorOf u) | u <- users, u.login.text `elem` logins]
               Left _ -> mempty
-        | otherwise -> mentionable logins
 
 -- | A place where these people are also known.
 withPeople :: Map Text Author -> Place -> Place

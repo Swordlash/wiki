@@ -129,7 +129,7 @@ import Wiki.App.View.Common
 import Wiki.App.View.SpeakerNotes.Machine (Asked (..), Go, Message (..), Shape, announce, decodeMessage, encodeMessage, goes, notesKey, presentationHears)
 import Wiki.App.View.SpeakerNotes.Machine qualified as Notes
 import Wiki.Core.Markdown (parseMarkdown)
-import Wiki.Core.Page (Page (attachments, body, kind, title), PageSummary)
+import Wiki.Core.Page (Page (attachments, body, id, kind, title), PageSummary)
 import Wiki.Core.PageKind (isPresentation)
 import Wiki.Core.Slides (Aspect (..), Deck (..), DeckOptions (..), Fit (..), RenderedSlide (..), Slide (..), SlideTitle (..), deckOf, fitName, showingStep, sizeClass, themeName)
 import Wiki.Core.Slug (Slug)
@@ -589,7 +589,9 @@ component =
     load = do
       input <- gets (\st -> st.input)
       owner <- Body.beginOwned ownersOf' setOwners
-      loaded <- fetch owner input.space input.path
+      -- A backend that cannot be reached, at any of the read's asks, gives
+      -- 'Failed', which offers to try again.
+      loaded <- either Failed identity <$> H.async (attempt (fetch owner input.space input.path))
       -- Only if the requested page is still the one to show: another
       -- navigation may have overtaken this load, whose addresses are then
       -- let go.
@@ -682,7 +684,10 @@ exitFullscreen = do
 -- that cannot be parsed (which CommonMark makes rare) becomes one slide
 -- that says so. The slides view and the notes window
 -- ("Wiki.App.View.SpeakerNotes") both read the page with it, with the
--- reader's rights and, in an encrypted space, the reader's key.
+-- reader's rights and, in an encrypted space, the reader's key. The people
+-- the page mentions are looked up as the page read says
+-- ('Body.askPeopleOfRead'), not as the space given says: the space may
+-- have been encrypted since.
 fetch :: (MonadWiki n, MonadNotifications n) => UrlOwner -> Space -> [Slug] -> n Loaded
 fetch owner space path =
   getPage space.id path >>= \case
@@ -691,7 +696,7 @@ fetch owner space path =
       | not (isPresentation page.kind) -> pure (NotPresentation page)
     Right page -> do
       addresses <- Body.attachmentAddresses owner page.attachments
-      people <- Body.askPeople space (Body.unasked Body.noPeople [page.body])
+      people <- Body.askPeopleOfRead page.id space (Body.unasked Body.noPeople [page.body])
       pure (Ready page addresses (either unreadable deckOf (parseMarkdown page.body)) people)
   where
     unreadable _ = deckOf []

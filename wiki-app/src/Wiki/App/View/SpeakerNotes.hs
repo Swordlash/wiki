@@ -193,12 +193,12 @@ component =
                   <p class="speaker-notes-status" role="status">{{ status }}</p>
                 {% end %}
                 {% for (n, s, html) in maybeToList slide %}
-                  <h1 class="speaker-notes-slide">
+                  <div class="speaker-notes-slide">
                     <span class="speaker-notes-number">{{ "Slide " <> position n count }}</span>
                     {% if isJust s.title %}
-                      <span class="speaker-notes-title">{{ html.title }}</span>
+                      <div class="speaker-notes-title">{{ html.title }}</div>
                     {% end %}
-                  </h1>
+                  </div>
                   {% if null s.notes %}
                     <p class="speaker-notes-empty">No notes for this slide</p>
                   {% else %}
@@ -272,8 +272,12 @@ component =
           input <- gets (\st -> st.input)
           owner <- Body.beginOwned (\st -> st.owners) (\owners st -> st {owners})
           modify (\st -> st {reading = Map.insert n owner st.reading})
+          -- Every end of the read is an answer: a backend that cannot be
+          -- reached, at any of the read's asks, answers 'Failed', and the
+          -- machine can ask again. Caught around the whole read, on its
+          -- worker thread ('attempt').
           void . H.fork $ do
-            loaded <- fetch owner input.space input.path
+            loaded <- either Failed identity <$> H.async (attempt (fetch owner input.space input.path))
             run (Machine.Answered n loaded)
         Adopt n -> do
           settle n True

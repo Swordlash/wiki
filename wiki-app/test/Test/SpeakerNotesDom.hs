@@ -18,21 +18,30 @@
 -- its buttons and keys.
 module Test.SpeakerNotesDom (spec) where
 
+import Control.Exception qualified as Exception
+import Control.Monad.IO.Unlift (MonadUnliftIO, withRunInIO)
+import Control.Monad.Primitive (PrimMonad)
+import Control.Monad.Trans.Class (MonadTrans (..))
+import Control.Monad.UUID (MonadUUID (..))
 import Data.Aeson (object, (.=))
-import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
+import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as T
 import Halogen.Router qualified as Router
 import Halogen.VDom.DOM.Monad (MemDOM, runMemDOM)
+import Halogen.VDom.DOM.Monad.Class (MonadAttributes, MonadBrowserDOM, MonadDOM)
 import Halogen.VDom.DOM.Monad.Native qualified as N
 import Protolude hiding (First, Last, find)
 import Test.Harness.MemDom hiding (within)
 import Test.Hspec
 import Test.QuickCheck (Gen, chooseInt, elements, forAll, listOf, listOf1, oneof, (.&&.), (===))
-import Wiki.App.Backend (MonadWiki (..))
+import Wiki.App.Backend (MonadLoad (..), MonadWiki (..), WikiError (..), noUrlOwner)
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
+import Wiki.App.Backend.Mem.State qualified as MemState
+import Wiki.App.Backend.Notifications (MonadNotifications (..))
 import Wiki.App.Demo (demoNow, demoState)
+import Wiki.App.Islands (MonadIslands)
 import Wiki.App.NotesChannel (NotesLink (..))
 import Wiki.App.NotesChannel qualified as Channel
 import Wiki.App.Route (Route (..), route)
@@ -53,6 +62,58 @@ import Wiki.Core.Vault (KeyId (..))
 
 spec :: Spec
 spec = rules >> presenting >> notesWindow
+
+-- | What the test sees of the people looked up by their logins, the one
+-- ask that sends the logins of a page's text to the server: the logins of
+-- each ask, in order, and whether the asks throw 'Unreachable', as the
+-- HTTP backend's do when the wiki cannot be reached.
+data Lookups = Lookups
+  { asked :: IORef [[Text]]
+  , cut :: IORef Bool
+  }
+
+newLookups :: IO Lookups
+newLookups = Lookups <$> newIORef [] <*> newIORef False
+
+-- | The in-memory backend, with its look-ups by login watched
+-- ('Lookups'), and nothing answered at once ('atOnce'): every read is the
+-- view's own, after it starts.
+newtype Watched m a = Watched (ReaderT Lookups m a)
+  deriving newtype (Functor, Applicative, Monad, MonadIO, MonadUnliftIO, PrimMonad)
+
+instance MonadTrans Watched where
+  lift = Watched . lift
+
+deriving newtype instance (MonadDOM m) => MonadDOM (Watched m)
+
+deriving newtype instance (MonadAttributes m) => MonadAttributes (Watched m)
+
+deriving newtype instance (MonadBrowserDOM m) => MonadBrowserDOM (Watched m)
+
+deriving newtype instance (MonadIslands m) => MonadIslands (Watched m)
+
+instance (MonadUUID m) => MonadUUID (Watched m) where
+  generateV4 = lift generateV4
+
+instance (MonadWiki m) => MonadWiki (Watched m)
+
+instance (MonadWiki m, MonadUnliftIO m) => MonadLoad (Watched m) where
+  atOnce _ = pure Nothing
+  attempt program = withRunInIO (\run -> Exception.try (run program))
+
+instance (MonadNotifications m, MonadIO m) => MonadNotifications (Watched m) where
+  mentionable logins = do
+    lookups <- Watched ask
+    liftIO (atomicModifyIORef' lookups.asked (\as -> (as <> [logins], ())))
+    whenM (liftIO (readIORef lookups.cut)) (liftIO (Exception.throwIO (Unreachable "the network")))
+    lift (mentionable logins)
+
+runWatched :: Lookups -> Watched m a -> m a
+runWatched lookups (Watched program) = runReaderT program lookups
+
+-- | A deck whose notes mention the demo's editor.
+mentioning :: [Text]
+mentioning = ["# Deck", "", "[[!notes]]", "Ask @editor.", "[[/notes]]"]
 
 slugs :: [Text] -> [Slug]
 slugs = mapMaybe (rightToMaybe . mkSlug)
@@ -657,6 +718,22 @@ presenting = describe "Wiki.App.View.Slides, with its notes window, on the in-me
       settle view
       takePosted wire `shouldReturn` [Just (At 1 1)]
 
+  it "looks up the people a page mentions among its space's readers when the space was encrypted after the view was given it" $
+    withDeckOf mentioning False $ \over -> do
+      lookups <- newLookups
+      let read' = runMemDOM (runMemWiki over.wiki (runWatched lookups (Slides.fetch noUrlOwner over.space (slugs ["hello-world"]))))
+          peopleOf = \case
+            Slides.Ready _ _ _ people -> Map.keys people
+            _ -> ["not read"]
+      -- Plain, as the view was given it: the login is looked up, and found.
+      peopleOf <$> read' `shouldReturn` ["editor"]
+      readIORef lookups.asked `shouldReturn` [["editor"]]
+      -- Encrypted since, while the view still holds the plain space: no
+      -- login goes out, and the readers' list has no one.
+      atomicModifyIORef' over.wiki (\st -> (st {MemState.spaces = Map.adjust (\x -> x {encryption = Just (KeyId "key-1")}) over.space.id st.spaces}, ()))
+      peopleOf <$> read' `shouldReturn` []
+      readIORef lookups.asked `shouldReturn` [["editor"]]
+
   it "says that it closed when it closes, and leaves the channel" $ do
     wire <- withPresenting 2 $ \wire _ -> do
       takePosted wire `shouldReturn` [Just (At 2 1)]
@@ -707,6 +784,8 @@ notesWindow = describe "Wiki.App.View.SpeakerNotes, on the in-memory DOM" $ do
       present view ".speaker-notes-status" `shouldReturn` False
       textOf view ".speaker-notes-number" `shouldReturn` "Slide 2 / 3"
       textOf view ".speaker-notes-title" `shouldReturn` "One"
+      -- The title is the slide's own heading, in a box that is not one.
+      present view "div.speaker-notes-slide > .speaker-notes-title > h2" `shouldReturn` True
       textOf view ".speaker-notes-step" `shouldReturn` "Step 2 / 2"
       -- Rendered as the page renders them.
       textOf view ".speaker-notes-text em" `shouldReturn` "one"
@@ -814,6 +893,22 @@ notesWindow = describe "Wiki.App.View.SpeakerNotes, on the in-memory DOM" $ do
       settle view
       present view ".speaker-notes-text" `shouldReturn` False
       textOf view ".speaker-notes-empty" `shouldReturn` "No notes for this slide"
+
+  it "shows a read that could not reach the wiki as failed, and reads again when asked" $
+    withDeckOf mentioning False $ \over -> do
+      lookups <- newLookups
+      writeIORef lookups.cut True
+      wire <- newWire
+      let input = SpeakerNotes.Input {context = over.context, space = over.space, pages = over.pages, path = slugs ["hello-world"], link = linkOf wire}
+      withView (\program -> runMemWiki over.wiki (runWatched lookups program)) SpeakerNotes.component input $ \view -> do
+        settle view
+        present view ".error-unreachable" `shouldReturn` True
+        writeIORef lookups.cut False
+        click view ".error-unreachable .retry"
+        settle view
+        present view ".error-unreachable" `shouldReturn` False
+        textOf view ".speaker-notes-page" `shouldReturn` "Deck"
+        readIORef lookups.asked `shouldReturn` [["editor"], ["editor"]]
 
   it "opens a link in the slide's title in a new tab, as one in the notes" $
     withNotes False $ \wire view -> do

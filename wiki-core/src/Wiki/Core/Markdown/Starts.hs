@@ -43,7 +43,7 @@ import Data.Sequence qualified as Seq
 import Data.Set qualified as Set
 import Data.Text qualified as T
 import Protolude
-import Wiki.Core.Markdown.Ast (Shape (..), ShapeKind (..), shapeLines)
+import Wiki.Core.Markdown.Ast (Shape (..), ShapeKind (..), fromColumn, shapeLines)
 import Wiki.Core.Markdown.Enter (textLimit)
 
 -- | The lines, from 1, at which a top-level block of a text starts with
@@ -314,20 +314,6 @@ opensFence t = case T.uncons t of
         let (run, rest) = T.span (== mark) t
          in T.length run >= 3 && (mark == '~' || not (T.any (== '`') rest))
   _ -> False
-
--- | The text of a line from a column, as the parser counts columns (from
--- 1, a tab to the next multiple of four, 'Shape'), or 'Nothing' where the
--- column falls inside a tab or past the line's end.
-fromColumn :: Int -> Text -> Maybe Text
-fromColumn c = go 1
-  where
-    go col t
-      | col == c = Just t
-      | col > c = Nothing
-      | otherwise = case T.uncons t of
-          Just ('\t', rest) -> go (col + 4 - (col - 1) `mod` 4) rest
-          Just (_, rest) -> go (col + 1) rest
-          Nothing -> Nothing
 
 -- | 'Earlier' is what the editor keeps of its last check of the text
 -- ("Wiki.Core.Markdown.Problems"' 'Wiki.Core.Markdown.Problems.Checked'),

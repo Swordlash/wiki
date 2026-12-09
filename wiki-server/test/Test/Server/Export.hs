@@ -662,6 +662,31 @@ underlines = describe "a line of - or = under a paragraph's line" $ do
     blocksOf ToOther place "$a\n-\nb$\n" `shouldReturn` [P.Para [P.Math P.InlineMath "a\n-\nb"]]
     blocksOf ToOther place "$$a\n=\nb$$\n" `shouldReturn` [P.Para [P.Math P.DisplayMath "a\n=\nb"]]
 
+  it "is text, a rule or a list under a heading, never the heading's underline" $ do
+    let title = P.Header 2 ("title", [], []) [P.Str "Title"]
+    blocksOf ToOther place "## Title\n=\n" `shouldReturn` [title, P.Para [P.Str "="]]
+    blocksOf ToOther place "## Title\n---\n" `shouldReturn` [title, P.HorizontalRule]
+    blocksOf ToOther place "## Title\n-\n" `shouldReturn` [title, P.BulletList [[]]]
+
+  it "is read as on the page under a quotation's or an item's line: the text its paragraph takes in lazily, or an empty list" $ do
+    blocksOf ToOther place "> Xxx\n===\n" `shouldReturn` [P.BlockQuote [P.Para [P.Str "Xxx", P.LineBreak, P.Str "==="]]]
+    blocksOf ToOther place "- Xxx\n=\n" `shouldReturn` [P.BulletList [[P.Plain [P.Str "Xxx", P.LineBreak, P.Str "="]]]]
+    -- An empty item ends the quotation, on the page as here.
+    blocksOf ToOther place "> Xxx\n-\n" `shouldReturn` [P.BlockQuote [P.Para [P.Str "Xxx"]], P.BulletList [[]]]
+
+  it "is escaped harmlessly where pandoc would not read an underline either" $
+    blocksOf ToOther place "Xxx\nYyy\n=\n" `shouldReturn` [P.Para [P.Str "Xxx", P.LineBreak, P.Str "Yyy", P.LineBreak, P.Str "="]]
+
+  it "gets no empty line before a rule where a block around it starts on its line" $
+    blocksOf ToOther place "- First\n- > ---\n- ***\n- Last\n"
+      `shouldReturn` [P.BulletList [[P.Plain [P.Str "First"]], [P.BlockQuote [P.HorizontalRule]], [P.HorizontalRule], [P.Plain [P.Str "Last"]]]]
+
+  it "keeps a list's attributes on the line of a rule or of an empty item" $
+    for_ ["## A\n\n{.incremental}\n- ***\n- Text\n", "## A\n{.incremental}\n-\n- Text\n"] $ \source -> do
+      bs <- blocksOf ToBeamer place source
+      [(cls, length items) | P.Div (_, cls, _) [P.BulletList items] <- query (\case b@P.Div {} -> [b]; _ -> []) bs] `shouldBe` [(["incremental"], 2)]
+      [xs | P.Plain xs <- query (\case b@P.Plain {} -> [b]; _ -> []) bs] `shouldBe` [[P.Str "Text"]]
+
 slides :: Spec
 slides = describe "a deck, as pandoc's slide writers read it" $ do
   it "cuts at the headings of level one and two, each its slide's title, keeps the notes, and a rule on its slide" $ do

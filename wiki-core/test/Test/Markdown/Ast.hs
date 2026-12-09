@@ -123,10 +123,20 @@ spec = describe "Markdown.Ast" $ do
       "> Xxx\n> ---" `parses` [BlockQuote [Para [Str "Xxx"], ThematicBreak]]
       "> [!NOTE]\n> Xxx\n> -" `parses` [Alert Note (titled Note Nothing) (para [Str "Xxx", SoftBreak, Str "-"])]
       "> [!NOTE]\n> Xxx\n> ---" `parses` [Alert Note (titled Note Nothing) [Para [Str "Xxx"], ThematicBreak]]
-    it "lists the lines of - or = under a paragraph's line and the rules, for the export" $ do
-      let roles source = either (const []) (\(_, _, ls, _) -> [(l.lineAt, l.columnAt, l.role) | l <- ls, l.role `elem` [UnderlineText, Rule]]) (parseWithAllMarkers source)
-      roles "Xxx\n-\n\nYyy\n  ===\n=\n\nZzz\n---\n\n***\n" `shouldBe` [(2, 1, UnderlineText), (5, 3, UnderlineText), (6, 1, UnderlineText), (9, 1, Rule), (11, 1, Rule)]
-      roles "- Xxx\n  --\n\n> Yyy\n> ---\n" `shouldBe` [(2, 3, UnderlineText), (5, 3, Rule)]
+    it "lists the lines pandoc would read as a heading's underline, and the blocks it reads only after an empty line, for the export" $ do
+      let roles source = either (const []) (\(_, _, ls, _) -> [(l.lineAt, l.columnAt, l.role) | l <- ls, l.role `elem` [UnderlineText, BlankBefore]]) (parseWithAllMarkers source)
+      roles "Xxx\n-\n\nYyy\n  ===\n=\n\nZzz\n---\n\n***\n" `shouldBe` [(2, 1, UnderlineText), (5, 3, UnderlineText), (6, 1, UnderlineText), (9, 1, BlankBefore), (11, 1, BlankBefore)]
+      roles "- Xxx\n  --\n\n> Yyy\n> ---\n" `shouldBe` [(2, 3, UnderlineText), (5, 3, BlankBefore)]
+      -- A paragraph's first line, under a heading, and a line its
+      -- paragraph takes in lazily.
+      roles "## Title\n=\n" `shouldBe` [(2, 1, UnderlineText)]
+      roles "> Xxx\n===\n\n- Yyy\n=\n" `shouldBe` [(2, 1, UnderlineText), (5, 1, UnderlineText)]
+      -- A list whose first item is an empty dash, under a heading.
+      roles "## Title\n-\n" `shouldBe` [(2, 1, BlankBefore)]
+      roles "> Xxx\n-\n" `shouldBe` [(2, 1, BlankBefore)]
+      -- No mark where a block around starts on the line: an item, a
+      -- quotation.
+      roles "- First\n- > ---\n- ***\n- Last\n" `shouldBe` []
       -- A delimiter row of a table, a list's item and a line of code are
       -- none of them.
       roles "| a |\n| - |\n\n    Xxx\n    ===\n\nXxx\n- item\n" `shouldBe` []

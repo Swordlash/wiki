@@ -543,6 +543,38 @@ spec = describe "Wiki.Plugin.Budget.Machine" $ do
         (_, checks) = drain (foldl' play (startWith (serverOf editPages startSettings)) moves)
      in once (conjoin (reverse checks))
 
+  -- The case the property found (CI, 2026-12-09), shrunk: the reader
+  -- corrects a row of 0000, the page is read again, and the reader opens
+  -- the new row and saves it with the same values, behind a correction of
+  -- 0001. The host runs the
+  -- second correction, which writes nothing and answers 0000 at the
+  -- version it was bound to. Someone else then deletes 0000, or deletes a
+  -- row of it, before the answer arrives. The correction leaves at once,
+  -- as it should: the reader's write did not change the page. The check
+  -- compared the row with the server at the answer, not when the write ran.
+  describe "takes out at once a correction that wrote nothing, though someone else changed its page before its answer (a case the property found)" $ do
+    let setUp = [OtherRow False True 1, Answer 0 True, Click True False 9, SaveOpen 9 0 10, Answer 0 True, WriteAnswer Written, Click True False 8, SaveOpen 1 0 1, Answer 0 True, Click True False 3, SaveOpen 3 0 4, WriteAnswer Written]
+        -- The correction out answers 0000 at the version it was bound to,
+        -- having left the page as read, and 0000 on the server now is not
+        -- that page ('changedNow').
+        ranThenChanged changedNow moves =
+          let (sim, _) = foldl' play (startWith (serverOf editPages startSettings)) moves
+              bound = head [(a.ticket, r) | a <- sim.model.adding, a.state == Sending, Replace r <- [a.change]]
+              page = PageId "0000"
+           in case (bound, sim.writesOut) of
+                (Just (t, r), (t', WriteSent {committed = Just (Right (p, _, v, _), _)}) : _) ->
+                  (t, p, v, Map.lookup t sim.ranOn, changedNow r (Map.lookup page sim.server.onServer)) === (t', page, r.version, Just (Just (r.text, r.version)), True)
+                _ -> counterexample (show (bound, map fst sim.writesOut)) False
+        holds moves =
+          let (_, checks) = drain (foldl' play (startWith (serverOf editPages startSettings)) moves)
+           in conjoin (reverse checks)
+    it "deleted" $
+      let moves = setUp <> [Commit, Delete 0]
+       in once (ranThenChanged (\_ now -> isNothing now) moves .&&. holds moves)
+    it "a row of it deleted" $
+      let moves = setUp <> [Answer 0 True, Commit, OtherRow True True 0]
+       in once (ranThenChanged (\r now -> maybe False (\x -> versionOf x.revision /= r.version) now) moves .&&. holds moves)
+
   it "refuses a stale delete of the first of two equal last rows once someone deleted it and added an equal one, the text the same again, and deletes on the version read" $ do
     let pid = PageId "p"
         bread = "| 20 | food | 4.00 |  | Bread |"
@@ -1207,6 +1239,11 @@ data Sim = Sim
   -- ^ Each of those, by page, with the count after it ('clock').
   , committedAt :: Map WriteTicket Int
   -- ^ For each write run on the server, the 'clock' after it.
+  , ranOn :: Map WriteTicket (Maybe (Text, Version))
+  -- ^ For each correction or delete run on the server, its row's page's
+  -- text and version right after the write ran ('Nothing': no such page).
+  -- The write's answer tells of the page then. Someone else may change or
+  -- delete the page before the answer arrives.
   , answerClock :: Map Ticket Int
   -- ^ For each read answered, the 'clock' when it was answered.
   , answerBody :: Map Ticket (Maybe (Text, Int))
@@ -1348,6 +1385,7 @@ startWith server0 =
       , clock = 0
       , ownChanges = []
       , committedAt = mempty
+      , ranOn = mempty
       , answerClock = mempty
       , answerBody = mempty
       , openFrom = Nothing
@@ -1724,6 +1762,9 @@ commit sim ticket sent =
           , clock = clock'
           , ownChanges = sim.ownChanges <> [(p, clock') | Just p <- [changedPage]]
           , committedAt = Map.insert ticket clock' sim.committedAt
+          , ranOn = case rowOf sent.change of
+              Just r -> Map.insert ticket ((\x -> (x.body, versionOf x.revision)) <$> Map.lookup r.page server'.onServer) sim.ranOn
+              Nothing -> sim.ranOn
           , changesMade = sim.changesMade + (case sent.change of Replace _ | isJust changedPage -> 1; _ -> 0)
           , deletesMade = sim.deletesMade + (case sent.change of Remove _ | isJust changedPage -> 1; _ -> 0)
           , rowGone = sim.rowGone + (if gone' then 1 else 0)
@@ -1947,14 +1988,17 @@ stepped sim checks event =
                   | (t, c, e) <- sent
                   ]
                   .&&. counterexample (show (sim'.asked, sim'.sentNow)) (and (zipWith (<) places (drop 1 places)) && length places == length sim'.sentNow)
-        , counterexample ("an expense leaves only once made and a read of its page asked after its write is kept, or the period does not cover its month, and then the rows shown hold it; or, a correction answered at the version it was bound to, at once, the server's page as it was, " <> when') $
+        , counterexample ("an expense leaves only once made and a read of its page asked after its write is kept, or the period does not cover its month, and then the rows shown hold it; or, a correction answered at the version it was bound to, at once, its page as it was when the write ran, " <> when') $
             conjoin
               [ counterexample (show (a, Map.lookup p origin', Map.lookup a.ticket sim'.answeredAt)) $
                   if p `notElem` map (\l -> l.page) (listedIn model)
                     then property True
                     else
                       if unwritten a
-                        then counterexample "left at once though its page was written" (Map.lookup p prior.reads == Map.lookup p model.reads && maybe False (\r -> Just (r.text, r.version) == fmap (\x -> (x.body, versionOf x.revision)) (Map.lookup p sim'.server.onServer)) (rowOf a.change))
+                        -- The page as the write left it on the server, not
+                        -- as it is now: someone else may have changed or
+                        -- deleted it between the write and its answer.
+                        then counterexample "left at once though its page was written" (Map.lookup p prior.reads == Map.lookup p model.reads && maybe False (\r -> Map.lookup a.ticket sim'.ranOn == Just (Just (r.text, r.version))) (rowOf a.change))
                         else
                           (Map.member p model.reads && maybe False (\earliest -> maybe False (>= earliest) (Map.lookup p origin')) (Map.lookup a.ticket sim'.answeredAt))
                             -- The rows hold an expense added or a row

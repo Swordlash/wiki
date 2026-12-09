@@ -191,6 +191,7 @@ import Wiki.App.Head (Feeds (..), Head (..), Preview (..), PreviewImage (..))
 import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Islands qualified as Islands
 import Wiki.App.Live (Feed (..), Live (..))
+import Wiki.App.NotesChannel (browserLink)
 import Wiki.App.Offline (browserOnline, install, installAvailable, installChanges, offlineCopy)
 import Wiki.App.Plugin.Host (capabilities, ownPages, ownPersonal)
 import Wiki.App.Plugin.Registry (Contributed (..), assistantId, contributed, optionsFor, plugins, pluginsOn, refusalFor)
@@ -238,6 +239,7 @@ import Wiki.App.View.SignInMethods qualified as SignInMethodsView
 import Wiki.App.View.Slides qualified as SlidesView
 import Wiki.App.View.Source qualified as SourceView
 import Wiki.App.View.Space qualified as SpaceView
+import Wiki.App.View.SpeakerNotes qualified as SpeakerNotesView
 import Wiki.App.View.Starred qualified as StarredView
 import Wiki.App.View.Status qualified as StatusView
 import Wiki.App.View.Unsubscribe qualified as UnsubscribeView
@@ -335,6 +337,7 @@ data ViewSlot
   | LivePreviewSlot
   | HistorySlot
   | SlidesSlot
+  | SpeakerNotesSlot
   | NewSpaceSlot
   | NewPageSlot
   | SearchResultsSlot
@@ -805,6 +808,10 @@ component =
     render :: State m -> H.ComponentHTML Action Slots m
     render st
       | isShut st = closedFrame st
+      -- The speaker's notes in a window of their own cover the whole
+      -- window: the frame's header, sidebar and footer are not rendered,
+      -- so that Tab does not reach their controls behind the notes.
+      | notesWindow st.route = [hh|<div class="wiki wiki-notes-window"><main class="wiki-content">{{ content st }}</main></div>|]
       | otherwise =
           [hh|
         <div class="wiki">
@@ -1634,7 +1641,8 @@ component =
                 EditHome -> HH.slot "editor" (space.id, homePath) Editor.component Editor.Input {context = context st, space, pages, path = homePath, feed = st.feed, home = True} FromView
                 HomeSource -> HH.slot "view" SourceSlot SourceView.component SourceView.Input {context = context st, space, path = homePath} FromView
                 HomeHistory version against -> HH.slot "view" HistorySlot HistoryView.component HistoryView.Input {context = context st, space, path = homePath, version, against} FromView
-                HomeSlides slide step -> HH.slot "view" SlidesSlot SlidesView.component SlidesView.Input {context = context st, space, pages, path = homePath, slide, step} FromView
+                HomeSlides slide step -> HH.slot "view" SlidesSlot SlidesView.component SlidesView.Input {context = context st, space, pages, path = homePath, slide, step, link = browserLink, route = st.route} FromView
+                HomeSpeakerNotes -> HH.slot "view" SpeakerNotesSlot SpeakerNotesView.component SpeakerNotesView.Input {context = context st, space, pages, path = homePath, link = browserLink} FromView
                 -- Entering a blog shows its posts, at the requested page of them.
                 Space _ | space.blog -> blogView space pages 1
                 Posts _ n | space.blog -> blogView space pages n
@@ -1649,7 +1657,9 @@ component =
                   HH.slot "view" HistorySlot HistoryView.component HistoryView.Input {context = context st, space, path = here' path, version, against} FromView
                 PageAtVersion _ path version -> pageViewOf space pages (here' path) (Just version)
                 PageSlides _ path slide step ->
-                  HH.slot "view" SlidesSlot SlidesView.component SlidesView.Input {context = context st, space, pages, path = here' path, slide, step} FromView
+                  HH.slot "view" SlidesSlot SlidesView.component SlidesView.Input {context = context st, space, pages, path = here' path, slide, step, link = browserLink, route = st.route} FromView
+                SpeakerNotes _ path ->
+                  HH.slot "view" SpeakerNotesSlot SpeakerNotesView.component SpeakerNotesView.Input {context = context st, space, pages, path = here' path, link = browserLink} FromView
                 -- One editor per page edited: another page's editor is a
                 -- separate component, with its own draft.
                 EditPage _ path -> let path' = here' path in HH.slot "editor" (space.id, path') Editor.component Editor.Input {context = context st, space, pages, path = path', feed = st.feed, home = False} FromView
@@ -2739,6 +2749,14 @@ lookingFor pid = \case
 overNetwork :: State m -> Bool
 overNetwork st = isJust st.accounts
 
+-- | Whether a route is the speaker's notes in a window of their own
+-- ("Wiki.App.View.SpeakerNotes"), which the shell shows with no frame.
+notesWindow :: Route -> Bool
+notesWindow = \case
+  HomeSpeakerNotes -> True
+  SpeakerNotes {} -> True
+  _ -> False
+
 -- | Whether the shell shows the closed wiki's frame: the wiki is closed to
 -- the current user, and the route is not the page of a mailed link.
 isShut :: State m -> Bool
@@ -2752,6 +2770,7 @@ publicHomeRoute s r =
     HomeSource -> True
     HomeHistory {} -> True
     HomeSlides {} -> True
+    HomeSpeakerNotes -> True
     _ -> False
 
 -- | Whether a route is the page of a link mailed to someone who may not be
@@ -2844,6 +2863,7 @@ spaceOfRoute = \case
   HomeSource -> Just []
   HomeHistory {} -> Just []
   HomeSlides {} -> Just []
+  HomeSpeakerNotes -> Just []
   Space path -> Just path
   Posts path _ -> Just path
   SpacePages path -> Just path
@@ -2853,6 +2873,7 @@ spaceOfRoute = \case
   LivePreview path _ -> Just path
   PageHistory path _ _ _ -> Just path
   PageSlides path _ _ _ -> Just path
+  SpeakerNotes path _ -> Just path
   PageAtVersion path _ _ -> Just path
   NewPage path _ -> Just path
   _ -> Nothing
@@ -2875,6 +2896,7 @@ waitsForPage st = case (st.route, st.here) of
   (HomeSource, InSpace {}) -> True
   (HomeHistory {}, InSpace {}) -> True
   (HomeSlides {}, InSpace {}) -> True
+  (HomeSpeakerNotes, InSpace {}) -> True
   -- A space's own route shows its posts, if it is a blog, or its home
   -- page, if it has one.
   (Space _, InSpace _ space pages) -> space.blog || isJust (homeOf space pages)
@@ -2885,6 +2907,7 @@ waitsForPage st = case (st.route, st.here) of
   (LivePreview _ _, InSpace {}) -> True
   (PageHistory {}, InSpace {}) -> True
   (PageSlides {}, InSpace {}) -> True
+  (SpeakerNotes {}, InSpace {}) -> True
   (PageAtVersion {}, InSpace {}) -> True
   (Search {}, _) -> True
   _ -> False
@@ -2930,6 +2953,7 @@ currentPage st = case (st.route, st.here) of
   (LivePreview _ path, InSpace _ space pages) -> currentPageOf space pages path
   (PageHistory _ path _ _, InSpace _ space pages) -> currentPageOf space pages path
   (PageSlides _ path _ _, InSpace _ space pages) -> currentPageOf space pages path
+  (SpeakerNotes _ path, InSpace _ space pages) -> currentPageOf space pages path
   (PageAtVersion _ path _, InSpace _ space pages) -> currentPageOf space pages path
   _ -> Nothing
 
@@ -2953,6 +2977,7 @@ crumbs st = case st.route of
   HomeSource -> [(st.session.homePage.title, Just Home), ("Source", Nothing)]
   HomeHistory {} -> [(st.session.homePage.title, Just Home), ("History", Nothing)]
   HomeSlides {} -> [(st.session.homePage.title, Just Home), ("Slides", Nothing)]
+  HomeSpeakerNotes -> [(st.session.homePage.title, Just Home), ("Speaker's notes", Nothing)]
   Space path -> spaceCrumbs path
   Posts path n -> spaceCrumbs path <> [("Page " <> show n, Nothing)]
   SpacePages path -> spaceCrumbs path <> [("Space settings", Nothing)]
@@ -2975,6 +3000,9 @@ crumbs st = case st.route of
   PageSlides path pagePath _ _ ->
     let page = spaceCrumbs path <> pageCrumbs path pagePath
      in page <> [("Slides", Nothing) | not (null page)]
+  SpeakerNotes path pagePath ->
+    let page = spaceCrumbs path <> pageCrumbs path pagePath
+     in page <> [("Speaker's notes", Nothing) | not (null page)]
   NewPage path parent -> spaceCrumbs path <> foldMap (pageCrumbs path) parent <> [("New page", Nothing)]
   NewSpace parent -> foldMap spaceCrumbs parent <> [("New space", Nothing)]
   Unknown -> [("Not found", Nothing)]
@@ -3144,6 +3172,7 @@ routeSpace = \case
   NewPage p _ -> inside p
   PageHistory p _ _ _ -> inside p
   PageSlides p _ _ _ -> inside p
+  SpeakerNotes p _ -> inside p
   PageAtVersion p _ _ -> inside p
   NewSpace p -> Just p
   Search _ p _ -> Just p
@@ -3153,6 +3182,7 @@ routeSpace = \case
   HomeSource -> outside
   HomeHistory _ _ -> outside
   HomeSlides _ _ -> outside
+  HomeSpeakerNotes -> outside
   Unknown -> outside
   Admin _ -> outside
   Invite _ -> outside

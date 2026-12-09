@@ -189,6 +189,7 @@ statusOf at c = case at of
   LivePreview s p -> ofSpace s `unlessRefused` ofPage s p
   PageHistory s p v _ -> ofSpace s `unlessRefused` ofPage s p `unlessRefused` ofVersion s p v
   PageSlides s p _ _ -> ofSpace s `unlessRefused` ofPage s p
+  SpeakerNotes s p -> ofSpace s `unlessRefused` ofPage s p
   NewPage s _ -> ofSpace s
   -- A permanent address is prerendered only for a page not found, or one
   -- the reader may not view ("Wiki.Server.App"), and says so.
@@ -203,6 +204,7 @@ statusOf at c = case at of
         HomeSource -> True
         HomeHistory {} -> True
         HomeSlides {} -> True
+        HomeSpeakerNotes -> True
         _ -> False
     unlessRefused a b = if a == status200 then b else a
     ofSpace s = refusal (Map.lookup s c.spaceAt)

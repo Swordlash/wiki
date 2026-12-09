@@ -53,10 +53,34 @@
 -- slides and steps replaces the address rather than adding to the session
 -- history: the browser's Back leaves the slides, as it leaves a page
 -- however far it was scrolled.
+--
+-- = The notes window
+--
+-- "Notes window" opens the speaker's notes in a small window of their own
+-- (WP5.150 of docs/PLAN.md, "Wiki.App.View.SpeakerNotes"), which the
+-- speaker can move to another screen. The view and that window speak on
+-- the browser's channel between the wiki's windows, named by the page
+-- ("Wiki.App.NotesChannel"), joined while the view is shown. After each
+-- move, and once the page is loaded, the view says where it is; it answers
+-- a window that asks; it moves when a window asks it to, by the rule its
+-- own keys follow ("Wiki.App.View.SpeakerNotes.Machine"'s 'goes'); and it
+-- says that it closed when it goes, or goes to another page. Only the
+-- slide's and the step's numbers pass, never the page's text: the window
+-- reads the page itself. The view is not a machine (decision 82 of
+-- docs/PLAN.md): the rules of what it posts and what it does with what it
+-- hears are pure, in "Wiki.App.View.SpeakerNotes.Machine", and run here in
+-- the step that decides them.
 module Wiki.App.View.Slides
   ( Input (..)
   , Slots
   , component
+
+    -- * What the notes window shares
+  , Loaded (..)
+  , fetch
+  , shapeOf
+  , Command (..)
+  , commandOf
 
     -- * Slides as cards
   , slideCard
@@ -98,11 +122,14 @@ import Wiki.App.Backend (MonadLoad (..), MonadWiki (..), UrlOwner, WikiError, no
 import Wiki.App.Backend.Notifications (MonadNotifications)
 import Wiki.App.Browser (ArticleLink, followArticleLink)
 import Wiki.App.Islands (MonadIslands)
+import Wiki.App.NotesChannel (Joined (..), NotesLink (..))
 import Wiki.App.Route (Route (..))
 import Wiki.App.View.Body qualified as Body
 import Wiki.App.View.Common
+import Wiki.App.View.SpeakerNotes.Machine (Asked (..), Go, Message (..), Shape, announce, decodeMessage, encodeMessage, goes, notesKey, presentationHears)
+import Wiki.App.View.SpeakerNotes.Machine qualified as Notes
 import Wiki.Core.Markdown (parseMarkdown)
-import Wiki.Core.Page (Page (attachments, body, kind, title), PageSummary)
+import Wiki.Core.Page (Page (attachments, body, id, kind, title), PageSummary)
 import Wiki.Core.PageKind (isPresentation)
 import Wiki.Core.Slides (Aspect (..), Deck (..), DeckOptions (..), Fit (..), RenderedSlide (..), Slide (..), SlideTitle (..), deckOf, fitName, showingStep, sizeClass, themeName)
 import Wiki.Core.Slug (Slug)
@@ -110,8 +137,10 @@ import Wiki.Core.Space (Space (id))
 import Wiki.Core.Version (Author)
 
 -- | The slides view's input: the page at a path in a space the shell has
--- loaded, with the space's pages (for the links between them), and the
--- requested slide and step of it, each counted from 1.
+-- loaded, with the space's pages (for the links between them), the
+-- requested slide and step of it, each counted from 1, how the view
+-- reaches the notes window ("Wiki.App.NotesChannel"), and the route the
+-- shell shows the view for.
 data Input = Input
   { context :: Context
   , space :: Space
@@ -119,6 +148,12 @@ data Input = Input
   , path :: [Slug]
   , slide :: Int
   , step :: Int
+  , link :: NotesLink
+  , route :: Route
+  -- ^ The route the shell shows the view for, as the router gave it. An
+  -- old address of the page (with the home page's slug first) gives a
+  -- route whose path is not 'path', which the shell has made the page's
+  -- path as it is now.
   }
 
 type Slots = Body.IslandSlots
@@ -161,6 +196,17 @@ data State = State
   -- and those not answered yet ("Wiki.App.View.Body"'s 'Body.Owners'),
   -- every one of them let go when the view goes to another page or
   -- closes.
+  , joined :: Maybe (Joined, H.SubscriptionId)
+  -- ^ The view's place on the channel to the notes window of its page,
+  -- and the subscription its messages come through: joined when the view
+  -- starts, and left when it closes or goes to another page.
+  , said :: Maybe (Int, Int)
+  -- ^ The slide and the step the view last said on the channel that it
+  -- shows: it says so again only when it moves.
+  , blocked :: Maybe Text
+  -- ^ The notes window's address, when the browser blocked the window
+  -- "Notes window" asked for: the view offers it as a link instead, until
+  -- a window opens.
   }
 
 -- | The command a key is for ('commandOf').
@@ -181,6 +227,8 @@ data Action
   | SetPrintSteps Bool
   | Print
   | Retry
+  | Heard Text
+  | OpenNotes
 
 component :: forall query m. (MonadLoad m, MonadNotifications m, MonadIslands m, MonadUUID m, MonadBrowserDOM m, MonadUnliftIO m) => H.Component query Input ViewOutput m
 component =
@@ -191,7 +239,7 @@ component =
         -- over a backend that can ('atOnce'); otherwise in 'Initialize'.
         initialState = \input -> do
           view <- H.newRefLabel "slides"
-          loaded <- fromMaybe Loading <$> atOnce (fetch noUrlOwner input)
+          loaded <- fromMaybe Loading <$> atOnce (fetch noUrlOwner input.space input.path)
           let (current, step) = within loaded (input.slide, input.step)
           pure
             State
@@ -207,6 +255,9 @@ component =
               , view
               , touch = Nothing
               , owners = Body.ownersOf noUrlOwner
+              , joined = Nothing
+              , said = Nothing
+              , blocked = Nothing
               }
       , render
       , eval =
@@ -304,12 +355,16 @@ component =
           <button type="button" class="slides-previous" disabled={{ (st.current, st.step) <= (1, 1) }} title="Back (←)" aria-label="Back" onClick={{ const (Key Previous) }}>‹</button>
           <span class="slides-position" role="status">{{ position st.current count }}</span>
           <button type="button" class="slides-next" disabled={{ st.current >= count && st.step >= stepsOf st.loaded st.current }} title="Next (→)" aria-label="Next" onClick={{ const (Key Next) }}>›</button>
-          <button type="button" class="slides-notes-toggle" aria-pressed={{ ariaBool st.notesOpen }} title="Speaker notes (n)" onClick={{ const (Key ToggleNotes) }}>Notes</button>
+          <button type="button" class="slides-notes-toggle" aria-pressed={{ ariaBool st.notesOpen }} title="Show the speaker's notes under the slide, in this window (n)" onClick={{ const (Key ToggleNotes) }}>Notes under the slide</button>
+          <button type="button" class="slides-notes-window" title="Open the speaker's notes in a window of their own, which you can move to another screen: it follows the slides, and its arrows move them" onClick={{ const OpenNotes }}>Notes window</button>
           <button type="button" class="slides-overview-toggle" aria-pressed={{ ariaBool st.overview }} title="All slides (o)" onClick={{ const (Key ToggleOverview) }}>Overview</button>
           <button type="button" class="slides-fullscreen" title="Full screen (f)" onClick={{ const (Key ToggleFullscreen) }}>Full screen</button>
           <button type="button" class="slides-print" title="Print, or save as PDF" onClick={{ const Print }}>Print</button>
           <label class="slides-print-notes"><input type="checkbox" checked={{ st.printNotes }} onChecked={{ SetPrintNotes }}> with notes</label>
           <label class="slides-print-steps"><input type="checkbox" checked={{ st.printSteps }} onChecked={{ SetPrintSteps }}> each step on its own page</label>
+          {% for address in maybeToList st.blocked %}
+            <p class="slides-notes-blocked" role="status">The browser blocked the notes window. <a href={{ address }} target="_blank" rel="noopener">Open the notes in a new tab</a></p>
+          {% end %}
         </nav>
       |]
 
@@ -337,13 +392,16 @@ component =
       Initialize -> do
         keys <- H.liftEffect slideKeys
         void $ H.subscribe (Key <$> keys)
+        joinNotes
         gets (\st -> st.loaded) >>= \case
           Loading -> load
           _ -> do
+            announceHere
             focusView
             H.raise Loaded
       Finalize -> do
         Body.releaseOwned ownersOf' setOwners
+        leaveNotes
         H.liftEffect (liftIO exitFullscreen)
       Retry -> do
         modify (\st -> st {loaded = Loading})
@@ -357,7 +415,11 @@ component =
           _
             | elsewhere -> do
                 Body.releaseOwned ownersOf' setOwners
-                modify (\s -> s {loaded = Loading, current = 1, step = 1, notesOpen = False, overview = False, asked = []})
+                -- The notes window of the page left says so; the next
+                -- page's channel is another.
+                leaveNotes
+                modify (\s -> s {loaded = Loading, current = 1, step = 1, notesOpen = False, overview = False, asked = [], said = Nothing, blocked = Nothing})
+                joinNotes
                 load
             | old.context.revision /= input.context.revision -> load
             -- Another slide or step in the address: the shell waits to
@@ -374,6 +436,7 @@ component =
                   then
                     modify (\s -> s {asked = reverse (drop 1 (dropWhile (/= wanted) (reverse s.asked)))})
                   else modify (\s -> let (current, step) = within s.loaded wanted in s {current, step, asked = []})
+                announceHere
                 H.raise Loaded
             | otherwise -> pass
       Followed f -> gets (\st -> st.input.context.router) >>= (`Router.follow` f)
@@ -385,8 +448,8 @@ component =
         case command of
           Next -> goTo (forward st)
           Previous -> goTo (backward st)
-          ToFirst -> goTo (1, 1)
-          ToLast -> let n = slideCount st.loaded in goTo (n, stepsOf st.loaded n)
+          ToFirst -> goTo (moving Notes.First st)
+          ToLast -> goTo (moving Notes.Last st)
           Choose
             | st.overview -> modify (\s -> s {overview = False})
             | otherwise -> goTo (forward st)
@@ -415,6 +478,32 @@ component =
       SetPrintNotes b -> modify (\st -> st {printNotes = b})
       SetPrintSteps b -> modify (\st -> st {printSteps = b})
       Print -> H.liftEffect (liftIO (HTMLWindow.window >>= \w -> w.print))
+      -- A message on the notes window's channel: a window that asks where
+      -- the view is hears it at once; a move it asks for is made as the
+      -- view's own key makes it. Anything else, from another presentation
+      -- of the page or not the wiki's, is not for this view.
+      Heard raw -> for_ (presentationHears =<< decodeMessage raw) $ \case
+        WhereAreYou -> do
+          now <- state $ \st -> case st.loaded of
+            Ready {} -> let at = (st.current, st.step) in (Just at, st {said = Just at})
+            _ -> (Nothing, st)
+          for_ now (postNotes . uncurry At)
+        -- A move asked while the address shows this presentation; one
+        -- asked after the reader left it (Back, a link), whose new view
+        -- has not come yet, is dropped: 'goTo' writes the address only
+        -- while it is still this presentation's.
+        Move go -> handleAction (Key (keyOf go))
+      -- The notes window of the page, opened from this click, or brought
+      -- forward if this tab opened it and it is still open: one window for
+      -- each page, kept under the key that names the page's channel. A
+      -- browser that blocks it opens none: the view
+      -- then offers the notes' address as a link, which opens a tab on a
+      -- click.
+      OpenNotes -> do
+        input <- gets (\st -> st.input)
+        let address = Router.href input.context.router (documentRoute input.context input.space.id (SpeakerNotes (spacePathOf input.context.spaces input.space.id) input.path))
+        opened <- H.liftEffect (liftIO (input.link.openWindow address (notesKeyOf input)))
+        modify (\st -> st {blocked = if opened then Nothing else Just address})
 
     -- Show a slide at a step, and put them in the address, replacing the
     -- ones there. The address is written on the loop, without a wait, in
@@ -422,15 +511,69 @@ component =
     -- on a thread of its own, it came after whatever ran meanwhile: a
     -- reader who had left the slides (Back, a link) was taken back to
     -- them, as the router takes a write to the address for a route to go
-    -- to.
+    -- to. For the same reason the address is written only if it still
+    -- shows this presentation, read in the same step: a move the notes
+    -- window asked for can arrive after the reader left the slides and
+    -- before this view is told. Then the view does not move. The address
+    -- shows this presentation when its route is the one the shell showed
+    -- the view for, at any slide (an old address's included), or the one
+    -- the view writes, before the shell has passed that one on.
     goTo :: (Int, Int) -> H.HalogenM State Action Slots ViewOutput m ()
     goTo wanted = do
       st <- get
       let (n, k) = within st.loaded wanted
+          input = st.input
+          router = input.context.router
+          target = documentRoute input.context input.space.id (PageSlides (spacePathOf input.context.spaces input.space.id) input.path n k)
       when ((n, k) /= (st.current, st.step)) $ do
         put st {current = n, step = k, asked = take 20 ((n, k) : st.asked)}
-        let input = st.input
-        H.liftEffect (Router.redirect input.context.router (documentRoute input.context input.space.id (PageSlides (spacePathOf input.context.spaces input.space.id) input.path n k)))
+        wrote <- H.liftEffect $ do
+          now <- Router.current router
+          let here = sameDeck now input.route || sameDeck now target
+          when here (Router.redirect router target)
+          pure here
+        if wrote then announceHere else put st
+
+    -- Join the channel to the notes window of the page shown, with the
+    -- farewell the browser posts if the tab closes before the view does.
+    -- On the loop, without a wait, so that the view cannot close between
+    -- joining and keeping its place, which 'leaveNotes' then leaves.
+    joinNotes :: H.HalogenM State Action Slots ViewOutput m ()
+    joinNotes = do
+      input <- gets (\st -> st.input)
+      channel <- H.liftEffect (liftIO HS.create)
+      subscription <- H.subscribe (Heard <$> channel.emitter)
+      joined <- H.liftEffect (liftIO (input.link.join (notesKeyOf input) (encodeMessage Closed) (HS.notify channel.listener)))
+      modify (\st -> st {joined = Just (joined, subscription)})
+
+    -- Say on the channel that the view has closed, and leave it.
+    leaveNotes :: H.HalogenM State Action Slots ViewOutput m ()
+    leaveNotes =
+      gets (\st -> st.joined)
+        >>= traverse_
+          ( \(joined, subscription) -> do
+              modify (\st -> st {joined = Nothing})
+              H.unsubscribe subscription
+              H.liftEffect (liftIO (joined.post (encodeMessage Closed) >> joined.leave))
+          )
+
+    -- Say on the channel where the view is, if the deck is loaded and the
+    -- view has not said it already: decided and posted in one step. A page
+    -- read again that failed, or is no longer a presentation, shows no
+    -- slide: the view says that the presentation closed, if it had said
+    -- where it was, and says it again once it shows a deck.
+    announceHere :: H.HalogenM State Action Slots ViewOutput m ()
+    announceHere = do
+      message <- state $ \st -> case st.loaded of
+        Ready {} | Just m <- announce st.said (st.current, st.step) -> (Just m, st {said = Just (st.current, st.step)})
+        Ready {} -> (Nothing, st)
+        Loading -> (Nothing, st)
+        _ | isJust st.said -> (Just Closed, st {said = Nothing})
+        _ -> (Nothing, st)
+      traverse_ postNotes message
+
+    postNotes :: Message -> H.HalogenM State Action Slots ViewOutput m ()
+    postNotes message = gets (\st -> st.joined) >>= traverse_ (\(joined, _) -> H.liftEffect (liftIO (joined.post (encodeMessage message))))
 
     -- Focus into the view, where Tab then finds its controls.
     ownersOf' :: State -> Body.Owners
@@ -446,7 +589,9 @@ component =
     load = do
       input <- gets (\st -> st.input)
       owner <- Body.beginOwned ownersOf' setOwners
-      loaded <- fetch owner input
+      -- A backend that cannot be reached, at any of the read's asks, gives
+      -- 'Failed', which offers to try again.
+      loaded <- either Failed identity <$> H.async (attempt (fetch owner input.space input.path))
       -- Only if the requested page is still the one to show: another
       -- navigation may have overtaken this load, whose addresses are then
       -- let go.
@@ -458,6 +603,7 @@ component =
           modify $ \st ->
             let (current, step) = within loaded (if null st.asked then (now.slide, now.step) else (st.current, st.step))
              in st {loaded, current, step}
+          announceHere
           focusView
           H.raise Loaded
 
@@ -533,19 +679,24 @@ exitFullscreen = do
   w <- HTMLWindow.window
   whenM (isJust <$> w.document.fullscreenElement) (void (try @JSError (void w.document.exitFullscreen)))
 
--- | Fetch the page the input names, with the URL of each of its
+-- | Fetch the page at a path in a space, with the URL of each of its
 -- attachments, and as slides; or the reason it cannot be shown. Markdown
 -- that cannot be parsed (which CommonMark makes rare) becomes one slide
--- that says so.
-fetch :: (MonadWiki n, MonadNotifications n) => UrlOwner -> Input -> n Loaded
-fetch owner input =
-  getPage input.space.id input.path >>= \case
+-- that says so. The slides view and the notes window
+-- ("Wiki.App.View.SpeakerNotes") both read the page with it, with the
+-- reader's rights and, in an encrypted space, the reader's key. The people
+-- the page mentions are looked up as the page read says
+-- ('Body.askPeopleOfRead'), not as the space given says: the space may
+-- have been encrypted since.
+fetch :: (MonadWiki n, MonadNotifications n) => UrlOwner -> Space -> [Slug] -> n Loaded
+fetch owner space path =
+  getPage space.id path >>= \case
     Left e -> pure (Failed e)
     Right page
       | not (isPresentation page.kind) -> pure (NotPresentation page)
     Right page -> do
       addresses <- Body.attachmentAddresses owner page.attachments
-      people <- Body.askPeople input.space (Body.unasked Body.noPeople [page.body])
+      people <- Body.askPeopleOfRead page.id space (Body.unasked Body.noPeople [page.body])
       pure (Ready page addresses (either unreadable deckOf (parseMarkdown page.body)) people)
   where
     unreadable _ = deckOf []
@@ -617,37 +768,56 @@ deckClasses deck =
 position :: Int -> Int -> Text
 position n count = show n <> " / " <> show count
 
-slideCount :: Loaded -> Int
-slideCount = \case
-  Ready _ _ deck _ -> length deck.slides
-  _ -> 1
+-- | The deck as stepping sees it ("Wiki.App.View.SpeakerNotes.Machine"'s
+-- 'Shape'): how many steps each slide has; none before the deck is
+-- loaded, which steps as one slide of one step.
+shapeOf :: Loaded -> Shape
+shapeOf = \case
+  Ready _ _ deck _ -> map (\s -> s.steps) deck.slides
+  _ -> []
 
 -- | How many steps a slide has, by its number.
 stepsOf :: Loaded -> Int -> Int
-stepsOf loaded n = case loaded of
-  Ready _ _ deck _ | Just s <- atMay deck.slides (n - 1) -> s.steps
-  _ -> 1
+stepsOf = Notes.stepsAt . shapeOf
 
 -- | A slide and a step brought within the deck's range and the slide's.
 within :: Loaded -> (Int, Int) -> (Int, Int)
-within loaded (n, k) = (n', max 1 (min (stepsOf loaded n') k))
-  where
-    n' = max 1 (min (slideCount loaded) n)
+within = Notes.within . shapeOf
+
+-- | Where a move goes from the slide and the step shown, by the rule the
+-- keys and the notes window share ('goes').
+moving :: Go -> State -> (Int, Int)
+moving go st = goes go (shapeOf st.loaded) (st.current, st.step)
 
 -- | Where the next key goes: the next step, or else the next slide's first.
 forward :: State -> (Int, Int)
-forward st
-  | st.step < stepsOf st.loaded st.current = (st.current, st.step + 1)
-  | st.current < slideCount st.loaded = (st.current + 1, 1)
-  | otherwise = (st.current, st.step)
+forward = moving Notes.Next
 
 -- | Where the previous key goes: the step before, or else the slide
 -- before, whole.
 backward :: State -> (Int, Int)
-backward st
-  | st.step > 1 = (st.current, st.step - 1)
-  | st.current > 1 = (st.current - 1, stepsOf st.loaded (st.current - 1))
-  | otherwise = (st.current, st.step)
+backward = moving Notes.Previous
+
+-- | The key of the presentation that makes a move a notes window asks for.
+keyOf :: Go -> Command
+keyOf = \case
+  Notes.Next -> Next
+  Notes.Previous -> Previous
+  Notes.First -> ToFirst
+  Notes.Last -> ToLast
+
+-- | Whether two routes show the same presentation, at any slide and step.
+sameDeck :: Route -> Route -> Bool
+sameDeck = curry $ \case
+  (PageSlides s p _ _, PageSlides s' p' _ _) -> s == s' && p == p'
+  (HomeSlides _ _, HomeSlides _ _) -> True
+  _ -> False
+
+-- | The name of the channel to the notes window of the page shown, which
+-- is also the key the tab keeps that window under ('notesKey'): under the wiki's own address,
+-- its front page's.
+notesKeyOf :: Input -> Text
+notesKeyOf input = notesKey (Router.href input.context.router Home) input.space.id input.path
 
 -- | The view's classes besides its own: the deck's theme and shape, and
 -- which panels are open.

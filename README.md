@@ -406,7 +406,7 @@ whole:
 A presentation is a kind of page: **New page** offers it beside a document. Press **Present** above the page: this one is a presentation, and its slides tell you how it is written.
 
 [[!notes]]
-These are the speaker's notes: on the page they are a box like this one; on the slides they are hidden until you press **n**.
+These are the speaker's notes: on the page they are a box like this one; on the slides they are hidden until you press **n**, and **Notes window** opens them in a window of their own.
 [[/notes]]
 
 ## Slides

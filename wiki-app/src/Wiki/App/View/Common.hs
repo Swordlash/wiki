@@ -297,6 +297,7 @@ documentRoute _ _ r = case r of
   PageSource {} -> HomeSource
   PageHistory _ _ v a -> HomeHistory v a
   PageSlides _ _ n k -> HomeSlides n k
+  SpeakerNotes _ _ -> HomeSpeakerNotes
   _ -> r
 
 -- | Whether the reader gets notifications (WP4.13 of docs/PLAN.md): only a

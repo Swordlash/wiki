@@ -632,7 +632,7 @@ spec m = readsOnce Quiet $ do
         -- Each view, and what shows it is open: on the encrypted page, its
         -- attachment decrypted, so that it holds an owner with addresses.
         plain = [(R.Page [docs "docs"] [docs "tour"], ".page-view .page-body"), (R.EditPage [docs "docs"] [docs "tour"], ".editor"), (R.PageSlides [docs "docs"] [docs "tour"] 1 1, ".slides-not-presentation"), (R.LivePreview [docs "docs"] [docs "tour"], ".live-preview-body")]
-        sealed = [(R.Page [secretSlug] [made.slug], ".page-view img[src^='blob:']"), (R.EditPage [secretSlug] [made.slug], ".editor-attachments a[href^='blob:']"), (R.PageSlides [secretSlug] [made.slug] 1 1, ".slides-view img[src^='blob:']"), (R.LivePreview [secretSlug] [made.slug], ".live-preview-body img[src^='blob:']")]
+        sealed = [(R.Page [secretSlug] [made.slug], ".page-view img[src^='blob:']"), (R.EditPage [secretSlug] [made.slug], ".editor-attachments a[href^='blob:']"), (R.PageSlides [secretSlug] [made.slug] 1 1, ".slides-view img[src^='blob:']"), (R.LivePreview [secretSlug] [made.slug], ".live-preview-body img[src^='blob:']"), (R.SpeakerNotes [secretSlug] [made.slug], ".speaker-notes-page")]
     before <- held
     -- Unmounting runs a view's finalizer on the component tree's loop, after
     -- the unmount returns: 'settle' lets the loop run what is queued, the
@@ -701,6 +701,7 @@ spec m = readsOnce Quiet $ do
           , R.EditPage [secretSlug] [made.slug]
           , R.PageSlides [secretSlug] [made.slug] 1 1
           , R.LivePreview [secretSlug] [made.slug]
+          , R.SpeakerNotes [secretSlug] [made.slug]
           ]
     -- Each view, and how many owners it left behind: none.
     left <- for routes $ \route -> do

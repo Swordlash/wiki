@@ -10,6 +10,7 @@
 -- > /source/                       HomeSource
 -- > /history/                      HomeHistory Nothing AgainstPrevious
 -- > /slides/                       HomeSlides 1 1
+-- > /slides/?notes                 HomeSpeakerNotes
 -- > /s/team/projects/              Space [team, projects]
 -- > /s/blog/?page=2                Posts [blog] 2
 -- > /s/team/projects/pages/        SpacePages [team, projects]
@@ -22,6 +23,8 @@
 -- > /s/docs/p/presentations/slides/ PageSlides [docs] [presentations] 1 1
 -- > /s/docs/p/presentations/slides/?slide=3&step=2
 -- >                                PageSlides [docs] [presentations] 3 2
+-- > /s/docs/p/presentations/slides/?notes
+-- >                                SpeakerNotes [docs] [presentations]
 -- > /s/docs/edit/                  EditPage [docs] []
 -- > /s/docs/source/                PageSource [docs] []
 -- > /s/docs/history/               PageHistory [docs] [] Nothing AgainstPrevious
@@ -145,6 +148,7 @@ data Route
   | HomeSource
   | HomeHistory (Maybe UTCTime) Against
   | HomeSlides Int Int
+  | HomeSpeakerNotes
   | -- | A space, by its path from the top level. Entering it shows its home
     -- page ('Wiki.Core.Space.homePage'), whose address it is, or, for a
     -- space without one, its list of pages ('SpacePages').
@@ -204,6 +208,12 @@ data Route
     -- parameters (@slide@ and @step@, each left out at 1), so that a
     -- reload, or a link, comes back to them.
     PageSlides [Slug] [Slug] Int Int
+  | -- | The speaker's notes of a page presented as slides, in a window of
+    -- their own, which follows the presentation (WP5.150 of
+    -- docs/PLAN.md, "Wiki.App.View.SpeakerNotes"): its space's path, and
+    -- its own path there. The address is the slides' with the parameter
+    -- @notes@, so that no slug becomes a word of the routes.
+    SpeakerNotes [Slug] [Slug]
   | -- | An invitation's page, by the secret its link carries: the form that
     -- creates the invited account (WP3.5 of docs/PLAN.md). Its 'Show' hides
     -- the secret, so that a log line that names a route does not reveal it.
@@ -404,6 +414,9 @@ route =
       , alternative (\case EditHome -> Just (); _ -> Nothing) (const EditHome) (prefix "edit" (directory noArgs))
       , alternative (\case HomeSource -> Just (); _ -> Nothing) (const HomeSource) (prefix "source" (directory noArgs))
       , alternative (\case HomeHistory v a -> Just (v, a); _ -> Nothing) (uncurry HomeHistory) (prefix "history" (directory historyParams))
+      , -- Before 'HomeSlides', which parses the same path and ignores the
+        -- parameter.
+        alternative (\case HomeSpeakerNotes -> Just (); _ -> Nothing) (const HomeSpeakerNotes) (prefix "slides" (directory notesParam))
       , alternative (\case HomeSlides n k -> Just (n, k); _ -> Nothing) (uncurry HomeSlides) (prefix "slides" (directory slideParams))
       , -- Before 'Space' and 'Page', which parse the same path and ignore
         -- the query: this one parses it only with its parameter.
@@ -462,6 +475,12 @@ route =
               "s"
               (directory ((,) <$> Duplex.lmap fst (spaceAndPage (Just "history")) <*> Duplex.lmap snd historyParams))
           )
+      , -- Before 'PageSlides', which parses the same path and ignores the
+        -- parameter.
+        alternative
+          (\case SpeakerNotes s p -> Just (s, p); _ -> Nothing)
+          (uncurry SpeakerNotes)
+          (prefix "s" (directory (const <$> spaceAndPage (Just "slides") <*> Duplex.lmap (const ()) notesParam)))
       , alternative
           (\case PageSlides s p n k -> Just ((s, p), (n, k)); _ -> Nothing)
           (\((s, p), (n, k)) -> PageSlides s p n k)
@@ -544,6 +563,10 @@ route =
     -- back into range.
     slideParams :: RouteDuplex' (Int, Int)
     slideParams = (,) <$> Duplex.lmap fst (counted "slide") <*> Duplex.lmap snd (counted "step")
+    -- The parameter @notes@, with no value: the speaker's notes of the
+    -- slides at the same path. Parsed only where it is there.
+    notesParam :: RouteDuplex' ()
+    notesParam = let RouteDuplex enc dec = param "notes" in RouteDuplex (\() -> enc "") (void dec)
     -- A page of posts, counted from 1, always written; a value that is not
     -- a number parses as the first.
     pageParam :: RouteDuplex' Int

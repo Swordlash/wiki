@@ -273,6 +273,7 @@ servedPages = describe "Wiki.App.Static, the pages a server renders, adopted" $
            , PageSlides (path "docs") (path "markdown-guide/presentations") 7 2
            , PageSlides (path "docs") (path "markdown-guide/presentations") 8 2
            , PageSlides (path "blog") (path "hello-world") 1 1
+           , SpeakerNotes (path "docs") (path "markdown-guide/presentations")
            , Search (Just "haskell") Nothing True
            , Search (Just "tour") (Just (path "docs")) False
            , Posts (path "blog") 2

@@ -3252,6 +3252,116 @@ span.start-brief-box[aria-disabled="true"] {
   margin: 2rem auto;
 }
 
+/* The link "Present" offers when the browser blocked the notes window: a
+   line of its own under the controls. */
+.slides-notes-blocked {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* The speaker's notes in a window of their own (Wiki.App.View.SpeakerNotes):
+   a small window, covered by the notes as the slides cover theirs, the
+   notes large enough to read from a step away, and the buttons at the
+   bottom, where the thumb finds them. */
+.speaker-notes {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0 1.25rem;
+  overflow-y: auto;
+  color: var(--text);
+  background: var(--background);
+  outline: none;
+}
+
+body:has(.speaker-notes) {
+  overflow: hidden;
+}
+
+/* The window's top padding is its first element's, so that scrolling
+   that element into view (a new slide's notes) is scrolling to the top. */
+.speaker-notes-page {
+  margin: 0;
+  padding-top: 1rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.speaker-notes-status {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.speaker-notes-slide {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+  align-items: baseline;
+  margin: 0;
+  font-size: 1.4rem;
+}
+
+/* The slide's title is its own heading (h1 or h2), as on the slide, sized
+   as the window's line. */
+.speaker-notes-title > :is(h1, h2) {
+  margin: 0;
+  font-size: inherit;
+}
+
+.speaker-notes-number {
+  color: var(--muted);
+  font-size: 1rem;
+  font-weight: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.speaker-notes-text {
+  flex: 1;
+  font-size: 1.25rem;
+}
+
+/* A definition copied into the notes (withNotesFootnotes) links back to
+   a reference that may be on the slide's body, which this window does not
+   show: no link back here. */
+.speaker-notes .footnote-back {
+  display: none;
+}
+
+.speaker-notes-empty {
+  flex: 1;
+  margin: 0;
+  color: var(--muted);
+  font-size: 1.25rem;
+}
+
+.speaker-notes-controls {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin: auto -1.25rem 0;
+  padding: 0.5rem 1.25rem;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.speaker-notes-step {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.speaker-notes-controls [aria-disabled="true"] {
+  opacity: 0.5;
+}
+
 /* A page presented as slides (Wiki.App.View.Slides) covers the whole window,
    over the frame, which stays where it was beneath. Each theme sets the
    slide's own colours; the dark frame around a slide, the notes and the

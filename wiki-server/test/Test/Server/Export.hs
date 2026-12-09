@@ -701,6 +701,15 @@ underlines = describe "a line of - or = under a paragraph's line" $ do
       bs <- blocksOf output place "## First\n-\n## Second\n"
       query (\case P.Header l _ xs -> [(l, xs)]; _ -> []) bs `shouldBe` [(2, [P.Str "First"]), (2, [P.Str "Second"])]
 
+  it "keeps a rule under an empty quotation apart from it, so no slide is added, in Beamer" $ do
+    bs <- blocksOf ToBeamer place "## A\n>\n---\n## B\n"
+    query (\case P.Header l _ xs -> [(l, xs)]; _ -> []) bs `shouldBe` [(2, [P.Str "A"]), (2, [P.Str "B"])]
+
+  it "keeps a footnote's definition under an empty item out of the item, and the list under it out of the footnote" $ do
+    bs <- blocksOf ToOther place "1.\n[^n]: Note.\n- Visible item\n\nText[^n]\n"
+    [items | P.BulletList items <- bs] `shouldBe` [[[P.Plain [P.Str "Visible", P.Space, P.Str "item"]]]]
+    query (\case P.Note n -> [n]; _ -> []) bs `shouldBe` [[P.Para [P.Str "Note."]]]
+
   it "writes a tab after a quotation's > before a rule as the spaces the wiki reads" $
     blocksOf ToOther place "> Text\n>\t***\n" `shouldReturn` [P.BlockQuote [P.Para [P.Str "Text"], P.HorizontalRule]]
 

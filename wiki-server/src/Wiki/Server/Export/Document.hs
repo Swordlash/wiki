@@ -679,16 +679,16 @@ withBoxes source markers edits apart bars pauses = case family of
         -- The line rewritten, for a line that asks for an empty line
         -- before it ('BlankBefore'): the empty line, of the quotation marks
         -- of the line's prefix, goes before the line's own text where
-        -- neither that text nor the line written above it is empty. The
-        -- prefix runs to the column, or is the whole line where the line
-        -- is shorter. Its tabs are written as spaces, as on every line
-        -- rewritten.
+        -- that text is not empty and the line written above it is not an
+        -- empty line of the same quotations. The prefix runs to the
+        -- column, or is the whole line where the line is shorter. Its tabs
+        -- are written as spaces, as on every line rewritten.
         rewriteApart above n written =
           let ls = rewrite n written
            in case (unsnoc ls, Map.lookup n apart) of
                 (Just (earlier, own), Just column) ->
                   let i = fromMaybe (T.length written) (indexAt written column)
-                      gap = [quoteOnly (T.take i written) | not (blank own), maybe False (not . blank) (lastMay earlier <|> above)]
+                      gap = [quoteOnly (T.take i written) | not (blank own), maybe False (not . emptyIn (T.take i written)) (lastMay earlier <|> above)]
                    in earlier <> gap <> [tabsAsSpaces (T.take i own) <> T.drop i own]
                 _ -> ls
         rewritten = snd (mapAccumL (\above (n, written) -> let ls = rewriteApart above n written in (lastMay ls <|> above, ls)) Nothing (zip [1 ..] lines'))
@@ -736,6 +736,12 @@ withBoxes source markers edits apart bars pauses = case family of
     -- Whether a line is empty but for quotation marks and spaces: an
     -- empty line of the blocks it is in.
     blank = T.all (\c -> c == '>' || isSpace c)
+    -- Whether a line is an empty line of the quotations a prefix opens:
+    -- empty, with as many quotation marks as the prefix. A line of more
+    -- quotations (@>@ above a rule at the top level) is text to pandoc,
+    -- which an underline below it would make a heading; a line of fewer
+    -- is not in the prefix's quotation.
+    emptyIn prefix line = blank line && T.count ">" line == T.count ">" prefix
     -- A line's start with each tab made the spaces up to the next column
     -- that is a multiple of four, plus one, as CommonMark counts it.
     -- Pandoc reads a tab after a quotation's @>@ as the start of indented

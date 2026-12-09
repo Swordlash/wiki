@@ -143,6 +143,9 @@ spec = describe "Markdown.Ast" $ do
       -- The gap's column is that of the outermost block starting on the
       -- line, not the list's above it.
       roles "> > > -\n- x > y\n" `shouldBe` [(2, 1, BlankBefore)]
+      -- A footnote's definition under an empty item gets no gap: its
+      -- first block starts after the label.
+      roles "1.\n[^n]: Note.\n- Visible item\n\nText[^n]\n" `shouldBe` []
       -- A paragraph cut around display math is a paragraph still, and a
       -- line after a quotation's > and a tab is found after the tab.
       roles "$$x$$\n===\n" `shouldBe` [(2, 1, UnderlineText)]

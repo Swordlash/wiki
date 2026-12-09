@@ -304,8 +304,12 @@ bodyText source =
 -- for the elements it reads as text (WP5.89 of docs/PLAN.md). Version 1,
 -- the text before, was never stamped in a database: a database with no
 -- stamp is made again too.
+--
+-- 3: a line of @=@ or @-@ under a paragraph no longer makes it a heading
+-- (WP5.148): the paragraph's text keeps a line of @=@ as its own text,
+-- and a line of @-@ is a rule or an empty list after it.
 searchVersion :: Int
-searchVersion = 2
+searchVersion = 3
 
 -- | A text as it is compared: each character as 'foldLetter' folds it,
 -- ignoring case and diacritics.

@@ -917,7 +917,10 @@ rawUntil = \case
 -- (text, a quotation, a rule, a heading) as the item's. So the line after
 -- a list whose last item is empty is 'BlankBefore' too, where a block
 -- starts on it, at the column of the outermost block that does. An empty line after a list's last item changes nothing else of
--- how pandoc reads the list.
+-- how pandoc reads the list. A line that starts with a footnote's
+-- definition gets no empty line before it: pandoc reads the definition
+-- after an empty item as the wiki does, and an empty line before it
+-- makes pandoc take the blocks under it into the footnote.
 --
 -- One walk of the shapes, and each line looked at once.
 underlinesIn :: Text -> [Shape] -> [MarkerLine]
@@ -948,7 +951,16 @@ underlinesIn source shapes = concatMap (go 0) shapes
               [m | Just (l, c0) <- [start], Just (_, "-") <- [contentAt c0 (lineText l)], m <- apart]
                 <> [MarkerLine next c BlankBefore | Just i <- [lastMay s.inner], null i.inner, let next = snd (shapeLines i) + 1, Just c <- [IntMap.lookup next starts]]
             _ -> []
-       in here <> concatMap (go (fst (shapeLines s))) s.inner
+       in filter apartFromMarks here <> concatMap (go (fst (shapeLines s))) s.inner
+    -- Whether a line that asks for an empty line before it has nothing
+    -- before its column but quotation marks and spaces. A footnote's
+    -- definition (@[^n]: ---@) has no shape, so its first block starts
+    -- after the label: pandoc reads the definition right where nothing
+    -- comes between it and the line above, and with an empty line before
+    -- it takes the blocks under it into the footnote.
+    apartFromMarks = \case
+      MarkerLine l c BlankBefore | Just rest <- fromColumn c (lineText l) -> T.all (\ch -> ch == '>' || isSpace ch) (T.dropEnd (T.length rest) (lineText l))
+      _ -> True
     -- Each line of some parts, with the column its part starts it at.
     partLines parts = concat [(l, c) : [(l', 1) | l' <- [l + 1 .. if c' == 1 then l2 - 1 else l2]] | ((l, c), (l2, c')) <- parts]
     -- Where the text from a column starts after spaces, and the text

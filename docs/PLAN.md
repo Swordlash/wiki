@@ -3392,6 +3392,21 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   kept copy (a read made to confirm a write, a read of a version a
   list named), and whether the backend says so in the request or
   reads the header.
+- **WP5.151 People looked up under a space record older than the
+  page read (found by #437's review, 2026-12-09; on `main` before
+  it).** A view that reads a page and then looks up the people it
+  mentions chooses the lookup (the server's, or the space's readers
+  for an encrypted space) from the `Space` record it was given at
+  mount. If the space became encrypted in between, the HTTP read
+  refreshes the state and returns the decrypted page, and the logins
+  it mentions go to the server. #437 closes it for "Present" and the
+  notes window (`Body.askPeopleOfRead`, which asks the server only if
+  `plainNow` says the page is plain at that moment). The deck viewer
+  (`DeckViewer.hs`) and the preview (`Preview.hs`) still call
+  `Body.askPeople` with the space given; the page view's first lookup
+  too. The package: every lookup that follows a read goes through
+  `askPeopleOfRead`, or `askPeople` itself takes the page read, with
+  a test per view that fails before.
 - **WP5.150 The speaker's notes in a window of their own (the owner,
   2026-12-08: "odpala się osobne małe okienko które mogę przesunąć na
   inny ekran i z niego czytać"; and of the "Notes" box in "Present":

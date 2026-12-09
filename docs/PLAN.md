@@ -3445,48 +3445,6 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   heading lose that heading; the changelog says how to write it
   (`## Title`). Not in this package: a mark in the editor for an
   underline that used to make a heading, unless it is free.
-- **WP5.147, third step: a deck's sizes of text in points (the second,
-  a size for one slide or a box on it, is merged; the
-  owner, 2026-12-02: "dobrze by było granularne").** The first step is
-  merged (#422): `[[!style]]{size=small|normal|large}` for the whole
-  deck, a factor on the slide's base size (9/11, 1, 12/11) that a value
-  on one slide can override, Beamer's 9pt and 12pt in the PDF. **Second
-  step merged, #434 (2026-12-08; three rounds, the last with three
-  findings left):** `size=` with the deck's three names in the braces
-  of a slide's heading, `## Plan {size=small}` (a `#` title slide's and
-  a setext heading's too), is that slide's size in place of the deck's;
-  in a box's marker's braces (`[[!div]]{size=small}`,
-  `[[!incremental]]{size=small}`) it is the box's content's. A name is
-  the same size wherever it is written and the innermost wins. Written
-  exactly, lower case; read only in the heading's or the marker's own
-  braces (a line of attributes alone passes no `size` on), and not
-  inside the speaker's notes or a footnote. `Wiki.Core.Slides` decides
-  every size (`openerSizes`, `readsSizes`), and the view, the yellow
-  marks and the Beamer export take it from there. In Beamer a sized
-  frame's body and a sized box are set with `\fontsize` in a group.
-  **Left:** Beamer pairs the wiki's headings with pandoc's by order
-  and only when both readers find the same number, so a heading one
-  reader sees and the other does not (two leading spaces; `## X`
-  between blank lines in a `<div>`) leaves that deck's slides without
-  their own sizes in the PDF, and two that cancel can give a slide
-  another's size (pandoc's Markdown reader, which the export uses,
-  gives no source positions); braces before closing hashes
-  (`## Plan {size=small} ##`) stay in pandoc's title, for any key; an
-  unknown size on a box in a footnote's definition after a paragraph
-  is marked though not read; in the PDF a frame's title, nested lists'
-  items and footnotes keep the deck's size; the other document exports
-  of a sized heading or box were not looked at.
-  **Third step, sizes in points (the owner, 2026-12-08: "normal już
-  był dość spory jak na prezentacje"; three names give nothing below
-  `small`):** `size=` also takes Beamer's class sizes written in
-  points, `8pt`, `9pt`, `10pt`, `11pt`, `12pt` and `14pt`, wherever it
-  takes a name (the deck's `[[!style]]`, a slide's heading, a
-  `[[!div]]`). `small`, `normal` and `large` stay and mean `9pt`,
-  `11pt` and `12pt`. On a slide a size in points is that many
-  elevenths of the normal size; in the Beamer PDF it is the class's
-  option for the deck and that class's `\normalsize` for a slide or a
-  box. Written exactly, lower case, no space. Not in this step: other
-  numbers, other units, a default size for new decks.
 - **WP5.140 What a load may show while a sign-out is out (found by
   #407, 2026-12-01; on `main` before it).** `sealScreen` drops the
   reads out at that moment only. A `reload` asked while the
@@ -6014,6 +5972,39 @@ needs. Each was true when its package merged; check before relying on one.
   against a really old SQLite. cabal's "legacy fallback" lines come from
   six packages (appar, byteorder, erf, xml; entropy, xml-conduit) and
   mean only that each is built whole.
+- **A presentation's sizes of text (WP5.147; #422, #434, #435).**
+  `size=` takes `small`, `normal`, `large` (9pt, 11pt, 12pt) or
+  Beamer's class sizes in points (`8pt`, `9pt`, `10pt`, `11pt`, `12pt`,
+  `14pt`), in the deck's `[[!style]]`, in the braces of a slide's
+  heading and in a box's marker's braces; the innermost wins.
+  `Wiki.Core.Slides` decides every size, and the view, the yellow marks
+  and the Beamer export take it from there. On a slide a size is that
+  many elevenths of the normal size; in the PDF it is the class's
+  option for the deck and `\fontsize` in a group for a slide or a box.
+  `extsizes` (8pt, 9pt, 14pt) is in `toolchain/texlive-packages.txt`,
+  and the deploy completes a managed TeX Live it reuses with the list's
+  packages (`Maker.Deploy.Tex`), under a deadline, any failure caught in
+  one place.
+  Left by #434: Beamer pairs the wiki's headings with pandoc's by
+  order and only when both readers find the same number, so a heading
+  one reader sees and the other does not (two leading spaces; `## X`
+  between blank lines in a `<div>`) leaves that deck's slides without
+  their own sizes in the PDF, and two that cancel can give a slide
+  another's size (pandoc's Markdown reader, which the export uses,
+  gives no source positions); braces before closing hashes (`## Plan
+  {size=small} ##`) stay in pandoc's title, for any key; an unknown
+  size on a box in a footnote's definition after a paragraph is marked
+  though not read; in the PDF a frame's title, nested lists' items and
+  footnotes keep the deck's size; the other document exports of a
+  sized heading or box were not looked at.
+  Left by #435 (six rounds, the last four in the deploy's step): a
+  `tlmgr` that fails after recording a package and before `mktexlsr`
+  leaves it listed and its files not found, and the deploy reports it
+  installed (`mktexlsr` by hand repairs it); Ctrl-C during the update
+  ends the deploy and not `tlmgr`; a TeX Live of an older year cannot
+  install from the current repository, and the deploy says so and goes
+  on; a fresh installation runs under no deadline. Not built: other
+  numbers, other units, a default size for new decks.
 
 ## Assumptions
 

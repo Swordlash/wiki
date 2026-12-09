@@ -37,7 +37,7 @@ import Wiki.App.NotesChannel (NotesLink (..))
 import Wiki.App.NotesChannel qualified as Channel
 import Wiki.App.Route (Route (..), route)
 import Wiki.App.Route qualified as R
-import Wiki.App.View.Common (Context, ViewOutput)
+import Wiki.App.View.Common (Context (..), ViewOutput)
 import Wiki.App.View.Slides qualified as Slides
 import Wiki.App.View.SpeakerNotes qualified as SpeakerNotes
 import Wiki.App.View.SpeakerNotes.Machine
@@ -255,6 +255,27 @@ rules = describe "Wiki.App.View.SpeakerNotes.Machine" $ do
         map (mapMaybe numbers . (\sl -> sl.body)) deck'.slides `shouldBe` [[]]
         map (mapMaybe numbers . (\sl -> sl.notes)) (withNotesFootnotes deck').slides `shouldBe` [[[1]]]
 
+  it "copies into a slide's notes the definitions of the footnotes its title refers to" $ do
+    let text =
+          T.unlines
+            [ "## One[^a]"
+            , ""
+            , "Body."
+            , ""
+            , "## Two"
+            , ""
+            , "Body."
+            , ""
+            , "[^a]: In the title."
+            ]
+        numbers = \case
+          Footnotes fs -> Just [k | Footnote k _ _ <- fs]
+          _ -> Nothing
+    case parseMarkdown text of
+      Left e -> expectationFailure ("not parsed: " <> show e)
+      Right blocks ->
+        map (mapMaybe numbers . (\sl -> sl.notes)) (withNotesFootnotes (deckOf blocks)).slides `shouldBe` [[[1]], []]
+
   it "copies the definitions that the copied definitions refer to, and theirs, once each" $ do
     let text =
           T.unlines
@@ -416,7 +437,7 @@ deck =
   , "Say *one* thing.[^date]"
   , "[[/notes]]"
   , ""
-  , "## Two"
+  , "## Two, [and more](https://example.com/two)"
   , ""
   , "Second."
   , ""
@@ -605,6 +626,23 @@ presenting = describe "Wiki.App.View.Slides, with its notes window, on the in-me
       textOf view ".slides-position" `shouldReturn` "1 / 3"
       present view ".slides-notes-blocked" `shouldReturn` False
 
+  it "says that the presentation closed when the page, read again, is no longer one, and where it is once it is one again" $
+    withPresentingOver (PageSlides (slugs ["blog"]) (slugs ["hello-world"]) 1 1) $ \over wire view -> do
+      let shown = PageSlides (slugs ["blog"]) (slugs ["hello-world"]) 1 1
+          inputAt revision = Slides.Input {context = (over.context :: Context) {revision}, space = over.space, pages = over.pages, path = slugs ["hello-world"], slide = 1, step = 1, link = linkOf wire, route = shown}
+          kind k = runMemDOM . runMemWiki over.wiki $ do
+            post <- either (panic . show) identity <$> getPage over.space.id (slugs ["hello-world"])
+            void (either (panic . show) identity <$> setPageKind post.id k)
+      takePosted wire `shouldReturn` [Just (At 1 1)]
+      kind Document
+      setInput view (inputAt 1)
+      settle view
+      takePosted wire `shouldReturn` [Just Closed]
+      kind Presentation
+      setInput view (inputAt 2)
+      settle view
+      takePosted wire `shouldReturn` [Just (At 1 1)]
+
   it "says that it closed when it closes, and leaves the channel" $ do
     wire <- withPresenting 2 $ \wire _ -> do
       takePosted wire `shouldReturn` [Just (At 2 1)]
@@ -746,6 +784,14 @@ notesWindow = describe "Wiki.App.View.SpeakerNotes, on the in-memory DOM" $ do
       element view ".speaker-notes-text sup a" >>= clickNode
       settle view
       readIORef wire.away `shouldReturn` ["https://example.com/guide", "/s/blog/p/hello-world/"]
+
+  it "opens a link in the slide's title in a new tab, as one in the notes" $
+    withNotes False $ \wire view -> do
+      say wire (encodeMessage (At 3 1))
+      settle view
+      element view ".speaker-notes-title a" >>= clickNode
+      settle view
+      readIORef wire.away `shouldReturn` ["https://example.com/two"]
 
   it "says when the presentation has closed, keeps the notes it showed last, and follows again when Present opens again" $
     withNotes False $ \wire view -> do

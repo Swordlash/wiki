@@ -200,8 +200,18 @@ spec site = do
     press notes "ArrowLeft"
     eventually page (position >>= (`shouldSatisfy` Text.isInfixOf "1 / 9"))
     eventually notes (number notes `shouldReturn` "Slide 1 / 9")
-    -- The speaker went to another page in the notes window (a link in
-    -- the notes): the button sends the window back to the notes, rather
+    -- A jump to a footnote in the notes puts a fragment in the address:
+    -- the button brings the window forward without loading it again. The
+    -- mark set on the window is still there after a move it follows.
+    evaluate notes "(window.wikiKept = true, location.hash = '#fn-1', true)" `shouldReturn` True
+    click (locator page "#app .slides-notes-window")
+    press notes "ArrowRight"
+    eventually notes (number notes `shouldReturn` "Slide 2 / 9")
+    evaluate notes "window.wikiKept === true" `shouldReturn` True
+    press notes "ArrowLeft"
+    eventually notes (number notes `shouldReturn` "Slide 1 / 9")
+    -- The speaker went to another page in the notes window (typed in its
+    -- address): the button sends the window back to the notes, rather
     -- than only bringing that page forward.
     visit notes (address site.demo "/s/docs/")
     waitQuiet notes

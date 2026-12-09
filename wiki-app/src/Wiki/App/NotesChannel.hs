@@ -33,16 +33,17 @@ $( browserJS
 -- (posted when the window's page goes, closed or reloaded; empty for
 -- none), gives each message heard on it to the handler, and returns how
 -- to post and how to leave. It does not wait, so that it runs in the step
--- that keeps what it returns. 'openWindow' opens the notes window at an
--- address, by a name, or brings the window of that name forward if it is
--- open already, and says whether a window is there: a browser that blocks
--- pop-ups opens none. 'detach' is for the notes window itself: it forgets
+-- that keeps what it returns. 'openWindow' opens the notes window of a
+-- deck at an address, under the deck's key, or brings forward the window
+-- this tab opened under that key if it is still open (sent back to the
+-- address if it shows another page), and says whether a window is there:
+-- a browser that blocks pop-ups opens none. 'detach' is for the notes window itself: it forgets
 -- the window that opened it, so that a page the speaker reaches from the
 -- notes (a link to another site) cannot reach the presentation's tab
 -- through @window.opener@. The two windows speak on the channel alone.
 -- 'openAway' is for the notes window too: it opens a link of the notes at
 -- an address in a new tab, with no @window.opener@, so that the notes
--- window stays on the notes and keeps its name.
+-- window stays on the notes.
 data NotesLink = NotesLink
   { join :: Text -> Text -> (Text -> IO ()) -> IO Joined
   , openWindow :: Text -> Text -> IO Bool

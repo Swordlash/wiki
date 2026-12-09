@@ -494,8 +494,9 @@ component =
         -- while it is still this presentation's.
         Move go -> handleAction (Key (keyOf go))
       -- The notes window of the page, opened from this click, or brought
-      -- forward if it is open: one window for each page, named as the
-      -- page's channel is. A browser that blocks it opens none: the view
+      -- forward if this tab opened it and it is still open: one window for
+      -- each page, kept under the key that names the page's channel. A
+      -- browser that blocks it opens none: the view
       -- then offers the notes' address as a link, which opens a tab on a
       -- click.
       OpenNotes -> do
@@ -557,11 +558,17 @@ component =
           )
 
     -- Say on the channel where the view is, if the deck is loaded and the
-    -- view has not said it already: decided and posted in one step.
+    -- view has not said it already: decided and posted in one step. A page
+    -- read again that failed, or is no longer a presentation, shows no
+    -- slide: the view says that the presentation closed, if it had said
+    -- where it was, and says it again once it shows a deck.
     announceHere :: H.HalogenM State Action Slots ViewOutput m ()
     announceHere = do
       message <- state $ \st -> case st.loaded of
         Ready {} | Just m <- announce st.said (st.current, st.step) -> (Just m, st {said = Just (st.current, st.step)})
+        Ready {} -> (Nothing, st)
+        Loading -> (Nothing, st)
+        _ | isJust st.said -> (Just Closed, st {said = Nothing})
         _ -> (Nothing, st)
       traverse_ postNotes message
 

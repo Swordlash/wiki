@@ -48,27 +48,42 @@ function wiki_notes_leave(handle) {
   wikiNotesChannels.delete(handle);
 }
 
-// Open the notes window, a small window of its own, by its name, or bring
-// it forward if it is open: window.open with an empty address finds the
-// window of that name without loading it again, or opens a blank one.
-// Unless the window shows the notes' address already, it is sent there:
-// a blank window just opened, and one the speaker sent to another page
-// (the links in the notes open in a tab of their own, wiki_notes_away).
-// A window that went to another origin cannot be read, and is sent back
-// too. Run from the click on the button,
-// so that the browser allows it. Whether a window is there now (a browser
-// that blocks pop-ups answers null).
-function wiki_notes_open(address, name) {
-  const opened = window.open("", name, "popup,width=480,height=640");
-  if (opened === null) return false;
-  const target = new URL(address, document.baseURI).href;
-  let there = false;
-  try {
-    there = opened.location.href === target;
-  } catch {
-    there = false;
+// The notes windows this tab opened, by the notes' key: the handle
+// window.open returned, which this tab keeps for as long as it lives.
+const wikiNotesWindows = new Map();
+
+// Open the notes window of a deck, a small window of its own, or bring it
+// forward if this tab opened one that is still open. One rule, which does
+// not depend on finding the window by its name: some browsers (WebKit) do
+// not find a window by its name once it has let go of its opener. The
+// window kept is sent to the notes' address only when it shows another
+// address, its fragment aside: a jump to a footnote (#fn-1) is still the
+// notes, and loading them again would lose the place the speaker scrolled
+// to. A window that went to another origin cannot be read, and is sent
+// back too. The window is still named by the key, which lets a browser
+// that finds it by its name reuse it after this tab reloads. Run from the
+// click on the button, so that the browser allows it. Whether a window is
+// there now (a browser that blocks pop-ups answers null).
+function wiki_notes_open(address, key) {
+  const target = new URL(address, document.baseURI);
+  const kept = wikiNotesWindows.get(key);
+  if (kept !== undefined && !kept.closed) {
+    let there = false;
+    try {
+      there = kept.location.pathname + kept.location.search === target.pathname + target.search;
+    } catch {
+      there = false;
+    }
+    if (!there) kept.location.replace(target.href);
+    kept.focus();
+    return true;
   }
-  if (!there) opened.location.replace(target);
+  const opened = window.open(target.href, key, "popup,width=480,height=640");
+  if (opened === null) {
+    wikiNotesWindows.delete(key);
+    return false;
+  }
+  wikiNotesWindows.set(key, opened);
   opened.focus();
   return true;
 }
@@ -87,9 +102,8 @@ function wiki_notes_detach() {
 }
 
 // Open a link of the notes in a new tab, which gets no window.opener
-// (noopener). The notes window stays on the notes: a window sent to another
-// site loses its name in some browsers, and the presentation would then
-// not find it by its name, but open a second one.
+// (noopener). The notes window stays on the notes, where the speaker reads
+// them while the slides move.
 function wiki_notes_away(address) {
   window.open(new URL(address, document.baseURI).href, "_blank", "noopener");
 }

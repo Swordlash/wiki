@@ -182,6 +182,7 @@ component =
                 ref={{ st.view }}
                 class="speaker-notes"
                 {{ [attr "tabindex" "-1", attr "role" "region", attr "aria-label" ("Speaker's notes: " <> page.title)] }}
+                {{ notesLinks st.input.context.router }}
               >
                 <p ref={{ st.top }} class="speaker-notes-page">{{ page.title }}</p>
                 {% for status in maybeToList (statusText st.model.presenter) %}
@@ -197,7 +198,7 @@ component =
                   {% if null s.notes %}
                     <p class="speaker-notes-empty">No notes for this slide</p>
                   {% else %}
-                    <div class="speaker-notes-text page-body" {{ notesLinks st.input.context.router }}>{{ html.notes }}</div>
+                    <div class="speaker-notes-text page-body">{{ html.notes }}</div>
                   {% end %}
                 {% end %}
                 <nav class="speaker-notes-controls" aria-label="Slides">
@@ -341,7 +342,8 @@ notesKeys moving = do
       Slides.ToLast -> Just Last
       _ -> Nothing
 
--- | The links of the notes, as the window follows them. A link to a place
+-- | The links of the window, as it follows them: those of the slide's
+-- title and of its notes, on the element that holds both. A link to a place
 -- in the notes (a footnote, a heading) is followed in the window; any other
 -- link, to a page of the wiki or to another site, opens in a new tab
 -- (the input's 'openAway'), so that the window stays on the notes. Decided

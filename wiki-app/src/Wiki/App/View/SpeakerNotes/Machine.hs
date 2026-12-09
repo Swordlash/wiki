@@ -82,7 +82,7 @@ import Protolude hiding (First, Last)
 import Wiki.Core.Id (SpaceId (..))
 import Wiki.Core.Markdown.Ast (Block, Footnote (..), ListItem (..))
 import Wiki.Core.Markdown.Ast qualified as Ast
-import Wiki.Core.Slides (Deck (..), Slide (..), drawnFootnoteRefs)
+import Wiki.Core.Slides (Deck (..), Slide (..), drawnFootnoteRefs, titleBlock)
 import Wiki.Core.Slug (Slug, slugText)
 
 -- | 'Shape' is a deck as stepping sees it: how many steps each slide has,
@@ -130,8 +130,9 @@ goes = \case
   First -> \_ _ -> (1, 1)
   Last -> \shape _ -> let n = slideCount shape in (n, stepsAt shape n)
 
--- | A deck whose slides' notes end with the footnotes they refer to, for
--- the notes window, which shows a slide's notes without its body. The
+-- | A deck whose slides' notes end with the footnotes they and the slide's
+-- title refer to, for the notes window, which shows a slide's title and
+-- notes without its body. The
 -- deck places each footnote at the end of the body of the first slide that
 -- refers to it, in its text or its notes ("Wiki.Core.Slides"): a footnote
 -- referred to only in the notes is defined in the body, which the window
@@ -150,7 +151,7 @@ withNotesFootnotes :: Deck -> Deck
 withNotesFootnotes deck = deck {slides = map withDefinitions deck.slides}
   where
     defined = Map.fromList [(k, f) | s <- deck.slides, Ast.Footnotes fs <- everyBlock s.body, f@(Footnote k _ _) <- fs]
-    withDefinitions s = case Map.elems (Map.restrictKeys defined (cited Set.empty (drawnFootnoteRefs s.notes))) of
+    withDefinitions s = case Map.elems (Map.restrictKeys defined (cited Set.empty (drawnFootnoteRefs (map titleBlock (maybeToList s.title) <> s.notes)))) of
       [] -> s
       fs -> s {notes = s.notes <> map Ast.Footnotes (consecutive fs)}
     -- The footnotes some references lead to, through the references in

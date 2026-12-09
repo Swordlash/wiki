@@ -3392,23 +3392,6 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   kept copy (a read made to confirm a write, a read of a version a
   list named), and whether the backend says so in the request or
   reads the header.
-- **WP5.149 Flip through the slides in the editor's preview (the
-  owner, 2026-12-08: "żeby można było zmieniać slajdy. Strzałki plus
-  przyciski lewo prawo. Jak edytor dostanie z powrotem focus to może
-  przeskoczyć do obecnie otwartego slajdu").** Where the preview of a
-  presentation shows one slide (the slide rows' preview, "One slide"
-  in Raw, and the preview's own window in the same modes) it has a
-  button to the slide before and one to the slide after, with the
-  slide's number out of the deck's between them; with the focus in the
-  preview the left and right arrows do the same. Browsing changes what
-  the preview shows and nothing else: not the text, not the editor's
-  cursor, not which rows are open. The preview shows the cursor's
-  slide again when the editor takes the focus back, and, as today,
-  when the cursor's slide changes; a change of the text that leaves
-  fewer slides than the one browsed to shows the last. With the whole
-  deck shown there are no buttons: every slide is there to scroll to.
-  Not in this package: a click on a slide in the preview moving the
-  cursor; steps (the preview shows every step, as now).
 - **WP5.150 The speaker's notes in a window of their own (the owner,
   2026-12-08: "odpala się osobne małe okienko które mogę przesunąć na
   inny ekran i z niego czytać"; and of the "Notes" box in "Present":
@@ -6005,6 +5988,24 @@ needs. Each was true when its package merged; check before relying on one.
   install from the current repository, and the deploy says so and goes
   on; a fresh installation runs under no deadline. Not built: other
   numbers, other units, a default size for new decks.
+- **Browsing the slides in the editor's preview (WP5.149; #436).** Where
+  the preview of a presentation shows one slide it has a button to the
+  slide before and after and the slide's number between them
+  (`Wiki.App.View.Preview`: `browsing`, the pure `shownSlide`,
+  `stepped`, `stepOfKey`). The left and right arrows step only when
+  pressed on the preview's box or its two buttons; a key pressed on
+  anything focused inside a slide is that element's. The preview shows
+  the cursor's slide again on a focus of the editor or a press in its
+  text. The box takes the focus only when the element that had it is
+  gone, hidden or disabled after a render (`wiki_slides_keep_focus`).
+  Left (five rounds): a detached preview kept open while its page
+  stops being a presentation and becomes one again keeps observers on
+  the replaced cards' element and no longer scrolls the shown card
+  into view (opening the window again repairs it); a switch to "Whole
+  deck" while a button of the detached preview has the focus drops the
+  focus to the body; the browser example for a draft arriving after a
+  step does not hold the draft; a press in focused text has no test of
+  its own. Not built: a click on a slide moving the cursor; steps.
 
 ## Assumptions
 

@@ -3399,7 +3399,7 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   for an encrypted space) from the `Space` record it was given at
   mount. If the space became encrypted in between, the HTTP read
   refreshes the state and returns the decrypted page, and the logins
-  it mentions go to the server. #437 closes it for "Present" and the
+  it mentions go to the server. #437 closed it for "Present" and the
   notes window (`Body.askPeopleOfRead`, which asks the server only if
   `plainNow` says the page is plain at that moment). The deck viewer
   (`DeckViewer.hs`) and the preview (`Preview.hs`) still call
@@ -3407,24 +3407,6 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   too. The package: every lookup that follows a read goes through
   `askPeopleOfRead`, or `askPeople` itself takes the page read, with
   a test per view that fails before.
-- **WP5.150 The speaker's notes in a window of their own (the owner,
-  2026-12-08: "odpala się osobne małe okienko które mogę przesunąć na
-  inny ekran i z niego czytać"; and of the "Notes" box in "Present":
-  "nie wiem co on robi").** "Present" gets a button that opens a small
-  window with the notes of the slide being shown: the slide's number
-  and title, its notes, and buttons to the step before and after. The
-  window follows the presentation, slide by slide and step by step,
-  and the presentation follows the window: the arrows, Space, PageUp
-  and PageDown pressed in the notes window move the presentation, so
-  the speaker can keep the focus where they read. The window reads the
-  page itself, as "Present" does (in an encrypted space with the
-  reader's key); only the slide's and the step's numbers pass between
-  the two windows, never the page's text. When the presentation
-  closes, the notes window says so; a second click on the button
-  brings the open window forward. The "Notes" box stays, as the notes
-  under the slide in the same window, and its label and tooltip say
-  that. Not in this package: a clock or a timer, the next slide's
-  picture, notes for a deck embedded in another page.
 - **WP5.148 No setext headings (the owner, 2026-12-08: "Xxx, pod
   spodem `-`: markdown interpretuje Xxx jako tytuł ... zawsze przez
   chwilę mi miga jak robię listę"; "umówiliśmy się tylko na ##").** A
@@ -6021,6 +6003,32 @@ needs. Each was true when its package merged; check before relying on one.
   focus to the body; the browser example for a draft arriving after a
   step does not hold the draft; a press in focused text has no test of
   its own. Not built: a click on a slide moving the cursor; steps.
+- **The speaker's notes in a window of their own (WP5.150; #437).**
+  "Present" has a button "Notes window" that opens a small window on
+  the route `…/slides/?notes` (`SpeakerNotes`, `HomeSpeakerNotes`;
+  `Wiki.App.View.SpeakerNotes` and its `Machine`), which renders no
+  frame of the wiki. The window reads the page itself; only slide and
+  step numbers pass between the two, as JSON over a `BroadcastChannel`
+  named by the base path, the space and the page
+  (`wiki-app/jsbits/notes-channel.js`). The opening tab keeps the
+  window's handle per deck: a second click focuses it, and navigates
+  it only when its path and query are not the notes'; any exception
+  (another origin) forgets the handle and opens a new window; the
+  popup sets `window.opener = null` and has no name. Every link in the
+  notes or a slide's title opens in a new tab. Footnotes the notes or
+  the title cite are copied in with their numbers. Keys move the
+  presentation only while one is followed. A blocked popup shows a
+  notice with a plain link.
+  Left (seven rounds): a link to a heading not in the notes window
+  does nothing; two tabs presenting one deck at different slides both
+  answer a notes window's `hello`, and every notes window follows the
+  last answer (an answer is not addressed to the window that asked);
+  after the presenting tab reloads the button opens a second window;
+  an expired session cannot be renewed in the notes window where
+  anonymous readers are admitted; the serverless demo's notes window
+  opens as the demo's administrator; notes served offline from a copy
+  say nothing of it; Safari was not tried. Not built: a clock or a
+  timer, the next slide's picture, notes for an embedded deck.
 
 ## Assumptions
 

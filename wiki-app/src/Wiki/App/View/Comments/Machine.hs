@@ -328,9 +328,12 @@ data Effect a
     -- asked for: its form emptied, or why the write failed shown. Asked
     -- only on the visit of the page the write was sent on.
     Answered a Request (Maybe WikiError)
-  | -- | Look up these logins in this space, under this number; the answer
-    -- comes back as 'Found'.
-    LookUp Space Int [Text]
+  | -- | Look up these logins, mentioned in the text of this page or of its
+    -- comments, in this space, under this number; the answer comes back as
+    -- 'Found'. The page is the one whose text the logins were found in:
+    -- whether they may go to the server is asked of the backend for that
+    -- page ("Wiki.App.View.Body"'s @askPeople@).
+    LookUp PageId Space Int [Text]
   | -- | Look up the addresses of these avatars, under this ticket; the
     -- answer comes back as 'Avatared'.
     Avatars Ask [(UserId, Maybe Avatar)]
@@ -685,8 +688,8 @@ lookingFirst (m, fx) =
 -- | A lookup of the people the model lacks, begun: they are being looked
 -- up from then on. Nothing for none, or with no page shown.
 lookUp :: Model -> (Model, [Effect a])
-lookUp m = case (m.space, lacking m) of
-  (Just space, logins@(_ : _)) -> (m {lookingUp = m.lookingUp <> Set.fromList logins}, [LookUp space m.lookups logins])
+lookUp m = case (m.page, m.space, lacking m) of
+  (Just page, Just space, logins@(_ : _)) -> (m {lookingUp = m.lookingUp <> Set.fromList logins}, [LookUp page space m.lookups logins])
   _ -> (m, [])
 
 -- | A lookup of the avatars of the threads' authors, under a new ticket,

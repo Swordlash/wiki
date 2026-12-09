@@ -75,7 +75,9 @@ preloadId = "wiki-preload"
 -- were added later. The starred pages are @stars@, the server's
 -- changelog @whatsNew@, and which plugins are on @plugins@, each an answer
 -- or @null@; the external plugins the reader may run are
--- @externalPlugins@, an answer, there when the first load read them. The administration's reads are an object with their
+-- @externalPlugins@, an answer, there when the first load read them.
+-- Whether pages are plain now is @plainPages@, by page, there when the
+-- first load asked it. The administration's reads are an object with their
 -- response or @error@, or @null@. @people@ is by login, or @null@ when
 -- empty. A preload written before a field existed reads as without it.
 preloadJSON :: Cache -> Value
@@ -115,6 +117,8 @@ preloadJSON c =
     ]
       -- Only on a page that read them: an editor's.
       <> ["externalPlugins" .= read' | Just read' <- [answer "externalPlugins" c.externalPlugins]]
+      -- Only on a page whose people were looked up.
+      <> ["plainPages" .= plain | Just plain <- [orNull (answers "plain" (\page -> ["page" .= page]) c.plainPages)]]
   where
     orNull = \case
       [] -> Nothing
@@ -180,6 +184,7 @@ parsePreload = withObject "the page's payload" $ \o -> do
   postDetails <- byArguments "details" (.: "space") . fold =<< o .:? "postDetails"
   pageLocations <- byArguments "location" (.: "page") . fold =<< o .:? "pageLocations"
   backlinks <- byArguments "backlinks" (.: "page") . fold =<< o .:? "backlinks"
+  plainPages <- byArguments "plain" (.: "page") . fold =<< o .:? "plainPages"
   threads <- byArguments "threads" (.: "page") . fold =<< o .:? "threads"
   people <- fold <$> o .:? "people"
   notices <- traverse (withObject "an answer" (answerIn "notifications")) =<< o .:? "notices"

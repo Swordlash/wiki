@@ -97,7 +97,7 @@ import Wiki.App.Backend
 import Wiki.App.Backend.Admin (MonadAdmin (..))
 import Wiki.App.Backend.Comments (MonadComments (..))
 import Wiki.App.Backend.Http (HttpEnv, HttpWiki, browserTransport, cacheOf, fetchTransport, newHttpEnv, newHttpEnvWith, runHttpWiki)
-import Wiki.App.Backend.Http.Cache (Cache)
+import Wiki.App.Backend.Http.Cache (Cache (pageAt), withPlainPage)
 import Wiki.App.Backend.Http.Client (endpointUrl)
 import Wiki.App.Backend.Http.Preload (encodePreload, preloadId)
 import Wiki.App.Backend.Mem (newMemWiki, runMemWiki)
@@ -1276,7 +1276,10 @@ views m = describe "the application over it" $ do
   -- of the server, the vault included. The server's render runs where no
   -- assistant is (natively, 'Wiki.App.Assistant.assistantHere'), so what
   -- only a browser reads (the plugins' secrets, the vault) is never
-  -- carried, and must not be read as the page starts.
+  -- carried, and must not be read as the page starts. The editor's preview
+  -- asks one thing (WP5.151): whether its page is plain now, before it
+  -- looks up the people its text mentions, which is never answered from
+  -- what the page carries.
   for_ reloaded $ \(what, at) ->
     it ("starts " <> what <> " from what the page carries, signed in, and asks nothing") $ runPage $ do
       serverStarts
@@ -1284,7 +1287,7 @@ views m = describe "the application over it" $ do
       reading <- unsafeIOToPageM (newHttpEnv browserTransport)
       first' <- startServerOver m reading at
       _ <- askedNow
-      carried <- unsafeIOToPageM (cacheOf reading)
+      carried <- asTheServerCarries reading =<< unsafeIOToPageM (cacheOf reading)
       unmount first'
       serverStops
       -- A server that answers nothing from here on, and the page with
@@ -1293,7 +1296,13 @@ views m = describe "the application over it" $ do
       perform (js_embed (toJSText preloadId) (toJSText (encodePreload carried)))
       env <- fromPage
       ui <- startServerOver m env at
-      map (\r -> r.method <> " " <> r.url) <$> askedNow `shouldReturn` []
+      let plainQuestion r = r.method == "GET" && "/plain" `T.isSuffixOf` r.url
+          previewing = case at of
+            EditPage _ _ -> True
+            _ -> False
+      asks' <- askedNow
+      map (\r -> r.method <> " " <> r.url) (filter (not . plainQuestion) asks') `shouldBe` []
+      length (filter plainQuestion asks') `shouldBe` (if previewing then 1 else 0)
       unmount ui
       perform (js_unembed (toJSText preloadId))
       serverStops
@@ -1331,7 +1340,9 @@ views m = describe "the application over it" $ do
         _ <- pluginsNow
         _ <- externalPluginsNow
         pure ((\p -> p.id) <$> rightToMaybe page)
-    carried <- unsafeIOToPageM (cacheOf reading)
+    -- And whether the tour is plain now, which the server's render asks
+    -- before it looks up whom the tour mentions.
+    carried <- asTheServerCarries reading =<< unsafeIOToPageM (cacheOf reading)
     serverStops
     -- A server that answers nothing from here on, and the page with what
     -- it carries.
@@ -1406,6 +1417,17 @@ saidNow = waitQuiet *> said
 -- for those the server holds.
 askedNow :: PageM s [Asked]
 askedNow = waitQuiet *> asked
+
+-- | A cache a run in the browser kept, with what the server's render
+-- carries besides: its answers to whether the pages it read are plain now
+-- ('plainNow'), which only the server's own render keeps
+-- ('Wiki.App.Backend.Http.Cache.plainPages'), for the first lookup of the
+-- people a page mentions (WP5.151). Asked of the server through the
+-- backend given, while it still answers.
+asTheServerCarries :: HttpEnv -> Cache -> PageM s Cache
+asTheServerCarries env c = do
+  answers <- for [p.id | Right p <- Map.elems c.pageAt] $ \pid -> (pid,) <$> overHttp env (plainNow pid)
+  pure (foldr (uncurry withPlainPage) c answers)
 
 -- | Wait until the page has said this message on the live channel this
 -- many times in all. For what the live channel says outside the program's

@@ -173,6 +173,7 @@ module Wiki.App.Backend.Http.Cache
   , forgetTexEngine
   , withThreads
   , withPeople
+  , withPlainPage
   , withNotices
   , markedAnswer
   , askingNotices
@@ -245,6 +246,14 @@ data Cache = Cache
   , backlinks :: Map PageId (Either WikiError [Backlink])
   -- ^ 'Wiki.App.Backend.pageBacklinks', by page: page content, since a
   -- save of another page changes it.
+  , plainPages :: Map PageId (Either WikiError ())
+  -- ^ 'Wiki.App.Backend.plainNow', by page, as the server's own
+  -- prerender asked it: page content, which the page the server writes
+  -- carries. The program reads an answer here only inside
+  -- 'Wiki.App.Backend.atOnce', for its first render, which shows the page
+  -- the same prerender read: the page view's lookup of the people the
+  -- page mentions asks it first ("Wiki.App.View.Body"'s @askPeople@).
+  -- Every other 'Wiki.App.Backend.plainNow' is asked of the server.
   , drafts :: Map PageId CachedDraft
   -- ^ 'Wiki.App.Backend.getDraft', by page. A page without an entry is
   -- not known: the next read fetches its draft.
@@ -405,6 +414,7 @@ emptyCache =
     , pageAt = mempty
     , pageLocations = mempty
     , backlinks = mempty
+    , plainPages = mempty
     , drafts = mempty
     , searches = []
     , versionLists = mempty
@@ -475,6 +485,11 @@ withPageAt sid path p c = c {pageAt = Map.insert (sid, path) p c.pageAt}
 -- | The cache with where a page is, or why that was refused.
 withPageLocation :: PageId -> Either WikiError PageLocation -> Cache -> Cache
 withPageLocation pid l c = c {pageLocations = Map.insert pid l c.pageLocations}
+
+-- | The cache with whether a page is plain now, as the server said
+-- ('plainPages').
+withPlainPage :: PageId -> Either WikiError () -> Cache -> Cache
+withPlainPage pid a c = c {plainPages = Map.insert pid a c.plainPages}
 
 -- | The cache with the pages that link to a page, or why they could not
 -- be listed.
@@ -653,7 +668,7 @@ forgetThreads :: PageId -> Cache -> Cache
 forgetThreads pid c = c {threads = Map.delete pid c.threads}
 
 -- | The cache without page content: the pages, where pages are, which
--- pages link to them, the lists of a space's pages, the details of a blog's posts, the version lists, the searches,
+-- pages link to them, whether they are plain, the lists of a space's pages, the details of a blog's posts, the version lists, the searches,
 -- the directory's page counts and the starred pages. These change whenever anyone saves,
 -- creates, moves or deletes a page. The backend drops them when the
 -- reader first goes to another route, and caches them no more after that
@@ -664,6 +679,7 @@ forgetPageContent c =
     { pageAt = mempty
     , pageLocations = mempty
     , backlinks = mempty
+    , plainPages = mempty
     , pages = mempty
     , postDetails = mempty
     , versionLists = mempty

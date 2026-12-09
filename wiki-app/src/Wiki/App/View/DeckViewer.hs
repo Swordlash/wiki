@@ -69,7 +69,7 @@ import Wiki.App.View.DeckViewer.Machine qualified as M
 import Wiki.App.View.Slides (deckClasses, slideCard)
 import Wiki.Core.Markdown (parseMarkdown)
 import Wiki.Core.Notification (PageLocation (..))
-import Wiki.Core.Page (Page (attachments, body, kind, title))
+import Wiki.Core.Page (Page (attachments, body, id, kind, title))
 import Wiki.Core.PageKind (isPresentation)
 import Wiki.Core.Slides (Deck (..), Fit (..), Slide (..), deckOf, showingStep)
 import Wiki.Core.Slug (Slug)
@@ -356,7 +356,7 @@ fetchDeck context owner host (PageLink route _) = case route of
             Right page | isPresentation page.kind -> do
               pages <- if space.id == host.space.id then pure host.pages else either (const []) identity <$> listPages space.id
               addresses <- Body.attachmentAddresses owner page.attachments
-              people <- Body.askPeople space (Body.unasked Body.noPeople [page.body])
+              people <- Body.askPeople (Just page.id) space (Body.unasked Body.noPeople [page.body])
               let place = Place {context, space, pages, path = pp, attachments = page.attachments, urls = addresses.urls, downloads = addresses.downloads, frames = addresses.frames, people}
               pure (Just ((place, page), deckOfPage page))
             _ -> pure Nothing

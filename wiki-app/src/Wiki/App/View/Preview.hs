@@ -22,7 +22,10 @@
 --
 -- The people the draft mentions are looked up as it is typed, for the
 -- logins not looked up yet ("Wiki.App.View.Body"), on a fiber of the
--- preview's own, so that a mention becomes a link once it is known.
+-- preview's own, so that a mention becomes a link once it is known. The
+-- lookup names the page the text is of ('page'): the space the preview is
+-- given may have been encrypted since, and then the logins of the text
+-- must not reach the server.
 --
 -- = Browsing the slides
 --
@@ -95,14 +98,24 @@ import Wiki.App.View.Body (IslandSlots, Place (..))
 import Wiki.App.View.Body qualified as Body
 import Wiki.App.View.Common (Context (..))
 import Wiki.App.View.Slides (deckClasses, position, slideCard)
+import Wiki.Core.Id (PageId)
 import Wiki.Core.Markdown.Ast (mentions, parseWithLinesMarkersAndDeck)
 import Wiki.Core.Markdown.Render (IslandKey)
 import Wiki.Core.Slides (Deck (..), Fit (..), Slide (..), SlideSpan, deckOf, fitOf, showingStep, slideAtLine, slideSpansParsed)
+import Wiki.Core.Space (Space (encryption))
 
 -- | The preview's input: the draft's title and Markdown, the place it is
 -- read in, and, for a presentation, which of its slides are shown.
 data Input = Input
   { place :: Place
+  , page :: Maybe PageId
+  -- ^ The page whose text this is, once it is known: the editor's page, or
+  -- the page the window of its own read. The people the text mentions are
+  -- sent to the server only after the backend says that this page is
+  -- plain now ("Wiki.App.View.Body"'s 'Body.askPeople'). 'Nothing' in a
+  -- window of its own whose read of the page has not answered: in a space
+  -- the place's record says is plain, the people are then looked up once
+  -- the page is known, and not before.
   , title :: Text
   , body :: Text
   , titled :: Bool
@@ -529,8 +542,13 @@ component =
     resolvePeople = do
       st <- get
       let logins = Set.toList (st.parsed.mentioned `Set.difference` st.known.asked)
-      unless (null logins) . void . H.fork $
-        H.async (attempt (Body.askPeople st.input.place.space logins)) >>= \case
+          space = st.input.place.space
+          -- With no page known in a space the record says is plain,
+          -- nothing is asked, and nothing is marked asked: the logins are
+          -- looked up once the page is known ('page').
+          waiting = isNothing st.input.page && isNothing space.encryption
+      unless (null logins || waiting) . void . H.fork $
+        H.async (attempt (Body.askPeople st.input.page space logins)) >>= \case
           Right found -> modify (\s -> s {known = Body.answered logins found s.known})
           Left _ -> pass
 
@@ -547,6 +565,7 @@ same a b = sameDraft a b && a.slides == b.slides && a.measureFits == b.measureFi
 sameDraft :: Input -> Input -> Bool
 sameDraft a b =
   a.title == b.title
+    && a.page == b.page
     && a.body == b.body
     && a.titled == b.titled
     && a.place.context.revision == b.place.context.revision

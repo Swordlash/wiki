@@ -686,7 +686,7 @@ exitFullscreen = do
 -- ("Wiki.App.View.SpeakerNotes") both read the page with it, with the
 -- reader's rights and, in an encrypted space, the reader's key. The people
 -- the page mentions are looked up as the page read says
--- ('Body.askPeopleOfRead'), not as the space given says: the space may
+-- ('Body.askPeople'), not as the space given says: the space may
 -- have been encrypted since.
 fetch :: (MonadWiki n, MonadNotifications n) => UrlOwner -> Space -> [Slug] -> n Loaded
 fetch owner space path =
@@ -696,7 +696,7 @@ fetch owner space path =
       | not (isPresentation page.kind) -> pure (NotPresentation page)
     Right page -> do
       addresses <- Body.attachmentAddresses owner page.attachments
-      people <- Body.askPeopleOfRead page.id space (Body.unasked Body.noPeople [page.body])
+      people <- Body.askPeople (Just page.id) space (Body.unasked Body.noPeople [page.body])
       pure (Ready page addresses (either unreadable deckOf (parseMarkdown page.body)) people)
   where
     unreadable _ = deckOf []

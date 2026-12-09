@@ -20,38 +20,134 @@
 -- and return to the cursor's slide when the editor takes the focus.
 module Test.Preview (spec) where
 
+import Control.Monad.IO.Unlift (MonadUnliftIO)
+import Control.Monad.Primitive (PrimMonad)
+import Control.Monad.Trans.Class (MonadTrans (..))
+import Control.Monad.UUID (MonadUUID (..))
 import Data.ByteString qualified as BS
+import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
+import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as T
 import Halogen.Router qualified as Router
 import Halogen.VDom.DOM.Monad (MemDOM, runMemDOM)
+import Halogen.VDom.DOM.Monad.Class (MonadAttributes, MonadBrowserDOM, MonadDOM)
 import Halogen.VDom.DOM.Monad.Native qualified as N
 import Protolude hiding (find)
 import System.Mem (getAllocationCounter, setAllocationCounter)
 import Test.Harness.MemDom (View, click, find, findAll, press, setInput, settle, tell, textOf, viewContext, withView)
 import Test.Hspec
-import Wiki.App.Backend (MonadWiki (..))
+import Wiki.App.Backend (MonadLoad (..), MonadWiki (..))
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
+import Wiki.App.Backend.Mem.State qualified as MemState
+import Wiki.App.Backend.Notifications (MonadNotifications (mentionable))
 import Wiki.App.Demo (demoNow, demoState)
+import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Route (Route (..), route)
 import Wiki.App.View.Body (Place (..))
 import Wiki.App.View.Preview (Parsed (..), Pressed (..), Step (..), afterInput, canStep, hasButtons, parse, reparsed, shownSlide, stepOfKey, stepped)
 import Wiki.App.View.Preview qualified as Preview
+import Wiki.Core.Id (PageId)
+import Wiki.Core.Page (Page (id))
 import Wiki.Core.Slides (Deck (..), sizeClass, sizePoints)
 import Wiki.Core.Slug (mkSlug)
 import Wiki.Core.Space (Space (..))
+import Wiki.Core.Vault (KeyId (..))
 
 spec :: Spec
 spec = do
   parsing
   browsing
   mounted
+  people
+
+-- | The in-memory backend, with its lookups of people by their logins
+-- ('mentionable') kept, in order: the one ask that sends the logins of a
+-- text to the server.
+newtype Watched m a = Watched (ReaderT (IORef [[Text]]) m a)
+  deriving newtype (Functor, Applicative, Monad, MonadIO, MonadUnliftIO, PrimMonad)
+
+instance MonadTrans Watched where
+  lift = Watched . lift
+
+deriving newtype instance (MonadDOM m) => MonadDOM (Watched m)
+
+deriving newtype instance (MonadAttributes m) => MonadAttributes (Watched m)
+
+deriving newtype instance (MonadBrowserDOM m) => MonadBrowserDOM (Watched m)
+
+deriving newtype instance (MonadIslands m) => MonadIslands (Watched m)
+
+instance (MonadUUID m) => MonadUUID (Watched m) where
+  generateV4 = lift generateV4
+
+instance (MonadWiki m) => MonadWiki (Watched m)
+
+instance (MonadWiki m) => MonadLoad (Watched m) where
+  atOnce = fmap Just
+  attempt = fmap Right
+
+instance (MonadNotifications m, MonadIO m) => MonadNotifications (Watched m) where
+  mentionable logins = do
+    asked <- Watched ask
+    liftIO (atomicModifyIORef' asked (\as -> (as <> [logins], ())))
+    lift (mentionable logins)
+
+-- | The people a draft mentions (WP5.151): looked up as the backend says
+-- of the draft's page now, not as the space the preview was given says.
+-- The preview is given the docs' space as plain; the space may have been
+-- encrypted since, and then the logins of the text must not reach the
+-- server ('mentionable').
+people :: Spec
+people = describe "Wiki.App.View.Preview's lookup of the people a draft mentions" $ do
+  let inputOf place page = Preview.Input {place, page, title = "Draft", body = "Ask @editor.", titled = False, slides = Nothing, measureFits = False, cursorLine = Just 1}
+  it "sends the logins for a page plain now, and none for a page whose space was encrypted after the preview was given it" $
+    -- Plain: the login is sent, so the check can fail.
+    for_ [(False, [["editor"]]), (True, [])] $ \(encrypting, sent) ->
+      withWatchedPreview encrypting (\guide place -> inputOf place (Just guide)) $ \_ _ asked view -> do
+        settle view
+        readIORef asked `shouldReturn` sent
+
+  it "sends no login for a text of no page known in a space given as plain, and sends them once the page is known" $
+    withWatchedPreview False (\_ place -> inputOf place Nothing) $ \guide place asked view -> do
+      settle view
+      readIORef asked `shouldReturn` []
+      setInput view (inputOf place (Just guide))
+      settle view
+      readIORef asked `shouldReturn` [["editor"]]
+
+-- | The preview mounted on the in-memory DOM, in a place in the demo's
+-- docs space, over the in-memory backend with its lookups by login kept,
+-- with the input made for the space's Markdown guide, the page the draft
+-- is of. The space is encrypted in the wiki after the place is made, when
+-- asked. The body runs with the guide, the place, the lookups and the
+-- view.
+withWatchedPreview :: Bool -> (PageId -> Place -> Preview.Input) -> (PageId -> Place -> IORef [[Text]] -> View Preview.Query Preview.Input Preview.Output -> IO a) -> IO a
+withWatchedPreview encrypting inputFor body = do
+  wiki <- newMemWiki (demoState demoNow)
+  asked <- newIORef []
+  let run :: Watched (MemWiki MemDOM) a -> MemDOM a
+      run (Watched p) = runMemWiki wiki (runReaderT p asked)
+      orPanic = either (panic . show) identity
+      slugs = mapMaybe (rightToMaybe . mkSlug)
+  router <- runMemDOM (run (Router.newRouter "/" Unknown route))
+  (docs, ps, guide) <- runMemDOM . run $ do
+    docs <- orPanic <$> getSpace (slugs ["docs"])
+    ps <- orPanic <$> listPages docs.id
+    guide <- orPanic <$> getPage docs.id (slugs ["markdown-guide"])
+    pure (docs, ps, guide.id)
+  when encrypting $
+    atomicModifyIORef' wiki (\st -> (st {MemState.spaces = Map.adjust (\s -> s {encryption = Just (KeyId "key-1")}) docs.id st.spaces}, ()))
+  let place = Place {context = viewContext router 0, space = docs, pages = ps, path = slugs ["markdown-guide"], attachments = [], urls = mempty, downloads = mempty, frames = mempty, people = mempty}
+  outcome <- withView run Preview.component (inputFor guide place) (body guide place asked)
+  Router.stop router
+  pure outcome
 
 mounted :: Spec
 mounted = describe "Wiki.App.View.Preview, mounted on the in-memory DOM" $ do
   it "puts the deck's size of text on the element around its cards, for each text, slide by slide and whole" $ do
     let -- The editor's pane: it measures its cards.
-        inputOf place shown line body = Preview.Input {place, title = "Deck", body, titled = False, slides = Just shown, measureFits = True, cursorLine = Just line}
+        inputOf place shown line body = Preview.Input {place, page = Nothing, title = "Deck", body, titled = False, slides = Just shown, measureFits = True, cursorLine = Just line}
         deckIn size = "[[!style]]{theme=dark" <> size <> "}\n\n## One\n\nText.\n\n## Two\n"
         -- The classes of the element around the cards.
         classes view = fmap T.words . join <$> (find view ".slides-preview" >>= traverse (N.attribute "class"))
@@ -68,7 +164,7 @@ mounted = describe "Wiki.App.View.Preview, mounted on the in-memory DOM" $ do
         (size, fmap (filter ("slides-size-" `T.isPrefixOf`)) cs') `shouldBe` (size, Just [wanted])
 
   it "puts a slide's size of text on its slide, and a box's on the box, and nothing of either on a document" $ do
-    let inputOf place shown body = Preview.Input {place, title = "Deck", body, titled = False, slides = shown, measureFits = True, cursorLine = Just 1}
+    let inputOf place shown body = Preview.Input {place, page = Nothing, title = "Deck", body, titled = False, slides = shown, measureFits = True, cursorLine = Just 1}
         deck = "[[!style]]{size=small}\n\n## One {size=large}\n\n[[!div]]{size=normal}\nBoxed.\n[[/div]]\n\n## Two\n\n[[!div]]{size=huge}\nText.\n[[/div]]\n\n## Three {size=14pt}\n\n[[!div]]{size=8pt}\nSmall print.\n[[/div]]\n"
         -- The classes of each element the selector finds.
         classesOf view selector = findAll view selector >>= traverse (fmap (maybe [] T.words) . N.attribute "class")
@@ -102,7 +198,7 @@ mounted = describe "Wiki.App.View.Preview, mounted on the in-memory DOM" $ do
 
   it "draws the slide of the cursor's line alone, and names that slide and what is shown for the follow of the cursor, in the whole deck too" $ do
     let -- The window of its own: it measures nothing.
-        inputOf place shown line body = Preview.Input {place, title = "Deck", body, titled = False, slides = Just shown, measureFits = False, cursorLine = Just line}
+        inputOf place shown line body = Preview.Input {place, page = Nothing, title = "Deck", body, titled = False, slides = Just shown, measureFits = False, cursorLine = Just line}
         -- The title's slide (lines 1 to 3), "One" (5 to 7), "Two" (9 to
         -- 11), "Three" (13 to the end).
         deck = T.intercalate "\n" ["# Deck", "", "By me.", "", "## One", "", "First.", "", "## Two", "", "Second.", "", "## Three", "", "Third."]
@@ -134,7 +230,7 @@ mounted = describe "Wiki.App.View.Preview, mounted on the in-memory DOM" $ do
       kept view `shouldReturn` (Just "3", Just "slide")
 
   it "flips through the slides shown alone with its buttons and arrows, and shows the cursor's slide again when told the editor took the focus" $ do
-    let inputOf place shown line body = Preview.Input {place, title = "Deck", body, titled = False, slides = Just shown, measureFits = True, cursorLine = Just line}
+    let inputOf place shown line body = Preview.Input {place, page = Nothing, title = "Deck", body, titled = False, slides = Just shown, measureFits = True, cursorLine = Just line}
         -- The title's slide (lines 1 to 3), "One" (5 to 7), "Two" (9 to
         -- 11), "Three" (13 to the end).
         deck = T.intercalate "\n" ["# Deck", "", "By me.", "", "## One", "", "First.", "", "## Two", "", "Second.", "", "## Three", "", "Third."]
@@ -229,7 +325,7 @@ mounted = describe "Wiki.App.View.Preview, mounted on the in-memory DOM" $ do
   -- slide's content can carry too.
   it "steps for an arrow on the preview's own box, not on an element of the slide that carries the box's class" $ do
     let deck = T.intercalate "\n" ["# Deck", "", "By me.", "", "## One", "", "[[!div]]{.slides-preview-box}", "Inside.", "[[/div]]", "", "## Two", "", "Second."]
-        input place = Preview.Input {place, title = "Deck", body = deck, titled = False, slides = Just Preview.CursorSlide, measureFits = True, cursorLine = Just 8}
+        input place = Preview.Input {place, page = Nothing, title = "Deck", body = deck, titled = False, slides = Just Preview.CursorSlide, measureFits = True, cursorLine = Just 8}
         shownCards view = do
           cards <- findAll view ".slides-preview > .slide-frame"
           shown <- filterM (fmap (maybe True (not . T.isInfixOf "slide-offstage")) . N.attribute "class") cards

@@ -33,7 +33,7 @@ import Halogen.VDom.DOM.Monad.Native qualified as N
 import Protolude
 import Servant.Client.Core (Response)
 import Test.Hspec
-import Test.Scripted (jsonResponse, methodOf)
+import Test.Scripted (jsonResponse, methodOf, responseWith)
 import Web.Storage.Storage (StorageKind (..))
 import Web.Storage.Storage qualified as Storage
 import Wiki.Api (AdminApi (..), InvitationsApi (..), NotificationsApi (..), PagesApi (..), SpacesApi (..), StarsApi (..), WikiApi (..))
@@ -424,11 +424,13 @@ apiOver providers seed = do
         watch <- watching (WatchPage p.id)
         linking <- pageBacklinks p.id
         let logins = Body.unasked Body.noPeople (p.body : [c.body | t <- threads, c <- t.comments])
-        named <- Body.askPeople s logins
+        plain <- plainNow p.id
+        named <- Body.askPeople (Just p.id) s logins
         pure
           ( [(endpointUrl (\e -> e.spaces.pageAt s.id (pagePath p.id)), answerOf page), (endpointUrl (\e -> e.pages.draft p.id), answerOf draft), (endpointUrl (\e -> e.pages.versions p.id Nothing Nothing), answerOf versions)]
               <> [(endpointUrl (\e -> e.notifications.pageWatch p.id), answerOf watch), (endpointUrl (\e -> e.pages.backlinks p.id), answerOf linking)]
               <> [(endpointUrl (\e -> e.notifications.people logins), answerOf (Right named :: Either WikiError (Map Text Author))) | not (null logins)]
+              <> [(endpointUrl (\e -> e.pages.plain p.id), either (refusal . apiError) (const (responseWith 204 [("Cache-Control", "private, no-store")] "")) plain)]
               <> each
           )
       spaceWatch <- watching (WatchSpace s.id)

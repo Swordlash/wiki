@@ -696,6 +696,13 @@ class (Monad m) => MonadWiki m where
   -- service worker kept, would not say so. A conversion may still start
   -- between the answer and the write sent after it; the server refuses
   -- that write, but its text has reached the server by then.
+  --
+  -- The one exception is the program's first render, inside 'atOnce': the
+  -- HTTP backend answers it with the answer the server's own render of the
+  -- page asked, which the page carries, so that the first lookup of the
+  -- people a page mentions ("Wiki.App.View.Body"'s @askPeople@) needs no
+  -- request. The page read in that render is the one the server's render
+  -- read too.
   plainNow :: PageId -> m (Either WikiError ())
   default plainNow :: (MonadTrans t, m ~ t n, MonadWiki n) => PageId -> m (Either WikiError ())
   plainNow = lift . plainNow

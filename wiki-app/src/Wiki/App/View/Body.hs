@@ -52,7 +52,6 @@ module Wiki.App.View.Body
   , noPeople
   , unasked
   , askPeople
-  , askPeopleOfRead
   , answered
   , withPeople
   , IslandSlots
@@ -258,24 +257,32 @@ noPeople = People {found = mempty, asked = mempty}
 unasked :: People -> [Text] -> [Text]
 unasked p bodies = Set.toList (foldMap mentionedIn bodies `Set.difference` p.asked)
 
--- | Look up which users these logins, mentioned in a text of the space,
--- belong to, for someone signed in. Nothing is requested for no logins,
--- or for someone not signed in. In an encrypted space the logins are
--- looked for among its readers, asked for by the space alone
--- ('spaceReaders'): a login found in decrypted text never reaches the
--- server, and one not among them is shown as it is written.
-askPeople :: (MonadWiki n, MonadNotifications n) => Space -> [Text] -> n (Map Text Author)
-askPeople space = lookUpPeople (pure (isNothing space.encryption)) space.id
-
--- | 'askPeople' for the text of a page just read, which may be newer than
--- the space a view holds: the space may have been encrypted since the view
--- was given it, and the read may have decrypted the page. The logins are
--- sent to the server only if the backend says now that the page is plain
--- ('plainNow'), which the HTTP backend answers without asking for a page
--- it read encrypted. Any other answer, a failure included, looks the
--- logins up among the space's readers.
-askPeopleOfRead :: (MonadWiki n, MonadNotifications n) => PageId -> Space -> [Text] -> n (Map Text Author)
-askPeopleOfRead pid space = lookUpPeople (if isJust space.encryption then pure False else isRight <$> plainNow pid) space.id
+-- | Look up which users these logins, mentioned in the text of a page or
+-- of its comments, belong to, for someone signed in. Nothing is requested
+-- for no logins, or for someone not signed in.
+--
+-- The logins are sent to the server ('mentionable') only if the space
+-- record says the space is plain and the backend says now that the page
+-- is plain ('plainNow'). The space record may be older than the page's
+-- text: the space may have been encrypted since the view was given the
+-- record, and the backend's read may then have decrypted the page. The
+-- HTTP backend answers 'plainNow' without a request for a page it read
+-- encrypted. Any other answer, a failure included, looks the logins up
+-- among the space's readers ('spaceReaders'), asked for by the space
+-- alone: a login found in decrypted text never reaches the server, and
+-- one not among the readers is shown as it is written.
+--
+-- 'Nothing' for the page is a text of no page known yet (a preview shown
+-- before its page is read). No 'plainNow' can be asked then, so the
+-- logins never go to the server: they are looked up among the readers of
+-- a space the record says is encrypted, and not at all in a space it
+-- says is plain. The editor's lookup of pages by title follows the same
+-- rule: no page, no lookup.
+askPeople :: (MonadWiki n, MonadNotifications n) => Maybe PageId -> Space -> [Text] -> n (Map Text Author)
+askPeople page space logins = case (space.encryption, page) of
+  (Just _, _) -> lookUpPeople (pure False) space.id logins
+  (Nothing, Just pid) -> lookUpPeople (isRight <$> plainNow pid) space.id logins
+  (Nothing, Nothing) -> pure mempty
 
 -- | Look up logins for someone signed in: by the logins themselves when
 -- the check says the text is plain, among the space's readers otherwise.

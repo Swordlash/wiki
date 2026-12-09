@@ -490,7 +490,7 @@ component =
     -- outputs are left: an island's failure is marked in the editor's
     -- text, and whether a slide fits is measured by the editor's preview.
     previewOf :: State -> Text -> Text -> Maybe Preview.Slides -> H.ComponentHTML Action Slots m
-    previewOf st title text slides = HH.slot_ "preview" () Preview.component Preview.Input {place = place st, title, body = text, titled = False, slides, measureFits = False, cursorLine = editorsCaret st.draft}
+    previewOf st title text slides = HH.slot_ "preview" () Preview.component Preview.Input {place = place st, page = (\f -> f.page) <$> st.facts, title, body = text, titled = False, slides, measureFits = False, cursorLine = editorsCaret st.draft}
 
     stateText :: Shown -> Text
     stateText = \case

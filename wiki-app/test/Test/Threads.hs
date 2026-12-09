@@ -519,7 +519,7 @@ carry what e w
       Load t p -> asking (show (t, p)) (readOut t p)
       Send sender n p r -> asking ("write " <> show n) Out {asked = AWrite n p r w.visit sender w.quoteSession, answer = Nothing, sent = Nothing}
       Answered asker _ _ -> (w {asksOfView = w.asksOfView <> [TellForm | asker == w.mounted]}, [])
-      LookUp space n logins ->
+      LookUp page space n logins ->
         ( w
             { lookupsOut = w.lookupsOut <> [Lookup {number = n, logins, onPage = w.shownPage}]
             , failed = w.failed `Set.difference` Set.fromList logins
@@ -527,6 +527,7 @@ carry what e w
                 w.faults
                   <> [(AfterClose, "looked up people after the view went away: " <> what) | w.finished]
                   <> [(StaleSpace, "looked up " <> T.intercalate "," logins <> " in the space as it was before change " <> show (spaceChanges w.spaceNow) <> ": " <> what) | not w.finished, space /= w.spaceNow]
+                  <> [(PeopleOfOtherPage, "looked up " <> T.intercalate "," logins <> " under " <> show page <> " while " <> show w.shownPage <> " is shown: " <> what) | not w.finished, page /= w.shownPage]
             }
         , ["look up " <> T.intercalate "," logins]
         )
@@ -887,7 +888,7 @@ everyoneLookedUp w0 =
 
 -- | 'Rule' is each rule a run is checked against, as the module's Haddock
 -- lists them.
-data Rule = OtherPage | Lost | Older | Ghost | FailureOverThreads | OneRead | Unsaid | AnsweredOnce | Waited | AfterClose | WrongPerson | StaleSpace
+data Rule = OtherPage | Lost | Older | Ghost | FailureOverThreads | OneRead | Unsaid | AnsweredOnce | Waited | AfterClose | WrongPerson | StaleSpace | PeopleOfOtherPage
   deriving stock (Eq, Show, Enum, Bounded)
 
 ruleText :: Rule -> [Char]
@@ -904,6 +905,7 @@ ruleText = \case
   AfterClose -> "asks nothing once it has gone away"
   WrongPerson -> "knows every person as the directory of its page's space names them, whenever the lookups answer, on any run"
   StaleSpace -> "asks no lookup of people in a space other than the page's current one, on any run"
+  PeopleOfOtherPage -> "asks every lookup of people under the page shown, whose text the logins are in, on any run"
 
 verdict :: Rule -> World -> Property
 verdict rule w =
@@ -1088,7 +1090,7 @@ spec = describe "Wiki.App.View.Comments.Machine" $ modifyMaxSuccess (max cases) 
         (m3, fx3) = step (Heard pageA ThreadsChanged) m2
         reread = fromMaybe (panic "no read") (head [k | Load k _ <- fx3])
         (_, fx4) = step (Loaded reread pageA (Right [threadOf [comment Nothing]])) m3
-    [(space.encryption, logins) | LookUp space _ logins <- fx4] `shouldBe` [(Just (KeyId "key-1"), ["ann"])]
+    [(space.encryption, logins) | LookUp _ space _ logins <- fx4] `shouldBe` [(Just (KeyId "key-1"), ["ann"])]
 
   -- Codex on #316, round 1: an author with an avatar when the page was
   -- read removes it and edits a comment. The machine's lookup after the

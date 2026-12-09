@@ -40,6 +40,8 @@ $( browserJS
      , ("js_live_send_slides", "wiki_test_live_send_slides", Safe, [t|JSText -> JSText -> Int -> JSText -> IO ()|])
      , ("js_live_caret", "wiki_test_live_caret", Safe, [t|Int -> IO ()|])
      , ("js_live_close", "wiki_test_live_close", Safe, [t|IO ()|])
+     , ("js_live_focus", "wiki_test_live_focus", Safe, [t|IO ()|])
+     , ("js_live_focused", "wiki_test_live_focused", Safe, [t|JSText -> IO Bool|])
      , ("js_live_to_end", "wiki_test_live_to_end", Safe, [t|IO Double|])
      , ("js_live_card_top", "wiki_test_live_card_top", Safe, [t|Int -> IO Double|])
      , ("js_live_cursor", "wiki_test_live_cursor", Safe, [t|Int -> IO ()|])
@@ -430,6 +432,70 @@ spec m = do
     eventually $ find ui ".live-preview .slides-preview" >>= (`getAttribute` "data-cursor-slide") >>= (`shouldBe` Just "3")
     settle
     unsafeIOToPageM (js_live_card_top 3) >>= (`shouldSatisfy` (\t -> t >= -1 && t < 360))
+    unmount ui
+    unsafeIOToPageM js_live_stop
+
+  -- Round 3 of #436's review: the editor's text taking the focus brings
+  -- the window back to the caret's slide, which may disable the button
+  -- that had the focus there. The browser then gave the focus to the
+  -- page's body, and the arrows no longer reached the preview.
+  it "keeps the focus in the preview of a window of its own, for the arrows, when the editor's text takes the focus and the caret's slide disables the button that had it" $ runPage $ do
+    unsafeIOToPageM js_live_start
+    (ui, _) <- startWith m (Just "user-editor") helloWindow
+    find ui ".live-preview .page-body h1" >>= (`shouldHaveText` "Hello, world")
+    eventually $ unsafeIOToPageM (fromJSText <$> js_live_hello) >>= (`shouldSatisfy` T.isSuffixOf "/hello-world")
+    -- One slide, the caret's: the third and last ("Second.", line 11).
+    unsafeIOToPageM (js_live_send_slides (toJSText deckText) (toJSText "Deck") 11 (toJSText "\"slide\""))
+    let shown = find ui ".live-preview .slides-preview" >>= (`getAttribute` "data-cursor-slide")
+        focusedOn selector = unsafeIOToPageM (js_live_focused (toJSText selector))
+        back = find ui ".live-preview .slides-preview-controls .deck-embed-back"
+        forward = find ui ".live-preview .slides-preview-controls .deck-embed-forward"
+    eventually $ shown `shouldReturn` Just "3"
+    settle
+    -- Back two slides, then on one: the button "after" has the focus.
+    back >>= click
+    settle
+    back >>= click
+    settle
+    forward >>= click
+    settle
+    shown `shouldReturn` Just "2"
+    focusedOn ".deck-embed-forward" `shouldReturn` True
+    -- The caret's slide again, the last, where "after" is disabled: the
+    -- preview's box has the focus, and the left arrow steps back.
+    unsafeIOToPageM js_live_focus
+    eventually $ shown `shouldReturn` Just "3"
+    settle
+    focusedOn ".slides-preview-box" `shouldReturn` True
+    press "ArrowLeft"
+    settle
+    shown `shouldReturn` Just "2"
+    unmount ui
+    unsafeIOToPageM js_live_stop
+
+  -- Round 4 of #436's review: a new text that leaves the slide shown as it
+  -- was leaves the focus where it was. The box took the focus from a link
+  -- in the slide at each new text (seen failing so).
+  it "leaves the focus on a link in the slide a window of its own shows alone when a new text shows the same slide" $ runPage $ do
+    unsafeIOToPageM js_live_start
+    (ui, _) <- startWith m (Just "user-editor") helloWindow
+    find ui ".live-preview .page-body h1" >>= (`shouldHaveText` "Hello, world")
+    eventually $ unsafeIOToPageM (fromJSText <$> js_live_hello) >>= (`shouldSatisfy` T.isSuffixOf "/hello-world")
+    -- One slide, the caret's: the second ("First.", line 7), with a link.
+    let linked = T.replace "First." "[First](https://example.org/one)." deckText
+        again = T.replace "Second." "Second, again." linked
+        focusedOn selector = unsafeIOToPageM (js_live_focused (toJSText selector))
+        theLink = ".live-preview .slide-frame[data-slide='2'] .slide-body a"
+    unsafeIOToPageM (js_live_send_slides (toJSText linked) (toJSText "Deck") 7 (toJSText "\"slide\""))
+    eventually $ find ui ".live-preview .slides-preview" >>= (`getAttribute` "data-cursor-slide") >>= (`shouldBe` Just "2")
+    settle
+    find ui theLink >>= focus
+    focusedOn theLink `shouldReturn` True
+    -- The editor's text changed on the third slide, the caret where it was.
+    unsafeIOToPageM (js_live_send_slides (toJSText again) (toJSText "Deck") 7 (toJSText "\"slide\""))
+    eventually $ find ui ".live-preview .slide-frame[data-slide='3']" >>= textContent >>= (`shouldSatisfy` T.isInfixOf "Second, again.")
+    settle
+    focusedOn theLink `shouldReturn` True
     unmount ui
     unsafeIOToPageM js_live_stop
   where

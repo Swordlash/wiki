@@ -119,7 +119,19 @@ function wiki_fit_watch(root, callback) {
   const schedule = () => {
     if (frame === 0) frame = requestAnimationFrame(measure);
   };
-  const sizes = new ResizeObserver(schedule);
+  // Of the cards' element, only a change of its width is measured again:
+  // the width sets the cards' scale. Its height follows the card shown
+  // and that card's notes, which change nothing a slide's fit depends on:
+  // a step to a slide with longer notes measured every card again. A
+  // child of a slide's body is measured again for any change of its size.
+  let rootWidth = null;
+  const sizes = new ResizeObserver((entries) => {
+    const width = root.clientWidth;
+    if (entries.some((entry) => entry.target !== root) || width !== rootWidth) {
+      rootWidth = width;
+      schedule();
+    }
+  });
   const observe = () => {
     sizes.disconnect();
     sizes.observe(root);
@@ -175,7 +187,10 @@ function wiki_fit_again(id) {
 // renders on the cards' element the number, from 1, of the cursor's slide
 // (data-cursor-slide, empty for a deck no editor is writing) and what is
 // shown (data-cursor-shows: "deck" for every slide, "slide" for the
-// cursor's alone).
+// cursor's alone). With one slide shown, the writer may flip to another
+// slide than the cursor's (WP5.149): data-cursor-slide is then that
+// slide's number, so that the step to it, and the return to the cursor's
+// slide, bring its card into view as a move of the cursor does.
 //
 // The follow's state is the number, the way of showing and what the cards
 // scroll in: the element (the editor's pane beside the text) or the window
@@ -339,4 +354,27 @@ function wiki_slides_follow(root) {
 function wiki_slides_follow_stop(id) {
   wikiSlideFollows.get(id)?.();
   wikiSlideFollows.delete(id);
+}
+
+// Whether the focus is inside the box around a preview's cards and buttons
+// (Wiki.App.View.Preview), the box included: read before a render that may
+// change the slide shown alone, for wiki_slides_keep_focus after it.
+function wiki_slides_focus_inside(root) {
+  return root.isConnected && root.contains(document.activeElement);
+}
+
+// The focus after a render of the box around a preview's cards and buttons
+// (WP5.149 of docs/PLAN.md), when the focus was inside the box before it
+// (wiki_slides_focus_inside). The element with the focus may be gone,
+// hidden (in a slide no longer shown) or disabled (a button at the deck's
+// end) now: the browser gives the focus to the page's body a moment later,
+// and the arrows would reach the preview no more. The box takes the focus
+// then. An element still there, shown and enabled keeps it: a link in the
+// slide through a new text that shows the same slide.
+function wiki_slides_keep_focus(root, wasInside) {
+  if (!wasInside || !root.isConnected) return;
+  const active = document.activeElement;
+  if (active !== null && active !== document.body && !root.contains(active)) return;
+  const usable = active !== null && root.contains(active) && !active.matches(":disabled") && active.checkVisibility({ visibilityProperty: true });
+  if (!usable) root.focus({ preventScroll: true });
 }

@@ -460,7 +460,7 @@ data Input = Input
 data Query a = IsDirty (Bool -> a)
 
 type Slots =
-  ("preview" .== H.Slot (Const Void) Preview.Output ())
+  ("preview" .== H.Slot Preview.Query Preview.Output ())
     .+ ("time" .== H.Slot (Const Void) Void Int)
     .+ ("agent" .== H.Slot AgentQuery AgentOutput ())
     .+ ("macros" .== H.Slot (Const Void) MacrosPanel.Output ())
@@ -851,6 +851,7 @@ data Action
   | SlidesMode Bool
   | OneSlide Bool
   | CursorAt Int
+  | TextFocused
   | EditorReady Bool
   | EditorFailed
   | FromRow SlideRow.Output
@@ -2018,6 +2019,7 @@ component =
                 {{ HE.handler' (EventType "wiki-complete-elsewhere-abandoned") (fmap ElsewhereAbandoned . elsewhereAbandoned) }}
                 {{ HE.handler' (EventType "wiki-complete-action") (completeAction >=> dialogOf) }}
                 {{ HE.handler' (EventType "wiki-cursor-line") (fmap CursorAt . cursorLineOf) }}
+                {{ HE.handler' (EventType "wiki-text-focus") (const (Just TextFocused)) }}
                 {{ HE.handler' (EventType "wiki-ready") (\ev -> Just $! EditorReady (readyFocused ev)) }}
                 {{ HE.handler' (EventType "wiki-editor-failed") (const (Just EditorFailed)) }}
                 {{ HE.handler' (EventType "wiki-row-wanted") (fmap RowWantedBy . rowWanted) }}
@@ -2034,6 +2036,10 @@ component =
                      [ HP.class_ "editor-text"
                      , attr "aria-label" "The page's Markdown"
                      , HE.onValueInput (`Typed` Nothing)
+                     , -- The text taking the focus, as CodeMirror's
+                       -- wiki-text-focus tells it once CodeMirror is in
+                       -- place: here before it, or when it fails to load.
+                       HE.onFocus (const TextFocused)
                      , HP.autofocus True
                      ]
                      [HH.text work.loadedBody]
@@ -2584,6 +2590,12 @@ component =
         for_ st.hostElement $ \host -> H.liftEffect (slidesModeIn host (slidesShown st))
       OneSlide wanted -> modify (\st -> st {oneSlide = wanted})
       CursorAt line -> modify (\st -> st {cursorAt = line})
+      -- The text took the focus, or a pointer was pressed in it: one of
+      -- CodeMirror's views (the raw Markdown's, or a row's), or the
+      -- textarea before CodeMirror is in place or when it failed to load
+      -- (the focus only). The preview shows the cursor's slide again, if
+      -- the writer had flipped to another one (WP5.149).
+      TextFocused -> H.tell "preview" () Preview.FollowCursor
       -- A row's header: it opens, or closes.
       -- A key the rows no longer have (a click on a row being taken away)
       -- opens nothing.

@@ -164,7 +164,7 @@ messages = describe "Wiki.App.View.LivePreview's messages" $ do
 
   it "reads a message without the field, as an editor loaded before it sends, as before: a document" $ do
     LivePreview.heardOf "{\"key\":\"k\",\"text\":\"# A\",\"title\":\"A\",\"line\":2}"
-      `shouldBe` Right LivePreview.Heard {text = Just "# A", title = Just "A", line = Just 2, caret = Nothing, slides = Nothing, uploaded = False, closed = False}
+      `shouldBe` Right LivePreview.Heard {text = Just "# A", title = Just "A", line = Just 2, caret = Nothing, slides = Nothing, uploaded = False, focused = False, closed = False}
     slidesIn (object ["line" .= (4 :: Int)]) `shouldBe` Right Nothing
     slidesIn (object ["text" .= ("x" :: Text), "slides" .= Null]) `shouldBe` Right Nothing
 
@@ -207,6 +207,17 @@ messages = describe "Wiki.App.View.LivePreview's messages" $ do
       LivePreview.Closed -> pass
       _ -> expectationFailure "the text is still shown"
     textHeld closed `shouldBe` (False, False, False, False)
+
+  -- The editor's text took the focus (WP5.149): a message with that alone.
+  -- A window that does not know the field reads a message with no text and
+  -- no line, which changes nothing drawn; nor does it change the draft in
+  -- this window, which tells its preview instead.
+  it "reads the editor's word that its text took the focus, a message that changes nothing of the draft" $ do
+    let deckShown = taken (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (7 :: Int), "caret" .= (7 :: Int), "slides" .= ("slide" :: Text)]) (LivePreview.draftOf LivePreview.Loading)
+        focusMessage = object ["key" .= ("k" :: Text), "focus" .= True]
+    (\h -> h.focused) <$> LivePreview.heardOf (decodeUtf8 (toS (encode focusMessage))) `shouldBe` Right True
+    (\h -> h.focused) <$> LivePreview.heardOf "{\"key\":\"k\",\"line\":2}" `shouldBe` Right False
+    isJust (LivePreview.heardIn False (heard focusMessage) deckShown) `shouldBe` False
 
   it "refuses a message whose field is neither \"deck\" nor \"slide\"" $ do
     isLeft (slidesIn (object ["text" .= ("x" :: Text), "slides" .= ("all" :: Text)])) `shouldBe` True
@@ -436,6 +447,37 @@ mounted = describe "Wiki.App.View.LivePreview, mounted on the in-memory DOM" $ d
         said (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (14 :: Int), "caret" .= (14 :: Int)])
         present rig.view ".slides-preview" `shouldReturn` False
         rendered (object ["line" .= (3 :: Int), "caret" .= (3 :: Int)]) `shouldReturn` (0, 0)
+
+  it "flips through the slides with the preview's buttons, and shows the caret's slide again when the editor's text takes the focus or the caret goes to another slide" $
+    withWindowOf False Presentation (Just deck) $ \rig -> do
+      let said message = speak rig.editor message >> settle rig.view
+          kept = element rig.view ".slides-preview" >>= N.attribute "data-cursor-slide"
+          forward = ".slides-preview-controls .deck-embed-forward"
+      -- The whole deck, as saved: no buttons.
+      present rig.view ".slides-preview-controls" `shouldReturn` False
+      -- The editor shows one slide, the caret's, in "One".
+      said (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (6 :: Int), "caret" .= (6 :: Int), "slides" .= ("slide" :: Text)])
+      cardsShown rig.view `shouldReturn` ["2"]
+      textOf rig.view ".slides-preview-controls .deck-embed-position" `shouldReturn` "2 / 4"
+      click rig.view forward >> settle rig.view
+      cardsShown rig.view `shouldReturn` ["3"]
+      kept `shouldReturn` Just "3"
+      -- The caret moved within its slide: the slide browsed to stays.
+      said (object ["line" .= (7 :: Int), "caret" .= (7 :: Int)])
+      cardsShown rig.view `shouldReturn` ["3"]
+      -- The editor's text took the focus: the caret's slide.
+      said (object ["focus" .= True])
+      cardsShown rig.view `shouldReturn` ["2"]
+      kept `shouldReturn` Just "2"
+      -- Browsing again; the caret goes to another slide: that slide.
+      click rig.view forward >> settle rig.view
+      click rig.view forward >> settle rig.view
+      cardsShown rig.view `shouldReturn` ["4"]
+      said (object ["line" .= (2 :: Int), "caret" .= (2 :: Int)])
+      cardsShown rig.view `shouldReturn` ["1"]
+      -- The whole deck: no buttons.
+      said (object ["text" .= T.unlines deck, "title" .= ("Deck" :: Text), "line" .= (2 :: Int), "caret" .= (2 :: Int), "slides" .= ("deck" :: Text)])
+      present rig.view ".slides-preview-controls" `shouldReturn` False
 
   -- A slide after the first, so that the slide kept is told from the
   -- deck's first, which a preview given no caret shows. (Seen failing so,

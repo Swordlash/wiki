@@ -16,7 +16,9 @@
 -- the closed rows' counts, a step that opens a closed row and closes none,
 -- the marks in an open row, Replace and Replace all. The preview draws
 -- a slide's text at the size the deck's look gives (WP5.147), or the
--- slide's heading, or a box on it.
+-- slide's heading, or a box on it. The preview's buttons and arrows flip
+-- through the slides, and a click in the text brings the cursor's slide
+-- back (WP5.149).
 module Test.Browser.SlideEditor (spec) where
 
 import Control.Monad.UUID (MonadUUID)
@@ -30,7 +32,7 @@ import Halogen.JSBits.Promise (Promise (..), wait)
 import Halogen.VDom.DOM.Monad.Class (MonadBrowserDOM)
 import Protolude hiding (find, wait)
 import Test.Browser.Mount (makePresentation, slugs, startOn, startWith)
-import Test.Browser.Text (completing, editorText, inputsSeen, insertText, markdown, problemsMarked, proposeText, selectText, setMarkdown, watchEditor)
+import Test.Browser.Text (completing, editorSelection, editorText, inputsSeen, insertText, markdown, problemsMarked, proposeText, selectText, setMarkdown, watchEditor)
 import Test.Hspec.Halogen
 import Wiki.App.Assistant (MonadAssistant)
 import Wiki.App.Backend.Mem.State (MemState)
@@ -444,6 +446,71 @@ spec m = readsOnce Idle $ do
     find ui ".editor-one-slide" >>= click
     waitQuiet
     cardTitles ui `shouldReturn` ["Two"]
+
+  -- WP5.149. Each step is followed as a move of the cursor is (the card
+  -- brought into view: slide-fit.js's follow, outside the program), and
+  -- measures no card again, though the slides' notes, and so the height
+  -- of the preview's cards, differ (round 1 of #436's review: the cards'
+  -- element growing measured every card; seen failing so, with three
+  -- measures).
+  it "flips through the slides in the preview with its buttons and the arrows, nothing else changing, and shows the cursor's slide again when the text takes the focus" $ runPage $ do
+    (ui, _) <- openDeck browseDeck
+    find ui ".editor-side-by-side" >>= click
+    waitQuiet
+    cardTitles ui `shouldReturn` ["Deck"]
+    text <- markdown ui
+    selection <- editorSelection ui
+    let forward = find ui ".editor-preview .slides-preview-controls .deck-embed-forward"
+        position = find ui ".editor-preview .slides-preview-controls .deck-embed-position"
+    unsafeIOToPageM js_fit_log_start
+    followedAfter (forward >>= click) `shouldReturn` 2
+    followedAfter (forward >>= click) `shouldReturn` 3
+    cardTitles ui `shouldReturn` ["Two"]
+    position >>= (`shouldHaveText` "3 / 4")
+    -- The last slide: "after" disabled, and the arrows still work.
+    forward >>= click
+    cardTitles ui `shouldReturn` ["Three"]
+    forward >>= (`getProperty` "disabled") >>= (`shouldBe` "true")
+    followedAfter (press "ArrowLeft") `shouldReturn` 3
+    cardTitles ui `shouldReturn` ["Two"]
+    position >>= (`shouldHaveText` "3 / 4")
+    -- Nothing else changed: the text, the cursor, the rows open, the
+    -- measures.
+    markdown ui `shouldReturn` text
+    editorSelection ui `shouldReturn` selection
+    openTitles ui `shouldReturn` ["Deck"]
+    fitTimes `shouldReturn` []
+    -- A click in the open row's text, in the cursor's slide: that slide
+    -- again, brought into view.
+    followedAfter (find ui ".editor-slides .slide-row.open .cm-content" >>= click) `shouldReturn` 1
+    cardTitles ui `shouldReturn` ["Deck"]
+    position >>= (`shouldHaveText` "1 / 4")
+    -- A key typed there, then a step before the preview shows the new
+    -- text: the new text keeps the slide browsed to.
+    press "x"
+    followedAfter (forward >>= click) `shouldReturn` 2
+    cardTitles ui `shouldReturn` ["One"]
+    position >>= (`shouldHaveText` "2 / 4")
+    -- In the raw Markdown, one slide, the cursor's (the title's): a step,
+    -- then a click in the text's first line, in the same slide, brings it
+    -- back. The master's text took the focus.
+    modeButton ui "Raw" >>= click
+    find ui ".editor-one-slide" >>= click
+    waitQuiet
+    cardTitles ui `shouldReturn` ["Deck"]
+    followedAfter (forward >>= click) `shouldReturn` 2
+    cardTitles ui `shouldReturn` ["One"]
+    followedAfter (find ui ".editor-cm .cm-content .cm-line" >>= click) `shouldReturn` 1
+    cardTitles ui `shouldReturn` ["Deck"]
+    -- The focus on a link in the slide shown: the arrows are the link's,
+    -- and the preview shows the same slide (round 3 of #436's review: an
+    -- arrow on anything focused in a slide stepped, a listing that scrolls
+    -- sideways too; the walk stepped here before).
+    followedAfter (forward >>= click) `shouldReturn` 2
+    find ui ".editor-preview .slide-frame:not(.slide-offstage) .slide-body a" >>= focus
+    press "ArrowRight"
+    waitQuiet
+    cardTitles ui `shouldReturn` ["One"]
 
   it "disables the toolbar's commands while no row is open, and runs them in the row with the cursor" $ runPage $ do
     (ui, _) <- openDeck deck
@@ -2545,6 +2612,12 @@ spec m = readsOnce Idle $ do
 -- with no line break at the end.
 deck :: Text
 deck = T.intercalate "\n" ["# Deck", "", "By me.", "", "## One", "", "First.", "", "## Two", "", "Second.", "", "## Three", "", "Third."]
+
+-- | 'deck' with a link on its second slide and notes on its third, for
+-- the steps through the preview's slides: a link to have the focus, and
+-- cards of different heights.
+browseDeck :: Text
+browseDeck = T.intercalate "\n" ["# Deck", "", "By me.", "", "## One", "", "[First](https://example.org/one).", "", "## Two", "", "Second.", "", "[[!notes]]", "Notes for the second slide, long enough to take a few lines under its card in the preview beside the rows. " <> T.replicate 6 "More of the notes, said as the slide is shown. ", "[[/notes]]", "", "## Three", "", "Third."]
 
 -- | A presentation whose second and fourth slides have notes longer than
 -- the preview beside the rows is tall, and whose fifth and last slide is

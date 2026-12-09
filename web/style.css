@@ -3414,6 +3414,14 @@ body:has(.slides-view) {
   margin-left: auto;
 }
 
+/* The same buttons under the slide the editor's preview shows alone
+   (Wiki.App.View.Preview): the slide before, its number, the slide after,
+   in the middle under the card. */
+.slides-preview-controls {
+  justify-content: center;
+  margin-bottom: 1.5rem;
+}
+
 @media print {
   .deck-embed-controls,
   .deck-embed .slide-offstage {

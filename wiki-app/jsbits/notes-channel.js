@@ -71,3 +71,16 @@ function wiki_notes_open(address, name) {
   opened.focus();
   return true;
 }
+
+// Forget the window that opened this one (the notes window's own start).
+// A page reached from the notes, another site's included, then finds no
+// window.opener to send the presentation's tab elsewhere with. The
+// presentation still finds this window by its name, and the two speak on
+// the channel.
+function wiki_notes_detach() {
+  try {
+    window.opener = null;
+  } catch {
+    // Nothing to forget.
+  }
+}

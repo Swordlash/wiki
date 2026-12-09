@@ -189,6 +189,9 @@ spec site = do
     waitStarted notes
     waitQuiet notes
     url notes `shouldReturn` address site.demo (slides <> "?notes")
+    -- The notes window forgot its opener: a page reached from the notes
+    -- cannot send the presentation's tab elsewhere.
+    evaluate notes "window.opener === null" `shouldReturn` True
     eventually notes (number notes `shouldReturn` "Slide 1 / 9")
     textContent (locator notes "#app .speaker-notes-title") `shouldReturn` "Presentations"
     press notes "ArrowRight"

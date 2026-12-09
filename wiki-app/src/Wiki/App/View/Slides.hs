@@ -197,6 +197,10 @@ data State = State
   , said :: Maybe (Int, Int)
   -- ^ The slide and the step the view last said on the channel that it
   -- shows: it says so again only when it moves.
+  , blocked :: Maybe Text
+  -- ^ The notes window's address, when the browser blocked the window
+  -- "Notes window" asked for: the view offers it as a link instead, until
+  -- a window opens.
   }
 
 -- | The command a key is for ('commandOf').
@@ -247,6 +251,7 @@ component =
               , owners = Body.ownersOf noUrlOwner
               , joined = Nothing
               , said = Nothing
+              , blocked = Nothing
               }
       , render
       , eval =
@@ -351,6 +356,9 @@ component =
           <button type="button" class="slides-print" title="Print, or save as PDF" onClick={{ const Print }}>Print</button>
           <label class="slides-print-notes"><input type="checkbox" checked={{ st.printNotes }} onChecked={{ SetPrintNotes }}> with notes</label>
           <label class="slides-print-steps"><input type="checkbox" checked={{ st.printSteps }} onChecked={{ SetPrintSteps }}> each step on its own page</label>
+          {% for address in maybeToList st.blocked %}
+            <p class="slides-notes-blocked" role="status">The browser blocked the notes window. <a href={{ address }} target="_blank" rel="noopener">Open the notes in a new tab</a></p>
+          {% end %}
         </nav>
       |]
 
@@ -474,14 +482,21 @@ component =
             Ready {} -> let at = (st.current, st.step) in (Just at, st {said = Just at})
             _ -> (Nothing, st)
           for_ now (postNotes . uncurry At)
+        -- A move asked while the address shows this presentation; one
+        -- asked after the reader left it (Back, a link), whose new view
+        -- has not come yet, is dropped: 'goTo' writes the address only
+        -- while it is still this presentation's.
         Move go -> handleAction (Key (keyOf go))
       -- The notes window of the page, opened from this click, or brought
       -- forward if it is open: one window for each page, named as the
-      -- page's channel is.
+      -- page's channel is. A browser that blocks it opens none: the view
+      -- then offers the notes' address as a link, which opens a tab on a
+      -- click.
       OpenNotes -> do
         input <- gets (\st -> st.input)
         let address = Router.href input.context.router (documentRoute input.context input.space.id (SpeakerNotes (spacePathOf input.context.spaces input.space.id) input.path))
-        H.liftEffect (liftIO (input.link.openWindow address (notesKeyOf input)))
+        opened <- H.liftEffect (liftIO (input.link.openWindow address (notesKeyOf input)))
+        modify (\st -> st {blocked = if opened then Nothing else Just address})
 
     -- Show a slide at a step, and put them in the address, replacing the
     -- ones there. The address is written on the loop, without a wait, in
@@ -489,16 +504,25 @@ component =
     -- on a thread of its own, it came after whatever ran meanwhile: a
     -- reader who had left the slides (Back, a link) was taken back to
     -- them, as the router takes a write to the address for a route to go
-    -- to.
+    -- to. For the same reason the address is written only if it still
+    -- shows this presentation, read in the same step: a move the notes
+    -- window asked for can arrive after the reader left the slides and
+    -- before this view is told. Then the view does not move.
     goTo :: (Int, Int) -> H.HalogenM State Action Slots ViewOutput m ()
     goTo wanted = do
       st <- get
       let (n, k) = within st.loaded wanted
+          input = st.input
+          router = input.context.router
+          target = documentRoute input.context input.space.id (PageSlides (spacePathOf input.context.spaces input.space.id) input.path n k)
       when ((n, k) /= (st.current, st.step)) $ do
         put st {current = n, step = k, asked = take 20 ((n, k) : st.asked)}
-        let input = st.input
-        H.liftEffect (Router.redirect input.context.router (documentRoute input.context input.space.id (PageSlides (spacePathOf input.context.spaces input.space.id) input.path n k)))
-        announceHere
+        wrote <- H.liftEffect $ do
+          now <- Router.current router
+          let here = sameDeck now target
+          when here (Router.redirect router target)
+          pure here
+        if wrote then announceHere else put st
 
     -- Join the channel to the notes window of the page shown, with the
     -- farewell the browser posts if the tab closes before the view does.
@@ -760,6 +784,13 @@ keyOf = \case
   Notes.Previous -> Previous
   Notes.First -> ToFirst
   Notes.Last -> ToLast
+
+-- | Whether two routes show the same presentation, at any slide and step.
+sameDeck :: Route -> Route -> Bool
+sameDeck = curry $ \case
+  (PageSlides s p _ _, PageSlides s' p' _ _) -> s == s' && p == p'
+  (HomeSlides _ _, HomeSlides _ _) -> True
+  _ -> False
 
 -- | The name of the channel to the notes window of the page shown, which
 -- is also the window's name ('notesKey'): under the wiki's own address,

@@ -3252,6 +3252,13 @@ span.start-brief-box[aria-disabled="true"] {
   margin: 2rem auto;
 }
 
+/* The link "Present" offers when the browser blocked the notes window: a
+   line of its own under the controls. */
+.slides-notes-blocked {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 /* The speaker's notes in a window of their own (Wiki.App.View.SpeakerNotes):
    a small window, covered by the notes as the slides cover theirs, the
    notes large enough to read from a step away, and the buttons at the
@@ -3263,7 +3270,7 @@ span.start-brief-box[aria-disabled="true"] {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  padding: 1rem 1.25rem 0;
+  padding: 0 1.25rem;
   overflow-y: auto;
   color: var(--text);
   background: var(--background);
@@ -3274,8 +3281,11 @@ body:has(.speaker-notes) {
   overflow: hidden;
 }
 
+/* The window's top padding is its first element's, so that scrolling
+   that element into view (a new slide's notes) is scrolling to the top. */
 .speaker-notes-page {
   margin: 0;
+  padding-top: 1rem;
   color: var(--muted);
   font-size: 0.9rem;
 }
@@ -3307,6 +3317,13 @@ body:has(.speaker-notes) {
 .speaker-notes-text {
   flex: 1;
   font-size: 1.25rem;
+}
+
+/* A definition copied into the notes (withNotesFootnotes) links back to
+   a reference that may be on the slide's body, which this window does not
+   show: no link back here. */
+.speaker-notes .footnote-back {
+  display: none;
 }
 
 .speaker-notes-empty {

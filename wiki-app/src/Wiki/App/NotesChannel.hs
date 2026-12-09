@@ -24,6 +24,7 @@ $( browserJS
      , ("js_notes_post", "wiki_notes_post", Safe, [t|Int -> JSText -> IO ()|])
      , ("js_notes_leave", "wiki_notes_leave", Safe, [t|Int -> IO ()|])
      , ("js_notes_open", "wiki_notes_open", Safe, [t|JSText -> JSText -> IO Bool|])
+     , ("js_notes_detach", "wiki_notes_detach", Safe, [t|IO ()|])
      ]
  )
 
@@ -33,10 +34,15 @@ $( browserJS
 -- to post and how to leave. It does not wait, so that it runs in the step
 -- that keeps what it returns. 'openWindow' opens the notes window at an
 -- address, by a name, or brings the window of that name forward if it is
--- open already.
+-- open already, and says whether a window is there: a browser that blocks
+-- pop-ups opens none. 'detach' is for the notes window itself: it forgets
+-- the window that opened it, so that a page the speaker reaches from the
+-- notes (a link to another site) cannot reach the presentation's tab
+-- through @window.opener@. The two windows speak on the channel alone.
 data NotesLink = NotesLink
   { join :: Text -> Text -> (Text -> IO ()) -> IO Joined
-  , openWindow :: Text -> Text -> IO ()
+  , openWindow :: Text -> Text -> IO Bool
+  , detach :: IO ()
   }
 
 -- | 'Joined' is a window's place on the channel: how to post a message on
@@ -56,7 +62,8 @@ browserLink
             callback <- mkSyncCallback (heard . jsValText)
             number <- js_notes_join (toJSText name) (toJSText farewell) callback
             pure Joined {post = js_notes_post number . toJSText, leave = js_notes_leave number >> freeCallback callback}
-        , openWindow = \address name -> void (js_notes_open (toJSText address) (toJSText name))
+        , openWindow = \address name -> js_notes_open (toJSText address) (toJSText name)
+        , detach = js_notes_detach
         }
   | otherwise = noLink
 
@@ -65,5 +72,6 @@ noLink :: NotesLink
 noLink =
   NotesLink
     { join = \_ _ _ -> pure Joined {post = const pass, leave = pass}
-    , openWindow = \_ _ -> pass
+    , openWindow = \_ _ -> pure False
+    , detach = pass
     }

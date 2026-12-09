@@ -53,6 +53,7 @@ import Halogen.Subscription qualified as HS
 import Halogen.TH (hh)
 import Halogen.VDom.DOM.Monad.Class (MonadBrowserDOM)
 import Protolude hiding (First, Last, State)
+import Web.DOM.Element (ScrollBlock (..), scrollIntoViewBlock)
 import Web.DOM.Internal.Types (Element (..), HTMLElement (..))
 import Web.Event.Event (preventDefault)
 import Web.HTML.HTMLElement qualified as HTMLElement
@@ -103,6 +104,8 @@ data State = State
   -- ^ The owner of the addresses each read out makes, by the read's
   -- number (the machine's 'Fetch'), until the read answers.
   , view :: H.RefLabel
+  , top :: H.RefLabel
+  -- ^ The first element of the window, which 'ToTop' scrolls to.
   , owners :: Body.Owners
   -- ^ Who holds the addresses of the page's attachments, which the notes
   -- may show ("Wiki.App.View.Body"'s 'Body.Owners'): those of the read
@@ -127,8 +130,9 @@ component =
         -- 'Initialize'.
         initialState = \input -> do
           view <- H.newRefLabel "speaker-notes"
+          top <- H.newRefLabel "speaker-notes-top"
           loaded <- atOnce (fetch noUrlOwner input.space input.path)
-          pure State {input, model = Machine.initial loaded, joined = Nothing, keys = Nothing, reading = mempty, view, owners = Body.ownersOf noUrlOwner}
+          pure State {input, model = Machine.initial loaded, joined = Nothing, keys = Nothing, reading = mempty, view, top, owners = Body.ownersOf noUrlOwner}
       , render
       , eval =
           H.mkEval
@@ -166,7 +170,7 @@ component =
                 class="speaker-notes"
                 {{ [attr "tabindex" "-1", attr "role" "region", attr "aria-label" ("Speaker's notes: " <> page.title)] }}
               >
-                <p class="speaker-notes-page">{{ page.title }}</p>
+                <p ref={{ st.top }} class="speaker-notes-page">{{ page.title }}</p>
                 {% for status in maybeToList (statusText st.model.presenter) %}
                   <p class="speaker-notes-status" role="status">{{ status }}</p>
                 {% end %}
@@ -199,6 +203,7 @@ component =
       -- page has loaded: the place it says is kept, and brought within
       -- the deck once there is one.
       Initialize -> do
+        gets (\st -> st.input.link) >>= \notes -> H.liftEffect (liftIO notes.detach)
         keys <- H.liftEffect notesKeys
         subscription <- H.subscribe (Pressed <$> keys)
         modify (\st -> st {keys = Just subscription})
@@ -254,6 +259,7 @@ component =
           focusView
           H.raise Loaded
         Drop n -> settle n False
+        ToTop -> gets (\st -> st.top) >>= H.getRef >>= traverse_ (\e -> H.liftEffect (liftIO (scrollIntoViewBlock e ToStart)))
 
     -- The owner of a read's addresses, settled: shown, or let go.
     settle :: Int -> Bool -> H.HalogenM State Action Slots ViewOutput m ()

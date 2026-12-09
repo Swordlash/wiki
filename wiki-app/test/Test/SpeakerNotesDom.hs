@@ -35,13 +35,17 @@ import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.NotesChannel (NotesLink (..))
 import Wiki.App.NotesChannel qualified as Channel
 import Wiki.App.Route (Route (..), route)
+import Wiki.App.Route qualified as R
 import Wiki.App.View.Common (Context, ViewOutput)
 import Wiki.App.View.Slides qualified as Slides
 import Wiki.App.View.SpeakerNotes qualified as SpeakerNotes
 import Wiki.App.View.SpeakerNotes.Machine
 import Wiki.Core.Id (SpaceId (..), UserId (..))
+import Wiki.Core.Markdown (parseMarkdown)
+import Wiki.Core.Markdown.Ast (Block (Footnotes), Footnote (..))
 import Wiki.Core.Page (Page (..), PageSummary)
 import Wiki.Core.PageKind (PageKind (..))
+import Wiki.Core.Slides (Deck (..), Slide (..), deckOf)
 import Wiki.Core.Slug (Slug, mkSlug)
 import Wiki.Core.Space (Space (..))
 import Wiki.Core.Vault (KeyId (..))
@@ -130,6 +134,10 @@ rules = describe "Wiki.App.View.SpeakerNotes.Machine" $ do
     step (Pressed Next) m0 `shouldBe` (m0, [])
     let (m1, e1) = step (Heard (At 3 2)) m0
     ((m1.at, m1.presenter), e1) `shouldBe` ((Just (3, 2), Following), [])
+    -- Another step of the slide keeps the place in the notes; another
+    -- slide scrolls them to their top.
+    snd (step (Heard (At 3 1)) m1) `shouldBe` []
+    snd (step (Heard (At 4 1)) m1) `shouldBe` [ToTop]
     -- The window asks; it moves only when the presentation says so.
     step (Pressed Next) m1 `shouldBe` (m1, [Post (Command Next)])
     step (Pressed First) m1 `shouldBe` (m1, [Post (Command First)])
@@ -155,7 +163,7 @@ rules = describe "Wiki.App.View.SpeakerNotes.Machine" $ do
           (final, posted) = foldl' run' (initial (Just ()), []) events
           lastAt = lastMay [(n, k) | Heard (At n k) <- events]
        in (final.at === lastAt)
-            .&&. (all (`elem` (Post Hello : map (Post . Command) [minBound .. maxBound])) posted === True)
+            .&&. (all (`elem` (ToTop : Post Hello : map (Post . Command) [minBound .. maxBound])) posted === True)
 
   it "reads a page again while showing the last read, and shows a read only if no later one was wanted" $ do
     let m0 = initial (Just "first") :: Model Text
@@ -193,6 +201,29 @@ rules = describe "Wiki.App.View.SpeakerNotes.Machine" $ do
     m4.page `shouldBe` Nothing
     let (m5, e5) = step (Answered 2 "A") m4
     (m5.page, e5) `shouldBe` (Just "A", [Adopt 2])
+
+  it "copies into a slide's notes the definitions of the footnotes they refer to, each keeping its number" $ do
+    let text =
+          T.unlines
+            [ "## One"
+            , ""
+            , "Body.[^b]"
+            , ""
+            , "[[!notes]]"
+            , "Notes.[^a] And.[^c]"
+            , "[[/notes]]"
+            , ""
+            , "[^a]: First."
+            , "[^b]: Second."
+            , "[^c]: Third."
+            ]
+        numbers = \case
+          Footnotes fs -> Just [k | Footnote k _ _ <- fs]
+          _ -> Nothing
+    case parseMarkdown text of
+      Left e -> expectationFailure ("not parsed: " <> show e)
+      Right blocks ->
+        map (mapMaybe numbers . (\sl -> sl.notes)) (withNotesFootnotes (deckOf blocks)).slides `shouldBe` [[[1], [3]]]
 
   it "has one read out at a time, settles each read once, and shows the read of the last reading wanted, in any order of wants and answers" $
     forAll (listOf genRead) $ \acts ->
@@ -254,6 +285,7 @@ simulate acts = finish (foldl' act begin acts)
       Adopt n -> (sim {settled = sim.settled <> [n]}, out, asked)
       Drop n -> (sim {settled = sim.settled <> [n]}, out, asked)
       Post _ -> (sim, out, asked)
+      ToTop -> (sim, out, asked)
     finish (sim, out, asked) = case out of
       Nothing -> sim
       Just n -> finish (answerRead sim n asked)
@@ -266,10 +298,14 @@ data Wire = Wire
   , posted :: IORef [Text]
   , joins :: IORef [(Text, Text)]
   , opened :: IORef [(Text, Text)]
+  , blocking :: IORef Bool
+  -- ^ Whether the browser blocks the windows the view opens.
+  , detached :: IORef Int
+  -- ^ How many times the view forgot the window that opened it.
   }
 
 newWire :: IO Wire
-newWire = Wire <$> newIORef Nothing <*> newIORef [] <*> newIORef [] <*> newIORef []
+newWire = Wire <$> newIORef Nothing <*> newIORef [] <*> newIORef [] <*> newIORef [] <*> newIORef False <*> newIORef 0
 
 linkOf :: Wire -> NotesLink
 linkOf wire =
@@ -282,7 +318,10 @@ linkOf wire =
             { Channel.post = \t -> atomicModifyIORef' wire.posted (\ps -> (ps <> [t], ()))
             , Channel.leave = atomicModifyIORef' wire.handler (const (Nothing, ()))
             }
-    , openWindow = \address name -> atomicModifyIORef' wire.opened (\os -> (os <> [(address, name)], ()))
+    , openWindow = \address name -> do
+        atomicModifyIORef' wire.opened (\os -> (os <> [(address, name)], ()))
+        not <$> readIORef wire.blocking
+    , detach = atomicModifyIORef' wire.detached (\n -> (n + 1, ()))
     }
 
 -- | What the view posted, read as messages, and forgotten.
@@ -359,12 +398,18 @@ withDeck encrypted body = do
 
 -- | "Present" at a slide, its wire, and the view, once it is quiet.
 withPresenting :: Int -> (Wire -> View (Const Void) Slides.Input ViewOutput -> IO a) -> IO a
-withPresenting at body = withDeck False $ \over -> do
+withPresenting at body = withPresentingOver at (const body)
+
+-- | 'withPresenting', with what the view was given: the router, whose
+-- address shows the slides, as the shell's does when it shows them.
+withPresentingOver :: Int -> (Over -> Wire -> View (Const Void) Slides.Input ViewOutput -> IO a) -> IO a
+withPresentingOver at body = withDeck False $ \over -> do
   wire <- newWire
+  Router.redirect over.router (PageSlides (slugs ["blog"]) (slugs ["hello-world"]) at 1)
   let input = Slides.Input {context = over.context, space = over.space, pages = over.pages, path = slugs ["hello-world"], slide = at, step = 1, link = linkOf wire}
   withView (runMemWiki over.wiki) Slides.component input $ \view -> do
     settle view
-    body wire view
+    body over wire view
 
 presenting :: Spec
 presenting = describe "Wiki.App.View.Slides, with its notes window, on the in-memory DOM" $ do
@@ -429,6 +474,41 @@ presenting = describe "Wiki.App.View.Slides, with its notes window, on the in-me
       textOf view ".slides-position" `shouldReturn` "3 / 3"
       takePosted wire `shouldReturn` []
 
+  it "offers the notes as a link when the browser blocks the window" $
+    withPresenting 1 $ \wire view -> do
+      atomicModifyIORef' wire.blocking (const (True, ()))
+      present view ".slides-notes-blocked" `shouldReturn` False
+      click view ".slides-notes-window"
+      settle view
+      textOf view ".slides-notes-blocked" >>= (`shouldSatisfy` T.isInfixOf "blocked the notes window")
+      offered <- element view ".slides-notes-blocked a"
+      N.attribute "href" offered >>= (`shouldSatisfy` maybe False (T.isSuffixOf "/s/blog/p/hello-world/slides/?notes"))
+      N.attribute "target" offered `shouldReturn` Just "_blank"
+      -- A window opens on the next click: the notice goes.
+      atomicModifyIORef' wire.blocking (const (False, ()))
+      click view ".slides-notes-window"
+      settle view
+      present view ".slides-notes-blocked" `shouldReturn` False
+
+  it "does not move, nor write the address, for a move asked after the reader left the slides" $
+    withPresentingOver 1 $ \over wire view -> do
+      void (takePosted wire)
+      -- The reader followed "Back to page": the address shows the page,
+      -- and the shell has not yet told this view.
+      let page = R.Page (slugs ["blog"]) (slugs ["hello-world"])
+      Router.redirect over.router page
+      say wire (encodeMessage (Command Next))
+      settle view
+      Router.current over.router `shouldReturn` page
+      textOf view ".slides-position" `shouldReturn` "1 / 3"
+      takePosted wire `shouldReturn` []
+      -- Back on the slides, a move is made again.
+      Router.redirect over.router (PageSlides (slugs ["blog"]) (slugs ["hello-world"]) 1 1)
+      say wire (encodeMessage (Command Next))
+      settle view
+      textOf view ".slides-position" `shouldReturn` "2 / 3"
+      Router.current over.router `shouldReturn` PageSlides (slugs ["blog"]) (slugs ["hello-world"]) 2 1
+
   it "says that it closed when it closes, and leaves the channel" $ do
     wire <- withPresenting 2 $ \wire _ -> do
       takePosted wire `shouldReturn` [Just (At 2 1)]
@@ -455,6 +535,9 @@ notesWindow = describe "Wiki.App.View.SpeakerNotes, on the in-memory DOM" $ do
   it "asks where the presentation is, and waits for it, with no slide shown" $
     withNotes False $ \wire view -> do
       takePosted wire `shouldReturn` [Just Hello]
+      -- It forgot the window that opened it, which it speaks to on the
+      -- channel alone.
+      readIORef wire.detached `shouldReturn` 1
       textOf view ".speaker-notes-page" `shouldReturn` "Deck"
       textOf view ".speaker-notes-status" >>= (`shouldSatisfy` T.isInfixOf "Waiting for the presentation")
       present view ".speaker-notes-slide" `shouldReturn` False

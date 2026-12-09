@@ -133,14 +133,22 @@ goes = \case
 -- referred to only in the notes is defined in the body, which the window
 -- does not show, and one referred to on an earlier slide too is defined
 -- on that slide. Here each slide's notes get a copy of the definitions
--- they refer to, wherever the deck placed them.
+-- they refer to, wherever the deck placed them. The renderer numbers a
+-- block of footnotes from its first, one by one, so the definitions are
+-- cut into blocks of consecutive numbers: notes that refer to footnotes 1
+-- and 3 get two blocks, and each definition keeps its number.
 withNotesFootnotes :: Deck -> Deck
 withNotesFootnotes deck = deck {slides = map withDefinitions deck.slides}
   where
     defined = [f | s <- deck.slides, Footnotes fs <- s.body, f <- fs]
-    withDefinitions s = case [f | f@(Footnote k _ _) <- defined, k `elem` drawnFootnoteRefs s.notes] of
+    withDefinitions s = case sortOn number [f | f@(Footnote k _ _) <- defined, k `elem` drawnFootnoteRefs s.notes] of
       [] -> s
-      fs -> s {notes = s.notes <> [Footnotes fs]}
+      fs -> s {notes = s.notes <> map Footnotes (consecutive fs)}
+    number (Footnote k _ _) = k
+    consecutive = foldr joinRun []
+    joinRun f = \case
+      run@(next : _) : runs | number next == number f + 1 -> (f : run) : runs
+      runs -> [f] : runs
 
 -- | 'Go' is a move a notes window asks the presentation for.
 data Go = Next | Previous | First | Last
@@ -293,6 +301,10 @@ data Effect
   | -- | The read under this number was for an earlier reading: let go of
     -- its addresses.
     Drop Int
+  | -- | Scroll the notes to their top: another slide is shown, whose notes
+    -- are read from their start. Another step of the same slide keeps the
+    -- place the speaker scrolled to.
+    ToTop
   deriving stock (Eq, Show)
 
 -- | A notes window that has heard nothing, with the page read already
@@ -313,7 +325,7 @@ initial page = Model {at = Nothing, presenter = Waiting, page, reading = 0, out 
 step :: Event x -> Model x -> (Model x, [Effect])
 step event m = case event of
   Joined -> (m, [Post Hello])
-  Heard (At n k) -> (m {at = Just (n, k), presenter = Following}, [])
+  Heard (At n k) -> (m {at = Just (n, k), presenter = Following}, [ToTop | maybe False ((/= n) . fst) m.at])
   Heard Closed -> (m {presenter = Gone}, [Post Hello])
   Heard Hello -> (m, [])
   Heard (Command _) -> (m, [])

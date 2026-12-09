@@ -363,10 +363,10 @@ data PageRead = PageRead
   -- the column its marker starts at ('markerEdits').
   , blankBefore :: Map Int Int
   -- ^ The lines that get an empty line before them where the line above
-  -- is not empty, with the column their block starts at: a thematic break,
-  -- or a list whose first item is an empty @-@ ('BlankBefore'). Apart from
-  -- 'lineEdits', since the same line may have one of those too (a list's
-  -- attributes).
+  -- is not empty, with a column ('BlankBefore'): a thematic break, a list
+  -- whose first item is an empty @-@, and the line after a list whose last
+  -- item is empty. Apart from 'lineEdits', since the same line may have
+  -- one of those too (a list's attributes).
   , written :: WrittenIds
   -- ^ The identifiers written in the page's source, and which of its
   -- headings have one written ('reidentified').
@@ -596,9 +596,9 @@ type Boxes = Map Text (BoxMarker, Text)
 -- no heading underlined with @-@ or @=@, and pandoc's reader has no switch
 -- for one: so a line of @-@ or @=@ that the wiki reads as a paragraph's
 -- text gets a backslash before its first character ('UnderlineText'), and
--- a thematic break, or a list whose first item is an empty @-@, an empty
--- line before it where the line written above is not empty
--- ('BlankBefore'). The third result is each marker line's placeholder,
+-- a thematic break, a list whose first item is an empty @-@, and the line
+-- after a list whose last item is empty, an empty line before it where
+-- the line written above is not empty ('BlankBefore'). The third result is each marker line's placeholder,
 -- with its line and what it becomes; only the edits that write a
 -- placeholder get one.
 --
@@ -671,14 +671,22 @@ withBoxes source markers edits apart bars pauses = case family of
                           EscapeUnderline -> [before <> "\\" <> T.drop i text]
                           _ -> around [before <> placeholder]
                 (Nothing, Nothing) -> [text]
-        -- The line rewritten, and an empty line of its prefix's quotation
-        -- marks before its own text where it asks for one ('BlankBefore')
-        -- and the line written above that text is not empty.
+        -- The line rewritten, for a line that asks for an empty line
+        -- before it ('BlankBefore'): the empty line, of the quotation marks
+        -- of the line's prefix, goes before the line's own text where
+        -- neither that text nor the line written above it is empty. The
+        -- prefix runs to the column, or is the whole line where the line
+        -- is shorter. Its tabs are written as the spaces they stand for:
+        -- after an empty line, pandoc reads a tab after a quotation's @>@
+        -- as the start of indented code, where the wiki reads one column of
+        -- it as the space after the @>@.
         rewriteApart above n written =
           let ls = rewrite n written
-           in case (unsnoc ls, Map.lookup n apart >>= indexAt written) of
-                (Just (earlier, own), Just i)
-                  | maybe False (not . blank) (lastMay earlier <|> above) -> earlier <> [quoteOnly (T.take i written), own]
+           in case (unsnoc ls, Map.lookup n apart) of
+                (Just (earlier, own), Just column) ->
+                  let i = fromMaybe (T.length written) (indexAt written column)
+                      gap = [quoteOnly (T.take i written) | not (blank own), maybe False (not . blank) (lastMay earlier <|> above)]
+                   in earlier <> gap <> [tabsAsSpaces (T.take i own) <> T.drop i own]
                 _ -> ls
         rewritten = snd (mapAccumL (\above (n, written) -> let ls = rewriteApart above n written in (lastMay ls <|> above, ls)) Nothing (zip [1 ..] lines'))
      in ( T.intercalate "\n" (concat rewritten)
@@ -725,6 +733,9 @@ withBoxes source markers edits apart bars pauses = case family of
     -- Whether a line is empty but for quotation marks and spaces: an
     -- empty line of the blocks it is in.
     blank = T.all (\c -> c == '>' || isSpace c)
+    -- A line's start with each tab made the spaces up to the next column
+    -- that is a multiple of four, plus one, as CommonMark counts it.
+    tabsAsSpaces = T.concat . snd . mapAccumL (\column c -> if c == '\t' then let width = 4 - (column - 1) `mod` 4 in (column + width, T.replicate width " ") else (column + 1, T.singleton c)) (1 :: Int) . T.unpack
     -- Whether an edit writes a placeholder, which 'withBoxesRead' looks for
     -- in what pandoc read.
     writesPlaceholder = \case

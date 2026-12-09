@@ -846,12 +846,13 @@ data MarkerRole
     -- inside a code span, a formula or a tag of HTML is not listed
     -- ('LiteralTo').
     UnderlineText
-  | -- | A thematic break, or a list whose first item is an empty @-@,
-    -- starts here, and no block around it starts on the same line. Pandoc's
-    -- reader reads either only after an empty line: right under a line of
-    -- text it reads @-@ and @---@ as a heading's underline, and @***@ as
-    -- text. So the export puts an empty line before it where the line above
-    -- is not empty ('underlinesIn').
+  | -- | The line needs an empty line before it where the line above is
+    -- not empty; the column is where the block on the line, or the list
+    -- above it, starts ('underlinesIn'). Pandoc's reader reads the lines
+    -- otherwise than the wiki without one: a thematic break under a line of
+    -- text (@-@ and @---@ as a heading's underline, @***@ as text), a list
+    -- whose first item is an empty @-@ under one, and any line right under
+    -- an empty item, which it takes into the item.
     BlankBefore
   | -- | A code span, a formula or a tag of HTML inside a paragraph starts
     -- here and runs on to this line. Pandoc reads no heading's underline
@@ -867,18 +868,29 @@ boxMarkers :: Text -> [BoxMarker]
 boxMarkers = either (const []) snd . parseWithMarkers
 
 -- | A page's marker lines as the parser gives them to its callers: in the
--- order of the source, each once. An 'UnderlineText' line that a code
--- span, a formula or a tag of HTML runs over is left out, and so are the
--- 'LiteralTo' markers that say where those run.
+-- order of the source, each once. An 'UnderlineText' line inside an
+-- inline whose text pandoc reads as written ('rawUntil') is left out, and
+-- so are the 'LiteralTo' markers, which only say where some of those run.
 lineMarkers :: [MarkerLine] -> [MarkerLine]
 lineMarkers ss = sortOn (\s -> (s.lineAt, s.columnAt)) (ordNub (filter kept ss))
   where
-    -- The lines after the first that some literal inline runs over.
-    covered = IntSet.fromList (concat [[s.lineAt + 1 .. end] | s <- ss, LiteralTo end <- [s.role]])
+    -- The lines after the first that such an inline runs over.
+    covered = IntSet.fromList (concat [[s.lineAt + 1 .. end] | s <- ss, Just end <- [rawUntil s.role]])
     kept s = case s.role of
       LiteralTo _ -> False
       UnderlineText -> s.lineAt `IntSet.notMember` covered
       _ -> True
+
+-- | The last line of an inline that starts at a marker of this role and
+-- whose text pandoc reads as written, with no Markdown in it: a code span,
+-- a formula, a tag of HTML ('LiteralTo'), and a wiki link, whose label
+-- the export writes as it is ('WikiLinkTo'). An escape written into such
+-- a text would show. 'Nothing' for any other role.
+rawUntil :: MarkerRole -> Maybe Int
+rawUntil = \case
+  LiteralTo end -> Just end
+  WikiLinkTo end _ -> Just end
+  _ -> Nothing
 
 -- | The lines of a page that pandoc's reader would read otherwise than
 -- the wiki, found from the shapes of the page's blocks ('Shape'), as
@@ -896,6 +908,14 @@ lineMarkers ss = sortOn (\s -> (s.lineAt, s.columnAt)) (ordNub (filter kept ss))
 --   an empty line before it, which pandoc needs before a rule. A block
 --   around it that starts on its line ends what is above, so pandoc needs
 --   none there, and an empty line would make it read an empty quotation.
+--
+-- An empty item at a list's edge is kept apart from the block next to it
+-- the same way, on both sides: pandoc reads an empty @-@ right under a
+-- line as that line's underline, and the line right under an empty item
+-- (text, a quotation, a rule, a heading) as the item's. So the line after
+-- a list whose last item is empty is 'BlankBefore' too, at the list's
+-- column. An empty line after a list's last item changes nothing else of
+-- how pandoc reads the list.
 --
 -- One walk of the shapes, and each line looked at once.
 underlinesIn :: Text -> [Shape] -> [MarkerLine]
@@ -919,7 +939,9 @@ underlinesIn source shapes = concatMap (go 0) shapes
           here = case s.kind of
             TextShape -> [MarkerLine l c UnderlineText | (l, c0) <- partLines s.parts, own l, Just (c, run) <- [contentAt c0 (lineText l)], underline run]
             RuleShape -> apart
-            ListShape | Just (l, c0) <- start, Just (_, "-") <- contentAt c0 (lineText l) -> apart
+            ListShape ->
+              [m | Just (l, c0) <- [start], Just (_, "-") <- [contentAt c0 (lineText l)], m <- apart]
+                <> [MarkerLine next c BlankBefore | Just i <- [lastMay s.inner], null i.inner, Just (_, c) <- [start], let next = snd (shapeLines i) + 1, not (T.null (T.strip (lineText next)))]
             _ -> []
        in here <> concatMap (go (fst (shapeLines s))) s.inner
     -- Each line of some parts, with the column its part starts it at.

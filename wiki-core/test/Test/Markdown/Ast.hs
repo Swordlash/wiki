@@ -134,6 +134,12 @@ spec = describe "Markdown.Ast" $ do
       -- A list whose first item is an empty dash, under a heading.
       roles "## Title\n-\n" `shouldBe` [(2, 1, BlankBefore)]
       roles "> Xxx\n-\n" `shouldBe` [(2, 1, BlankBefore)]
+      -- The line right under a list whose last item is empty, at the
+      -- list's column.
+      roles "## First\n-\n## Second\n" `shouldBe` [(2, 1, BlankBefore), (3, 1, BlankBefore)]
+      roles "> -\n> ## S\n" `shouldBe` [(2, 3, BlankBefore)]
+      roles "- a\n-\nText\n" `shouldBe` [(3, 1, BlankBefore)]
+      roles "- a\n-\n- b\n" `shouldBe` []
       -- No mark where a block around starts on the line: an item, a
       -- quotation.
       roles "- First\n- > ---\n- ***\n- Last\n" `shouldBe` []
@@ -144,6 +150,7 @@ spec = describe "Markdown.Ast" $ do
       -- whose text pandoc reads as the wiki does.
       roles "`a\n=\nb`\n\n$a\n-\nb$\n\n$$a\n==\nb$$\n\n<span title=\"a\n=\nb\">c</span>\n" `shouldBe` []
       roles "$$\na\n=\nb\n$$\n" `shouldBe` []
+      roles "[[Page|Hi\n    =\nBye]]\n" `shouldBe` []
       roles "`a`\n=\n" `shouldBe` [(2, 1, UnderlineText)]
 
   describe "blocks" $ do

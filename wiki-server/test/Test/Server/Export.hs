@@ -681,6 +681,27 @@ underlines = describe "a line of - or = under a paragraph's line" $ do
     blocksOf ToOther place "- First\n- > ---\n- ***\n- Last\n"
       `shouldReturn` [P.BulletList [[P.Plain [P.Str "First"]], [P.BlockQuote [P.HorizontalRule]], [P.HorizontalRule], [P.Plain [P.Str "Last"]]]]
 
+  it "keeps an empty item at a list's end apart from the block under it, as on the page" $ do
+    blocksOf ToOther place "-\nText\n" `shouldReturn` [P.BulletList [[]], P.Para [P.Str "Text"]]
+    blocksOf ToOther place "-\n> q\n" `shouldReturn` [P.BulletList [[]], P.BlockQuote [P.Para [P.Str "q"]]]
+    blocksOf ToOther place "-\n---\n" `shouldReturn` [P.BulletList [[]], P.HorizontalRule]
+    blocksOf ToOther place "- a\n-\nText\n" `shouldReturn` [P.BulletList [[P.Plain [P.Str "a"]], []], P.Para [P.Str "Text"]]
+    blocksOf ToOther place "> -\n> ## S\n" `shouldReturn` [P.BlockQuote [P.BulletList [[]], P.Header 2 ("s", [], []) [P.Str "S"]]]
+    -- Items stay one tight list.
+    blocksOf ToOther place "-\n- b\n" `shouldReturn` [P.BulletList [[], [P.Plain [P.Str "b"]]]]
+
+  it "keeps a slide's heading after an empty item a slide's heading, in Beamer and PowerPoint" $
+    for_ [ToBeamer, ToPowerPoint] $ \output -> do
+      bs <- blocksOf output place "## First\n-\n## Second\n"
+      query (\case P.Header l _ xs -> [(l, xs)]; _ -> []) bs `shouldBe` [(2, [P.Str "First"]), (2, [P.Str "Second"])]
+
+  it "writes a tab after a quotation's > before a rule as the spaces the wiki reads" $
+    blocksOf ToOther place "> Text\n>\t***\n" `shouldReturn` [P.BlockQuote [P.Para [P.Str "Text"], P.HorizontalRule]]
+
+  it "is no escape inside a wiki link's label" $ do
+    bs <- blocksOf ToOther place "[[Page|Hi\n=\nBye]]\n"
+    query (\case P.Str t -> [t]; _ -> []) bs `shouldSatisfy` (\ts -> "=" `elem` ts && not (any ("\\" `T.isInfixOf`) ts))
+
   it "keeps a list's attributes on the line of a rule or of an empty item" $
     for_ ["## A\n\n{.incremental}\n- ***\n- Text\n", "## A\n{.incremental}\n-\n- Text\n"] $ \source -> do
       bs <- blocksOf ToBeamer place source

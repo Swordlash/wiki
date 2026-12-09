@@ -3407,24 +3407,14 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   too. The package: every lookup that follows a read goes through
   `askPeopleOfRead`, or `askPeople` itself takes the page read, with
   a test per view that fails before.
-- **WP5.148 No setext headings (the owner, 2026-12-08: "Xxx, pod
-  spodem `-`: markdown interpretuje Xxx jako tytuł ... zawsze przez
-  chwilę mi miga jak robię listę"; "umówiliśmy się tylko na ##").** A
-  line of text with a line of `-` or `=` under it is a heading in
-  CommonMark, and one `-` is enough, so a list started under a
-  paragraph is a heading until its space is typed; in a presentation
-  that heading opens a slide for a moment. The wiki reads headings
-  written with `#` only. A line of `-` or `=` under a paragraph is
-  what CommonMark makes of it without the setext rule: three or more
-  `-` are a rule, anything else is the paragraph's text. Everywhere a
-  page is read: the page, the preview, the slides and their rows, the
-  contents, search, sections and folds, the feed, and the exports,
-  where pandoc must not read a setext heading either. The code that
-  treats a setext heading apart (a slide's opener, a row's move before
-  a title underlined with `---`) goes. Existing pages that underline a
-  heading lose that heading; the changelog says how to write it
-  (`## Title`). Not in this package: a mark in the editor for an
-  underline that used to make a heading, unless it is free.
+- **WP5.152 The editor's mention completion asks under a space record
+  older than the page (found by #440's builder, 2026-12-09; on `main`
+  before it).** The editor's completion of a mention (`Editor.hs`,
+  `MentionAsked`) chooses between the server's candidates
+  (`mentionCandidates`) and the space's readers from the space record
+  the editor was given. In a space encrypted since, the letters typed
+  after `@` go to the server. The same family as WP5.151: the choice
+  asks `plainNow` of the editor's page first.
 - **WP5.140 What a load may show while a sign-out is out (found by
   #407, 2026-12-01; on `main` before it).** `sealScreen` drops the
   reads out at that moment only. A `reload` asked while the
@@ -4268,10 +4258,9 @@ needs. Each was true when its package merged; check before relying on one.
   change): an end marker right after indented code or a one-line block of
   HTML was not read, and a marker line indented with a tab was exported
   as text (the export split the line by commonmark's column, which is
-  not an index where a tab comes before it). Left: a marker after a tab
-  that follows a quotation's `>` is a block on the page and not in an
-  export, where pandoc appears to read the tab as code, so the content
-  differs there too.
+  not an index where a tab comes before it). A marker after a tab that follows a
+  quotation's `>` was left then, and #438 closed it: the export
+  writes such a prefix with spaces.
 - **Home pages (WP5.78, #225 and #229).** An import's preview and summary
   do not count the home pages it creates. A space set to "None" before
   the upgrade opens at the default home page, not at its list of pages.
@@ -6029,6 +6018,30 @@ needs. Each was true when its package merged; check before relying on one.
   opens as the demo's administrator; notes served offline from a copy
   say nothing of it; Safari was not tried. Not built: a clock or a
   timer, the next slide's picture, notes for an embedded deck.
+- **No setext headings (WP5.148; #438; the owner, 2026-12-08:
+  "umówiliśmy się tylko na ##").** A heading is written with `#`
+  only, everywhere a page is read: the reader's block rules are
+  CommonMark's without the setext heading (`coreBlockSpecs`), and the
+  editor's grammar drops it too. A line of `-` or `=` under a
+  paragraph is what CommonMark makes of it without that rule: three
+  or more `-` a rule, anything else text. A page that underlined a
+  heading shows it as text until it is written `## Title`. For the
+  exports, where pandoc would read a setext heading, the text keeps
+  such a line from being one: a paragraph's line of only `=` or only
+  `-` is marked, and a rule or an empty list item at a list's edge
+  gets an empty line before it. The search index and the links index
+  are at version 3, so both are built again.
+  Left (six rounds; exports only, the page, the preview and the editor
+  read these as the reference says): `## First`, `-`, then `>` or an
+  indented line of text, `## Second`: the second heading is taken
+  into the list item; a reference definition over several lines with
+  a line of `===` is a heading for pandoc; `> -` then ` ## Next` with
+  one leading space is exported as text; `>`, a tab, `> [!NOTE]` with
+  its body on the next line: the body is exported as code; `- before`,
+  `  - child`, `  -`, `- after`: the outer list becomes loose; a
+  footnote's definition directly over a list takes the list into the
+  note, as before. Not built: a mark in the editor for an underline
+  that used to make a heading.
 
 ## Assumptions
 

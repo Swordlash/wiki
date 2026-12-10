@@ -3184,7 +3184,10 @@ function following(host) {
     timer = null;
     if (view === null || stopped) return;
     const slides = host.dataset.liveSlides ?? "";
-    channel?.postMessage({ key, text: view.state.doc.toString(), title: host.dataset.liveTitle ?? "", line, caret, ...(slides === "" ? {} : { slides: JSON.parse(slides) }) });
+    // The page the text is of (data-live-page): the window, which listens
+    // by path, looks the text's mentions up as of this page.
+    const page = host.dataset.livePage ?? "";
+    channel?.postMessage({ key, text: view.state.doc.toString(), title: host.dataset.liveTitle ?? "", line, caret, ...(slides === "" ? {} : { slides: JSON.parse(slides) }), ...(page === "" ? {} : { page }) });
   };
   const sendSoon = () => {
     if (stopped) return;

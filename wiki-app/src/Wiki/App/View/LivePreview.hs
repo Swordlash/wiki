@@ -239,12 +239,20 @@ data Draft = Draft
   -- ^ The "Contents" panel's entries of a text, and the text. Worked out
   -- when the text is shown as a document ('derivedIn'), not at each
   -- render, and not for a text shown as slides, which has no panel.
+  , editorsPage :: Maybe PageId
+  -- ^ The page the editor's text is of, as the editor sent it with its
+  -- last text ('Heard''s @page@). 'Nothing' until the editor sends a
+  -- text, and from an editor of an older release, which sends none. The
+  -- window listens by path ('liveKey'): the page saved there when the
+  -- window read it ('Facts') may have moved since, and another page taken
+  -- its path. The people the editor's text mentions are looked up as of
+  -- this page ('textPage').
   }
 
 -- | A draft that shows this, with nothing heard from the editor and
 -- nothing made from a text yet.
 draftOf :: Shown -> Draft
-draftOf shown = Draft {shown, said = Nothing, caretLine = Nothing, entries = Nothing}
+draftOf shown = Draft {shown, said = Nothing, caretLine = Nothing, entries = Nothing, editorsPage = Nothing}
 
 -- | How the text shown is shown: as slides, and which, or as a document;
 -- the page saved as a presentation or not.
@@ -283,15 +291,27 @@ heardIn savedDeck heard d =
       kept = case d.shown of
         Shows _ t _ -> t
         _ -> ""
-      withText body = withLine {shown = Shows Editor (fromMaybe kept (mfilter (not . T.null) heard.title)) body, said = Just heard.slides}
+      withText body = withLine {shown = Shows Editor (fromMaybe kept (mfilter (not . T.null) heard.title)) body, said = Just heard.slides, editorsPage = heard.page}
       new = derivedIn savedDeck (maybe withLine withText heard.text)
       drawn x =
         let slides = shownSlidesIn savedDeck x
-         in (textOf x.shown, slides, x.caretLine <$ slides)
+         in (textOf x.shown, slides, x.caretLine <$ slides, x.editorsPage)
       textOf = \case
         Shows source title body -> Just (source, title, body)
         _ -> Nothing
    in if drawn new == drawn d then Nothing else Just new
+
+-- | 'textPage' is the page the text shown is of, which the preview looks
+-- the people it mentions up as of ("Wiki.App.View.Body"'s
+-- 'Body.askPeople'): for the text as saved, the page read with it
+-- ('Facts'); for the editor's text, the page the editor sent with it
+-- ('editorsPage'), or 'Nothing' if it sent none. The page read may not be
+-- the editor's: another page may have taken its path since.
+textPage :: State -> Maybe PageId
+textPage st = case st.draft.shown of
+  Shows Saved _ _ -> (\f -> f.page) <$> st.facts
+  Shows {} -> st.draft.editorsPage
+  _ -> Nothing
 
 -- | The line of the editor's caret in the text shown, for the preview to
 -- keep its slide in sight: none before an editor has spoken, so that the
@@ -340,6 +360,9 @@ data Heard = Heard
   -- The message has nothing else. A window of an older release reads it
   -- as a message without a text or a line, which changes nothing.
   , closed :: Bool
+  , page :: Maybe PageId
+  -- ^ The page the text is of, sent with a text. Absent in every message
+  -- of an editor loaded before the field existed.
   }
   deriving stock (Eq, Show)
 
@@ -355,6 +378,7 @@ instance FromJSON Heard where
       <*> o .:? "attachments" .!= False
       <*> o .:? "focus" .!= False
       <*> o .:? "closed" .!= False
+      <*> o .:? "page"
 
 -- | A message of the editor read from its JSON, or why it cannot be.
 heardOf :: Text -> Either [Char] Heard
@@ -490,7 +514,7 @@ component =
     -- outputs are left: an island's failure is marked in the editor's
     -- text, and whether a slide fits is measured by the editor's preview.
     previewOf :: State -> Text -> Text -> Maybe Preview.Slides -> H.ComponentHTML Action Slots m
-    previewOf st title text slides = HH.slot_ "preview" () Preview.component Preview.Input {place = place st, page = (\f -> f.page) <$> st.facts, title, body = text, titled = False, slides, measureFits = False, cursorLine = editorsCaret st.draft}
+    previewOf st title text slides = HH.slot_ "preview" () Preview.component Preview.Input {place = place st, page = textPage st, title, body = text, titled = False, slides, measureFits = False, cursorLine = editorsCaret st.draft}
 
     stateText :: Shown -> Text
     stateText = \case

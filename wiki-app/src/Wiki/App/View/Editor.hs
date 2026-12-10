@@ -407,7 +407,7 @@ import Wiki.Core.Assistant.Prompt (Span (..))
 import Wiki.Core.Attachment (Attachment (..), FileName (..), MimeType (..))
 import Wiki.Core.Diff (Diff (..), diffText)
 import Wiki.Core.Draft qualified as D
-import Wiki.Core.Id (PageId, UserId)
+import Wiki.Core.Id (PageId (..), UserId)
 import Wiki.Core.Markdown (attachmentReference)
 import Wiki.Core.Markdown.Box (BoxKind (name), boxChoices)
 import Wiki.Core.Markdown.Edit
@@ -2005,6 +2005,7 @@ component =
                 class="editor-cm"
                 ref={{ st.host }}
                 data-live-key={{ liveKey st.input.space.id st.input.path }}
+                data-live-page={{ work.page.id.text }}
                 data-title-line={{ if templateWork st then "false" else "true" :: Text }}
                 data-live-title={{ liveTitle st }}
                 data-live-slides={{ liveSlides (previewSlides st work) }}

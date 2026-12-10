@@ -88,7 +88,7 @@ import Protolude hiding (State)
 import Web.Event.Event (EventType (..))
 import Web.Event.Event qualified as Web
 import Web.UIEvent.KeyboardEvent (KeyboardEvent (..))
-import Wiki.App.Backend (MonadLoad (..))
+import Wiki.App.Backend (MonadLoad (..), Session (user))
 import Wiki.App.Backend.Notifications (MonadNotifications)
 import Wiki.App.Browser (ArticleLink, followArticleLink)
 import Wiki.App.Islands (MonadIslands)
@@ -98,11 +98,12 @@ import Wiki.App.View.Body (IslandSlots, Place (..))
 import Wiki.App.View.Body qualified as Body
 import Wiki.App.View.Common (Context (..))
 import Wiki.App.View.Slides (deckClasses, position, slideCard)
-import Wiki.Core.Id (PageId, SpaceId)
+import Wiki.Core.Id (PageId, SpaceId, UserId)
 import Wiki.Core.Markdown.Ast (mentions, parseWithLinesMarkersAndDeck)
 import Wiki.Core.Markdown.Render (IslandKey)
 import Wiki.Core.Slides (Deck (..), Fit (..), Slide (..), SlideSpan, deckOf, fitOf, showingStep, slideAtLine, slideSpansParsed)
 import Wiki.Core.Space (Space (encryption, id))
+import Wiki.Core.User (User (id))
 import Wiki.Core.Vault (KeyId)
 
 -- | The preview's input: the draft's title and Markdown, the place it is
@@ -168,7 +169,9 @@ data State = State
   , parsed :: Parsed
   -- ^ The draft's Markdown, parsed once for each text.
   , known :: Body.People
-  -- ^ The people the draft mentions, as far as they have been looked up.
+  -- ^ The people the draft mentions, as far as they have been looked up
+  -- under the input's 'Under'. It starts again from nothing in the step
+  -- that takes an input under another 'Under'.
   , lookingUp :: Maybe LookingUp
   -- ^ The lookup of people out now, if one is: one at a time.
   , root :: H.RefLabel
@@ -197,25 +200,35 @@ data State = State
   }
 
 -- | 'LookingUp' is the preview's one lookup of people out now
--- ('Body.askPeople'): the page and the space record it was asked under,
--- and whether the draft changed while it was out. A draft changed meanwhile
--- asks nothing at once: the logins still lacking are asked when the lookup
--- answers, so the server is never asked twice for the same logins at
--- once. An answer asked under another page or another state of the space
--- (encrypted or not, under which key) is dropped: the logins it covers
--- are asked again under the input of now.
+-- ('Body.askPeople'): what it was asked under ('Under'), and whether the
+-- draft changed while it was out. A draft changed meanwhile asks nothing
+-- at once: the logins still lacking are asked when the lookup answers, so
+-- the server is never asked twice for the same logins at once. An answer
+-- asked under another 'Under' is dropped: the logins it covers are asked
+-- again under the input of now.
 data LookingUp = LookingUp
   { under :: Under
   , again :: Bool
   }
 
 -- | 'Under' is what a lookup of people depends on besides its logins: the
--- page, and the space record's id and encryption.
-type Under = (Maybe PageId, SpaceId, Maybe KeyId)
+-- page, the space record's id and encryption, and the reader ('Nothing'
+-- for nobody signed in). What the preview knows of the people
+-- ('State''s @known@) holds only under one 'Under': a login found by
+-- nobody for an anonymous reader, or among the readers of an encrypted
+-- space, may be found for another reader or once the space is plain.
+type Under = (Maybe PageId, SpaceId, Maybe KeyId, Maybe UserId)
 
 -- | The 'Under' of an input.
 underOf :: Input -> Under
-underOf input = (input.page, input.place.space.id, input.place.space.encryption)
+underOf input = (input.page, input.place.space.id, input.place.space.encryption, (\u -> u.id) <$> input.place.context.session.user)
+
+-- | Whether the people of an input's text wait for its page: with no page
+-- known in a space the record says is plain, nothing is asked, and
+-- nothing is marked asked. The logins are looked up once the page is
+-- known ('page').
+waitsForPage :: Input -> Bool
+waitsForPage input = isNothing input.page && isNothing input.place.space.encryption
 
 -- | 'Parsed' is the preview's draft parsed once: the text, the deck its
 -- slides are cut from, the lines each slide takes in the text, and the
@@ -369,7 +382,17 @@ component =
           root <- H.newRefLabel "slides-preview"
           box <- H.newRefLabel "slides-preview-box"
           let parsed = parse input.body
-          pure State {input, parsed, known = Body.noPeople, lookingUp = Nothing, root, box, watch = Nothing, follow = Nothing, cursorSlide = cursorSlideIn parsed input, browsing = Nothing, measured = Nothing}
+              logins = Set.toList parsed.mentioned
+          -- The first lookup is answered at once where the backend can
+          -- ('atOnce'): over HTTP, from what the page carries from the
+          -- server's prerender, which asked the same lookup. A lookup
+          -- that failed, or would wait, is asked in 'Initialize'.
+          found <-
+            if null logins || waitsForPage input
+              then pure Nothing
+              else (rightToMaybe =<<) <$> atOnce (Body.askPeople input.page input.place.space logins)
+          let known = maybe Body.noPeople (\f -> Body.answered logins f Body.noPeople) found
+          pure State {input, parsed, known, lookingUp = Nothing, root, box, watch = Nothing, follow = Nothing, cursorSlide = cursorSlideIn parsed input, browsing = Nothing, measured = Nothing}
       , render
       , eval =
           H.mkEval
@@ -502,7 +525,10 @@ component =
             cursorSlide = cursorSlideIn parsed new
             browsing = afterInput old.slides new.slides (length parsed.deck.slides) was.cursorSlide cursorSlide was.browsing
         unless (same old new && cursorSlide == was.cursorSlide) $ do
-          keepingFocus (modify (\s -> s {input = new, parsed, cursorSlide, browsing}))
+          -- What was known of the people holds only under the 'Under' it
+          -- was looked up under.
+          let known = if underOf new == underOf old then was.known else Body.noPeople
+          keepingFocus (modify (\s -> s {input = new, parsed, cursorSlide, browsing, known}))
           startWatch
           unless (sameDraft old new) $ do
             resolvePeople
@@ -574,13 +600,9 @@ component =
       let logins = Set.toList (st.parsed.mentioned `Set.difference` st.known.asked)
           space = st.input.place.space
           under = underOf st.input
-          -- With no page known in a space the record says is plain,
-          -- nothing is asked, and nothing is marked asked: the logins are
-          -- looked up once the page is known ('page').
-          waiting = isNothing st.input.page && isNothing space.encryption
       case st.lookingUp of
         Just out -> modify (\s -> s {lookingUp = Just out {again = True}})
-        Nothing -> unless (null logins || waiting) $ do
+        Nothing -> unless (null logins || waitsForPage st.input) $ do
           modify (\s -> s {lookingUp = Just LookingUp {under, again = False}})
           void . H.fork $ do
             answer <- join <$> H.async (attempt (Body.askPeople st.input.page space logins))

@@ -52,8 +52,9 @@ module Wiki.App.View.Body
   , noPeople
   , unasked
   , askPeople
-  , askPeopleOfRead
+  , Looked (..)
   , answered
+  , learned
   , withPeople
   , IslandSlots
   , HasIslands
@@ -87,7 +88,7 @@ import Halogen.Router qualified as Router
 import Halogen.TH (hh, hhs)
 import Protolude
 import Web.Event.Event (EventType (..))
-import Wiki.App.Backend (MonadWiki (..), Session (boxes, user), UrlOwner, noUrlOwner)
+import Wiki.App.Backend (MonadLoad (..), MonadWiki (..), Session (boxes, user), Staleness (..), UrlOwner, WikiError (..), noUrlOwner)
 import Wiki.App.Backend.Notifications (MonadNotifications (..))
 import Wiki.App.Browser (ArticleLink, articleLink)
 import Wiki.App.Islands (MonadIslands)
@@ -258,41 +259,125 @@ noPeople = People {found = mempty, asked = mempty}
 unasked :: People -> [Text] -> [Text]
 unasked p bodies = Set.toList (foldMap mentionedIn bodies `Set.difference` p.asked)
 
--- | Look up which users these logins, mentioned in a text of the space,
--- belong to, for someone signed in. Nothing is requested for no logins,
--- or for someone not signed in. In an encrypted space the logins are
--- looked for among its readers, asked for by the space alone
--- ('spaceReaders'): a login found in decrypted text never reaches the
--- server, and one not among them is shown as it is written.
-askPeople :: (MonadWiki n, MonadNotifications n) => Space -> [Text] -> n (Map Text Author)
-askPeople space = lookUpPeople (pure (isNothing space.encryption)) space.id
+-- | 'Looked' is what a lookup of people ('askPeople') learned: the users
+-- found, and the logins it could not answer for. Those were neither found
+-- nor known to belong to nobody (the server was not reached, or a
+-- conversion of the space runs), and are asked again later. Every other
+-- login asked is answered: found, or known to belong to nobody.
+data Looked = Looked
+  { found :: Map Text Author
+  , unanswered :: [Text]
+  }
+  deriving stock (Eq, Show)
 
--- | 'askPeople' for the text of a page just read, which may be newer than
--- the space a view holds: the space may have been encrypted since the view
--- was given it, and the read may have decrypted the page. The logins are
--- sent to the server only if the backend says now that the page is plain
--- ('plainNow'), which the HTTP backend answers without asking for a page
--- it read encrypted. Any other answer, a failure included, looks the
--- logins up among the space's readers.
-askPeopleOfRead :: (MonadWiki n, MonadNotifications n) => PageId -> Space -> [Text] -> n (Map Text Author)
-askPeopleOfRead pid space = lookUpPeople (if isJust space.encryption then pure False else isRight <$> plainNow pid) space.id
+-- | A lookup that answered for none of these logins.
+answeredNone :: [Text] -> Looked
+answeredNone logins = Looked {found = mempty, unanswered = logins}
 
--- | Look up logins for someone signed in: by the logins themselves when
--- the check says the text is plain, among the space's readers otherwise.
--- The check runs only when there is something to look up.
-lookUpPeople :: (MonadWiki n, MonadNotifications n) => n Bool -> SpaceId -> [Text] -> n (Map Text Author)
-lookUpPeople plain sid = \case
-  [] -> pure mempty
+-- | A lookup that found nobody else, and answered for every login.
+foundOnly :: Map Text Author -> Looked
+foundOnly found = Looked {found, unanswered = []}
+
+-- | Look up which users these logins, mentioned in the text of a page or
+-- of its comments, belong to, for someone signed in. Nothing is requested
+-- for no logins, or for someone not signed in, who is told of nobody.
+--
+-- Only 'mentionable' sends the logins themselves to the server, and only
+-- after 'plainNow' says the page is plain now. That check is a request,
+-- so it stands in front of that send alone. The steps:
+--
+-- 1. A space the record says is encrypted: the logins are looked up among
+--    the space's readers ('spaceReaders'), asked for by the space alone.
+-- 2. A page this tab read encrypted ('heldEncrypted', no request): among
+--    the readers too. The space record may be older than the page's text:
+--    the space may have been encrypted since the view was given the
+--    record, and the backend's read may then have decrypted the page.
+-- 3. The logins the backend knows already ('knownPeople', no request).
+--    When it knows them all, they are taken as they are, and nothing is
+--    asked. Offline, a page read before shows its people.
+-- 4. Otherwise 'plainNow', for the rest only, then 'mentionable' for the
+--    rest of a plain page. A refusal of 'plainNow' ('plainness') says the
+--    page is not plain: every login, the known ones too, is looked up
+--    among the readers. A user known from plain pages may be no reader of
+--    this one, and is then not shown as one mentioned.
+--
+-- A login found in decrypted text never reaches the server, and one not
+-- among the readers is shown as it is written. A step that could not
+-- reach the server, or a 'plainNow' refused while a conversion of the
+-- space runs, answers for none of its logins ('unanswered'): what the
+-- earlier steps found is kept, and the caller asks the rest again later.
+-- A reader that refuses ('spaceReaders' of a plain space) found nobody.
+--
+-- 'Nothing' for the page is a text of no page known yet (a preview shown
+-- before its page is read). No 'plainNow' can be asked then, so the
+-- logins never go to the server: they are looked up among the readers of
+-- a space the record says is encrypted, and not at all in a space it
+-- says is plain. The editor's lookup of pages by title follows the same
+-- rule: no page, no lookup.
+askPeople :: (MonadLoad n, MonadNotifications n) => Maybe PageId -> Space -> [Text] -> n Looked
+askPeople page space = \case
+  [] -> pure (foundOnly mempty)
   logins ->
-    session >>= \s -> case s.user of
-      Nothing -> pure mempty
-      Just _ ->
-        plain >>= \case
-          True -> mentionable logins
-          False ->
-            spaceReaders sid <&> \case
-              Right users -> Map.fromList [(u.login.text, authorOf u) | u <- users, u.login.text `elem` logins]
-              Left _ -> mempty
+    attempt session >>= \case
+      Left _ -> pure (answeredNone logins)
+      Right s | isNothing s.user -> pure (foundOnly mempty)
+      Right _ -> case (space.encryption, page) of
+        (Just _, _) -> amongReaders space.id logins
+        (Nothing, Nothing) -> pure (foundOnly mempty)
+        (Nothing, Just pid) ->
+          heldEncrypted pid >>= \case
+            True -> amongReaders space.id logins
+            False -> do
+              known <- knownPeople logins
+              byLogin pid space.id logins (Map.mapMaybe identity known) (filter (`Map.notMember` known) logins)
+
+-- | Look up the logins of a page the tab holds plain, given the users the
+-- backend knows already and the logins it does not know. With every login
+-- known, nothing is asked. Otherwise 'plainNow' is asked: for a plain page
+-- the logins not known are sent ('mentionable'); for a page not plain,
+-- every login is looked up among the space's readers, and the users known
+-- are not taken; with no answer, the users known are taken, and the rest
+-- stay to be asked.
+byLogin :: (MonadLoad n, MonadNotifications n) => PageId -> SpaceId -> [Text] -> Map Text Author -> [Text] -> n Looked
+byLogin pid sid logins known = \case
+  [] -> pure (foundOnly known)
+  rest ->
+    plainness <$> plainNow pid >>= \case
+      Left _ -> pure Looked {found = known, unanswered = rest}
+      Right True ->
+        attempt (mentionable rest) <&> \case
+          Left _ -> Looked {found = known, unanswered = rest}
+          Right found -> foundOnly (known <> found)
+      Right False -> amongReaders sid logins
+
+-- | 'plainness' is what an answer of 'plainNow' says of the page's text:
+-- plain ('True'), not plain ('False'), or no answer ('Left').
+--
+-- A server not reached is no answer, and so is a refusal because a
+-- conversion of the space runs ('ConversionRuns'): the conversion may end
+-- with the space plain or encrypted, so a lookup among the readers now
+-- could miss someone for good. Either way the logins are not sent.
+--
+-- Every other refusal means not plain: the HTTP backend's own
+-- ('Conflict', for a page held encrypted here), the server's ('Stale',
+-- for a space encrypted), and 'NotFound' or 'Forbidden', which say nothing
+-- of the text, so its logins are not sent.
+plainness :: Either WikiError () -> Either WikiError Bool
+plainness = \case
+  Right () -> Right True
+  Left e@(Unreachable _) -> Left e
+  Left e@(Stale ConversionRuns _) -> Left e
+  Left _ -> Right False
+
+-- | Look up logins among the readers of a space, asked for by the space
+-- alone. Readers that could not be asked for answer for none of the
+-- logins; a refusal (a plain space has no list) found nobody.
+amongReaders :: (MonadNotifications n) => SpaceId -> [Text] -> n Looked
+amongReaders sid logins =
+  spaceReaders sid <&> \case
+    Right users -> foundOnly (Map.fromList [(u.login.text, authorOf u) | u <- users, u.login.text `elem` logins])
+    Left (Unreachable _) -> answeredNone logins
+    Left _ -> foundOnly mempty
 
 -- | A place where these people are also known.
 withPeople :: Map Text Author -> Place -> Place
@@ -301,6 +386,12 @@ withPeople found p = p {people = found <> p.people}
 -- | What is known after these logins were looked up.
 answered :: [Text] -> Map Text Author -> People -> People
 answered logins found p = People {found = found <> p.found, asked = Set.fromList logins <> p.asked}
+
+-- | What is known after a lookup of these logins ('askPeople'): the users
+-- found, and every login it answered for asked. The logins it could not
+-- answer for stay to be asked.
+learned :: [Text] -> Looked -> People -> People
+learned logins l = answered (filter (`notElem` l.unanswered) logins) l.found
 
 -- | A page's islands, one child component each, indexed by their keys in
 -- the document. An island whose key stays the same across a render keeps

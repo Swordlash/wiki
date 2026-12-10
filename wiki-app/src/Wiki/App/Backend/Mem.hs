@@ -258,6 +258,7 @@ instance (MonadIO m) => MonadWiki (MemWiki m) where
       refused -> pure refused
   pageLocation = query . pageLocationIn
   plainNow = query . plainNowIn
+  heldEncrypted _ = pure False
   pageBacklinks = query . backlinksIn
   createPage = createPageOf Document
   createPageOf kind sid parent title body = writeAt (createPageOfIn kind sid parent title body) >>= withWritersRead
@@ -456,6 +457,7 @@ instance (MonadIO m) => MonadComments (MemWiki m) where
 -- notified of, switch to that user.
 instance (MonadIO m) => MonadNotifications (MemWiki m) where
   mentionable = query . mentionableIn
+  knownPeople _ = pure mempty
   mentionCandidates letters = Right <$> query (mentionCandidatesIn letters)
 
   -- Nothing is encrypted in the demo.

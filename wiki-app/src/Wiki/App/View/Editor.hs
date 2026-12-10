@@ -407,7 +407,7 @@ import Wiki.Core.Assistant.Prompt (Span (..))
 import Wiki.Core.Attachment (Attachment (..), FileName (..), MimeType (..))
 import Wiki.Core.Diff (Diff (..), diffText)
 import Wiki.Core.Draft qualified as D
-import Wiki.Core.Id (PageId, UserId)
+import Wiki.Core.Id (PageId (..), UserId)
 import Wiki.Core.Markdown (attachmentReference)
 import Wiki.Core.Markdown.Box (BoxKind (name), boxChoices)
 import Wiki.Core.Markdown.Edit
@@ -1762,7 +1762,7 @@ component =
           Just
             [hh|
               <div class="editor-preview" aria-label="Preview">
-                {{ HH.slot "preview" () Preview.component Preview.Input {place = placeOf st.input work, title = work.shownTitle, body = work.shownBody, titled = True, slides = previewSlides st work, measureFits = True, cursorLine = Just (previewLine st.cursorAt work)} FromPreview }}
+                {{ HH.slot "preview" () Preview.component Preview.Input {place = placeOf st.input work, page = Just work.page.id, title = work.shownTitle, body = work.shownBody, titled = True, slides = previewSlides st work, measureFits = True, cursorLine = Just (previewLine st.cursorAt work)} FromPreview }}
               </div>
             |]
       | otherwise = Nothing
@@ -2005,6 +2005,7 @@ component =
                 class="editor-cm"
                 ref={{ st.host }}
                 data-live-key={{ liveKey st.input.space.id st.input.path }}
+                data-live-page={{ work.page.id.text }}
                 data-title-line={{ if templateWork st then "false" else "true" :: Text }}
                 data-live-title={{ liveTitle st }}
                 data-live-slides={{ liveSlides (previewSlides st work) }}

@@ -786,6 +786,9 @@ instance (MonadIO m) => MonadWiki (HttpWiki m) where
   -- Asked of the server each time, never cached ('plainHere').
   plainNow = plainHere
 
+  -- What this tab holds, without a request ('heldHere').
+  heldEncrypted = heldHere
+
   -- Page content: another page's save changes the list. The server
   -- answers it for a page of an encrypted space too, empty, since it
   -- cannot read the text of the pages there.
@@ -1120,6 +1123,10 @@ commentChange pid endpoint = do
 -- changing the settings can change other watches, so each removes the
 -- cached watches, and does not empty the rest of the cache.
 instance (MonadIO m) => MonadNotifications (HttpWiki m) where
+  -- From the cache alone: never a request, in the server's prerender
+  -- either.
+  knownPeople logins = readStored <&> \before -> Map.fromList [(l, known) | l <- logins, Just known <- [Map.lookup l before.cache.people]]
+
   mentionable logins = do
     before <- readStored
     case cachedPeople logins before.cache of
@@ -2369,6 +2376,13 @@ plainHere pid =
       | Map.member pid h.heldPages -> pure (Left (Conflict inEncryptedSpace))
       | Set.member pid h.heldWasSealed -> pure (Left (Conflict "This page's space is no longer encrypted: what was written here, from the page as it was read encrypted, was not sent. Reload the page as it is now, plain."))
       | otherwise -> void <$> send (getResponse <$> endpoints.pages.plain pid)
+
+-- | 'heldHere' is whether this tab read the page encrypted: it holds the
+-- page's key ('heldPages'), or read the page encrypted before its space
+-- was made plain ('heldWasSealed'). These are the pages 'plainHere'
+-- refuses without a request.
+heldHere :: (MonadIO m) => PageId -> HttpWiki m Bool
+heldHere pid = readHeld <&> \h -> Map.member pid h.heldPages || Set.member pid h.heldWasSealed
 
 -- | Why a plain write of a page of an encrypted space is not sent.
 inEncryptedSpace :: Text

@@ -34,7 +34,7 @@ import Wiki.App.Route (Route (..), route)
 import Wiki.App.View.Common (Context (..), PageWidth (..), ViewOutput (..))
 import Wiki.App.View.LivePreview qualified as LivePreview
 import Wiki.App.View.Preview qualified as Preview
-import Wiki.Core.Id (UserId (..))
+import Wiki.Core.Id (PageId (..), UserId (..))
 import Wiki.Core.Page (Page (..))
 import Wiki.Core.PageKind (PageKind (..))
 import Wiki.Core.Slides qualified as Slides
@@ -76,6 +76,8 @@ data Rig = Rig
   -- ^ What the window told the shell, the oldest first.
   , widthIs :: PageWidth -> IO ()
   -- ^ The window given the width the shell keeps.
+  , hello :: PageId
+  -- ^ The post the window was opened for.
   }
 
 -- | The window at the blog's post "Hello, world", for the demo's
@@ -93,22 +95,23 @@ withWindowOf encrypted kind saved body = do
       run = runMemWiki wiki
       orPanic = either (panic . show) identity
   router <- runMemDOM (run (Router.newRouter "/" Unknown route))
-  (me, spaces, blog, ps) <- runMemDOM . run $ do
+  (me, spaces, blog, ps, hello) <- runMemDOM . run $ do
     me <- session
     spaces <- listSpaces
     blog <- orPanic <$> getSpace (slugs ["blog"])
     ps <- orPanic <$> listPages blog.id
+    hello <- (\p -> p.id) . orPanic <$> getPage blog.id (slugs ["hello-world"])
     for_ saved $ \ls -> do
       post <- orPanic <$> getPage blog.id (slugs ["hello-world"])
       made <- if kind == Document then pure post else orPanic <$> setPageKind post.id kind
       void (orPanic <$> savePage made.id made.updatedAt made.title (T.unlines ls))
-    pure (me, spaces, blog, ps)
+    pure (me, spaces, blog, ps, hello)
   editor <- Editor <$> newIORef Nothing
   let space = if encrypted then blog {encryption = Just (KeyId "key-1")} else blog
       inputAt width = LivePreview.Input {context = (viewContextAs router me spaces 0) {pageWidth = width}, space, pages = ps, path = slugs ["hello-world"], listener = listenerOf editor}
   outcome <- withView run LivePreview.component (inputAt Compact) $ \view -> do
     settle view
-    body Rig {view, editor, heard = outputs view, widthIs = \w -> setInput view (inputAt w) >> settle view}
+    body Rig {view, editor, heard = outputs view, widthIs = \w -> setInput view (inputAt w) >> settle view, hello}
   Router.stop router
   pure outcome
 
@@ -164,7 +167,7 @@ messages = describe "Wiki.App.View.LivePreview's messages" $ do
 
   it "reads a message without the field, as an editor loaded before it sends, as before: a document" $ do
     LivePreview.heardOf "{\"key\":\"k\",\"text\":\"# A\",\"title\":\"A\",\"line\":2}"
-      `shouldBe` Right LivePreview.Heard {text = Just "# A", title = Just "A", line = Just 2, caret = Nothing, slides = Nothing, uploaded = False, focused = False, closed = False}
+      `shouldBe` Right LivePreview.Heard {text = Just "# A", title = Just "A", line = Just 2, caret = Nothing, slides = Nothing, uploaded = False, focused = False, closed = False, page = Nothing}
     slidesIn (object ["line" .= (4 :: Int)]) `shouldBe` Right Nothing
     slidesIn (object ["text" .= ("x" :: Text), "slides" .= Null]) `shouldBe` Right Nothing
 
@@ -255,6 +258,26 @@ messages = describe "Wiki.App.View.LivePreview's messages" $ do
 
 mounted :: Spec
 mounted = describe "Wiki.App.View.LivePreview, mounted on the in-memory DOM" $ do
+  -- Codex's fourth round on #440: the window listens by path, and the
+  -- page read there may not be the editor's (moved, and another page put
+  -- at its path). The people the editor's text mentions are looked up as
+  -- of the page the editor sends with its text: none sent, nothing is
+  -- looked up in a space given as plain; the post sent, its people
+  -- resolve; another page sent, they are looked up as of that page (one
+  -- the wiki does not have: among the readers, who resolve nobody).
+  it "looks the people of the editor's text up as of the page the editor sends with it" $
+    withWindow False Nothing $ \rig -> do
+      let mentioning page = speak rig.editor (object (["text" .= ("Ask @editor." :: Text), "title" .= ("Hello, world" :: Text)] <> ["page" .= p | Just p <- [page]]))
+      mentioning Nothing
+      settle rig.view
+      length <$> findAll rig.view ".page-body a.mention" `shouldReturn` 0
+      mentioning (Just rig.hello)
+      settle rig.view
+      length <$> findAll rig.view ".page-body a.mention" `shouldReturn` 1
+      mentioning (Just (PageId "no-such-page"))
+      settle rig.view
+      length <$> findAll rig.view ".page-body a.mention" `shouldReturn` 0
+
   it "lays the text out at the width chosen, with the page's switch, and tells the shell of a choice" $
     withWindow False Nothing $ \rig -> do
       present rig.view ".live-preview.page-view.page-width-compact" `shouldReturn` True

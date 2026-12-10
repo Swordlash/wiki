@@ -688,7 +688,8 @@ class (Monad m) => MonadWiki m where
   -- being converted. Only the right to view the page counts: someone who
   -- may only comment is answered as an editor is. The HTTP backend also
   -- refuses, with a 'Conflict' and without asking, a page it read
-  -- encrypted: what was written from it is never sent plain.
+  -- encrypted ('heldEncrypted'): what was written from it is never sent
+  -- plain.
   --
   -- The answer comes from the server at the time of the question: another
   -- tab may move the page, encrypt its space, or take the user's access
@@ -699,6 +700,18 @@ class (Monad m) => MonadWiki m where
   plainNow :: PageId -> m (Either WikiError ())
   default plainNow :: (MonadTrans t, m ~ t n, MonadWiki n) => PageId -> m (Either WikiError ())
   plainNow = lift . plainNow
+
+  -- | Whether this tab read the page encrypted: the HTTP backend holds the
+  -- page's key, or read the page encrypted before its space was made
+  -- plain. Answered without a request. 'plainNow' refuses such a page
+  -- without asking. A lookup of the people a page's text mentions
+  -- ("Wiki.App.View.Body"'s @askPeople@) asks this before it takes names
+  -- the tab knows already, so that a page decrypted here is looked up
+  -- among its space's readers only. The in-memory backend holds no page
+  -- encrypted.
+  heldEncrypted :: PageId -> m Bool
+  default heldEncrypted :: (MonadTrans t, m ~ t n, MonadWiki n) => PageId -> m Bool
+  heldEncrypted = lift . heldEncrypted
 
   -- | The pages that link to a page, its backlinks (issue #189): each page
   -- whose text has a link that leads to it, as "Wiki.App.Backlinks" counts
@@ -1002,6 +1015,7 @@ instance (MonadWiki m) => MonadWiki (HalogenM st act slots output m) where
   getPage s = H.async . getPage s
   pageLocation = H.async . pageLocation
   plainNow = H.async . plainNow
+  heldEncrypted = H.async . heldEncrypted
   pageBacklinks = H.async . pageBacklinks
   createPage s p t = H.async . createPage s p t
   createPageOf k s p t = H.async . createPageOf k s p t

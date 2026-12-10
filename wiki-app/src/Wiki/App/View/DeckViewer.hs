@@ -69,7 +69,7 @@ import Wiki.App.View.DeckViewer.Machine qualified as M
 import Wiki.App.View.Slides (deckClasses, slideCard)
 import Wiki.Core.Markdown (parseMarkdown)
 import Wiki.Core.Notification (PageLocation (..))
-import Wiki.Core.Page (Page (attachments, body, kind, title))
+import Wiki.Core.Page (Page (attachments, body, id, kind, title))
 import Wiki.Core.PageKind (isPresentation)
 import Wiki.Core.Slides (Deck (..), Fit (..), Slide (..), deckOf, showingStep)
 import Wiki.Core.Slug (Slug)
@@ -339,7 +339,7 @@ spacePathOfPlace place = spacePathOf place.context.spaces place.space.id
 -- shown, anything else is the link. Its space is the one the reader's
 -- spaces hold, and a page of the embedding page's own space takes that
 -- page's list of pages: neither is asked for again.
-fetchDeck :: (MonadWiki n, MonadNotifications n) => Context -> UrlOwner -> Place -> PageLink -> n (Maybe ((Place, Page), Deck))
+fetchDeck :: (MonadLoad n, MonadNotifications n) => Context -> UrlOwner -> Place -> PageLink -> n (Maybe ((Place, Page), Deck))
 fetchDeck context owner host (PageLink route _) = case route of
   Page sp pp -> fetchAt sp pp
   -- A version's permanent address (as "Copy permanent link" gives it)
@@ -356,7 +356,8 @@ fetchDeck context owner host (PageLink route _) = case route of
             Right page | isPresentation page.kind -> do
               pages <- if space.id == host.space.id then pure host.pages else either (const []) identity <$> listPages space.id
               addresses <- Body.attachmentAddresses owner page.attachments
-              people <- Body.askPeople space (Body.unasked Body.noPeople [page.body])
+              -- A lookup that failed shows the mentions as they are written.
+              people <- (\l -> l.found) <$> Body.askPeople (Just page.id) space (Body.unasked Body.noPeople [page.body])
               let place = Place {context, space, pages, path = pp, attachments = page.attachments, urls = addresses.urls, downloads = addresses.downloads, frames = addresses.frames, people}
               pure (Just ((place, page), deckOfPage page))
             _ -> pure Nothing

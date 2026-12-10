@@ -22,7 +22,10 @@
 --
 -- The people the draft mentions are looked up as it is typed, for the
 -- logins not looked up yet ("Wiki.App.View.Body"), on a fiber of the
--- preview's own, so that a mention becomes a link once it is known.
+-- preview's own, so that a mention becomes a link once it is known. The
+-- lookup names the page the text is of ('page'): the space the preview is
+-- given may have been encrypted since, and then the logins of the text
+-- must not reach the server.
 --
 -- = Browsing the slides
 --
@@ -85,7 +88,7 @@ import Protolude hiding (State)
 import Web.Event.Event (EventType (..))
 import Web.Event.Event qualified as Web
 import Web.UIEvent.KeyboardEvent (KeyboardEvent (..))
-import Wiki.App.Backend (MonadLoad (..))
+import Wiki.App.Backend (MonadLoad (..), Session (user))
 import Wiki.App.Backend.Notifications (MonadNotifications)
 import Wiki.App.Browser (ArticleLink, followArticleLink)
 import Wiki.App.Islands (MonadIslands)
@@ -95,14 +98,26 @@ import Wiki.App.View.Body (IslandSlots, Place (..))
 import Wiki.App.View.Body qualified as Body
 import Wiki.App.View.Common (Context (..))
 import Wiki.App.View.Slides (deckClasses, position, slideCard)
+import Wiki.Core.Id (PageId, SpaceId, UserId)
 import Wiki.Core.Markdown.Ast (mentions, parseWithLinesMarkersAndDeck)
 import Wiki.Core.Markdown.Render (IslandKey)
 import Wiki.Core.Slides (Deck (..), Fit (..), Slide (..), SlideSpan, deckOf, fitOf, showingStep, slideAtLine, slideSpansParsed)
+import Wiki.Core.Space (Space (encryption, id))
+import Wiki.Core.User (User (id))
+import Wiki.Core.Vault (KeyId)
 
 -- | The preview's input: the draft's title and Markdown, the place it is
 -- read in, and, for a presentation, which of its slides are shown.
 data Input = Input
   { place :: Place
+  , page :: Maybe PageId
+  -- ^ The page whose text this is, once it is known: the editor's page, or
+  -- the page the window of its own read. The people the text mentions are
+  -- sent to the server only after the backend says that this page is
+  -- plain now ("Wiki.App.View.Body"'s 'Body.askPeople'). 'Nothing' in a
+  -- window of its own whose read of the page has not answered: in a space
+  -- the place's record says is plain, the people are then looked up once
+  -- the page is known, and not before.
   , title :: Text
   , body :: Text
   , titled :: Bool
@@ -154,7 +169,16 @@ data State = State
   , parsed :: Parsed
   -- ^ The draft's Markdown, parsed once for each text.
   , known :: Body.People
-  -- ^ The people the draft mentions, as far as they have been looked up.
+  -- ^ The people the draft mentions, as far as they have been looked up
+  -- under the input's 'Under'. It starts again from nothing in the step
+  -- that takes an input under another 'Under'.
+  , underTicket :: Int
+  -- ^ The number of the input's 'Under': it moves on in the step that
+  -- takes an input under another 'Under', the step that empties @known@.
+  -- A lookup's answer is kept only under the number it was asked under,
+  -- so an answer asked before a change and back is not kept.
+  , lookingUp :: Maybe LookingUp
+  -- ^ The lookup of people out now, if one is: one at a time.
   , root :: H.RefLabel
   -- ^ A presentation's cards, which are measured.
   , box :: H.RefLabel
@@ -179,6 +203,44 @@ data State = State
   -- ^ Whether each slide fits, by its place in the deck, and the text it
   -- was measured for.
   }
+
+-- | 'LookingUp' is the preview's one lookup of people out now
+-- ('Body.askPeople'): the number of the 'Under' it was asked under
+-- ('State''s @underTicket@), and whether the draft changed while it was
+-- out. A draft changed meanwhile asks nothing at once: the logins still
+-- lacking are asked when the lookup answers, so the server is never asked
+-- twice for the same logins at once. An answer asked under another number
+-- is dropped, even when the 'Under' of now is equal to the one it was
+-- asked under: the logins it covers are asked again under the input of
+-- now.
+data LookingUp = LookingUp
+  { ticket :: Int
+  , again :: Bool
+  }
+
+-- | 'Under' is what a lookup of people depends on besides its logins: the
+-- page, the space record's id and encryption, the reader ('Nothing' for
+-- nobody signed in), and the session's number ('sessionNumber'). It is
+-- compared only to see a change between two inputs; a lookup is told
+-- apart by the number of the change ('State''s @underTicket@). What the
+-- preview knows of the people ('State''s @known@) holds only under one
+-- 'Under': a login found by nobody for an anonymous reader, or among the
+-- readers of an encrypted space, may be found for another reader or once
+-- the space is plain. The session's number moves on at every sign-in and
+-- sign-out, so a reader who signs out and back in to the same account is
+-- in another session, and an answer asked while signed out is dropped.
+type Under = (Maybe PageId, SpaceId, Maybe KeyId, Maybe UserId, Int)
+
+-- | The 'Under' of an input.
+underOf :: Input -> Under
+underOf input = (input.page, input.place.space.id, input.place.space.encryption, (\u -> u.id) <$> input.place.context.session.user, input.place.context.sessionNumber)
+
+-- | Whether the people of an input's text wait for its page: with no page
+-- known in a space the record says is plain, nothing is asked, and
+-- nothing is marked asked. The logins are looked up once the page is
+-- known ('page').
+waitsForPage :: Input -> Bool
+waitsForPage input = isNothing input.page && isNothing input.place.space.encryption
 
 -- | 'Parsed' is the preview's draft parsed once: the text, the deck its
 -- slides are cut from, the lines each slide takes in the text, and the
@@ -332,7 +394,18 @@ component =
           root <- H.newRefLabel "slides-preview"
           box <- H.newRefLabel "slides-preview-box"
           let parsed = parse input.body
-          pure State {input, parsed, known = Body.noPeople, root, box, watch = Nothing, follow = Nothing, cursorSlide = cursorSlideIn parsed input, browsing = Nothing, measured = Nothing}
+              logins = Set.toList parsed.mentioned
+          -- The first lookup is answered at once where the backend can
+          -- ('atOnce'): over HTTP, from the people the page carries from
+          -- the server's prerender, which looked up the same logins. What
+          -- it could not answer, or a lookup that would wait, is asked in
+          -- 'Initialize'.
+          found <-
+            if null logins || waitsForPage input
+              then pure Nothing
+              else atOnce (Body.askPeople input.page input.place.space logins)
+          let known = maybe Body.noPeople (\l -> Body.learned logins l Body.noPeople) found
+          pure State {input, parsed, known, underTicket = 0, lookingUp = Nothing, root, box, watch = Nothing, follow = Nothing, cursorSlide = cursorSlideIn parsed input, browsing = Nothing, measured = Nothing}
       , render
       , eval =
           H.mkEval
@@ -465,7 +538,13 @@ component =
             cursorSlide = cursorSlideIn parsed new
             browsing = afterInput old.slides new.slides (length parsed.deck.slides) was.cursorSlide cursorSlide was.browsing
         unless (same old new && cursorSlide == was.cursorSlide) $ do
-          keepingFocus (modify (\s -> s {input = new, parsed, cursorSlide, browsing}))
+          -- What was known of the people holds only under the 'Under' it
+          -- was looked up under, and a lookup out now is kept only under
+          -- the same number.
+          let changed = underOf new /= underOf old
+              known = if changed then Body.noPeople else was.known
+              underTicket = if changed then was.underTicket + 1 else was.underTicket
+          keepingFocus (modify (\s -> s {input = new, parsed, cursorSlide, browsing, known, underTicket}))
           startWatch
           unless (sameDraft old new) $ do
             resolvePeople
@@ -525,14 +604,32 @@ component =
                 modify (\s -> s {follow})
             )
 
+    -- Look up the people the draft mentions and nobody has looked up yet,
+    -- one lookup at a time ('LookingUp'). While a lookup is out, a new
+    -- draft only marks that it came. When the lookup answers, its answer
+    -- is kept if the input is still under the number of the 'Under' it was
+    -- asked under ('underTicket'), and, if a draft came meanwhile, what is
+    -- still lacking is asked. A failed
+    -- lookup leaves its logins not asked: the next draft asks them again.
     resolvePeople :: H.HalogenM State Action IslandSlots Output m ()
     resolvePeople = do
       st <- get
       let logins = Set.toList (st.parsed.mentioned `Set.difference` st.known.asked)
-      unless (null logins) . void . H.fork $
-        H.async (attempt (Body.askPeople st.input.place.space logins)) >>= \case
-          Right found -> modify (\s -> s {known = Body.answered logins found s.known})
-          Left _ -> pass
+          space = st.input.place.space
+          ticket = st.underTicket
+      case st.lookingUp of
+        Just out -> modify (\s -> s {lookingUp = Just out {again = True}})
+        Nothing -> unless (null logins || waitsForPage st.input) $ do
+          modify (\s -> s {lookingUp = Just LookingUp {ticket, again = False}})
+          void . H.fork $ do
+            answer <- H.async (attempt (Body.askPeople st.input.page space logins))
+            again <-
+              state $ \s ->
+                let kept = case answer of
+                      Right l | s.underTicket == ticket -> Body.learned logins l s.known
+                      _ -> s.known
+                 in (maybe False (\o -> o.again) s.lookingUp, s {known = kept, lookingUp = Nothing})
+            when again resolvePeople
 
 -- | Whether two inputs show the same thing, the cursor's line aside: the
 -- same draft, shown the same way, measured or not, with a cursor or
@@ -547,10 +644,12 @@ same a b = sameDraft a b && a.slides == b.slides && a.measureFits == b.measureFi
 sameDraft :: Input -> Input -> Bool
 sameDraft a b =
   a.title == b.title
+    && a.page == b.page
     && a.body == b.body
     && a.titled == b.titled
     && a.place.context.revision == b.place.context.revision
     && a.place.context.session == b.place.context.session
+    && a.place.context.sessionNumber == b.place.context.sessionNumber
     && a.place.context.spaces == b.place.context.spaces
     && a.place.space == b.place.space
     && a.place.pages == b.place.pages

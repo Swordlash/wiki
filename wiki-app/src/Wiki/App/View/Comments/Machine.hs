@@ -307,8 +307,10 @@ data Event a
     -- again, in this space, the input's, from this step on.
     PeopleAgain Space
   | -- | The answer to the lookup of these logins made under this number:
-    -- the users found among them.
-    Found Int [Text] (Either WikiError (Map Text Author))
+    -- the users found among them, and the logins it could not answer for
+    -- (the server not reached), which are asked again at the next change.
+    -- Every other login is answered: found, or belonging to nobody.
+    Found Int [Text] (Map Text Author) [Text]
   | -- | The answer to the lookup of the avatars of these authors made
     -- under this ticket, or 'Nothing' when it failed.
     Avatared Ask [UserId] (Maybe (Map UserId Text))
@@ -328,9 +330,12 @@ data Effect a
     -- asked for: its form emptied, or why the write failed shown. Asked
     -- only on the visit of the page the write was sent on.
     Answered a Request (Maybe WikiError)
-  | -- | Look up these logins in this space, under this number; the answer
-    -- comes back as 'Found'.
-    LookUp Space Int [Text]
+  | -- | Look up these logins, mentioned in the text of this page or of its
+    -- comments, in this space, under this number; the answer comes back as
+    -- 'Found'. The page is the one whose text the logins were found in:
+    -- whether they may go to the server is asked of the backend for that
+    -- page ("Wiki.App.View.Body"'s @askPeople@).
+    LookUp PageId Space Int [Text]
   | -- | Look up the addresses of these avatars, under this ticket; the
     -- answer comes back as 'Avatared'.
     Avatars Ask [(UserId, Maybe Avatar)]
@@ -390,13 +395,12 @@ step event m
       Closed -> (m {quoting = Nothing}, [])
       Chose tid -> (m {focused = Just tid}, [])
       PeopleAgain space -> (m {space = Just space, encrypted = isJust space.encryption, people = mempty, lookedUp = mempty, lookingUp = mempty, lookups = m.lookups + 1}, [])
-      Found n logins answer
+      Found n logins found unanswered
         | n /= m.lookups -> (m, [])
         | otherwise ->
             let asked = Set.fromList logins
-             in case answer of
-                  Right found -> (m {people = found <> m.people, lookedUp = m.lookedUp <> asked, lookingUp = m.lookingUp `Set.difference` asked}, [])
-                  Left _ -> (m {lookingUp = m.lookingUp `Set.difference` asked}, [])
+                answered = asked `Set.difference` Set.fromList unanswered
+             in (m {people = found <> m.people, lookedUp = m.lookedUp <> answered, lookingUp = m.lookingUp `Set.difference` asked}, [])
       -- An answer under an older ticket than the one taken last, or a
       -- failed one, changes nothing.
       Avatared asked authors answer -> case (answer, takes asked m.avatarAsks) of
@@ -685,8 +689,8 @@ lookingFirst (m, fx) =
 -- | A lookup of the people the model lacks, begun: they are being looked
 -- up from then on. Nothing for none, or with no page shown.
 lookUp :: Model -> (Model, [Effect a])
-lookUp m = case (m.space, lacking m) of
-  (Just space, logins@(_ : _)) -> (m {lookingUp = m.lookingUp <> Set.fromList logins}, [LookUp space m.lookups logins])
+lookUp m = case (m.page, m.space, lacking m) of
+  (Just page, Just space, logins@(_ : _)) -> (m {lookingUp = m.lookingUp <> Set.fromList logins}, [LookUp page space m.lookups logins])
   _ -> (m, [])
 
 -- | A lookup of the avatars of the threads' authors, under a new ticket,

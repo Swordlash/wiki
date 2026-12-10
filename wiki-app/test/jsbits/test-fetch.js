@@ -422,8 +422,11 @@ function wiki_test_server_asked() {
 // What a page the server rendered carries for the program
 // (Halogen.Static.embed): a JSON script by id, in the document, outside
 // anything the application is mounted in. Its text is set rather than
-// parsed, so it needs no escaping here.
+// parsed, so it needs no escaping here. One left by an example that
+// failed before it took its own away is replaced: the program reads the
+// first element with the id.
 function wiki_test_embed(id, json) {
+  document.getElementById(id)?.remove();
   const script = document.createElement("script");
   script.type = "application/json";
   script.id = id;

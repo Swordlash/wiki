@@ -30,7 +30,8 @@ import Test.Hspec hiding (pending)
 import Wiki.App.Backend (MonadLoad (..), MonadWiki (..), Session, UrlOwner, anonymousIn)
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State (MemState (..))
-import Wiki.App.Backend.Notifications (MonadNotifications)
+import Wiki.App.Backend.Mem.State qualified as MemState
+import Wiki.App.Backend.Notifications (MonadNotifications (mentionable))
 import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Route (PageLink (..), Route (..), route)
@@ -42,12 +43,16 @@ import Wiki.Core.Id (UserId (..))
 import Wiki.Core.Page qualified as Core
 import Wiki.Core.Slug (Slug, mkSlug)
 import Wiki.Core.Space (Space (..))
+import Wiki.Core.Vault (KeyId (..))
 
 -- | What the test sees of the backend: the owners of addresses made and
--- let go, in order.
+-- let go, in order, and the logins of each lookup of people by their
+-- logins ('mentionable'), the one ask that sends logins found in a page's
+-- text to the server.
 data Control = Control
   { made :: IORef [UrlOwner]
   , released :: IORef [UrlOwner]
+  , mentioned :: IORef [[Text]]
   }
 
 newtype Decking m a = Decking (ReaderT Control m a)
@@ -80,7 +85,10 @@ instance (MonadWiki m, MonadIO m) => MonadLoad (Decking m) where
   atOnce = fmap Just
   attempt = fmap Right
 
-instance (MonadNotifications m, MonadIO m) => MonadNotifications (Decking m)
+instance (MonadNotifications m, MonadIO m) => MonadNotifications (Decking m) where
+  mentionable logins = do
+    Decking (asks (\c -> c.mentioned)) >>= \r -> liftIO (atomicModifyIORef' r (\as -> (as <> [logins], ())))
+    lift (mentionable logins)
 
 -- | The test's watches of the link: the ones running, by number, with what
 -- each tells.
@@ -130,7 +138,14 @@ data Rig = Rig
   -- ^ The viewer given its input for this reader.
   , admin :: Session
   , visitor :: Session
+  , encrypt :: IO ()
+  -- ^ The docs' space encrypted in the wiki, while the viewer's context
+  -- still holds it as plain.
   }
+
+-- | The wiki with a space encrypted.
+encryptedIn :: Space -> MemState -> MemState
+encryptedIn space st = st {MemState.spaces = Map.adjust (\s -> s {encryption = Just (KeyId "key-1")}) space.id st.spaces}
 
 -- | The viewer of the guide's presentation, embedded in a page of the
 -- docs, for the demo's administrator, mounted; the body runs with it.
@@ -142,7 +157,7 @@ withDeck = withDeckOf identity
 withDeckOf :: (Text -> Text) -> (Rig -> IO a) -> IO a
 withDeckOf edit body = do
   wiki <- newMemWiki ((demoState demoNow) {current = Just (UserId "user-admin")})
-  control <- Control <$> newIORef [] <*> newIORef []
+  control <- Control <$> newIORef [] <*> newIORef [] <*> newIORef []
   watches <- newWatches
   let run :: Decking (MemWiki MemDOM) a -> MemDOM a
       run (Decking p) = runMemWiki wiki (runReaderT p control)
@@ -169,7 +184,7 @@ withDeckOf edit body = do
       opening = Reading {session = me, number = 0, revision = 0}
   page <- N.newPage
   view <- mountIn page run DeckViewer.component (inputOf opening)
-  outcome <- body Rig {view, control, watches, readAs = setInput view . inputOf, admin = me, visitor = anonymousIn Open}
+  outcome <- body Rig {view, control, watches, readAs = setInput view . inputOf, admin = me, visitor = anonymousIn Open, encrypt = atomicModifyIORef' wiki (\st -> (encryptedIn docs st, ()))}
   Router.stop router
   pure outcome
 
@@ -187,6 +202,24 @@ released rig = readIORef rig.control.released
 
 spec :: Spec
 spec = describe "Wiki.App.View.DeckViewer, mounted on the in-memory DOM" $ do
+  -- WP5.151: the viewer finds the embedded deck's space in the reader's
+  -- spaces it was given, and its read may be newer: the space was
+  -- encrypted since (in the HTTP backend, that read learns the space's
+  -- state again and decrypts the page). The people the deck mentions are
+  -- looked up as the backend says of the page now, among the space's
+  -- readers: the login is not sent.
+  it "sends no login of the deck's text when its space was encrypted after the viewer was given it" $
+    for_ [(False, [["editor"]]), (True, [])] $ \(encrypting, sent) ->
+      withHeldWaits $ \waits -> withDeckOf (<> "\nAsk @editor.\n") $ \rig -> do
+        drain waits
+        when encrypting rig.encrypt
+        nearNow rig.watches
+        drain waits
+        -- The deck was read and shown: its people were looked up.
+        position rig.view >>= (`shouldSatisfy` isJust)
+        -- Plain, the login is sent, so the check can fail.
+        readIORef rig.control.mentioned `shouldReturn` sent
+
   it "keeps no watch once closed, however its waits come" $
     -- #275: the watch made on a worker and kept a step later; a close in
     -- between left it watching.

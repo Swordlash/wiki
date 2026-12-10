@@ -212,16 +212,19 @@ data LookingUp = LookingUp
   }
 
 -- | 'Under' is what a lookup of people depends on besides its logins: the
--- page, the space record's id and encryption, and the reader ('Nothing'
--- for nobody signed in). What the preview knows of the people
--- ('State''s @known@) holds only under one 'Under': a login found by
--- nobody for an anonymous reader, or among the readers of an encrypted
--- space, may be found for another reader or once the space is plain.
-type Under = (Maybe PageId, SpaceId, Maybe KeyId, Maybe UserId)
+-- page, the space record's id and encryption, the reader ('Nothing' for
+-- nobody signed in), and the session's number ('sessionNumber'). What the
+-- preview knows of the people ('State''s @known@) holds only under one
+-- 'Under': a login found by nobody for an anonymous reader, or among the
+-- readers of an encrypted space, may be found for another reader or once
+-- the space is plain. The session's number moves on at every sign-in and
+-- sign-out, so a reader who signs out and back in to the same account is
+-- in another session, and an answer asked while signed out is dropped.
+type Under = (Maybe PageId, SpaceId, Maybe KeyId, Maybe UserId, Int)
 
 -- | The 'Under' of an input.
 underOf :: Input -> Under
-underOf input = (input.page, input.place.space.id, input.place.space.encryption, (\u -> u.id) <$> input.place.context.session.user)
+underOf input = (input.page, input.place.space.id, input.place.space.encryption, (\u -> u.id) <$> input.place.context.session.user, input.place.context.sessionNumber)
 
 -- | Whether the people of an input's text wait for its page: with no page
 -- known in a space the record says is plain, nothing is asked, and
@@ -632,6 +635,7 @@ sameDraft a b =
     && a.titled == b.titled
     && a.place.context.revision == b.place.context.revision
     && a.place.context.session == b.place.context.session
+    && a.place.context.sessionNumber == b.place.context.sessionNumber
     && a.place.context.spaces == b.place.context.spaces
     && a.place.space == b.place.space
     && a.place.pages == b.place.pages

@@ -47,7 +47,7 @@ import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Route (Route (..), route)
 import Wiki.App.View.Body (Place (..))
 import Wiki.App.View.Body qualified as Body
-import Wiki.App.View.Common (Context)
+import Wiki.App.View.Common (Context (..))
 import Wiki.App.View.Preview (Parsed (..), Pressed (..), Step (..), afterInput, canStep, hasButtons, parse, reparsed, shownSlide, stepOfKey, stepped)
 import Wiki.App.View.Preview qualified as Preview
 import Wiki.Core.Id (PageId)
@@ -83,6 +83,9 @@ data Watch = Watch
   , sessionGate :: Maybe (Gate () ())
   -- ^ Where each read of the session waits, once read, until the test
   -- lets it go: a lookup for nobody signed in asks nothing else.
+  , beforeSession :: Maybe (Gate () ())
+  -- ^ Where each read of the session waits before it is read, until the
+  -- test lets it go: the session read is then the wiki's at that moment.
   }
 
 -- | The in-memory backend, with its lookups of people watched ('Watch').
@@ -106,6 +109,7 @@ instance (MonadUUID m) => MonadUUID (Watched m) where
 instance (MonadWiki m, MonadIO m) => MonadWiki (Watched m) where
   session = do
     w <- Watched ask
+    for_ w.beforeSession (\g -> liftIO (hold g ()))
     s <- lift session
     for_ w.sessionGate (\g -> liftIO (hold g ()))
     pure s
@@ -219,7 +223,7 @@ people = describe "Wiki.App.View.Preview's lookup of the people a draft mentions
     withWatchedPreview setup {anonymous = True} (\guide place -> inputOf place (Just guide)) $ \guide place w view -> do
       settle view
       readIORef w.asked `shouldReturn` []
-      signedIn <- w.signIn
+      signedIn <- w.signIn 1
       setInput view (inputOf place {context = signedIn} (Just guide))
       settle view
       readIORef w.asked `shouldReturn` [["editor"]]
@@ -231,11 +235,37 @@ people = describe "Wiki.App.View.Preview's lookup of the people a draft mentions
     withWatchedPreview setup {anonymous = True, sessionsHeld = Just sessions} (\guide place -> nobodyIn place (Just guide)) $ \guide place w view -> do
       setInput view (inputOf place (Just guide))
       [first'] <- waitHeld sessions (not . null)
-      signedIn <- w.signIn
+      signedIn <- w.signIn 1
       setInput view (inputOf place {context = signedIn} (Just guide))
       answer sessions first' ()
       [second'] <- waitHeld sessions (not . null)
       answer sessions second' ()
+      settle view
+      readIORef w.asked `shouldReturn` [["editor"]]
+
+  -- Codex's third round on #440: a reader who signs out and back in to
+  -- the same account is in another session. The lookup asked in the first
+  -- session reads the session while the reader is signed out, finds
+  -- nobody, and answers once the reader is back: the answer is dropped,
+  -- and the names are asked again in the new session.
+  it "drops the answer of a lookup held while the reader signs out and back in, and asks again in the new session" $ do
+    unread <- newGate
+    seen <- newGate
+    withWatchedPreview setup {sessionsHeld = Just seen, sessionsHeldBefore = Just unread} (\guide place -> nobodyIn place (Just guide)) $ \guide place w view -> do
+      first' <- w.signIn 1
+      setInput view (inputOf place {context = first'} (Just guide))
+      [b1] <- waitHeld unread (not . null)
+      out <- w.signOut 2
+      setInput view (inputOf place {context = out} (Just guide))
+      answer unread b1 ()
+      [a1] <- waitHeld seen (not . null)
+      back <- w.signIn 3
+      setInput view (inputOf place {context = back} (Just guide))
+      answer seen a1 ()
+      [b2] <- waitHeld unread (not . null)
+      answer unread b2 ()
+      [a2] <- waitHeld seen (not . null)
+      answer seen a2 ()
       settle view
       readIORef w.asked `shouldReturn` [["editor"]]
 
@@ -275,18 +305,20 @@ data Setup = Setup
   , lookupsHeld :: Maybe (Gate [Text] ())
   -- ^ Where each lookup by login waits ('Watch').
   , sessionsHeld :: Maybe (Gate () ())
-  -- ^ Where each read of the session waits ('Watch').
+  -- ^ Where each read of the session waits once read ('Watch').
+  , sessionsHeldBefore :: Maybe (Gate () ())
+  -- ^ Where each read of the session waits before it is read ('Watch').
   , anonymous :: Bool
   -- ^ Whether nobody is signed in when the preview is mounted.
   }
 
 -- | The administrator signed in, the space plain, nothing held.
 setup :: Setup
-setup = Setup {encrypting = False, lookupsHeld = Nothing, sessionsHeld = Nothing, anonymous = False}
+setup = Setup {encrypting = False, lookupsHeld = Nothing, sessionsHeld = Nothing, sessionsHeldBefore = Nothing, anonymous = False}
 
 -- | What a test of the preview's lookups holds: the backend's lookups
 -- ('Watch'), a lookup of people over the same backend outside the view,
--- and a way to sign in.
+-- and ways to sign in and out.
 data Watching = Watching
   { asked :: IORef [[Text]]
   , checks :: IORef Int
@@ -294,9 +326,12 @@ data Watching = Watching
   , plainAnswer :: IORef (Maybe WikiError)
   , lookUp :: Maybe PageId -> Space -> [Text] -> IO (Either WikiError (Map Text Author))
   -- ^ 'Body.askPeople' over the same backend, outside the view.
-  , signIn :: IO Context
+  , signIn :: Int -> IO Context
   -- ^ Sign the administrator in, in the wiki, and give the context the
-  -- shell then gives its views.
+  -- shell then gives its views, with this session's number.
+  , signOut :: Int -> IO Context
+  -- ^ Sign out, in the wiki, and give the context the shell then gives
+  -- its views, with this session's number.
   }
 
 -- | The preview mounted on the in-memory DOM, in a place in the demo's
@@ -314,7 +349,7 @@ withWatchedPreview how inputFor body = do
   checks <- newIORef 0
   readers <- newIORef 0
   plainAnswer <- newIORef Nothing
-  let watch = Watch {asked, checks, readers, plainAnswer, gate = how.lookupsHeld, sessionGate = how.sessionsHeld}
+  let watch = Watch {asked, checks, readers, plainAnswer, gate = how.lookupsHeld, sessionGate = how.sessionsHeld, beforeSession = how.sessionsHeldBefore}
       run :: Watched (MemWiki MemDOM) a -> MemDOM a
       run (Watched p) = runMemWiki wiki (runReaderT p watch)
       orPanic = either (panic . show) identity
@@ -334,10 +369,13 @@ withWatchedPreview how inputFor body = do
   when how.encrypting $
     atomicModifyIORef' wiki (\st -> (st {MemState.spaces = Map.adjust (\s -> s {encryption = Just (KeyId "key-1")}) docs.id st.spaces}, ()))
   let place = Place {context = viewContext router 0, space = docs, pages = ps, path = slugs ["markdown-guide"], attachments = [], urls = mempty, downloads = mempty, frames = mempty, people = mempty}
-      signIn = do
+      signIn number = do
         atomicModifyIORef' wiki (\st -> (st {MemState.current = signedIn}, ()))
-        pure (viewContextAs router me spaces 0)
-      watching = Watching {asked, checks, readers, plainAnswer, lookUp = \page space logins -> runMemDOM (run (Body.askPeople page space logins)), signIn}
+        pure (viewContextAs router me spaces 0) {sessionNumber = number}
+      signOut number = do
+        atomicModifyIORef' wiki (\st -> (st {MemState.current = Nothing}, ()))
+        pure (viewContext router 0) {sessionNumber = number}
+      watching = Watching {asked, checks, readers, plainAnswer, lookUp = \page space logins -> runMemDOM (run (Body.askPeople page space logins)), signIn, signOut}
   outcome <- withView run Preview.component (inputFor guide place) (body guide place watching)
   Router.stop router
   pure outcome

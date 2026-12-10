@@ -1237,34 +1237,6 @@ plainText = describe "the question whether a page's text is plain now" $ do
     -- read again, as after any such refusal.
     filter (== "api/v1/spaces") . map requestUrl <$> readIORef asked >>= (`shouldSatisfy` (not . null))
 
-  -- WP5.151: the page view's first lookup of the people a page mentions
-  -- asks the question inside 'atOnce', so that the first render has the
-  -- people the server's prerender has. The answer the prerender carries
-  -- answers that one question; every other one is asked of the server.
-  it "answers the first render from what the server's prerender carries, and asks the server every other time" $ do
-    (transport, asked) <- scripted $ \r ->
-      if
-        | requestUrl r == plainAt hello.id -> Right (responseWith 204 [("Cache-Control", "private, no-store")] "")
-        | otherwise -> status 500 ""
-    rendering <- newImmediateHttpEnv transport
-    runHttpWiki rendering (atOnce (plainNow hello.id)) `shouldReturn` Just (Right ())
-    carried <- either (panic . ("the preload: " <>)) pure . decodePreload . encodePreload =<< cacheOf rendering
-    (\c -> c.plainPages) carried `shouldBe` Map.singleton hello.id (Right ())
-    env <- newHttpEnvWith transport carried
-    sentBefore <- length <$> readIORef asked
-    -- The first render: answered from what the page carries, nothing sent.
-    runHttpWiki env (atOnce (plainNow hello.id)) `shouldReturn` Just (Right ())
-    length <$> readIORef asked `shouldReturn` sentBefore
-    -- Outside the first render: asked of the server, the same answer
-    -- carried notwithstanding.
-    runHttpWiki env (plainNow hello.id) `shouldReturn` Right ()
-    map requestUrl . take 1 <$> readIORef asked `shouldReturn` [plainAt hello.id]
-    length <$> readIORef asked `shouldReturn` sentBefore + 1
-    -- Once the reader has gone to another route, nothing answers at once.
-    runHttpWiki env endPreload
-    runHttpWiki env (atOnce (plainNow hello.id)) `shouldReturn` Nothing
-    length <$> readIORef asked `shouldReturn` sentBefore + 1
-
   it "sends nothing for a page the server no longer shows the reader, whose space the list no longer names" $ do
     (transport, asked) <- scripted $ \r ->
       if

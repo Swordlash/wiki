@@ -783,8 +783,11 @@ instance (MonadIO m) => MonadWiki (HttpWiki m) where
   -- same read for any space: an encrypted space's paths are plain.
   pageLocation pid = pageContent (\c -> Map.lookup pid c.pageLocations) (endpoints.pages.location pid) (withPageLocation pid)
 
-  -- Asked of the server each time but in the first render ('plainHere').
+  -- Asked of the server each time, never cached ('plainHere').
   plainNow = plainHere
+
+  -- What this tab holds, without a request ('heldHere').
+  heldEncrypted = heldHere
 
   -- Page content: another page's save changes the list. The server
   -- answers it for a page of an encrypted space too, empty, since it
@@ -1120,6 +1123,10 @@ commentChange pid endpoint = do
 -- changing the settings can change other watches, so each removes the
 -- cached watches, and does not empty the rest of the cache.
 instance (MonadIO m) => MonadNotifications (HttpWiki m) where
+  -- From the cache alone: never a request, in the server's prerender
+  -- either.
+  knownPeople logins = readStored <&> \before -> Map.fromList [(l, known) | l <- logins, Just known <- [Map.lookup l before.cache.people]]
+
   mentionable logins = do
     before <- readStored
     case cachedPeople logins before.cache of
@@ -2362,33 +2369,20 @@ plainPageWrite pid plain =
 --
 -- A refusal for the space's state ('Stale') makes the tab read the list
 -- of spaces again ('send'), as any such refusal does.
---
--- The one answer not asked of the server is the first render's
--- ('Wiki.App.Backend.atOnce'), from what the page the server prerendered
--- carries ('Cache.plainPages'): the page view's first lookup of the people
--- the page mentions asks it ("Wiki.App.View.Body"'s @askPeople@), about
--- the page that same prerender read, so that the first render has the
--- people the prerender has. The server's own prerender keeps its answers
--- there; only 'atOnce' reads them, and the first change of route drops
--- them with the rest of the page content. Inside 'atOnce' every read is
--- answered from the cache too, so the text whose logins are looked up is
--- a page as the server sent it, plain, or one this tab decrypted, which
--- 'heldPages' refuses first. A write never reads them: it is never made
--- inside 'atOnce'.
 plainHere :: (MonadIO m) => PageId -> HttpWiki m (Either WikiError ())
 plainHere pid =
-  readHeld >>= \h -> do
-    env <- HttpWiki ask
-    before <- readStored
+  readHeld >>= \h ->
     if
       | Map.member pid h.heldPages -> pure (Left (Conflict inEncryptedSpace))
       | Set.member pid h.heldWasSealed -> pure (Left (Conflict "This page's space is no longer encrypted: what was written here, from the page as it was read encrypted, was not sent. Reload the page as it is now, plain."))
-      | env.cacheOnly, Just carried <- Map.lookup pid before.cache.plainPages -> pure carried
-      | env.immediate -> do
-          result <- void <$> send (getResponse <$> endpoints.pages.plain pid)
-          when (kept result) (storeAnswer ContentRead before (withPlainPage pid result))
-          pure result
       | otherwise -> void <$> send (getResponse <$> endpoints.pages.plain pid)
+
+-- | 'heldHere' is whether this tab read the page encrypted: it holds the
+-- page's key ('heldPages'), or read the page encrypted before its space
+-- was made plain ('heldWasSealed'). These are the pages 'plainHere'
+-- refuses without a request.
+heldHere :: (MonadIO m) => PageId -> HttpWiki m Bool
+heldHere pid = readHeld <&> \h -> Map.member pid h.heldPages || Set.member pid h.heldWasSealed
 
 -- | Why a plain write of a page of an encrypted space is not sent.
 inEncryptedSpace :: Text

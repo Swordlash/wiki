@@ -387,14 +387,15 @@ component =
           let parsed = parse input.body
               logins = Set.toList parsed.mentioned
           -- The first lookup is answered at once where the backend can
-          -- ('atOnce'): over HTTP, from what the page carries from the
-          -- server's prerender, which asked the same lookup. A lookup
-          -- that failed, or would wait, is asked in 'Initialize'.
+          -- ('atOnce'): over HTTP, from the people the page carries from
+          -- the server's prerender, which looked up the same logins. What
+          -- it could not answer, or a lookup that would wait, is asked in
+          -- 'Initialize'.
           found <-
             if null logins || waitsForPage input
               then pure Nothing
-              else (rightToMaybe =<<) <$> atOnce (Body.askPeople input.page input.place.space logins)
-          let known = maybe Body.noPeople (\f -> Body.answered logins f Body.noPeople) found
+              else atOnce (Body.askPeople input.page input.place.space logins)
+          let known = maybe Body.noPeople (\l -> Body.learned logins l Body.noPeople) found
           pure State {input, parsed, known, lookingUp = Nothing, root, box, watch = Nothing, follow = Nothing, cursorSlide = cursorSlideIn parsed input, browsing = Nothing, measured = Nothing}
       , render
       , eval =
@@ -608,11 +609,11 @@ component =
         Nothing -> unless (null logins || waitsForPage st.input) $ do
           modify (\s -> s {lookingUp = Just LookingUp {under, again = False}})
           void . H.fork $ do
-            answer <- join <$> H.async (attempt (Body.askPeople st.input.page space logins))
+            answer <- H.async (attempt (Body.askPeople st.input.page space logins))
             again <-
               state $ \s ->
                 let kept = case answer of
-                      Right found | underOf s.input == under -> Body.answered logins found s.known
+                      Right l | underOf s.input == under -> Body.learned logins l s.known
                       _ -> s.known
                  in (maybe False (\o -> o.again) s.lookingUp, s {known = kept, lookingUp = Nothing})
             when again resolvePeople

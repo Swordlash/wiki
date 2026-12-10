@@ -447,7 +447,7 @@ apiOver providers seed = do
         linking <- pageBacklinks p.id
         let logins = Body.unasked Body.noPeople (p.body : [c.body | t <- threads, c <- t.comments])
         plain <- plainNow p.id
-        named <- fromRight mempty <$> Body.askPeople (Just p.id) s logins
+        named <- (\l -> l.found) <$> Body.askPeople (Just p.id) s logins
         pure
           ( [(endpointUrl (\e -> e.spaces.pageAt s.id (pagePath p.id)), answerOf page), (endpointUrl (\e -> e.pages.draft p.id), answerOf draft), (endpointUrl (\e -> e.pages.versions p.id Nothing Nothing), answerOf versions)]
               <> [(endpointUrl (\e -> e.notifications.pageWatch p.id), answerOf watch), (endpointUrl (\e -> e.pages.backlinks p.id), answerOf linking)]

@@ -41,7 +41,7 @@ import Wiki.Api.Error (Staleness (..))
 import Wiki.App.Backend (MonadLoad (..), MonadWiki (..), WikiError (..))
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State qualified as MemState
-import Wiki.App.Backend.Notifications (MonadNotifications (mentionable, spaceReaders))
+import Wiki.App.Backend.Notifications (MonadNotifications (knownPeople, mentionable, spaceReaders))
 import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Route (Route (..), route)
@@ -64,6 +64,7 @@ spec = do
   browsing
   mounted
   people
+  peopleKept
 
 -- | What the test sees and controls of the backend's lookups of people.
 data Watch = Watch
@@ -86,6 +87,11 @@ data Watch = Watch
   , beforeSession :: Maybe (Gate () ())
   -- ^ Where each read of the session waits before it is read, until the
   -- test lets it go: the session read is then the wiki's at that moment.
+  , known :: IORef (Map Text (Maybe Author))
+  -- ^ What the backend kept of earlier lookups by login ('knownPeople'),
+  -- as the HTTP backend's cache does; the in-memory backend keeps none.
+  , held :: IORef Bool
+  -- ^ Whether the page is held as read encrypted ('heldEncrypted').
   }
 
 -- | The in-memory backend, with its lookups of people watched ('Watch').
@@ -117,6 +123,7 @@ instance (MonadWiki m, MonadIO m) => MonadWiki (Watched m) where
     w <- Watched ask
     liftIO (atomicModifyIORef' w.checks (\n -> (n + 1, ())))
     liftIO (readIORef w.plainAnswer) >>= maybe (lift (plainNow page)) (pure . Left)
+  heldEncrypted _ = Watched ask >>= \w -> liftIO (readIORef w.held)
 
 instance (MonadWiki m, MonadIO m) => MonadLoad (Watched m) where
   atOnce = fmap Just
@@ -132,6 +139,10 @@ instance (MonadNotifications m, MonadIO m) => MonadNotifications (Watched m) whe
     w <- Watched ask
     liftIO (atomicModifyIORef' w.readers (\n -> (n + 1, ())))
     lift (spaceReaders space)
+  knownPeople logins = do
+    w <- Watched ask
+    kept <- liftIO (readIORef w.known)
+    pure (Map.restrictKeys kept (Set.fromList logins))
 
 -- | The people a draft mentions (WP5.151): looked up as the backend says
 -- of the draft's page now, not as the space the preview was given says.
@@ -289,9 +300,54 @@ people = describe "Wiki.App.View.Preview's lookup of the people a draft mentions
       withWatchedPreview setup (\_ place -> inputOf place Nothing) $ \guide place w _ -> do
         writeIORef w.plainAnswer failure
         answered <- w.lookUp (Just guide) place.space ["editor"]
-        (failure, isRight answered) `shouldBe` (failure, answers)
+        (failure, null answered.unanswered) `shouldBe` (failure, answers)
         readIORef w.asked `shouldReturn` sent
         readIORef w.readers `shouldReturn` readersAsked
+
+-- | The people a draft mentions that the backend kept from earlier
+-- lookups (Codex's fourth round on #440): taken without a request, before
+-- the check of the page, which stands in front of a lookup that sends
+-- logins and nothing else.
+peopleKept :: Spec
+peopleKept = describe "Wiki.App.View.Preview's lookup of people the backend kept" $ do
+  let inputOf place page = Preview.Input {place, page, title = "Draft", body = "Ask @editor.", titled = False, slides = Nothing, measureFits = False, cursorLine = Just 1}
+  -- A page read before, offline: the check of the page cannot reach the
+  -- server, but the names kept resolve, and nothing is asked.
+  it "shows the names kept in its first render, asking nothing, though the check of the page reaches no server" $ do
+    users <- newMemWiki (demoState demoNow) >>= \wiki -> runMemDOM (runMemWiki wiki (mentionable ["editor"]))
+    withWatchedPreview setup {keptPeople = Just <$> users, plainFails = Just (Unreachable "offline")} (\guide place -> inputOf place (Just guide)) $ \_ _ w view -> do
+      length <$> findAll view "a.mention" `shouldReturn` 1
+      settle view
+      readIORef w.checks `shouldReturn` 0
+      readIORef w.asked `shouldReturn` []
+      readIORef w.readers `shouldReturn` 0
+
+  -- Some names kept, some not, and the check of the page reaches no
+  -- server: the kept ones resolve, the rest stay to be asked, and nothing
+  -- is sent.
+  it "resolves the names kept and leaves the rest to be asked when the check of the page reaches no server" $
+    withWatchedPreview setup (\_ place -> inputOf place Nothing) $ \guide place w _ -> do
+      users <- w.directory ["editor"]
+      writeIORef w.knownNow (Just <$> users)
+      writeIORef w.plainAnswer (Just (Unreachable "offline"))
+      answered <- w.lookUp (Just guide) place.space ["editor", "admin"]
+      (Map.keys answered.found, answered.unanswered) `shouldBe` (["editor"], ["admin"])
+      readIORef w.checks `shouldReturn` 1
+      readIORef w.asked `shouldReturn` []
+
+  -- A page this tab read encrypted is looked up among its space's
+  -- readers, before any name kept: a name kept from a plain page is not
+  -- taken for it, and nothing is sent.
+  it "looks a page read encrypted up among the readers, not among the names kept" $
+    withWatchedPreview setup (\_ place -> inputOf place Nothing) $ \guide place w _ -> do
+      users <- w.directory ["editor"]
+      writeIORef w.knownNow (Just <$> users)
+      writeIORef w.heldNow True
+      answered <- w.lookUp (Just guide) place.space ["editor"]
+      (answered.found, answered.unanswered) `shouldBe` (mempty, [])
+      readIORef w.readers `shouldReturn` 1
+      readIORef w.checks `shouldReturn` 0
+      readIORef w.asked `shouldReturn` []
 
 -- | A draft's input with another text.
 withBody :: Text -> Preview.Input -> Preview.Input
@@ -310,11 +366,15 @@ data Setup = Setup
   -- ^ Where each read of the session waits before it is read ('Watch').
   , anonymous :: Bool
   -- ^ Whether nobody is signed in when the preview is mounted.
+  , keptPeople :: Map Text (Maybe Author)
+  -- ^ What the backend kept of earlier lookups by login ('Watch').
+  , plainFails :: Maybe WikiError
+  -- ^ The failure the check of the page answers with from the start.
   }
 
 -- | The administrator signed in, the space plain, nothing held.
 setup :: Setup
-setup = Setup {encrypting = False, lookupsHeld = Nothing, sessionsHeld = Nothing, sessionsHeldBefore = Nothing, anonymous = False}
+setup = Setup {encrypting = False, lookupsHeld = Nothing, sessionsHeld = Nothing, sessionsHeldBefore = Nothing, anonymous = False, keptPeople = mempty, plainFails = Nothing}
 
 -- | What a test of the preview's lookups holds: the backend's lookups
 -- ('Watch'), a lookup of people over the same backend outside the view,
@@ -324,8 +384,13 @@ data Watching = Watching
   , checks :: IORef Int
   , readers :: IORef Int
   , plainAnswer :: IORef (Maybe WikiError)
-  , lookUp :: Maybe PageId -> Space -> [Text] -> IO (Either WikiError (Map Text Author))
+  , lookUp :: Maybe PageId -> Space -> [Text] -> IO Body.Looked
   -- ^ 'Body.askPeople' over the same backend, outside the view.
+  , directory :: [Text] -> IO (Map Text Author)
+  -- ^ The wiki's users with these logins, asked of the in-memory backend
+  -- itself, outside what is watched.
+  , knownNow :: IORef (Map Text (Maybe Author))
+  , heldNow :: IORef Bool
   , signIn :: Int -> IO Context
   -- ^ Sign the administrator in, in the wiki, and give the context the
   -- shell then gives its views, with this session's number.
@@ -348,8 +413,10 @@ withWatchedPreview how inputFor body = do
   asked <- newIORef []
   checks <- newIORef 0
   readers <- newIORef 0
-  plainAnswer <- newIORef Nothing
-  let watch = Watch {asked, checks, readers, plainAnswer, gate = how.lookupsHeld, sessionGate = how.sessionsHeld, beforeSession = how.sessionsHeldBefore}
+  plainAnswer <- newIORef how.plainFails
+  known <- newIORef how.keptPeople
+  held <- newIORef False
+  let watch = Watch {asked, checks, readers, plainAnswer, gate = how.lookupsHeld, sessionGate = how.sessionsHeld, beforeSession = how.sessionsHeldBefore, known, held}
       run :: Watched (MemWiki MemDOM) a -> MemDOM a
       run (Watched p) = runMemWiki wiki (runReaderT p watch)
       orPanic = either (panic . show) identity
@@ -375,7 +442,7 @@ withWatchedPreview how inputFor body = do
       signOut number = do
         atomicModifyIORef' wiki (\st -> (st {MemState.current = Nothing}, ()))
         pure (viewContext router 0) {sessionNumber = number}
-      watching = Watching {asked, checks, readers, plainAnswer, lookUp = \page space logins -> runMemDOM (run (Body.askPeople page space logins)), signIn, signOut}
+      watching = Watching {asked, checks, readers, plainAnswer, lookUp = \page space logins -> runMemDOM (run (Body.askPeople page space logins)), directory = runMemDOM . runMemWiki wiki . mentionable, knownNow = known, heldNow = held, signIn, signOut}
   outcome <- withView run Preview.component (inputFor guide place) (body guide place watching)
   Router.stop router
   pure outcome

@@ -429,15 +429,16 @@ component =
           -- The lookup names the page read ('Body.askPeople'): the space
           -- given may be older than the read, which may have decrypted
           -- the page.
-          -- A lookup that failed is no answer: the machine asks again.
-          found <- if null logins then pure Nothing else (rightToMaybe =<<) <$> atOnce (Body.askPeople unread.page input.space logins)
+          -- The logins it could not answer for are asked again by the
+          -- machine.
+          found <- if null logins then pure Nothing else atOnce (Body.askPeople unread.page input.space logins)
           -- The people found at once are the machine's answer to their
           -- lookup, as if it had asked.
           -- The avatars found at once are the machine's first event about
           -- them ('Threads.Seen').
           let faces = peopleOf loaded threads noReaders
           avatars <- atOnce (avatarUrls faces)
-          let people = maybe unread (\f -> fst (Threads.step (Threads.Found unread.lookups logins (Right f)) unread)) found
+          let people = maybe unread (\l -> fst (Threads.step (Threads.Found unread.lookups logins l.found l.unanswered) unread)) found
               discussion = Machine.new (maybe people (\a -> fst (Threads.step (Threads.Seen (map fst faces) a) people)) avatars)
           text <- H.newRefLabel "page-text"
           copiedText <- H.newRefLabel "page-copied-address"
@@ -1242,7 +1243,7 @@ component =
       Threads.Load ticket page -> Machine.Ask (Machine.run (listThreads page)) (Threads.Loaded ticket page . asAnswer)
       Threads.Send placement n page request -> Machine.Ask (Machine.run (sendWrite page request)) (Threads.Wrote placement n request . asAnswer)
       Threads.Answered (placement, asker) request failure -> Machine.Now (Sync.send "comments" placement (CommentsView.Answered asker request failure))
-      Threads.LookUp page space n logins -> Machine.Ask (Machine.run (join <$> attempt (Body.askPeople (Just page) space logins))) (Threads.Found n logins . asAnswer)
+      Threads.LookUp page space n logins -> Machine.Ask (Machine.run (attempt (Body.askPeople (Just page) space logins))) (either (const (Threads.Found n logins mempty logins)) (\l -> Threads.Found n logins l.found l.unanswered) . asAnswer)
       Threads.Avatars ticket authors -> Machine.Ask (Machine.run (avatarUrls authors)) (Threads.Avatared ticket (map fst authors) . rightToMaybe)
 
     -- Look up the URLs of the avatars of the people shown: who wrote the

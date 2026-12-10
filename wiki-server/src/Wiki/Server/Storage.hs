@@ -1616,6 +1616,9 @@ instance (MonadIO m) => MonadWiki (StoredWiki m) where
   getPage sid = run Reads . (withWriters <=< getPageTx sid)
   pageLocation = run Reads . pageLocationTx
   plainNow = run Reads . plainNowTx
+
+  -- The server holds no page encrypted for a reader: it cannot decrypt.
+  heldEncrypted _ = pure False
   pageBacklinks = run Reads . backlinksTx
   createPage sid parent title = run Writes . (withWriters <=< createPageTx Document sid parent Nothing title)
   createPageOf kind sid parent title = run Writes . (withWriters <=< createPageTx kind sid parent Nothing title)
@@ -6147,6 +6150,9 @@ mentionCandidatesTx letters =
 -- transaction.
 instance (MonadIO m) => MonadNotifications (StoredWiki m) where
   mentionable = answer mempty . mentionableTx
+
+  -- Nothing kept: every lookup asks the database.
+  knownPeople _ = pure mempty
   mentionCandidates = run Reads . mentionCandidatesTx
   spaceReaders = run Reads . spaceReadersTx
   notifications = run Reads notificationsTx

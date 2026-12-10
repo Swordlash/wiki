@@ -307,8 +307,10 @@ data Event a
     -- again, in this space, the input's, from this step on.
     PeopleAgain Space
   | -- | The answer to the lookup of these logins made under this number:
-    -- the users found among them.
-    Found Int [Text] (Either WikiError (Map Text Author))
+    -- the users found among them, and the logins it could not answer for
+    -- (the server not reached), which are asked again at the next change.
+    -- Every other login is answered: found, or belonging to nobody.
+    Found Int [Text] (Map Text Author) [Text]
   | -- | The answer to the lookup of the avatars of these authors made
     -- under this ticket, or 'Nothing' when it failed.
     Avatared Ask [UserId] (Maybe (Map UserId Text))
@@ -393,13 +395,12 @@ step event m
       Closed -> (m {quoting = Nothing}, [])
       Chose tid -> (m {focused = Just tid}, [])
       PeopleAgain space -> (m {space = Just space, encrypted = isJust space.encryption, people = mempty, lookedUp = mempty, lookingUp = mempty, lookups = m.lookups + 1}, [])
-      Found n logins answer
+      Found n logins found unanswered
         | n /= m.lookups -> (m, [])
         | otherwise ->
             let asked = Set.fromList logins
-             in case answer of
-                  Right found -> (m {people = found <> m.people, lookedUp = m.lookedUp <> asked, lookingUp = m.lookingUp `Set.difference` asked}, [])
-                  Left _ -> (m {lookingUp = m.lookingUp `Set.difference` asked}, [])
+                answered = asked `Set.difference` Set.fromList unanswered
+             in (m {people = found <> m.people, lookedUp = m.lookedUp <> answered, lookingUp = m.lookingUp `Set.difference` asked}, [])
       -- An answer under an older ticket than the one taken last, or a
       -- failed one, changes nothing.
       Avatared asked authors answer -> case (answer, takes asked m.avatarAsks) of

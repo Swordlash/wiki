@@ -59,6 +59,17 @@ class (Monad m) => MonadNotifications m where
   default mentionable :: (MonadTrans t, m ~ t n, MonadNotifications n) => [Text] -> m (Map Text Author)
   mentionable = lift . mentionable
 
+  -- | What 'mentionable' answered before for these logins, as far as the
+  -- backend keeps it, without a request: each login known, with its user,
+  -- or 'Nothing' when no user has it. A login not kept is left out. The
+  -- HTTP backend answers from its cache, which the page the server
+  -- rendered fills and the service worker's copy of the tab keeps
+  -- offline. The in-memory backend keeps nothing, so every login is asked
+  -- with 'mentionable'.
+  knownPeople :: [Text] -> m (Map Text (Maybe Author))
+  default knownPeople :: (MonadTrans t, m ~ t n, MonadNotifications n) => [Text] -> m (Map Text (Maybe Author))
+  knownPeople = lift . knownPeople
+
   -- | The users who may sign in whose login or display name starts with
   -- these letters, ignoring case: what the editor offers to complete a
   -- mention with, while an \@login is typed. Only users whose login a
@@ -151,6 +162,7 @@ class (Monad m) => MonadNotifications m where
 -- of the tree goes on meanwhile.
 instance (MonadNotifications m) => MonadNotifications (HalogenM st act slots output m) where
   mentionable = H.async . mentionable
+  knownPeople = H.async . knownPeople
   mentionCandidates = H.async . mentionCandidates
   spaceReaders = H.async . spaceReaders
   notifications = H.async notifications

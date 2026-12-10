@@ -554,9 +554,9 @@ peopleAt :: Int -> Bool -> World -> World
 peopleAt i ok w = case atMay w.lookupsOut i of
   Nothing -> w
   Just l ->
-    let answer = if ok then Right (Map.filterWithKey (\login _ -> login `elem` l.logins) (directoryOn l.onPage)) else Left (Unreachable "the network")
+    let found = if ok then Map.filterWithKey (\login _ -> login `elem` l.logins) (directoryOn l.onPage) else mempty
         w' = w {lookupsOut = [x | (j, x) <- zip [0 ..] w.lookupsOut, j /= i], failed = if ok then w.failed else w.failed <> Set.fromList l.logins}
-     in event ("the lookup of " <> T.intercalate "," l.logins <> (if ok then " answers" else " fails")) (Found l.number l.logins answer) w'
+     in event ("the lookup of " <> T.intercalate "," l.logins <> (if ok then " answers" else " fails")) (Found l.number l.logins found (if ok then [] else l.logins)) w'
 
 -- | The world after a read the cache answered came back: the cache answers
 -- at once, so its answer is the next the view takes.

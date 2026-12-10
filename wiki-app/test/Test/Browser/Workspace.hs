@@ -40,6 +40,7 @@ $( browserJS
      , ("js_live_send_slides", "wiki_test_live_send_slides", Safe, [t|JSText -> JSText -> Int -> JSText -> IO ()|])
      , ("js_live_caret", "wiki_test_live_caret", Safe, [t|Int -> IO ()|])
      , ("js_live_close", "wiki_test_live_close", Safe, [t|IO ()|])
+     , ("js_live_repage", "wiki_test_live_repage", Safe, [t|JSText -> IO ()|])
      , ("js_live_focus", "wiki_test_live_focus", Safe, [t|IO ()|])
      , ("js_live_focused", "wiki_test_live_focused", Safe, [t|JSText -> IO Bool|])
      , ("js_live_to_end", "wiki_test_live_to_end", Safe, [t|IO Double|])
@@ -268,6 +269,17 @@ spec m = do
     eventually $ (field "title" =<<) . lastMay <$> heardAll `shouldReturn` Just (String "Typed here")
     setMarkdown ui "# Retitled\n\nand here"
     eventually $ (field "title" =<<) . lastMay <$> heardAll `shouldReturn` Just (String "Retitled")
+    -- The page the text is of goes with it: the page the editor was
+    -- attached for, even after the host's attribute names another page
+    -- (Codex's sixth round on #440: the host is kept when the editor
+    -- reloads for another page at the same path, and the old editor's
+    -- last text goes out after the attribute changed).
+    original <- (field "page" =<<) . lastMay <$> heardAll
+    isJust original `shouldBe` True
+    unsafeIOToPageM (js_live_repage (toJSText "another-page"))
+    setMarkdown ui "# Retitled\n\nand there"
+    eventually $ (field "text" =<<) . lastMay <$> heardAll `shouldReturn` Just (String "# Retitled\n\nand there")
+    (field "page" =<<) . lastMay <$> heardAll `shouldReturn` original
     -- A file uploaded: the window is told to fetch the attachments again.
     unsafeIOToPageM (evaluate =<< js_choose_file (toJSText ".editor-attach input") (toJSText "dot.png") (toJSText "image/png") (toJSText dotPng))
     settle

@@ -3130,6 +3130,13 @@ const titleLine = titleLineWhile(() => true);
 // that starts listening says hello, and is told what there is.
 function following(host) {
   const key = host.dataset.liveKey ?? "";
+  // The page this CodeMirror's text is of (data-live-page), read once when
+  // the editor is attached: the window, which listens by path, looks the
+  // text's mentions up as of this page. The host is kept when the editor
+  // reloads for another page at the same path, and its attribute changes
+  // before this editor is destroyed; the text this editor still sends then
+  // is the old page's, and goes with the old page's id.
+  const page = host.dataset.livePage ?? "";
   const channel = typeof BroadcastChannel === "function" && key !== "" ? new BroadcastChannel("wiki-live-preview") : null;
   let view = null;
   let line = 1;
@@ -3184,9 +3191,6 @@ function following(host) {
     timer = null;
     if (view === null || stopped) return;
     const slides = host.dataset.liveSlides ?? "";
-    // The page the text is of (data-live-page): the window, which listens
-    // by path, looks the text's mentions up as of this page.
-    const page = host.dataset.livePage ?? "";
     channel?.postMessage({ key, text: view.state.doc.toString(), title: host.dataset.liveTitle ?? "", line, caret, ...(slides === "" ? {} : { slides: JSON.parse(slides) }), ...(page === "" ? {} : { page }) });
   };
   const sendSoon = () => {

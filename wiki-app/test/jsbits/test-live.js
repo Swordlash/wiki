@@ -62,6 +62,13 @@ function wiki_test_live_focused(selector) {
   return document.activeElement?.matches(selector) ?? false;
 }
 
+// The editor's host says its text is of another page (data-live-page), as
+// Halogen sets it on the host it keeps when the editor reloads for another
+// page at the same path, before the editor is replaced.
+function wiki_test_live_repage(id) {
+  document.querySelector(".editor-cm").dataset.livePage = id;
+}
+
 function wiki_test_live_close() {
   wikiTestLive?.channel.postMessage({ key: wikiTestLive.hello, closed: true });
 }

@@ -339,18 +339,37 @@ peopleKept = describe "Wiki.App.View.Preview's lookup of people the backend kept
       readIORef w.asked `shouldReturn` []
       readIORef w.readers `shouldReturn` 0
 
-  -- Some names kept, some not, and the check of the page reaches no
-  -- server: the kept ones resolve, the rest stay to be asked, and nothing
-  -- is sent.
-  it "resolves the names kept and leaves the rest to be asked when the check of the page reaches no server" $
-    withWatchedPreview setup (\_ place -> inputOf place Nothing) $ \guide place w _ -> do
-      users <- w.directory ["editor"]
-      writeIORef w.knownNow (Just <$> users)
-      writeIORef w.plainAnswer (Just (Unreachable "offline"))
-      answered <- w.lookUp (Just guide) place.space ["editor", "admin"]
-      (Map.keys answered.found, answered.unanswered) `shouldBe` (["editor"], ["admin"])
-      readIORef w.checks `shouldReturn` 1
-      readIORef w.asked `shouldReturn` []
+  -- Some names kept, some not, and the check of the page is no answer (no
+  -- server reached, or a conversion of the space running): the kept ones
+  -- resolve, the rest stay to be asked, and nothing is sent.
+  it "resolves the names kept and leaves the rest to be asked when the check of the page reaches no server or meets a conversion" $
+    for_ [Unreachable "offline", Stale ConversionRuns "converting"] $ \failure ->
+      withWatchedPreview setup (\_ place -> inputOf place Nothing) $ \guide place w _ -> do
+        users <- w.directory ["editor"]
+        writeIORef w.knownNow (Just <$> users)
+        writeIORef w.plainAnswer (Just failure)
+        answered <- w.lookUp (Just guide) place.space ["editor", "admin"]
+        (failure, Map.keys answered.found, answered.unanswered) `shouldBe` (failure, ["editor"], ["admin"])
+        readIORef w.checks `shouldReturn` 1
+        readIORef w.asked `shouldReturn` []
+        readIORef w.readers `shouldReturn` 0
+
+  -- Codex's sixth round on #440: some names kept, and the check of the
+  -- page refused (the page not plain): every login, the kept one too, is
+  -- looked up among the readers. The kept user is no reader of the space
+  -- (the in-memory backend's readers of a plain space are nobody), so it
+  -- is not found, and nothing is sent.
+  it "looks every login up among the readers, the names kept too, when the check of the page refuses" $
+    for_ [Conflict "held encrypted", Stale SpaceIsEncrypted "encrypted", NotFound, Forbidden] $ \failure ->
+      withWatchedPreview setup (\_ place -> inputOf place Nothing) $ \guide place w _ -> do
+        users <- w.directory ["editor"]
+        writeIORef w.knownNow (Just <$> users)
+        writeIORef w.plainAnswer (Just failure)
+        answered <- w.lookUp (Just guide) place.space ["editor", "admin"]
+        (failure, answered.found, answered.unanswered) `shouldBe` (failure, mempty, [])
+        readIORef w.checks `shouldReturn` 1
+        readIORef w.readers `shouldReturn` 1
+        readIORef w.asked `shouldReturn` []
 
   -- A page this tab read encrypted is looked up among its space's
   -- readers, before any name kept: a name kept from a plain page is not

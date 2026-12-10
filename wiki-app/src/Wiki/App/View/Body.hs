@@ -292,10 +292,14 @@ foundOnly found = Looked {found, unanswered = []}
 --    the readers too. The space record may be older than the page's text:
 --    the space may have been encrypted since the view was given the
 --    record, and the backend's read may then have decrypted the page.
--- 3. The logins the backend knows already ('knownPeople', no request):
---    taken as they are. Offline, a page read before shows its people.
--- 4. The rest only: 'plainNow', then 'mentionable' for a plain page. A
---    refusal of 'plainNow' ('plainness') looks them up among the readers.
+-- 3. The logins the backend knows already ('knownPeople', no request).
+--    When it knows them all, they are taken as they are, and nothing is
+--    asked. Offline, a page read before shows its people.
+-- 4. Otherwise 'plainNow', for the rest only, then 'mentionable' for the
+--    rest of a plain page. A refusal of 'plainNow' ('plainness') says the
+--    page is not plain: every login, the known ones too, is looked up
+--    among the readers. A user known from plain pages may be no reader of
+--    this one, and is then not shown as one mentioned.
 --
 -- A login found in decrypted text never reaches the server, and one not
 -- among the readers is shown as it is written. A step that could not
@@ -325,20 +329,25 @@ askPeople page space = \case
             True -> amongReaders space.id logins
             False -> do
               known <- knownPeople logins
-              let rest = filter (`Map.notMember` known) logins
-              asked <- byLogin pid space.id rest
-              pure Looked {found = Map.mapMaybe identity known <> asked.found, unanswered = asked.unanswered}
+              byLogin pid space.id logins (Map.mapMaybe identity known) (filter (`Map.notMember` known) logins)
 
--- | Look up logins of a page the tab holds plain: by the logins themselves
--- when 'plainNow' says the page is plain, among the space's readers when it
--- refuses. The check is asked only when there is something to look up.
-byLogin :: (MonadLoad n, MonadNotifications n) => PageId -> SpaceId -> [Text] -> n Looked
-byLogin pid sid = \case
-  [] -> pure (foundOnly mempty)
-  logins ->
+-- | Look up the logins of a page the tab holds plain, given the users the
+-- backend knows already and the logins it does not know. With every login
+-- known, nothing is asked. Otherwise 'plainNow' is asked: for a plain page
+-- the logins not known are sent ('mentionable'); for a page not plain,
+-- every login is looked up among the space's readers, and the users known
+-- are not taken; with no answer, the users known are taken, and the rest
+-- stay to be asked.
+byLogin :: (MonadLoad n, MonadNotifications n) => PageId -> SpaceId -> [Text] -> Map Text Author -> [Text] -> n Looked
+byLogin pid sid logins known = \case
+  [] -> pure (foundOnly known)
+  rest ->
     plainness <$> plainNow pid >>= \case
-      Left _ -> pure (answeredNone logins)
-      Right True -> either (const (answeredNone logins)) foundOnly <$> attempt (mentionable logins)
+      Left _ -> pure Looked {found = known, unanswered = rest}
+      Right True ->
+        attempt (mentionable rest) <&> \case
+          Left _ -> Looked {found = known, unanswered = rest}
+          Right found -> foundOnly (known <> found)
       Right False -> amongReaders sid logins
 
 -- | 'plainness' is what an answer of 'plainNow' says of the page's text:

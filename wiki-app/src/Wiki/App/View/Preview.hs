@@ -172,6 +172,11 @@ data State = State
   -- ^ The people the draft mentions, as far as they have been looked up
   -- under the input's 'Under'. It starts again from nothing in the step
   -- that takes an input under another 'Under'.
+  , underTicket :: Int
+  -- ^ The number of the input's 'Under': it moves on in the step that
+  -- takes an input under another 'Under', the step that empties @known@.
+  -- A lookup's answer is kept only under the number it was asked under,
+  -- so an answer asked before a change and back is not kept.
   , lookingUp :: Maybe LookingUp
   -- ^ The lookup of people out now, if one is: one at a time.
   , root :: H.RefLabel
@@ -200,20 +205,24 @@ data State = State
   }
 
 -- | 'LookingUp' is the preview's one lookup of people out now
--- ('Body.askPeople'): what it was asked under ('Under'), and whether the
--- draft changed while it was out. A draft changed meanwhile asks nothing
--- at once: the logins still lacking are asked when the lookup answers, so
--- the server is never asked twice for the same logins at once. An answer
--- asked under another 'Under' is dropped: the logins it covers are asked
--- again under the input of now.
+-- ('Body.askPeople'): the number of the 'Under' it was asked under
+-- ('State''s @underTicket@), and whether the draft changed while it was
+-- out. A draft changed meanwhile asks nothing at once: the logins still
+-- lacking are asked when the lookup answers, so the server is never asked
+-- twice for the same logins at once. An answer asked under another number
+-- is dropped, even when the 'Under' of now is equal to the one it was
+-- asked under: the logins it covers are asked again under the input of
+-- now.
 data LookingUp = LookingUp
-  { under :: Under
+  { ticket :: Int
   , again :: Bool
   }
 
 -- | 'Under' is what a lookup of people depends on besides its logins: the
 -- page, the space record's id and encryption, the reader ('Nothing' for
--- nobody signed in), and the session's number ('sessionNumber'). What the
+-- nobody signed in), and the session's number ('sessionNumber'). It is
+-- compared only to see a change between two inputs; a lookup is told
+-- apart by the number of the change ('State''s @underTicket@). What the
 -- preview knows of the people ('State''s @known@) holds only under one
 -- 'Under': a login found by nobody for an anonymous reader, or among the
 -- readers of an encrypted space, may be found for another reader or once
@@ -396,7 +405,7 @@ component =
               then pure Nothing
               else atOnce (Body.askPeople input.page input.place.space logins)
           let known = maybe Body.noPeople (\l -> Body.learned logins l Body.noPeople) found
-          pure State {input, parsed, known, lookingUp = Nothing, root, box, watch = Nothing, follow = Nothing, cursorSlide = cursorSlideIn parsed input, browsing = Nothing, measured = Nothing}
+          pure State {input, parsed, known, underTicket = 0, lookingUp = Nothing, root, box, watch = Nothing, follow = Nothing, cursorSlide = cursorSlideIn parsed input, browsing = Nothing, measured = Nothing}
       , render
       , eval =
           H.mkEval
@@ -530,9 +539,12 @@ component =
             browsing = afterInput old.slides new.slides (length parsed.deck.slides) was.cursorSlide cursorSlide was.browsing
         unless (same old new && cursorSlide == was.cursorSlide) $ do
           -- What was known of the people holds only under the 'Under' it
-          -- was looked up under.
-          let known = if underOf new == underOf old then was.known else Body.noPeople
-          keepingFocus (modify (\s -> s {input = new, parsed, cursorSlide, browsing, known}))
+          -- was looked up under, and a lookup out now is kept only under
+          -- the same number.
+          let changed = underOf new /= underOf old
+              known = if changed then Body.noPeople else was.known
+              underTicket = if changed then was.underTicket + 1 else was.underTicket
+          keepingFocus (modify (\s -> s {input = new, parsed, cursorSlide, browsing, known, underTicket}))
           startWatch
           unless (sameDraft old new) $ do
             resolvePeople
@@ -595,25 +607,26 @@ component =
     -- Look up the people the draft mentions and nobody has looked up yet,
     -- one lookup at a time ('LookingUp'). While a lookup is out, a new
     -- draft only marks that it came. When the lookup answers, its answer
-    -- is kept if the input is still under what it was asked under, and,
-    -- if a draft came meanwhile, what is still lacking is asked. A failed
+    -- is kept if the input is still under the number of the 'Under' it was
+    -- asked under ('underTicket'), and, if a draft came meanwhile, what is
+    -- still lacking is asked. A failed
     -- lookup leaves its logins not asked: the next draft asks them again.
     resolvePeople :: H.HalogenM State Action IslandSlots Output m ()
     resolvePeople = do
       st <- get
       let logins = Set.toList (st.parsed.mentioned `Set.difference` st.known.asked)
           space = st.input.place.space
-          under = underOf st.input
+          ticket = st.underTicket
       case st.lookingUp of
         Just out -> modify (\s -> s {lookingUp = Just out {again = True}})
         Nothing -> unless (null logins || waitsForPage st.input) $ do
-          modify (\s -> s {lookingUp = Just LookingUp {under, again = False}})
+          modify (\s -> s {lookingUp = Just LookingUp {ticket, again = False}})
           void . H.fork $ do
             answer <- H.async (attempt (Body.askPeople st.input.page space logins))
             again <-
               state $ \s ->
                 let kept = case answer of
-                      Right l | underOf s.input == under -> Body.learned logins l s.known
+                      Right l | s.underTicket == ticket -> Body.learned logins l s.known
                       _ -> s.known
                  in (maybe False (\o -> o.again) s.lookingUp, s {known = kept, lookingUp = Nothing})
             when again resolvePeople

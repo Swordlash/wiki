@@ -226,6 +226,23 @@ people = describe "Wiki.App.View.Preview's lookup of the people a draft mentions
       readIORef w.asked `shouldReturn` [["editor"]]
       readIORef w.readers `shouldReturn` 1
 
+  -- Codex's fifth round on #440: a lookup is told apart by a number, not by
+  -- an equal state. The input goes from plain to encrypted and back while
+  -- the plain lookup is held: its answer is dropped, though the state of
+  -- now equals the one it was asked under, and the login is asked again.
+  it "drops an answer asked before a change of the space and back, and asks again" $ do
+    gate <- newGate
+    withWatchedPreview setup {lookupsHeld = Just gate} (\guide place -> nobodyIn place (Just guide)) $ \guide place w view -> do
+      setInput view (inputOf place (Just guide))
+      [first'] <- waitHeld gate (not . null)
+      setInput view (inputOf place {space = place.space {encryption = Just (KeyId "key-1")}} (Just guide))
+      setInput view (inputOf place (Just guide))
+      answer gate first' ()
+      [second'] <- waitHeld gate (not . null)
+      answer gate second' ()
+      settle view
+      readIORef w.asked `shouldReturn` [["editor"], ["editor"]]
+
   -- Codex's second round on #440: what is known of the people holds for
   -- one reader. A login found by nobody for someone not signed in is
   -- looked up again when a reader signs in, in the step that takes the

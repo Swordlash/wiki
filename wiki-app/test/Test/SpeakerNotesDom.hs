@@ -66,14 +66,16 @@ spec = rules >> presenting >> notesWindow
 -- | What the test sees of the people looked up by their logins, the one
 -- ask that sends the logins of a page's text to the server: the logins of
 -- each ask, in order, and whether the asks throw 'Unreachable', as the
--- HTTP backend's do when the wiki cannot be reached.
+-- HTTP backend's do when the wiki cannot be reached. And whether the
+-- reads of a page fail as the server not reached ('cutReads').
 data Lookups = Lookups
   { asked :: IORef [[Text]]
   , cut :: IORef Bool
+  , cutReads :: IORef Bool
   }
 
 newLookups :: IO Lookups
-newLookups = Lookups <$> newIORef [] <*> newIORef False
+newLookups = Lookups <$> newIORef [] <*> newIORef False <*> newIORef False
 
 -- | The in-memory backend, with its look-ups by login watched
 -- ('Lookups'), and nothing answered at once ('atOnce'): every read is the
@@ -95,7 +97,12 @@ deriving newtype instance (MonadIslands m) => MonadIslands (Watched m)
 instance (MonadUUID m) => MonadUUID (Watched m) where
   generateV4 = lift generateV4
 
-instance (MonadWiki m) => MonadWiki (Watched m)
+instance (MonadWiki m, MonadIO m) => MonadWiki (Watched m) where
+  getPage space path = do
+    lookups <- Watched ask
+    liftIO (readIORef lookups.cutReads) >>= \case
+      True -> pure (Left (Unreachable "the network"))
+      False -> lift (getPage space path)
 
 instance (MonadWiki m, MonadUnliftIO m) => MonadLoad (Watched m) where
   atOnce _ = pure Nothing
@@ -894,7 +901,28 @@ notesWindow = describe "Wiki.App.View.SpeakerNotes, on the in-memory DOM" $ do
       present view ".speaker-notes-text" `shouldReturn` False
       textOf view ".speaker-notes-empty" `shouldReturn` "No notes for this slide"
 
+  -- The read of the page fails (until #440 this example failed the read
+  -- through the lookup of the people the deck mentions, whose failure
+  -- failed the whole read; a failed lookup no longer does).
   it "shows a read that could not reach the wiki as failed, and reads again when asked" $
+    withDeckOf mentioning False $ \over -> do
+      lookups <- newLookups
+      writeIORef lookups.cutReads True
+      wire <- newWire
+      let input = SpeakerNotes.Input {context = over.context, space = over.space, pages = over.pages, path = slugs ["hello-world"], link = linkOf wire}
+      withView (\program -> runMemWiki over.wiki (runWatched lookups program)) SpeakerNotes.component input $ \view -> do
+        settle view
+        present view ".error-unreachable" `shouldReturn` True
+        writeIORef lookups.cutReads False
+        click view ".error-unreachable .retry"
+        settle view
+        present view ".error-unreachable" `shouldReturn` False
+        textOf view ".speaker-notes-page" `shouldReturn` "Deck"
+        readIORef lookups.asked `shouldReturn` [["editor"]]
+
+  -- Codex's fifth round on #440: a deck read is shown though the people it
+  -- mentions could not be looked up: the mention is shown as written.
+  it "shows a deck read though the people it mentions could not be looked up" $
     withDeckOf mentioning False $ \over -> do
       lookups <- newLookups
       writeIORef lookups.cut True
@@ -902,13 +930,10 @@ notesWindow = describe "Wiki.App.View.SpeakerNotes, on the in-memory DOM" $ do
       let input = SpeakerNotes.Input {context = over.context, space = over.space, pages = over.pages, path = slugs ["hello-world"], link = linkOf wire}
       withView (\program -> runMemWiki over.wiki (runWatched lookups program)) SpeakerNotes.component input $ \view -> do
         settle view
-        present view ".error-unreachable" `shouldReturn` True
-        writeIORef lookups.cut False
-        click view ".error-unreachable .retry"
-        settle view
         present view ".error-unreachable" `shouldReturn` False
         textOf view ".speaker-notes-page" `shouldReturn` "Deck"
-        readIORef lookups.asked `shouldReturn` [["editor"], ["editor"]]
+        present view "a.mention" `shouldReturn` False
+        readIORef lookups.asked `shouldReturn` [["editor"]]
 
   it "opens a link in the slide's title in a new tab, as one in the notes" $
     withNotes False $ \wire view -> do

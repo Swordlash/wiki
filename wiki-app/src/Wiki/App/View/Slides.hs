@@ -118,7 +118,7 @@ import Web.UIEvent.KeyboardEvent (KeyboardEvent)
 import Web.UIEvent.KeyboardEvent qualified as KeyboardEvent
 import Web.UIEvent.TouchEvent (TouchEvent (..))
 import Web.UIEvent.TouchEvent qualified as TouchEvent
-import Wiki.App.Backend (MonadLoad (..), MonadWiki (..), UrlOwner, WikiError (..), noUrlOwner)
+import Wiki.App.Backend (MonadLoad (..), MonadWiki (..), UrlOwner, WikiError, noUrlOwner)
 import Wiki.App.Backend.Notifications (MonadNotifications)
 import Wiki.App.Browser (ArticleLink, followArticleLink)
 import Wiki.App.Islands (MonadIslands)
@@ -687,9 +687,8 @@ exitFullscreen = do
 -- reader's rights and, in an encrypted space, the reader's key. The people
 -- the page mentions are looked up as the page read says
 -- ('Body.askPeople'), not as the space given says: the space may
--- have been encrypted since. A lookup that could not reach the server for
--- some of them fails the read as the server not reached: the view offers
--- to read again, and the read asks them again.
+-- have been encrypted since. A deck read is shown even when some of them
+-- could not be looked up: those mentions are shown as they are written.
 fetch :: (MonadLoad n, MonadNotifications n) => UrlOwner -> Space -> [Slug] -> n Loaded
 fetch owner space path =
   getPage space.id path >>= \case
@@ -698,11 +697,8 @@ fetch owner space path =
       | not (isPresentation page.kind) -> pure (NotPresentation page)
     Right page -> do
       addresses <- Body.attachmentAddresses owner page.attachments
-      looked <- Body.askPeople (Just page.id) space (Body.unasked Body.noPeople [page.body])
-      pure $
-        if null looked.unanswered
-          then Ready page addresses (either unreadable deckOf (parseMarkdown page.body)) looked.found
-          else Failed (Unreachable "The people the presentation mentions could not be looked up.")
+      people <- (\l -> l.found) <$> Body.askPeople (Just page.id) space (Body.unasked Body.noPeople [page.body])
+      pure (Ready page addresses (either unreadable deckOf (parseMarkdown page.body)) people)
   where
     unreadable _ = deckOf []
 

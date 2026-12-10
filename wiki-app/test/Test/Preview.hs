@@ -25,7 +25,7 @@ import Control.Monad.Primitive (PrimMonad)
 import Control.Monad.Trans.Class (MonadTrans (..))
 import Control.Monad.UUID (MonadUUID (..))
 import Data.ByteString qualified as BS
-import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
+import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as T
@@ -35,16 +35,18 @@ import Halogen.VDom.DOM.Monad.Class (MonadAttributes, MonadBrowserDOM, MonadDOM)
 import Halogen.VDom.DOM.Monad.Native qualified as N
 import Protolude hiding (find)
 import System.Mem (getAllocationCounter, setAllocationCounter)
-import Test.Harness.MemDom (View, click, find, findAll, press, setInput, settle, tell, textOf, viewContext, withView)
+import Test.Harness.MemDom (Gate, Held (..), View, answer, click, find, findAll, hold, holds, newGate, press, setInput, settle, settleHolding, tell, textOf, viewContext, waitHeld, withView)
 import Test.Hspec
-import Wiki.App.Backend (MonadLoad (..), MonadWiki (..))
+import Wiki.Api.Error (Staleness (..))
+import Wiki.App.Backend (MonadLoad (..), MonadWiki (..), WikiError (..))
 import Wiki.App.Backend.Mem (MemWiki, newMemWiki, runMemWiki)
 import Wiki.App.Backend.Mem.State qualified as MemState
-import Wiki.App.Backend.Notifications (MonadNotifications (mentionable))
+import Wiki.App.Backend.Notifications (MonadNotifications (mentionable, spaceReaders))
 import Wiki.App.Demo (demoNow, demoState)
 import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Route (Route (..), route)
 import Wiki.App.View.Body (Place (..))
+import Wiki.App.View.Body qualified as Body
 import Wiki.App.View.Preview (Parsed (..), Pressed (..), Step (..), afterInput, canStep, hasButtons, parse, reparsed, shownSlide, stepOfKey, stepped)
 import Wiki.App.View.Preview qualified as Preview
 import Wiki.Core.Id (PageId)
@@ -53,6 +55,7 @@ import Wiki.Core.Slides (Deck (..), sizeClass, sizePoints)
 import Wiki.Core.Slug (mkSlug)
 import Wiki.Core.Space (Space (..))
 import Wiki.Core.Vault (KeyId (..))
+import Wiki.Core.Version (Author)
 
 spec :: Spec
 spec = do
@@ -61,10 +64,25 @@ spec = do
   mounted
   people
 
--- | The in-memory backend, with its lookups of people by their logins
--- ('mentionable') kept, in order: the one ask that sends the logins of a
--- text to the server.
-newtype Watched m a = Watched (ReaderT (IORef [[Text]]) m a)
+-- | What the test sees and controls of the backend's lookups of people.
+data Watch = Watch
+  { asked :: IORef [[Text]]
+  -- ^ The logins of each lookup by login ('mentionable'), in order: the
+  -- one ask that sends the logins of a text to the server.
+  , checks :: IORef Int
+  -- ^ How many times the backend was asked whether the page is plain
+  -- ('plainNow'): once for each lookup of people in a plain space.
+  , readers :: IORef Int
+  -- ^ How many times the space's readers were asked ('spaceReaders').
+  , plainAnswer :: IORef (Maybe WikiError)
+  -- ^ The failure 'plainNow' answers with, in place of the wiki's answer.
+  , gate :: Maybe (Gate [Text] ())
+  -- ^ Where each lookup by login waits, once counted, until the test lets
+  -- it go.
+  }
+
+-- | The in-memory backend, with its lookups of people watched ('Watch').
+newtype Watched m a = Watched (ReaderT Watch m a)
   deriving newtype (Functor, Applicative, Monad, MonadIO, MonadUnliftIO, PrimMonad)
 
 instance MonadTrans Watched where
@@ -81,17 +99,26 @@ deriving newtype instance (MonadIslands m) => MonadIslands (Watched m)
 instance (MonadUUID m) => MonadUUID (Watched m) where
   generateV4 = lift generateV4
 
-instance (MonadWiki m) => MonadWiki (Watched m)
+instance (MonadWiki m, MonadIO m) => MonadWiki (Watched m) where
+  plainNow page = do
+    w <- Watched ask
+    liftIO (atomicModifyIORef' w.checks (\n -> (n + 1, ())))
+    liftIO (readIORef w.plainAnswer) >>= maybe (lift (plainNow page)) (pure . Left)
 
-instance (MonadWiki m) => MonadLoad (Watched m) where
+instance (MonadWiki m, MonadIO m) => MonadLoad (Watched m) where
   atOnce = fmap Just
   attempt = fmap Right
 
 instance (MonadNotifications m, MonadIO m) => MonadNotifications (Watched m) where
   mentionable logins = do
-    asked <- Watched ask
-    liftIO (atomicModifyIORef' asked (\as -> (as <> [logins], ())))
+    w <- Watched ask
+    liftIO (atomicModifyIORef' w.asked (\as -> (as <> [logins], ())))
+    for_ w.gate (\g -> liftIO (hold g logins))
     lift (mentionable logins)
+  spaceReaders space = do
+    w <- Watched ask
+    liftIO (atomicModifyIORef' w.readers (\n -> (n + 1, ())))
+    lift (spaceReaders space)
 
 -- | The people a draft mentions (WP5.151): looked up as the backend says
 -- of the draft's page now, not as the space the preview was given says.
@@ -104,30 +131,132 @@ people = describe "Wiki.App.View.Preview's lookup of the people a draft mentions
   it "sends the logins for a page plain now, and none for a page whose space was encrypted after the preview was given it" $
     -- Plain: the login is sent, so the check can fail.
     for_ [(False, [["editor"]]), (True, [])] $ \(encrypting, sent) ->
-      withWatchedPreview encrypting (\guide place -> inputOf place (Just guide)) $ \_ _ asked view -> do
+      withWatchedPreview encrypting Nothing (\guide place -> inputOf place (Just guide)) $ \_ _ w view -> do
         settle view
-        readIORef asked `shouldReturn` sent
+        readIORef w.asked `shouldReturn` sent
 
   it "sends no login for a text of no page known in a space given as plain, and sends them once the page is known" $
-    withWatchedPreview False (\_ place -> inputOf place Nothing) $ \guide place asked view -> do
+    withWatchedPreview False Nothing (\_ place -> inputOf place Nothing) $ \guide place w view -> do
       settle view
-      readIORef asked `shouldReturn` []
+      readIORef w.asked `shouldReturn` []
       setInput view (inputOf place (Just guide))
       settle view
-      readIORef asked `shouldReturn` [["editor"]]
+      readIORef w.asked `shouldReturn` [["editor"]]
+
+  -- Codex's first round on #440: a check of the page that could not reach
+  -- the server is no answer. The logins are not sent, nor looked up among
+  -- the readers, nor marked asked: the next draft asks them again.
+  it "asks the logins again with the next draft when the check of the page could not reach the server" $
+    withWatchedPreview False Nothing (\guide place -> inputOf place (Just guide)) $ \guide place w view -> do
+      -- The mount's lookup has answered; the next draft's check fails.
+      settle view
+      readIORef w.asked `shouldReturn` [["editor"]]
+      writeIORef w.plainAnswer (Just (Unreachable "the network"))
+      setInput view (withBody "Ask @admin." (inputOf place (Just guide)))
+      settle view
+      readIORef w.checks `shouldReturn` 2
+      readIORef w.asked `shouldReturn` [["editor"]]
+      readIORef w.readers `shouldReturn` 0
+      writeIORef w.plainAnswer Nothing
+      setInput view (withBody "Ask @admin, please." (inputOf place (Just guide)))
+      settle view
+      readIORef w.asked `shouldReturn` [["editor"], ["admin"]]
+
+  -- Codex's first round on #440: one lookup out at a time. Three drafts
+  -- come while the first lookup is held: none asks anything then. When
+  -- the lookup answers, the login added meanwhile is asked, once.
+  it "asks one lookup at a time, and what the drafts added meanwhile once it answers" $ do
+    gate <- newGate
+    withWatchedPreview False (Just gate) (\guide place -> inputOf place (Just guide)) $ \guide place w view -> do
+      [first'] <- waitHeld gate (not . null)
+      for_ ["Ask @editor!", "Ask @editor and @admin.", "Ask @editor and @admin!"] $ \body ->
+        setInput view (withBody body (inputOf place (Just guide)))
+      settleHolding view (holds gate)
+      readIORef w.checks `shouldReturn` 1
+      readIORef w.asked `shouldReturn` [["editor"]]
+      answer gate first' ()
+      [second'] <- waitHeld gate (not . null)
+      second'.asked `shouldBe` ["admin"]
+      answer gate second' ()
+      settle view
+      readIORef w.checks `shouldReturn` 2
+      readIORef w.asked `shouldReturn` [["editor"], ["admin"]]
+
+  -- Codex's first round on #440: an answer asked under another input is
+  -- dropped. The page goes from the input while the lookup is held, so
+  -- the answer is not kept, and nothing is asked with no page in a space
+  -- given as plain. With the page back, the login is asked again.
+  it "drops an answer asked for another page, and asks again under the page of now" $ do
+    gate <- newGate
+    withWatchedPreview False (Just gate) (\guide place -> inputOf place (Just guide)) $ \guide place w view -> do
+      [first'] <- waitHeld gate (not . null)
+      setInput view (inputOf place Nothing)
+      answer gate first' ()
+      settle view
+      readIORef w.asked `shouldReturn` [["editor"]]
+      setInput view (inputOf place (Just guide))
+      [second'] <- waitHeld gate (not . null)
+      answer gate second' ()
+      settle view
+      readIORef w.asked `shouldReturn` [["editor"], ["editor"]]
+
+  -- 'Body.askPeople' for each answer of the check of the page, in the
+  -- docs' space given as plain: a plain page sends the logins; a refusal
+  -- (the page held encrypted here, the space encrypted or being
+  -- converted, the page not found or not to be seen) asks the space's
+  -- readers and sends nothing; a server not reached is a failure that
+  -- asks nothing more.
+  it "sends the logins only for a plain page, asks the readers for a refusal, and fails for a server not reached"
+    $ for_
+      [ (Nothing, True, [["editor"]], 0)
+      , (Just (Conflict "held encrypted"), True, [], 1)
+      , (Just (Stale SpaceIsEncrypted "encrypted"), True, [], 1)
+      , (Just (Stale ConversionRuns "converting"), True, [], 1)
+      , (Just NotFound, True, [], 1)
+      , (Just Forbidden, True, [], 1)
+      , (Just (Unreachable "the network"), False, [], 0)
+      ]
+    $ \(failure, answers, sent, readersAsked) ->
+      withWatchedPreview False Nothing (\_ place -> inputOf place Nothing) $ \guide place w _ -> do
+        writeIORef w.plainAnswer failure
+        answered <- w.lookUp (Just guide) place.space ["editor"]
+        (failure, isRight answered) `shouldBe` (failure, answers)
+        readIORef w.asked `shouldReturn` sent
+        readIORef w.readers `shouldReturn` readersAsked
+
+-- | A draft's input with another text.
+withBody :: Text -> Preview.Input -> Preview.Input
+withBody body input = input {Preview.body}
+
+-- | What a test of the preview's lookups holds: the backend's lookups
+-- ('Watch'), and a lookup of people over the same backend outside the
+-- view.
+data Watching = Watching
+  { asked :: IORef [[Text]]
+  , checks :: IORef Int
+  , readers :: IORef Int
+  , plainAnswer :: IORef (Maybe WikiError)
+  , lookUp :: Maybe PageId -> Space -> [Text] -> IO (Either WikiError (Map Text Author))
+  -- ^ 'Body.askPeople' over the same backend, outside the view.
+  }
 
 -- | The preview mounted on the in-memory DOM, in a place in the demo's
--- docs space, over the in-memory backend with its lookups by login kept,
--- with the input made for the space's Markdown guide, the page the draft
--- is of. The space is encrypted in the wiki after the place is made, when
--- asked. The body runs with the guide, the place, the lookups and the
--- view.
-withWatchedPreview :: Bool -> (PageId -> Place -> Preview.Input) -> (PageId -> Place -> IORef [[Text]] -> View Preview.Query Preview.Input Preview.Output -> IO a) -> IO a
-withWatchedPreview encrypting inputFor body = do
+-- docs space, over the in-memory backend with its lookups of people
+-- watched ('Watch'), each lookup by login held in the gate if one is
+-- given, with the input made for the space's Markdown guide, the page the
+-- draft is of. The space is encrypted in the wiki after the place is
+-- made, when asked. The body runs with the guide, the place, the lookups
+-- and the view.
+withWatchedPreview :: Bool -> Maybe (Gate [Text] ()) -> (PageId -> Place -> Preview.Input) -> (PageId -> Place -> Watching -> View Preview.Query Preview.Input Preview.Output -> IO a) -> IO a
+withWatchedPreview encrypting gate inputFor body = do
   wiki <- newMemWiki (demoState demoNow)
   asked <- newIORef []
-  let run :: Watched (MemWiki MemDOM) a -> MemDOM a
-      run (Watched p) = runMemWiki wiki (runReaderT p asked)
+  checks <- newIORef 0
+  readers <- newIORef 0
+  plainAnswer <- newIORef Nothing
+  let watch = Watch {asked, checks, readers, plainAnswer, gate}
+      run :: Watched (MemWiki MemDOM) a -> MemDOM a
+      run (Watched p) = runMemWiki wiki (runReaderT p watch)
       orPanic = either (panic . show) identity
       slugs = mapMaybe (rightToMaybe . mkSlug)
   router <- runMemDOM (run (Router.newRouter "/" Unknown route))
@@ -139,7 +268,8 @@ withWatchedPreview encrypting inputFor body = do
   when encrypting $
     atomicModifyIORef' wiki (\st -> (st {MemState.spaces = Map.adjust (\s -> s {encryption = Just (KeyId "key-1")}) docs.id st.spaces}, ()))
   let place = Place {context = viewContext router 0, space = docs, pages = ps, path = slugs ["markdown-guide"], attachments = [], urls = mempty, downloads = mempty, frames = mempty, people = mempty}
-  outcome <- withView run Preview.component (inputFor guide place) (body guide place asked)
+  let watching = Watching {asked, checks, readers, plainAnswer, lookUp = \page space logins -> runMemDOM (run (Body.askPeople page space logins))}
+  outcome <- withView run Preview.component (inputFor guide place) (body guide place watching)
   Router.stop router
   pure outcome
 

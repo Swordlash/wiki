@@ -29,7 +29,7 @@ import Control.Monad.Primitive (PrimMonad)
 import Control.Monad.Trans.Class (MonadTrans (..))
 import Control.Monad.UUID (MonadUUID (..))
 import Data.Aeson (object)
-import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
+import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.List qualified as List
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as T
@@ -74,6 +74,9 @@ data Control = Control
   -- ^ The logins of each lookup of people by their logins
   -- ('mentionable'), in order: the one ask that sends logins found in a
   -- page's text or its comments to the server.
+  , unreachable :: IORef Bool
+  -- ^ Whether the check that the page is plain ('plainNow') fails as a
+  -- server not reached does.
   }
 
 -- | The in-memory backend, with the reads of a page's threads failing when
@@ -96,9 +99,13 @@ deriving newtype instance (MonadIslands m) => MonadIslands (Commenting m)
 instance (MonadUUID m) => MonadUUID (Commenting m) where
   generateV4 = lift generateV4
 
-instance (MonadWiki m) => MonadWiki (Commenting m)
+instance (MonadWiki m, MonadIO m) => MonadWiki (Commenting m) where
+  plainNow page =
+    Commenting (asks (\c -> c.unreachable)) >>= liftIO . readIORef >>= \case
+      True -> pure (Left (Unreachable "the network"))
+      False -> lift (plainNow page)
 
-instance (MonadWiki m) => MonadLoad (Commenting m) where
+instance (MonadWiki m, MonadIO m) => MonadLoad (Commenting m) where
   atOnce = fmap Just
   attempt = fmap Right
 
@@ -166,19 +173,20 @@ encrypted st pid = case Map.lookup pid st.pages of
 -- | Mount the page view for the body, its asks held by the library, or
 -- with the gate given.
 withPage :: Maybe (Gate (Maybe PageEvent) ()) -> (Rig -> IO a) -> IO a
-withPage = withPageAfter (\_ _ -> pass)
+withPage = withPageAfter (\_ _ _ -> pass)
 
--- | 'withPage', with the wiki changed after the page view's input is
--- read from it and before the view is mounted: the view is given the
--- space as it was before the change.
-withPageAfter :: (IORef MemState -> PageId -> IO ()) -> Maybe (Gate (Maybe PageEvent) ()) -> (Rig -> IO a) -> IO a
+-- | 'withPage', with the wiki, or the control of the backend, changed
+-- after the page view's input is read from the wiki and before the view
+-- is mounted: the view is given the space as it was before the change.
+withPageAfter :: (IORef MemState -> Control -> PageId -> IO ()) -> Maybe (Gate (Maybe PageEvent) ()) -> (Rig -> IO a) -> IO a
 withPageAfter change gate body = do
   wiki <- newMemWiki ((demoState demoNow) {current = Just (UserId "user-reader")})
   failNext <- newIORef False
   readsMade <- newIORef 0
   mentioned <- newIORef []
+  unreachable <- newIORef False
   live <- newTestFeed
-  let control = Control {failNext, reads = readsMade, gate, mentioned}
+  let control = Control {failNext, reads = readsMade, gate, mentioned, unreachable}
       run :: Commenting (MemWiki MemDOM) a -> MemDOM a
       run (Commenting p) = runMemWiki wiki (runReaderT p control)
       orPanic = either (panic . show) identity
@@ -191,7 +199,7 @@ withPageAfter change gate body = do
     post <- orPanic <$> getPage blog.id (slugs ["hello-world"])
     pure (me, spaces, blog, ps, post.id :: PageId)
   let inputAt path = Page.Input {context = viewContextAs router me spaces 0, space = blog, pages = ps, path = slugs path, version = Nothing, feed = Just live.feed, clock = Nothing}
-  change wiki hello
+  change wiki control hello
   outcome <- withView run Page.component (inputAt ["hello-world"]) $ \view ->
     body
       Rig
@@ -280,10 +288,10 @@ spec = describe "Wiki.App.View.Page's comments, mounted on the in-memory DOM" $ 
   it "sends no login of the post's text when its space was encrypted after the view was given it" $ do
     let mentioning st hello = st {MemState.pages = Map.adjust (\p -> p {P.body = "Ask @editor."}) hello st.pages}
     -- Plain, as given: the login is sent, so the check below can fail.
-    withHeldWaits $ \waits -> withPageAfter (\wiki hello -> atomicModifyIORef' wiki (\st -> (mentioning st hello, ()))) Nothing $ \rig -> do
+    withHeldWaits $ \waits -> withPageAfter (\wiki _ hello -> atomicModifyIORef' wiki (\st -> (mentioning st hello, ()))) Nothing $ \rig -> do
       drain waits
       readIORef rig.control.mentioned `shouldReturn` [["editor"]]
-    withHeldWaits $ \waits -> withPageAfter (\wiki hello -> atomicModifyIORef' wiki (\st -> (encrypted (mentioning st hello) hello, ()))) Nothing $ \rig -> do
+    withHeldWaits $ \waits -> withPageAfter (\wiki _ hello -> atomicModifyIORef' wiki (\st -> (encrypted (mentioning st hello) hello, ()))) Nothing $ \rig -> do
       drain waits
       readIORef rig.control.mentioned `shouldReturn` []
 
@@ -307,6 +315,26 @@ spec = describe "Wiki.App.View.Page's comments, mounted on the in-memory DOM" $ 
       -- The comment was read, and its login was looked up, but not sent.
       bodies rig.view (unThread made'.id) `shouldReturn` ["Ask @editor."]
       readIORef rig.control.mentioned `shouldReturn` [["admin"]]
+
+  -- Codex's first round on #440: a check of the page that could not reach
+  -- the server is no answer about the logins. The first lookup, made at
+  -- once in the view's initial state, and a later one of a comment's
+  -- login send nothing and leave the logins not asked; once the check
+  -- answers, the next change of the threads asks them.
+  it "asks the logins of the post and of a comment again once the check of the page reaches the server" $ do
+    let mentioning st hello = st {MemState.pages = Map.adjust (\p -> p {P.body = "Ask @editor."}) hello st.pages}
+    withHeldWaits $ \waits -> withPageAfter (\wiki control hello -> atomicModifyIORef' wiki (\st -> (mentioning st hello, ())) >> writeIORef control.unreachable True) Nothing $ \rig -> do
+      drain waits
+      made' <- rig.elsewhere "Ask @admin."
+      rig.live.tell (Heard rig.hello ThreadsChanged)
+      drain waits
+      bodies rig.view (unThread made'.id) `shouldReturn` ["Ask @admin."]
+      readIORef rig.control.mentioned `shouldReturn` []
+      writeIORef rig.control.unreachable False
+      void (rig.elsewhere "Thanks.")
+      rig.live.tell (Heard rig.hello ThreadsChanged)
+      drain waits
+      map sort <$> readIORef rig.control.mentioned `shouldReturn` [["admin", "editor"]]
 
   -- #284's first round: a write's answer is taken only on the visit it
   -- was sent on. Sent on the post, answered on another post, and answered

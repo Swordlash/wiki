@@ -696,7 +696,8 @@ fetch owner space path =
       | not (isPresentation page.kind) -> pure (NotPresentation page)
     Right page -> do
       addresses <- Body.attachmentAddresses owner page.attachments
-      people <- Body.askPeople (Just page.id) space (Body.unasked Body.noPeople [page.body])
+      -- A lookup that failed shows the mentions as they are written.
+      people <- fromRight mempty <$> Body.askPeople (Just page.id) space (Body.unasked Body.noPeople [page.body])
       pure (Ready page addresses (either unreadable deckOf (parseMarkdown page.body)) people)
   where
     unreadable _ = deckOf []

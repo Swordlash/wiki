@@ -86,7 +86,7 @@ import Halogen.Router qualified as Router
 import Halogen.TH (hh, hhs)
 import Protolude
 import Web.Event.Event (EventType (..))
-import Wiki.App.Backend (MonadWiki (..), Session (boxes, user), UrlOwner, noUrlOwner)
+import Wiki.App.Backend (MonadWiki (..), Session (boxes, user), UrlOwner, WikiError (..), noUrlOwner)
 import Wiki.App.Backend.Notifications (MonadNotifications (..))
 import Wiki.App.Browser (ArticleLink, articleLink)
 import Wiki.App.Islands (MonadIslands)
@@ -267,10 +267,19 @@ unasked p bodies = Set.toList (foldMap mentionedIn bodies `Set.difference` p.ask
 -- text: the space may have been encrypted since the view was given the
 -- record, and the backend's read may then have decrypted the page. The
 -- HTTP backend answers 'plainNow' without a request for a page it read
--- encrypted. Any other answer, a failure included, looks the logins up
--- among the space's readers ('spaceReaders'), asked for by the space
--- alone: a login found in decrypted text never reaches the server, and
--- one not among the readers is shown as it is written.
+-- encrypted. A refusal of 'plainNow' ('plainness': the page is held
+-- encrypted here, the space is encrypted or being converted, the page is
+-- gone) looks the logins up among the space's readers ('spaceReaders'),
+-- asked for by the space alone: a login found in decrypted text never
+-- reaches the server, and one not among the readers is shown as it is
+-- written.
+--
+-- A 'plainNow' or 'spaceReaders' that could not reach the server
+-- ('Unreachable') is no answer about the logins: the lookup returns that
+-- failure, sends nothing, and the caller keeps the logins as not asked,
+-- to ask again later. A reader that refuses ('spaceReaders' of a plain
+-- space) found nobody, and the logins count as asked. 'mentionable' and
+-- 'session' throw 'Unreachable' themselves, which 'attempt' catches.
 --
 -- 'Nothing' for the page is a text of no page known yet (a preview shown
 -- before its page is read). No 'plainNow' can be asked then, so the
@@ -278,28 +287,43 @@ unasked p bodies = Set.toList (foldMap mentionedIn bodies `Set.difference` p.ask
 -- a space the record says is encrypted, and not at all in a space it
 -- says is plain. The editor's lookup of pages by title follows the same
 -- rule: no page, no lookup.
-askPeople :: (MonadWiki n, MonadNotifications n) => Maybe PageId -> Space -> [Text] -> n (Map Text Author)
+askPeople :: (MonadWiki n, MonadNotifications n) => Maybe PageId -> Space -> [Text] -> n (Either WikiError (Map Text Author))
 askPeople page space logins = case (space.encryption, page) of
-  (Just _, _) -> lookUpPeople (pure False) space.id logins
-  (Nothing, Just pid) -> lookUpPeople (isRight <$> plainNow pid) space.id logins
-  (Nothing, Nothing) -> pure mempty
+  (Just _, _) -> lookUpPeople (pure (Right False)) space.id logins
+  (Nothing, Just pid) -> lookUpPeople (plainness <$> plainNow pid) space.id logins
+  (Nothing, Nothing) -> pure (Right mempty)
+
+-- | 'plainness' is what an answer of 'plainNow' says of the page's text:
+-- plain ('True'), not plain ('False'), or no answer ('Left'). Only a
+-- server not reached is no answer. Every refusal means not plain: the
+-- HTTP backend's own ('Conflict', for a page held encrypted here), the
+-- server's ('Stale', for a space encrypted or being converted), and
+-- 'NotFound' or 'Forbidden', which say nothing of the text, so its logins
+-- are not sent.
+plainness :: Either WikiError () -> Either WikiError Bool
+plainness = \case
+  Right () -> Right True
+  Left e@(Unreachable _) -> Left e
+  Left _ -> Right False
 
 -- | Look up logins for someone signed in: by the logins themselves when
 -- the check says the text is plain, among the space's readers otherwise.
 -- The check runs only when there is something to look up.
-lookUpPeople :: (MonadWiki n, MonadNotifications n) => n Bool -> SpaceId -> [Text] -> n (Map Text Author)
+lookUpPeople :: (MonadWiki n, MonadNotifications n) => n (Either WikiError Bool) -> SpaceId -> [Text] -> n (Either WikiError (Map Text Author))
 lookUpPeople plain sid = \case
-  [] -> pure mempty
+  [] -> pure (Right mempty)
   logins ->
     session >>= \s -> case s.user of
-      Nothing -> pure mempty
+      Nothing -> pure (Right mempty)
       Just _ ->
         plain >>= \case
-          True -> mentionable logins
-          False ->
+          Left e -> pure (Left e)
+          Right True -> Right <$> mentionable logins
+          Right False ->
             spaceReaders sid <&> \case
-              Right users -> Map.fromList [(u.login.text, authorOf u) | u <- users, u.login.text `elem` logins]
-              Left _ -> mempty
+              Right users -> Right (Map.fromList [(u.login.text, authorOf u) | u <- users, u.login.text `elem` logins])
+              Left e@(Unreachable _) -> Left e
+              Left _ -> Right mempty
 
 -- | A place where these people are also known.
 withPeople :: Map Text Author -> Place -> Place

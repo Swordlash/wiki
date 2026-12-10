@@ -98,11 +98,12 @@ import Wiki.App.View.Body (IslandSlots, Place (..))
 import Wiki.App.View.Body qualified as Body
 import Wiki.App.View.Common (Context (..))
 import Wiki.App.View.Slides (deckClasses, position, slideCard)
-import Wiki.Core.Id (PageId)
+import Wiki.Core.Id (PageId, SpaceId)
 import Wiki.Core.Markdown.Ast (mentions, parseWithLinesMarkersAndDeck)
 import Wiki.Core.Markdown.Render (IslandKey)
 import Wiki.Core.Slides (Deck (..), Fit (..), Slide (..), SlideSpan, deckOf, fitOf, showingStep, slideAtLine, slideSpansParsed)
-import Wiki.Core.Space (Space (encryption))
+import Wiki.Core.Space (Space (encryption, id))
+import Wiki.Core.Vault (KeyId)
 
 -- | The preview's input: the draft's title and Markdown, the place it is
 -- read in, and, for a presentation, which of its slides are shown.
@@ -168,6 +169,8 @@ data State = State
   -- ^ The draft's Markdown, parsed once for each text.
   , known :: Body.People
   -- ^ The people the draft mentions, as far as they have been looked up.
+  , lookingUp :: Maybe LookingUp
+  -- ^ The lookup of people out now, if one is: one at a time.
   , root :: H.RefLabel
   -- ^ A presentation's cards, which are measured.
   , box :: H.RefLabel
@@ -192,6 +195,27 @@ data State = State
   -- ^ Whether each slide fits, by its place in the deck, and the text it
   -- was measured for.
   }
+
+-- | 'LookingUp' is the preview's one lookup of people out now
+-- ('Body.askPeople'): the page and the space record it was asked under,
+-- and whether the draft changed while it was out. A draft changed meanwhile
+-- asks nothing at once: the logins still lacking are asked when the lookup
+-- answers, so the server is never asked twice for the same logins at
+-- once. An answer asked under another page or another state of the space
+-- (encrypted or not, under which key) is dropped: the logins it covers
+-- are asked again under the input of now.
+data LookingUp = LookingUp
+  { under :: Under
+  , again :: Bool
+  }
+
+-- | 'Under' is what a lookup of people depends on besides its logins: the
+-- page, and the space record's id and encryption.
+type Under = (Maybe PageId, SpaceId, Maybe KeyId)
+
+-- | The 'Under' of an input.
+underOf :: Input -> Under
+underOf input = (input.page, input.place.space.id, input.place.space.encryption)
 
 -- | 'Parsed' is the preview's draft parsed once: the text, the deck its
 -- slides are cut from, the lines each slide takes in the text, and the
@@ -345,7 +369,7 @@ component =
           root <- H.newRefLabel "slides-preview"
           box <- H.newRefLabel "slides-preview-box"
           let parsed = parse input.body
-          pure State {input, parsed, known = Body.noPeople, root, box, watch = Nothing, follow = Nothing, cursorSlide = cursorSlideIn parsed input, browsing = Nothing, measured = Nothing}
+          pure State {input, parsed, known = Body.noPeople, lookingUp = Nothing, root, box, watch = Nothing, follow = Nothing, cursorSlide = cursorSlideIn parsed input, browsing = Nothing, measured = Nothing}
       , render
       , eval =
           H.mkEval
@@ -538,19 +562,35 @@ component =
                 modify (\s -> s {follow})
             )
 
+    -- Look up the people the draft mentions and nobody has looked up yet,
+    -- one lookup at a time ('LookingUp'). While a lookup is out, a new
+    -- draft only marks that it came. When the lookup answers, its answer
+    -- is kept if the input is still under what it was asked under, and,
+    -- if a draft came meanwhile, what is still lacking is asked. A failed
+    -- lookup leaves its logins not asked: the next draft asks them again.
     resolvePeople :: H.HalogenM State Action IslandSlots Output m ()
     resolvePeople = do
       st <- get
       let logins = Set.toList (st.parsed.mentioned `Set.difference` st.known.asked)
           space = st.input.place.space
+          under = underOf st.input
           -- With no page known in a space the record says is plain,
           -- nothing is asked, and nothing is marked asked: the logins are
           -- looked up once the page is known ('page').
           waiting = isNothing st.input.page && isNothing space.encryption
-      unless (null logins || waiting) . void . H.fork $
-        H.async (attempt (Body.askPeople st.input.page space logins)) >>= \case
-          Right found -> modify (\s -> s {known = Body.answered logins found s.known})
-          Left _ -> pass
+      case st.lookingUp of
+        Just out -> modify (\s -> s {lookingUp = Just out {again = True}})
+        Nothing -> unless (null logins || waiting) $ do
+          modify (\s -> s {lookingUp = Just LookingUp {under, again = False}})
+          void . H.fork $ do
+            answer <- join <$> H.async (attempt (Body.askPeople st.input.page space logins))
+            again <-
+              state $ \s ->
+                let kept = case answer of
+                      Right found | underOf s.input == under -> Body.answered logins found s.known
+                      _ -> s.known
+                 in (maybe False (\o -> o.again) s.lookingUp, s {known = kept, lookingUp = Nothing})
+            when again resolvePeople
 
 -- | Whether two inputs show the same thing, the cursor's line aside: the
 -- same draft, shown the same way, measured or not, with a cursor or

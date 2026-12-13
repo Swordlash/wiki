@@ -285,7 +285,7 @@ askPeople :: (MonadLoad n, MonadNotifications n) => Maybe PageId -> Space -> [Te
 askPeople page space logins =
   checkPeople page space logins >>= \case
     Settled l -> pure l
-    Sendable _ known rest -> sendNow known rest
+    Sendable _ known rest -> sendPeople known rest
 
 -- | 'askPeople' up to the send: every step but 'mentionable', which is
 -- left to 'sendPeople' ('Sendable'). A view whose input may change while
@@ -308,20 +308,13 @@ checkPeople page space = \case
               known <- knownPeople logins
               byLogin u.id pid space.id logins (Map.mapMaybe identity known) (filter (`Map.notMember` known) logins)
 
--- | Send the logins a check found sendable ('Sendable'), with the users
--- known already, if the user the check found signed in still is: a
--- sign-out, or another sign-in, since the check sends nothing, even before
--- the view is told of it, and the logins stay to be asked.
-sendPeople :: (MonadLoad n, MonadNotifications n) => UserId -> Map Text Author -> [Text] -> n Looked
-sendPeople checkedFor known rest =
-  attempt session >>= \case
-    Right s | ((\u -> u.id) <$> s.user) == Just checkedFor -> sendNow known rest
-    _ -> pure Looked {found = known, unanswered = rest}
-
--- | Send these logins to the server ('mentionable'), with the users known
--- already. A send that fails answers for none of them.
-sendNow :: (MonadLoad n, MonadNotifications n) => Map Text Author -> [Text] -> n Looked
-sendNow known rest =
+-- | Send the logins a check found sendable ('Sendable') to the server
+-- ('mentionable'), with the users known already. A send that fails
+-- answers for none of them. A view that may have changed since the check
+-- (the preview) decides in the step that starts this whether the send
+-- still holds.
+sendPeople :: (MonadLoad n, MonadNotifications n) => Map Text Author -> [Text] -> n Looked
+sendPeople known rest =
   attempt (mentionable rest) <&> \case
     Left _ -> Looked {found = known, unanswered = rest}
     Right found -> foundOnly (known <> found)

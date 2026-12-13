@@ -80,7 +80,6 @@ where
 import Control.Monad.UUID (MonadUUID)
 import Data.Aeson (decodeStrict)
 import Data.Foreign (foreignToInt, readProp)
-import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Halogen qualified as H
 import Halogen.HTML qualified as HH
@@ -93,7 +92,7 @@ import Protolude hiding (State)
 import Web.Event.Event (EventType (..))
 import Web.Event.Event qualified as Web
 import Web.UIEvent.KeyboardEvent (KeyboardEvent (..))
-import Wiki.App.Backend (MonadLoad (..), Session (user))
+import Wiki.App.Backend (MonadLoad (..), MonadWiki (session), Session (user))
 import Wiki.App.Backend.Notifications (MonadNotifications)
 import Wiki.App.Browser (ArticleLink, followArticleLink)
 import Wiki.App.Islands (MonadIslands)
@@ -589,11 +588,20 @@ component =
       M.Check t scope logins -> void . H.fork $ do
         answer <- H.async (attempt (Body.checkPeople scope.page scope.space logins))
         runPeople (M.Checked t logins (either (const (Body.Settled (answeredNone logins))) identity answer))
+      -- The send reads the session first: the logins go only for the
+      -- user the check found signed in, and only if the preview has taken
+      -- nothing since that changes the scope ('M.mayStillSend'), both read
+      -- in the step that starts the request.
       M.Send t _ who known rest -> void . H.fork $ do
-        answer <- H.async (attempt (Body.sendPeople who known rest))
-        runPeople (M.Sent t logins (either (const (Looked {found = known, unanswered = rest})) identity answer))
+        me <- H.async (attempt session)
+        go <- gets (\s -> M.mayStillSend t s.lookups && (((\u -> u.id) <$> (rightToMaybe me >>= \x -> x.user)) == Just who))
+        answer <-
+          if go
+            then either (const notSent) identity <$> H.async (attempt (Body.sendPeople known rest))
+            else pure notSent
+        runPeople (M.Sent t answer)
         where
-          logins = Map.keys known <> rest
+          notSent = Looked {found = known, unanswered = rest}
 
 -- | Whether two inputs show the same thing, the cursor's line aside: the
 -- same draft, shown the same way, measured or not, with a cursor or

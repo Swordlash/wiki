@@ -12,6 +12,10 @@
 -- * a check for nobody signed in finds nobody and answers for every login;
 -- * a check under a record that says the space is encrypted looks the
 --   logins up among the space's readers;
+-- * the tab's people cache ("Wiki.App.Backend.Http"'s @knownPeople@)
+--   holds @ann@, found, and @cy@, nobody: a check of a plain page takes
+--   them from it, and asks the server only for the rest, or nothing when
+--   it knows them all;
 -- * a check of a page asks the server whether the page is plain now: page
 --   @plain@ is, page @sealed@ is not (its space was encrypted after the
 --   record was read), and the server may not be reached ('Lost'), which
@@ -29,6 +33,9 @@
 -- After every step:
 --
 -- * no ask is made while one is out;
+-- * no login is checked again under a scope whose lookup answered for
+--   it: a lookup answers for its whole batch, the logins the cache knew
+--   (found or nobody) and those it sent;
 -- * a login reaches the server's directory only for a page plain now, for
 --   a reader signed in, under the scope the preview shows when the send is
 --   asked, and that scope is the one the check said yes under;
@@ -128,7 +135,11 @@ checkAnswer reach s ls
       Just p
         | reach == Lost -> Settled (answeredNone ls)
         | p == sealedPage -> Settled (foundOnly (Map.restrictKeys readers (Set.fromList ls)))
-        | otherwise -> Sendable (UserId "user-admin") mempty ls
+        | null rest -> Settled (foundOnly cached)
+        | otherwise -> Sendable (UserId "user-admin") cached rest
+  where
+    cached = Map.restrictKeys directory (Set.fromList ls `Set.intersection` Set.fromList ["ann"])
+    rest = filter (`notElem` ["ann", "cy"]) ls
 
 -- | What one run did, step by step, for the rules.
 data Trace = Trace
@@ -143,6 +154,8 @@ data Trace = Trace
   , failedSince :: Bool
   -- ^ Whether an answer failed since the last draft.
   , lastDraft :: Maybe (Scope, [Text])
+  , covered :: Map Int (Set Text)
+  -- ^ By ticket, the logins a lookup asked under it answered for.
   }
 
 -- | The scope the first draft is mounted under, before any move.
@@ -151,7 +164,7 @@ start = Scope {page = Just plainPage, space = plainSpace, reader = Just (UserId 
 
 -- | Run the moves, from a preview mounted under 'start' with no draft.
 run :: [Move] -> Trace
-run = foldl' move (begin (Draft start ["ann"]) (Trace {model = initial start (Set.fromList ["ann"]) Nothing, outNow = Nothing, answering = Nothing, broken = [], sent = [], failedSince = False, lastDraft = Nothing}))
+run = foldl' move (begin (Draft start ["ann"]) (Trace {model = initial start (Set.fromList ["ann"]) Nothing, outNow = Nothing, answering = Nothing, broken = [], sent = [], failedSince = False, lastDraft = Nothing, covered = mempty}))
   where
     begin m t = move t m
 
@@ -160,7 +173,10 @@ move t = \case
   Draft s ls -> stepped (t {failedSince = False, lastDraft = Just (s, ls), answering = Nothing}) (Took s (Set.fromList ls))
   Answer reach -> case t.outNow of
     Nothing -> t
-    Just asked@(Check n s ls) -> stepped (failing reach (t {outNow = Nothing, answering = Just asked})) (Checked n ls (checkAnswer reach s ls))
+    Just asked@(Check n s ls) ->
+      let answer = checkAnswer reach s ls
+          t' = failing reach (t {outNow = Nothing, answering = Just asked})
+       in stepped (case answer of Settled l -> cover n ls l t'; Sendable {} -> t') (Checked n ls answer)
     Just asked@(Send n s _ known rest) ->
       let current = t.model.scope
           -- The tab's session moved on: nothing is sent.
@@ -169,7 +185,13 @@ move t = \case
             | goes = foundOnly (known <> Map.restrictKeys directory (Set.fromList rest))
             | otherwise = Looked {found = known, unanswered = rest}
           t' = (failing reach (t {outNow = Nothing, answering = Just asked})) {sent = if goes then (s, rest) : t.sent else t.sent}
-       in stepped t' (Sent n (Map.keys known <> rest) answer)
+          batch = maybe [] (\o -> o.logins) t.model.out
+       in stepped (cover n batch answer t') (Sent n answer)
+
+-- | The trace with the logins of a batch a lookup answered for, under its
+-- ticket.
+cover :: Int -> [Text] -> Looked -> Trace -> Trace
+cover n batch l t = t {covered = Map.insertWith (<>) n (Set.fromList batch `Set.difference` Set.fromList l.unanswered) t.covered}
 
 failing :: Reach -> Trace -> Trace
 failing reach t = if reach == Lost then t {failedSince = True} else t
@@ -197,6 +219,12 @@ stepped t event =
              , Just (Check _ c _) <- [t.answering]
              , not (sameScope s c)
              ]
+      again =
+        [ "checked again under ticket " <> show n <> ": " <> show (filter (`Set.member` done) ls)
+        | Check n _ ls <- effects
+        , let done = Map.findWithDefault mempty n t.covered
+        , any (`Set.member` done) ls
+        ]
       wrong = truth m.scope
       people =
         [ "known as " <> show (Map.lookup l m.known.found) <> ", the server names " <> show (Map.lookup l wrong) <> ": " <> l
@@ -209,7 +237,7 @@ stepped t event =
         , -- An ask out stays out until its answer ('move' takes it out
           -- before the step that takes the answer).
           outNow = head effects <|> t.outNow
-        , broken = t.broken <> oneAtATime <> sends <> people
+        , broken = t.broken <> oneAtATime <> again <> sends <> people
         }
 
 -- | Answer everything out, reaching the server each time.

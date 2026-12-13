@@ -37,6 +37,7 @@ module Wiki.App.View.Preview.Machine
   , Effect (..)
   , step
   , lacking
+  , mayStillSend
   )
 where
 
@@ -129,8 +130,10 @@ data Event
     Took Scope (Set Text)
   | -- | A check asked under this ticket, for these logins, answered.
     Checked Int [Text] Checked
-  | -- | A send asked under this ticket, for these logins, answered.
-    Sent Int [Text] Looked
+  | -- | A send asked under this ticket answered. The lookup it ends is
+    -- the check's batch: the logins the check knew, found or nobody, and
+    -- those it sent.
+    Sent Int Looked
   deriving stock (Eq, Show)
 
 -- | What the preview carries out.
@@ -175,9 +178,16 @@ step event m = case event of
             -- Another scope since: nothing is sent.
             | otherwise -> ended o m
     _ -> (m, [])
-  Sent t logins l -> case m.out of
-    Just o | o.ticket == t, o.sending -> ended o (taken t logins l m)
+  Sent t l -> case m.out of
+    Just o | o.ticket == t, o.sending -> ended o (taken t o.logins l m)
     _ -> (m, [])
+
+-- | Whether the send asked under this ticket may still go: it is the ask
+-- out, and the scope it was asked under is still the model's. The preview
+-- reads this in the step that starts the request, after the send's last
+-- wait, so that nothing the preview took meanwhile is sent for.
+mayStillSend :: Int -> Model -> Bool
+mayStillSend t m = t == m.ticket && maybe False (\o -> o.ticket == t && o.sending) m.out
 
 -- | The model with what a lookup asked under this ticket learned, if the
 -- ticket is the scope's.

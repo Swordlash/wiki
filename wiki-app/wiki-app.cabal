@@ -172,7 +172,9 @@ library
       Wiki.App.View.Permissions
       Wiki.App.View.PersonalSpace
       Wiki.App.View.Avatar
+      Wiki.App.View.People
       Wiki.App.View.Preview
+      Wiki.App.View.Preview.Machine
       Wiki.App.View.LivePreview
       Wiki.App.View.Reading
       Wiki.App.View.MacrosPanel
@@ -428,6 +430,7 @@ test-suite wiki-app-test
         Test.PluginsSettings
         Test.Policy
         Test.Preview
+        Test.PreviewMachine
         Test.Problems
         Test.Complete
         Test.Elsewhere

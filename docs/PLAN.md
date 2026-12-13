@@ -3392,21 +3392,17 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   kept copy (a read made to confirm a write, a read of a version a
   list named), and whether the backend says so in the request or
   reads the header.
-- **WP5.151 People looked up under a space record older than the
-  page read (found by #437's review, 2026-12-09; on `main` before
-  it).** A view that reads a page and then looks up the people it
-  mentions chooses the lookup (the server's, or the space's readers
-  for an encrypted space) from the `Space` record it was given at
-  mount. If the space became encrypted in between, the HTTP read
-  refreshes the state and returns the decrypted page, and the logins
-  it mentions go to the server. #437 closed it for "Present" and the
-  notes window (`Body.askPeopleOfRead`, which asks the server only if
-  `plainNow` says the page is plain at that moment). The deck viewer
-  (`DeckViewer.hs`) and the preview (`Preview.hs`) still call
-  `Body.askPeople` with the space given; the page view's first lookup
-  too. The package: every lookup that follows a read goes through
-  `askPeopleOfRead`, or `askPeople` itself takes the page read, with
-  a test per view that fails before.
+- **WP5.153 The preview's lookup of people as a machine (found by
+  #440's seventh review round, 2026-12-10).** The preview's lookup
+  (`Preview.hs`: one lookup out at a time, a ticket that advances when
+  the page, the space's state or the session changes, the names known
+  restarting then) lives in the component, split between `Receive`
+  and a fork's continuation. AGENTS.md asks a view with more than one
+  ask for a pure `step` in `View/Preview/Machine.hs` and properties
+  over generated orders of drafts, sessions and answers. With it: a
+  lookup already out when the reader signs out may still send its
+  logins once `plainNow` answers (the answer is dropped); the machine
+  checks its ticket before the send.
 - **WP5.152 The editor's mention completion asks under a space record
   older than the page (found by #440's builder, 2026-12-09; on `main`
   before it).** The editor's completion of a mention (`Editor.hs`,
@@ -6018,6 +6014,31 @@ needs. Each was true when its package merged; check before relying on one.
   opens as the demo's administrator; notes served offline from a copy
   say nothing of it; Safari was not tried. Not built: a clock or a
   timer, the next slide's picture, notes for an embedded deck.
+- **People looked up by the page read (WP5.151; #440).** The one
+  lookup of the people a text mentions, `Body.askPeople`, names the
+  page the text is of. The record says encrypted, or the tab holds
+  the page as read encrypted (`heldEncrypted`, answered locally): the
+  space's readers. Otherwise the names the tab's people cache has
+  (`knownPeople`, a read of the cache) are taken with no request, and
+  only for the rest is `plainNow` asked before the server's lookup; a
+  refusal sends the whole batch to the readers, no answer leaves the
+  rest to be asked again. So the check stands in front of a send and
+  nothing else: offline reading and the first render keep their names.
+  The detached preview is told the page with each text (CodeMirror
+  keeps the id it was attached with). A deck read is shown though its
+  people were not looked up.
+  Left (seven rounds): a login the cache holds as unknown is not asked
+  again with a batch that goes to the server, so an account created
+  since stays text until a reload; `Body.learned` uses `notElem`,
+  quadratic in the mentions; the title and slides sent with a text are
+  read at send time, so an editor's last text may go with the next
+  page's title; a preview window whose read failed never learns its
+  page, and in a plain space its mentions stay text; the editor of a
+  presentation adopted from the server's page makes some nodes again
+  (same markup, no request; on `main` before #440 too), and
+  `Test.Hydrate` skips node identity for that route. The preview's
+  lookup as a machine, and the send already out at a sign-out:
+  WP5.153.
 - **No setext headings (WP5.148; #438; the owner, 2026-12-08:
   "umówiliśmy się tylko na ##").** A heading is written with `#`
   only, everywhere a page is read: the reader's block rules are

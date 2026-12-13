@@ -297,6 +297,27 @@ people = describe "Wiki.App.View.Preview's lookup of the people a draft mentions
       settle view
       readIORef w.asked `shouldReturn` [["editor"]]
 
+  -- WP5.153 (Codex's fifth and sixth rounds on #440): a check out when
+  -- the reader signs out sends nothing once it answers. The check read
+  -- the session with the reader signed in and found the page plain; the
+  -- preview has taken the signed-out input meanwhile, so the logins of
+  -- the draft never reach the server, and the lookup asked again for
+  -- nobody signed in sends nothing either.
+  it "sends no login of a check that answers after the reader signed out" $ do
+    sessions <- newGate
+    withWatchedPreview setup {sessionsHeld = Just sessions} (\guide place -> nobodyIn place (Just guide)) $ \guide place w view -> do
+      signedIn <- w.signIn 1
+      setInput view (inputOf place {context = signedIn} (Just guide))
+      [checking] <- waitHeld sessions (not . null)
+      out <- w.signOut 2
+      setInput view (inputOf place {context = out} (Just guide))
+      answer sessions checking ()
+      [again] <- waitHeld sessions (not . null)
+      answer sessions again ()
+      settle view
+      readIORef w.asked `shouldReturn` []
+      readIORef w.checks `shouldReturn` 1
+
   -- 'Body.askPeople' for each answer of the check of the page, in the
   -- docs' space given as plain: a plain page sends the logins; a refusal
   -- (the page held encrypted here, the space encrypted, the page not

@@ -21,11 +21,15 @@
 -- docs/PLAN.md). The preview in a window of its own ignores them.
 --
 -- The people the draft mentions are looked up as it is typed, for the
--- logins not looked up yet ("Wiki.App.View.Body"), on a fiber of the
--- preview's own, so that a mention becomes a link once it is known. The
--- lookup names the page the text is of ('page'): the space the preview is
--- given may have been encrypted since, and then the logins of the text
--- must not reach the server.
+-- logins not looked up yet, so that a mention becomes a link once it is
+-- known. The lookup is a machine ("Wiki.App.View.Preview.Machine"): the
+-- preview runs its step in one @state@ call and forks the asks it returns
+-- ("Wiki.App.View.Body"'s @checkPeople@ and @sendPeople@). The lookup
+-- names the page the text is of ('page'): the space the preview is given
+-- may have been encrypted since, and then the logins of the text must not
+-- reach the server; and a draft's logins are sent only while the scope
+-- the check said yes under (the page, the space's record, the reader, the
+-- session) is still the preview's.
 --
 -- = Browsing the slides
 --
@@ -97,14 +101,14 @@ import Wiki.App.SlideFit (FitWatch, SlideFollow, focusInside, followSlides, keep
 import Wiki.App.View.Body (IslandSlots, Place (..))
 import Wiki.App.View.Body qualified as Body
 import Wiki.App.View.Common (Context (..))
+import Wiki.App.View.People (Looked (..), answeredNone)
+import Wiki.App.View.Preview.Machine qualified as M
 import Wiki.App.View.Slides (deckClasses, position, slideCard)
-import Wiki.Core.Id (PageId, SpaceId, UserId)
+import Wiki.Core.Id (PageId)
 import Wiki.Core.Markdown.Ast (mentions, parseWithLinesMarkersAndDeck)
 import Wiki.Core.Markdown.Render (IslandKey)
 import Wiki.Core.Slides (Deck (..), Fit (..), Slide (..), SlideSpan, deckOf, fitOf, showingStep, slideAtLine, slideSpansParsed)
-import Wiki.Core.Space (Space (encryption, id))
 import Wiki.Core.User (User (id))
-import Wiki.Core.Vault (KeyId)
 
 -- | The preview's input: the draft's title and Markdown, the place it is
 -- read in, and, for a presentation, which of its slides are shown.
@@ -168,17 +172,8 @@ data State = State
   { input :: Input
   , parsed :: Parsed
   -- ^ The draft's Markdown, parsed once for each text.
-  , known :: Body.People
-  -- ^ The people the draft mentions, as far as they have been looked up
-  -- under the input's 'Under'. It starts again from nothing in the step
-  -- that takes an input under another 'Under'.
-  , underTicket :: Int
-  -- ^ The number of the input's 'Under': it moves on in the step that
-  -- takes an input under another 'Under', the step that empties @known@.
-  -- A lookup's answer is kept only under the number it was asked under,
-  -- so an answer asked before a change and back is not kept.
-  , lookingUp :: Maybe LookingUp
-  -- ^ The lookup of people out now, if one is: one at a time.
+  , lookups :: M.Model
+  -- ^ The lookup of the people the draft mentions ("Wiki.App.View.Preview.Machine").
   , root :: H.RefLabel
   -- ^ A presentation's cards, which are measured.
   , box :: H.RefLabel
@@ -204,43 +199,16 @@ data State = State
   -- was measured for.
   }
 
--- | 'LookingUp' is the preview's one lookup of people out now
--- ('Body.askPeople'): the number of the 'Under' it was asked under
--- ('State''s @underTicket@), and whether the draft changed while it was
--- out. A draft changed meanwhile asks nothing at once: the logins still
--- lacking are asked when the lookup answers, so the server is never asked
--- twice for the same logins at once. An answer asked under another number
--- is dropped, even when the 'Under' of now is equal to the one it was
--- asked under: the logins it covers are asked again under the input of
--- now.
-data LookingUp = LookingUp
-  { ticket :: Int
-  , again :: Bool
-  }
-
--- | 'Under' is what a lookup of people depends on besides its logins: the
--- page, the space record's id and encryption, the reader ('Nothing' for
--- nobody signed in), and the session's number ('sessionNumber'). It is
--- compared only to see a change between two inputs; a lookup is told
--- apart by the number of the change ('State''s @underTicket@). What the
--- preview knows of the people ('State''s @known@) holds only under one
--- 'Under': a login found by nobody for an anonymous reader, or among the
--- readers of an encrypted space, may be found for another reader or once
--- the space is plain. The session's number moves on at every sign-in and
--- sign-out, so a reader who signs out and back in to the same account is
--- in another session, and an answer asked while signed out is dropped.
-type Under = (Maybe PageId, SpaceId, Maybe KeyId, Maybe UserId, Int)
-
--- | The 'Under' of an input.
-underOf :: Input -> Under
-underOf input = (input.page, input.place.space.id, input.place.space.encryption, (\u -> u.id) <$> input.place.context.session.user, input.place.context.sessionNumber)
-
--- | Whether the people of an input's text wait for its page: with no page
--- known in a space the record says is plain, nothing is asked, and
--- nothing is marked asked. The logins are looked up once the page is
--- known ('page').
-waitsForPage :: Input -> Bool
-waitsForPage input = isNothing input.page && isNothing input.place.space.encryption
+-- | The scope of an input's lookup of people ('M.Scope'): the page its
+-- text is of, the space's record, the reader and the session's number.
+scopeOf :: Input -> M.Scope
+scopeOf input =
+  M.Scope
+    { page = input.page
+    , space = input.place.space
+    , reader = (\u -> u.id) <$> input.place.context.session.user
+    , session = input.place.context.sessionNumber
+    }
 
 -- | 'Parsed' is the preview's draft parsed once: the text, the deck its
 -- slides are cut from, the lines each slide takes in the text, and the
@@ -401,11 +369,11 @@ component =
           -- it could not answer, or a lookup that would wait, is asked in
           -- 'Initialize'.
           found <-
-            if null logins || waitsForPage input
+            if null logins || M.waitsForPage (scopeOf input)
               then pure Nothing
               else atOnce (Body.askPeople input.page input.place.space logins)
-          let known = maybe Body.noPeople (\l -> Body.learned logins l Body.noPeople) found
-          pure State {input, parsed, known, underTicket = 0, lookingUp = Nothing, root, box, watch = Nothing, follow = Nothing, cursorSlide = cursorSlideIn parsed input, browsing = Nothing, measured = Nothing}
+          let lookups = M.initial (scopeOf input) parsed.mentioned found
+          pure State {input, parsed, lookups, root, box, watch = Nothing, follow = Nothing, cursorSlide = cursorSlideIn parsed input, browsing = Nothing, measured = Nothing}
       , render
       , eval =
           H.mkEval
@@ -419,10 +387,10 @@ component =
       }
   where
     render :: State -> H.ComponentHTML Action IslandSlots m
-    render st@State {input = Input {place, title, body, titled, slides, measureFits}, known} = case slides of
+    render st@State {input = Input {place, title, body, titled, slides, measureFits}, lookups} = case slides of
       Nothing ->
         [hh|
-          <div class="preview">{% if titled %}{{ Body.heading title body }}{% end %}{{ Body.articleLines FollowLink FromIsland (Body.withPeople known.found place) body }}</div>
+          <div class="preview">{% if titled %}{{ Body.heading title body }}{% end %}{{ Body.articleLines FollowLink FromIsland (Body.withPeople lookups.known.found place) body }}</div>
         |]
       -- Every slide is rendered, as one document cut into slides, as the
       -- slides view renders them, so that what a slide takes from those
@@ -444,7 +412,7 @@ component =
             -- What is shown, for the follow of the cursor's slide: a
             -- change between the two scrolls to its card too.
             showing = if alone then "slide" else "deck" :: Text
-            withPlace = Body.withPeople known.found place
+            withPlace = Body.withPeople lookups.known.found place
             rendered = Body.slidesReporting FromIsland withPlace Deck {options = d.options, slides = [showingStep s.steps s | s <- d.slides]}
             fits = case st.measured of
               Just (text, found) | text == body -> found
@@ -521,7 +489,14 @@ component =
 
     handleAction :: Action -> H.HalogenM State Action IslandSlots Output m ()
     handleAction = \case
-      Initialize -> resolvePeople >> startWatch
+      -- The lookup's first step, only if it can ask something: a step that
+      -- asks nothing still writes the state, and the preview would be
+      -- rendered again for nothing.
+      Initialize -> do
+        st <- get
+        unless (null (M.lacking st.lookups) || M.waitsForPage st.lookups.scope) $
+          runPeople (M.Took (scopeOf st.input) st.parsed.mentioned)
+        startWatch
       Finalize -> do
         gets (\st -> st.watch) >>= traverse_ (H.sync . stopFits)
         gets (\st -> st.follow) >>= traverse_ (H.sync . stopFollowing)
@@ -538,16 +513,15 @@ component =
             cursorSlide = cursorSlideIn parsed new
             browsing = afterInput old.slides new.slides (length parsed.deck.slides) was.cursorSlide cursorSlide was.browsing
         unless (same old new && cursorSlide == was.cursorSlide) $ do
-          -- What was known of the people holds only under the 'Under' it
-          -- was looked up under, and a lookup out now is kept only under
-          -- the same number.
-          let changed = underOf new /= underOf old
-              known = if changed then Body.noPeople else was.known
-              underTicket = if changed then was.underTicket + 1 else was.underTicket
-          keepingFocus (modify (\s -> s {input = new, parsed, cursorSlide, browsing, known, underTicket}))
+          -- The lookup takes another draft in the step that takes it, so
+          -- that the people known under another scope are not drawn with
+          -- it ('M.Took').
+          let drafted = not (sameDraft old new)
+              (lookups, effects) = if drafted then M.step (M.Took (scopeOf new) parsed.mentioned) was.lookups else (was.lookups, [])
+          keepingFocus (modify (\s -> s {input = new, parsed, cursorSlide, browsing, lookups}))
+          traverse_ carryOut effects
           startWatch
-          unless (sameDraft old new) $ do
-            resolvePeople
+          when drafted $ do
             -- Each text shown is measured, also when its cards are laid
             -- out as the last ones were.
             gets (\st -> st.watch) >>= traverse_ (H.sync . measureAgain)
@@ -604,32 +578,25 @@ component =
                 modify (\s -> s {follow})
             )
 
-    -- Look up the people the draft mentions and nobody has looked up yet,
-    -- one lookup at a time ('LookingUp'). While a lookup is out, a new
-    -- draft only marks that it came. When the lookup answers, its answer
-    -- is kept if the input is still under the number of the 'Under' it was
-    -- asked under ('underTicket'), and, if a draft came meanwhile, what is
-    -- still lacking is asked. A failed
-    -- lookup leaves its logins not asked: the next draft asks them again.
-    resolvePeople :: H.HalogenM State Action IslandSlots Output m ()
-    resolvePeople = do
-      st <- get
-      let logins = Set.toList (st.parsed.mentioned `Set.difference` st.known.asked)
-          space = st.input.place.space
-          ticket = st.underTicket
-      case st.lookingUp of
-        Just out -> modify (\s -> s {lookingUp = Just out {again = True}})
-        Nothing -> unless (null logins || waitsForPage st.input) $ do
-          modify (\s -> s {lookingUp = Just LookingUp {ticket, again = False}})
-          void . H.fork $ do
-            answer <- H.async (attempt (Body.askPeople st.input.page space logins))
-            again <-
-              state $ \s ->
-                let kept = case answer of
-                      Right l | s.underTicket == ticket -> Body.learned logins l s.known
-                      _ -> s.known
-                 in (maybe False (\o -> o.again) s.lookingUp, s {known = kept, lookingUp = Nothing})
-            when again resolvePeople
+    -- One step of the lookup of people, and its effects.
+    runPeople :: M.Event -> H.HalogenM State Action IslandSlots Output m ()
+    runPeople event = do
+      effects <- state $ \s -> let (lookups, fx) = M.step event s.lookups in (fx, s {lookups})
+      traverse_ carryOut effects
+
+    -- An effect of the lookup of people: an ask, forked, whose answer goes
+    -- back to the machine. A check or a send that throws answers for none
+    -- of its logins.
+    carryOut :: M.Effect -> H.HalogenM State Action IslandSlots Output m ()
+    carryOut = \case
+      M.Check t scope logins -> void . H.fork $ do
+        answer <- H.async (attempt (Body.checkPeople scope.page scope.space logins))
+        runPeople (M.Checked t logins (either (const (Body.Settled (answeredNone logins))) identity answer))
+      -- The send starts in the step that took the check's yes, with no
+      -- wait before its request.
+      M.Send t _ known rest -> void . H.fork $ do
+        answer <- H.async (attempt (Body.sendPeople known rest))
+        runPeople (M.Sent t (either (const Looked {found = known, unanswered = rest}) identity answer))
 
 -- | Whether two inputs show the same thing, the cursor's line aside: the
 -- same draft, shown the same way, measured or not, with a cursor or

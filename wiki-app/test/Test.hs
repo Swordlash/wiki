@@ -56,6 +56,7 @@ import Test.PluginsExternalDom qualified as PluginsExternalDom
 import Test.PluginsSettings qualified as PluginsSettings
 import Test.Policy qualified as Policy
 import Test.Preview qualified as Preview
+import Test.PreviewMachine qualified as PreviewMachine
 import Test.Problems qualified as Problems
 import Test.Readme qualified as Readme
 import Test.Rect qualified as Rect
@@ -128,6 +129,7 @@ main = do
       Manifest.spec
       Policy.spec
       Preview.spec
+      PreviewMachine.spec
       Problems.spec
       Plugins.spec
       PluginsSettings.spec

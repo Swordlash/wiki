@@ -52,7 +52,10 @@ module Wiki.App.View.Body
   , noPeople
   , unasked
   , askPeople
+  , checkPeople
+  , sendPeople
   , Looked (..)
+  , Checked (..)
   , answered
   , learned
   , withPeople
@@ -78,7 +81,6 @@ where
 import Control.Monad.UUID (MonadUUID)
 import Data.Map.Strict qualified as Map
 import Data.Row (HasType, type (.==))
-import Data.Set qualified as Set
 import Data.Text qualified as T
 import Data.Time (Day, LocalTime)
 import Halogen qualified as H
@@ -95,12 +97,12 @@ import Wiki.App.Islands (MonadIslands)
 import Wiki.App.Islands qualified as Islands
 import Wiki.App.Route (PageLink (..), Route (Search), resolvePageLink)
 import Wiki.App.View.Common
+import Wiki.App.View.People (Checked (..), Looked (..), People (..), answered, answeredNone, foundOnly, learned, noPeople, unasked)
 import Wiki.Core.Attachment (Attachment (..), FileName (..), MimeType (..), findAttachment)
 import Wiki.Core.Id (AttachmentId, PageId, SpaceId, UserId (..))
 import Wiki.Core.Markdown qualified as Md
 import Wiki.Core.Markdown.Box (Numbering (..), noNumbers)
 import Wiki.Core.Math (spaceMacros)
-import Wiki.Core.Notification (mentionedIn)
 import Wiki.Core.Page (PageSummary, pageNumber)
 import Wiki.Core.Slides qualified as Slides
 import Wiki.Core.Slug (Slug, slugText)
@@ -243,41 +245,6 @@ releaseOwned get' set' = do
 linkUrlOf :: Addresses -> AttachmentId -> Text
 linkUrlOf addresses aid = fromMaybe (Map.findWithDefault "" aid addresses.urls) (Map.lookup aid addresses.downloads)
 
--- | What a view knows about the people its Markdown mentions: the users
--- found, and every login looked up, found or not.
-data People = People
-  { found :: Map Text Author
-  , asked :: Set Text
-  }
-  deriving stock (Eq, Show)
-
-noPeople :: People
-noPeople = People {found = mempty, asked = mempty}
-
--- | The logins these Markdown texts mention that have not been looked up
--- yet.
-unasked :: People -> [Text] -> [Text]
-unasked p bodies = Set.toList (foldMap mentionedIn bodies `Set.difference` p.asked)
-
--- | 'Looked' is what a lookup of people ('askPeople') learned: the users
--- found, and the logins it could not answer for. Those were neither found
--- nor known to belong to nobody (the server was not reached, or a
--- conversion of the space runs), and are asked again later. Every other
--- login asked is answered: found, or known to belong to nobody.
-data Looked = Looked
-  { found :: Map Text Author
-  , unanswered :: [Text]
-  }
-  deriving stock (Eq, Show)
-
--- | A lookup that answered for none of these logins.
-answeredNone :: [Text] -> Looked
-answeredNone logins = Looked {found = mempty, unanswered = logins}
-
--- | A lookup that found nobody else, and answered for every login.
-foundOnly :: Map Text Author -> Looked
-foundOnly found = Looked {found, unanswered = []}
-
 -- | Look up which users these logins, mentioned in the text of a page or
 -- of its comments, belong to, for someone signed in. Nothing is requested
 -- for no logins, or for someone not signed in, who is told of nobody.
@@ -315,40 +282,60 @@ foundOnly found = Looked {found, unanswered = []}
 -- says is plain. The editor's lookup of pages by title follows the same
 -- rule: no page, no lookup.
 askPeople :: (MonadLoad n, MonadNotifications n) => Maybe PageId -> Space -> [Text] -> n Looked
-askPeople page space = \case
-  [] -> pure (foundOnly mempty)
+askPeople page space logins =
+  checkPeople page space logins >>= \case
+    Settled l -> pure l
+    Sendable known rest -> sendPeople known rest
+
+-- | 'askPeople' up to the send: every step but 'mentionable', which is
+-- left to 'sendPeople' ('Sendable'). A view whose input may change while
+-- the check is out (the preview's) sends only if what it asked under
+-- still holds; 'askPeople' sends at once.
+checkPeople :: (MonadLoad n, MonadNotifications n) => Maybe PageId -> Space -> [Text] -> n Checked
+checkPeople page space = \case
+  [] -> pure (Settled (foundOnly mempty))
   logins ->
     attempt session >>= \case
-      Left _ -> pure (answeredNone logins)
-      Right s | isNothing s.user -> pure (foundOnly mempty)
-      Right _ -> case (space.encryption, page) of
-        (Just _, _) -> amongReaders space.id logins
-        (Nothing, Nothing) -> pure (foundOnly mempty)
-        (Nothing, Just pid) ->
+      Left _ -> pure (Settled (answeredNone logins))
+      Right s -> case (space.encryption, page, s.user) of
+        (_, _, Nothing) -> pure (Settled (foundOnly mempty))
+        (Just _, _, _) -> Settled <$> amongReaders space.id logins
+        (Nothing, Nothing, _) -> pure (Settled (foundOnly mempty))
+        (Nothing, Just pid, Just _) ->
           heldEncrypted pid >>= \case
-            True -> amongReaders space.id logins
+            True -> Settled <$> amongReaders space.id logins
             False -> do
               known <- knownPeople logins
               byLogin pid space.id logins (Map.mapMaybe identity known) (filter (`Map.notMember` known) logins)
 
--- | Look up the logins of a page the tab holds plain, given the users the
+-- | Send the logins a check found sendable ('Sendable') to the server
+-- ('mentionable'), with the users known already. A send that fails
+-- answers for none of them. The check reads the session first and the
+-- page's plainness last, so nothing waits between the server's yes and
+-- the send but the step that takes the yes: a view that may have changed
+-- since the check (the preview) decides there whether the send still
+-- holds.
+sendPeople :: (MonadLoad n, MonadNotifications n) => Map Text Author -> [Text] -> n Looked
+sendPeople known rest =
+  attempt (mentionable rest) <&> \case
+    Left _ -> Looked {found = known, unanswered = rest}
+    Right found -> foundOnly (known <> found)
+
+-- | Check the logins of a page the tab holds plain, given the users the
 -- backend knows already and the logins it does not know. With every login
 -- known, nothing is asked. Otherwise 'plainNow' is asked: for a plain page
--- the logins not known are sent ('mentionable'); for a page not plain,
+-- the logins not known may be sent ('Sendable'); for a page not plain,
 -- every login is looked up among the space's readers, and the users known
 -- are not taken; with no answer, the users known are taken, and the rest
 -- stay to be asked.
-byLogin :: (MonadLoad n, MonadNotifications n) => PageId -> SpaceId -> [Text] -> Map Text Author -> [Text] -> n Looked
+byLogin :: (MonadLoad n, MonadNotifications n) => PageId -> SpaceId -> [Text] -> Map Text Author -> [Text] -> n Checked
 byLogin pid sid logins known = \case
-  [] -> pure (foundOnly known)
+  [] -> pure (Settled (foundOnly known))
   rest ->
     plainness <$> plainNow pid >>= \case
-      Left _ -> pure Looked {found = known, unanswered = rest}
-      Right True ->
-        attempt (mentionable rest) <&> \case
-          Left _ -> Looked {found = known, unanswered = rest}
-          Right found -> foundOnly (known <> found)
-      Right False -> amongReaders sid logins
+      Left _ -> pure (Settled Looked {found = known, unanswered = rest})
+      Right True -> pure (Sendable known rest)
+      Right False -> Settled <$> amongReaders sid logins
 
 -- | 'plainness' is what an answer of 'plainNow' says of the page's text:
 -- plain ('True'), not plain ('False'), or no answer ('Left').
@@ -382,16 +369,6 @@ amongReaders sid logins =
 -- | A place where these people are also known.
 withPeople :: Map Text Author -> Place -> Place
 withPeople found p = p {people = found <> p.people}
-
--- | What is known after these logins were looked up.
-answered :: [Text] -> Map Text Author -> People -> People
-answered logins found p = People {found = found <> p.found, asked = Set.fromList logins <> p.asked}
-
--- | What is known after a lookup of these logins ('askPeople'): the users
--- found, and every login it answered for asked. The logins it could not
--- answer for stay to be asked.
-learned :: [Text] -> Looked -> People -> People
-learned logins l = answered (filter (`notElem` l.unanswered) logins) l.found
 
 -- | A page's islands, one child component each, indexed by their keys in
 -- the document. An island whose key stays the same across a render keeps

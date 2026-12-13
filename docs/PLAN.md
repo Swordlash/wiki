@@ -3392,17 +3392,6 @@ fixed (#327), a fault of the test.** An embedded presentation's watch
   kept copy (a read made to confirm a write, a read of a version a
   list named), and whether the backend says so in the request or
   reads the header.
-- **WP5.153 The preview's lookup of people as a machine (found by
-  #440's seventh review round, 2026-12-10).** The preview's lookup
-  (`Preview.hs`: one lookup out at a time, a ticket that advances when
-  the page, the space's state or the session changes, the names known
-  restarting then) lives in the component, split between `Receive`
-  and a fork's continuation. AGENTS.md asks a view with more than one
-  ask for a pure `step` in `View/Preview/Machine.hs` and properties
-  over generated orders of drafts, sessions and answers. With it: a
-  lookup already out when the reader signs out may still send its
-  logins once `plainNow` answers (the answer is dropped); the machine
-  checks its ticket before the send.
 - **WP5.152 The editor's mention completion asks under a space record
   older than the page (found by #440's builder, 2026-12-09; on `main`
   before it).** The editor's completion of a mention (`Editor.hs`,
@@ -6039,6 +6028,24 @@ needs. Each was true when its package merged; check before relying on one.
   `Test.Hydrate` skips node identity for that route. The preview's
   lookup as a machine, and the send already out at a sign-out:
   WP5.153.
+- **The preview's lookup of people as a machine (WP5.153; #441).**
+  `Wiki.App.View.Preview.Machine` is a pure step over drafts and the
+  answers of two asks: the check (`Body.checkPeople`, every step of a
+  lookup but the send) and the send (`Body.sendPeople`). The send
+  starts in the step that takes the check's yes, under the ticket of
+  the scope (page, the space's record, reader, session) the check was
+  asked under, so a check that answers after a sign-out, another
+  reader or another page sends nothing. The values of a lookup live in
+  `Wiki.App.View.People`. `Test.PreviewMachine` runs generated orders
+  against a model of the server and the tab's cache.
+  Left (four rounds): a machine's ask is forked, and `H.async` starts
+  its request on a worker just after the step that returned it; an
+  input taken in that gap does not stop the request (its answer is
+  dropped). Every machine of the wiki has the gap; closing it needs a
+  backend call that starts its request synchronously. While a
+  sign-out's cleanup runs, a check that said yes before it may send its
+  logins as nobody (the page was plain). The model's cache of people
+  does not learn from the sends.
 - **No setext headings (WP5.148; #438; the owner, 2026-12-08:
   "umówiliśmy się tylko na ##").** A heading is written with `#`
   only, everywhere a page is read: the reader's block rules are

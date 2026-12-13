@@ -22,8 +22,7 @@
 --   answers for no login. For a page not plain the logins are looked up
 --   among the readers; for a plain page they may be sent;
 -- * a send looks the logins up in the wiki's directory, or fails
---   ('Lost'). It sends nothing if the reader signed in is not the one it
---   was asked for (the tab's session has moved on);
+--   ('Lost');
 -- * the asks are answered when the run says so, one at a time, as late as
 --   the run likes: after other drafts, after the scope changed and changed
 --   back.
@@ -41,9 +40,12 @@
 --   asked, and that scope is the one the check said yes under;
 -- * every person the preview knows is one the server would name under the
 --   scope shown, and every login known to be nobody is one it would not;
--- * once everything out has come back without a failure, and a draft was
---   taken after the last failure, every login the draft mentions is known,
---   unless the draft waits for its page.
+-- * once everything out has come back without a failure, every login the
+--   draft mentions is known, unless the draft waits for its page, or a
+--   failure since the last draft ended a lookup with nothing asked after
+--   it (the next draft asks again). A draft taken while an ask was out is
+--   asked when that ask's lookup ends, failed or not, with no other
+--   draft.
 module Test.PreviewMachine
   ( spec
   )
@@ -133,10 +135,11 @@ checkAnswer reach s ls
   | otherwise = case s.page of
       Nothing -> Settled (foundOnly mempty)
       Just p
-        | reach == Lost -> Settled (answeredNone ls)
+        | p == sealedPage, reach == Lost -> Settled (answeredNone ls)
         | p == sealedPage -> Settled (foundOnly (Map.restrictKeys readers (Set.fromList ls)))
         | null rest -> Settled (foundOnly cached)
-        | otherwise -> Sendable (UserId "user-admin") cached rest
+        | reach == Lost -> Settled Looked {found = cached, unanswered = rest}
+        | otherwise -> Sendable cached rest
   where
     cached = Map.restrictKeys directory (Set.fromList ls `Set.intersection` Set.fromList ["ann"])
     rest = filter (`notElem` ["ann", "cy"]) ls
@@ -152,8 +155,9 @@ data Trace = Trace
   , sent :: [(Scope, [Text])]
   -- ^ What reached the server's directory, under which scope.
   , failedSince :: Bool
-  -- ^ Whether an answer failed since the last draft.
-  , lastDraft :: Maybe (Scope, [Text])
+  -- ^ Whether an answer that failed since the last draft ended its lookup
+  -- with nothing asked after it: the machine then asks again only with
+  -- the next draft.
   , covered :: Map Int (Set Text)
   -- ^ By ticket, the logins a lookup asked under it answered for.
   }
@@ -164,27 +168,30 @@ start = Scope {page = Just plainPage, space = plainSpace, reader = Just (UserId 
 
 -- | Run the moves, from a preview mounted under 'start' with no draft.
 run :: [Move] -> Trace
-run = foldl' move (begin (Draft start ["ann"]) (Trace {model = initial start (Set.fromList ["ann"]) Nothing, outNow = Nothing, answering = Nothing, broken = [], sent = [], failedSince = False, lastDraft = Nothing, covered = mempty}))
+run = foldl' move (begin (Draft start ["ann"]) (Trace {model = initial start (Set.fromList ["ann"]) Nothing, outNow = Nothing, answering = Nothing, broken = [], sent = [], failedSince = False, covered = mempty}))
   where
     begin m t = move t m
 
 move :: Trace -> Move -> Trace
-move t = \case
-  Draft s ls -> stepped (t {failedSince = False, lastDraft = Just (s, ls), answering = Nothing}) (Took s (Set.fromList ls))
+move t m = case m of
+  Answer Lost | isJust t.outNow -> let t' = answering t m in if isNothing t'.outNow then t' {failedSince = True} else t'
+  _ -> answering t m
+
+answering :: Trace -> Move -> Trace
+answering t = \case
+  Draft s ls -> stepped (t {failedSince = False, answering = Nothing}) (Took s (Set.fromList ls))
   Answer reach -> case t.outNow of
     Nothing -> t
     Just asked@(Check n s ls) ->
       let answer = checkAnswer reach s ls
-          t' = failing reach (t {outNow = Nothing, answering = Just asked})
+          t' = t {outNow = Nothing, answering = Just asked}
        in stepped (case answer of Settled l -> cover n ls l t'; Sendable {} -> t') (Checked n ls answer)
-    Just asked@(Send n s _ known rest) ->
-      let current = t.model.scope
-          -- The tab's session moved on: nothing is sent.
-          goes = reach == Reached && s.reader == current.reader && isJust s.reader
+    Just asked@(Send n s known rest) ->
+      let goes = reach == Reached
           answer
             | goes = foundOnly (known <> Map.restrictKeys directory (Set.fromList rest))
             | otherwise = Looked {found = known, unanswered = rest}
-          t' = (failing reach (t {outNow = Nothing, answering = Just asked})) {sent = if goes then (s, rest) : t.sent else t.sent}
+          t' = (t {outNow = Nothing, answering = Just asked}) {sent = if goes then (s, rest) : t.sent else t.sent}
           batch = maybe [] (\o -> o.logins) t.model.out
        in stepped (cover n batch answer t') (Sent n answer)
 
@@ -192,9 +199,6 @@ move t = \case
 -- ticket.
 cover :: Int -> [Text] -> Looked -> Trace -> Trace
 cover n batch l t = t {covered = Map.insertWith (<>) n (Set.fromList batch `Set.difference` Set.fromList l.unanswered) t.covered}
-
-failing :: Reach -> Trace -> Trace
-failing reach t = if reach == Lost then t {failedSince = True} else t
 
 -- | One step of the machine, its effects taken as asks out, and the rules
 -- read after it.
@@ -207,15 +211,15 @@ stepped t event =
         _ -> []
       sends =
         [ "logins sent under " <> show s <> " while the preview shows " <> show m.scope
-        | Send _ s _ _ _ <- effects
+        | Send _ s _ _ <- effects
         , not (sameScope s m.scope)
         ]
           <> [ "logins of a page not plain sent: " <> show s
-             | Send _ s _ _ _ <- effects
+             | Send _ s _ _ <- effects
              , s.page /= Just plainPage || isJust s.space.encryption || isNothing s.reader
              ]
           <> [ "a send asked under another scope than its check: " <> show s
-             | Send _ s _ _ _ <- effects
+             | Send _ s _ _ <- effects
              , Just (Check _ c _) <- [t.answering]
              , not (sameScope s c)
              ]
@@ -255,10 +259,9 @@ spec = describe "Wiki.App.View.Preview.Machine" $ modifyMaxSuccess (max cases) $
        in counterexample (toS (unlines t.broken)) (null t.broken)
   it "knows every login of the draft once everything has come back, unless the draft waits for its page" $
     forAllShrinkShow (listOf genMove) shrinkMoves show $ \moves ->
-      let t0 = drain (run moves)
-          t = drain (maybe t0 (\(s, ls) -> move t0 (Draft s ls)) t0.lastDraft)
+      let t = drain (run moves)
        in counterexample (toS (unlines t.broken)) (null t.broken)
-            .&&. counterexample ("lacking: " <> show (lacking t.model) <> " under " <> show t.model.scope) (waitsForPage t.model.scope || null (lacking t.model))
+            .&&. counterexample ("lacking: " <> show (lacking t.model) <> " under " <> show t.model.scope) (waitsForPage t.model.scope || t.failedSince || null (lacking t.model))
             .&&. counterexample "still out" (isNothing t.outNow)
   it "drops the send of a check answered after the reader signed out and back in" $ do
     let signedOut = start {reader = Nothing, session = 2}

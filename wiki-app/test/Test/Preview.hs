@@ -268,10 +268,6 @@ people = describe "Wiki.App.View.Preview's lookup of the people a draft mentions
       answer sessions first' ()
       [second'] <- waitHeld sessions (not . null)
       answer sessions second' ()
-      -- The send reads the session once more: the logins go only if the
-      -- reader the check found is still signed in.
-      [third] <- waitHeld sessions (not . null)
-      answer sessions third ()
       settle view
       readIORef w.asked `shouldReturn` [["editor"]]
 
@@ -298,11 +294,6 @@ people = describe "Wiki.App.View.Preview's lookup of the people a draft mentions
       answer unread b2 ()
       [a2] <- waitHeld seen (not . null)
       answer seen a2 ()
-      -- The send reads the session once more ('Body.sendPeople').
-      [b3] <- waitHeld unread (not . null)
-      answer unread b3 ()
-      [a3] <- waitHeld seen (not . null)
-      answer seen a3 ()
       settle view
       readIORef w.asked `shouldReturn` [["editor"]]
 
@@ -326,30 +317,6 @@ people = describe "Wiki.App.View.Preview's lookup of the people a draft mentions
       settle view
       readIORef w.asked `shouldReturn` []
       readIORef w.checks `shouldReturn` 1
-
-  -- Codex's first round on #441: the send reads the session before it
-  -- goes, and that read may wait (the HTTP backend's cache of the session
-  -- emptied). A draft taken meanwhile under another scope (here the same
-  -- reader in another session) stops the send in the step that would
-  -- start it: the logins go once, under the scope of now, not twice.
-  it "sends nothing for a scope the preview left while the send read the session" $ do
-    sessions <- newGate
-    withWatchedPreview setup {sessionsHeld = Just sessions} (\guide place -> nobodyIn place (Just guide)) $ \guide place w view -> do
-      first' <- w.signIn 1
-      setInput view (inputOf place {context = first'} (Just guide))
-      [checking] <- waitHeld sessions (not . null)
-      answer sessions checking ()
-      [sending] <- waitHeld sessions (not . null)
-      second' <- w.signIn 2
-      setInput view (inputOf place {context = second'} (Just guide))
-      answer sessions sending ()
-      [checkingAgain] <- waitHeld sessions (not . null)
-      answer sessions checkingAgain ()
-      [sendingAgain] <- waitHeld sessions (not . null)
-      answer sessions sendingAgain ()
-      settle view
-      readIORef w.asked `shouldReturn` [["editor"]]
-      readIORef w.checks `shouldReturn` 2
 
   -- 'Body.askPeople' for each answer of the check of the page, in the
   -- docs' space given as plain: a plain page sends the logins; a refusal

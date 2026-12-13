@@ -92,7 +92,7 @@ import Protolude hiding (State)
 import Web.Event.Event (EventType (..))
 import Web.Event.Event qualified as Web
 import Web.UIEvent.KeyboardEvent (KeyboardEvent (..))
-import Wiki.App.Backend (MonadLoad (..), MonadWiki (session), Session (user))
+import Wiki.App.Backend (MonadLoad (..), Session (user))
 import Wiki.App.Backend.Notifications (MonadNotifications)
 import Wiki.App.Browser (ArticleLink, followArticleLink)
 import Wiki.App.Islands (MonadIslands)
@@ -489,9 +489,13 @@ component =
 
     handleAction :: Action -> H.HalogenM State Action IslandSlots Output m ()
     handleAction = \case
+      -- The lookup's first step, only if it can ask something: a step that
+      -- asks nothing still writes the state, and the preview would be
+      -- rendered again for nothing.
       Initialize -> do
         st <- get
-        runPeople (M.Took (scopeOf st.input) st.parsed.mentioned)
+        unless (null (M.lacking st.lookups) || M.waitsForPage st.lookups.scope) $
+          runPeople (M.Took (scopeOf st.input) st.parsed.mentioned)
         startWatch
       Finalize -> do
         gets (\st -> st.watch) >>= traverse_ (H.sync . stopFits)
@@ -588,20 +592,11 @@ component =
       M.Check t scope logins -> void . H.fork $ do
         answer <- H.async (attempt (Body.checkPeople scope.page scope.space logins))
         runPeople (M.Checked t logins (either (const (Body.Settled (answeredNone logins))) identity answer))
-      -- The send reads the session first: the logins go only for the
-      -- user the check found signed in, and only if the preview has taken
-      -- nothing since that changes the scope ('M.mayStillSend'), both read
-      -- in the step that starts the request.
-      M.Send t _ who known rest -> void . H.fork $ do
-        me <- H.async (attempt session)
-        go <- gets (\s -> M.mayStillSend t s.lookups && (((\u -> u.id) <$> (rightToMaybe me >>= \x -> x.user)) == Just who))
-        answer <-
-          if go
-            then either (const notSent) identity <$> H.async (attempt (Body.sendPeople known rest))
-            else pure notSent
-        runPeople (M.Sent t answer)
-        where
-          notSent = Looked {found = known, unanswered = rest}
+      -- The send starts in the step that took the check's yes, with no
+      -- wait before its request.
+      M.Send t _ known rest -> void . H.fork $ do
+        answer <- H.async (attempt (Body.sendPeople known rest))
+        runPeople (M.Sent t (either (const Looked {found = known, unanswered = rest}) identity answer))
 
 -- | Whether two inputs show the same thing, the cursor's line aside: the
 -- same draft, shown the same way, measured or not, with a cursor or

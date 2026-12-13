@@ -285,7 +285,7 @@ askPeople :: (MonadLoad n, MonadNotifications n) => Maybe PageId -> Space -> [Te
 askPeople page space logins =
   checkPeople page space logins >>= \case
     Settled l -> pure l
-    Sendable _ known rest -> sendPeople known rest
+    Sendable known rest -> sendPeople known rest
 
 -- | 'askPeople' up to the send: every step but 'mentionable', which is
 -- left to 'sendPeople' ('Sendable'). A view whose input may change while
@@ -301,18 +301,20 @@ checkPeople page space = \case
         (_, _, Nothing) -> pure (Settled (foundOnly mempty))
         (Just _, _, _) -> Settled <$> amongReaders space.id logins
         (Nothing, Nothing, _) -> pure (Settled (foundOnly mempty))
-        (Nothing, Just pid, Just u) ->
+        (Nothing, Just pid, Just _) ->
           heldEncrypted pid >>= \case
             True -> Settled <$> amongReaders space.id logins
             False -> do
               known <- knownPeople logins
-              byLogin u.id pid space.id logins (Map.mapMaybe identity known) (filter (`Map.notMember` known) logins)
+              byLogin pid space.id logins (Map.mapMaybe identity known) (filter (`Map.notMember` known) logins)
 
 -- | Send the logins a check found sendable ('Sendable') to the server
 -- ('mentionable'), with the users known already. A send that fails
--- answers for none of them. A view that may have changed since the check
--- (the preview) decides in the step that starts this whether the send
--- still holds.
+-- answers for none of them. The check reads the session first and the
+-- page's plainness last, so nothing waits between the server's yes and
+-- the send but the step that takes the yes: a view that may have changed
+-- since the check (the preview) decides there whether the send still
+-- holds.
 sendPeople :: (MonadLoad n, MonadNotifications n) => Map Text Author -> [Text] -> n Looked
 sendPeople known rest =
   attempt (mentionable rest) <&> \case
@@ -326,13 +328,13 @@ sendPeople known rest =
 -- every login is looked up among the space's readers, and the users known
 -- are not taken; with no answer, the users known are taken, and the rest
 -- stay to be asked.
-byLogin :: (MonadLoad n, MonadNotifications n) => UserId -> PageId -> SpaceId -> [Text] -> Map Text Author -> [Text] -> n Checked
-byLogin who pid sid logins known = \case
+byLogin :: (MonadLoad n, MonadNotifications n) => PageId -> SpaceId -> [Text] -> Map Text Author -> [Text] -> n Checked
+byLogin pid sid logins known = \case
   [] -> pure (Settled (foundOnly known))
   rest ->
     plainness <$> plainNow pid >>= \case
       Left _ -> pure (Settled Looked {found = known, unanswered = rest})
-      Right True -> pure (Sendable who known rest)
+      Right True -> pure (Sendable known rest)
       Right False -> Settled <$> amongReaders sid logins
 
 -- | 'plainness' is what an answer of 'plainNow' says of the page's text:

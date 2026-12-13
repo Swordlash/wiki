@@ -18,7 +18,6 @@ where
 
 import Data.Set qualified as Set
 import Protolude
-import Wiki.Core.Id (UserId)
 import Wiki.Core.Notification (mentionedIn)
 import Wiki.Core.Version (Author)
 
@@ -71,12 +70,12 @@ learned logins l = answered (Set.toList (Set.fromList logins `Set.difference` Se
 -- ('Wiki.App.View.Body.checkPeople'): either the lookup is over
 -- ('Settled': the users were known already, or were looked up among the
 -- space's readers, or could not be), or the server says the page is plain
--- now and these logins may be sent to it ('Sendable'), for the user the
--- check found signed in, with the users the tab knew already. The send is a second step
+-- now and these logins may be sent to it ('Sendable'), with the users the
+-- tab knew already. The send is a second step
 -- ('Wiki.App.View.Body.sendPeople'), so that a view can drop it when what
 -- the check was asked under has changed meanwhile: the logins of a text
 -- are sent only while the check's answer still holds for the text.
 data Checked
   = Settled Looked
-  | Sendable UserId (Map Text Author) [Text]
+  | Sendable (Map Text Author) [Text]
   deriving stock (Eq, Show)

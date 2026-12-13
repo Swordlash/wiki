@@ -37,7 +37,6 @@ module Wiki.App.View.Preview.Machine
   , Effect (..)
   , step
   , lacking
-  , mayStillSend
   )
 where
 
@@ -141,10 +140,10 @@ data Effect
   = -- | Check these logins under this scope; the answer comes back as
     -- 'Checked' with this ticket.
     Check Int Scope [Text]
-  | -- | Send these logins under this scope, for the user the check found
-    -- signed in, with the users the check knew already; the answer comes
-    -- back as 'Sent' with this ticket.
-    Send Int Scope UserId (Map Text Author) [Text]
+  | -- | Send these logins under this scope, with the users the check knew
+    -- already; the answer comes back as 'Sent' with this ticket. Carried
+    -- out in the step that returns it, with no wait before the request.
+    Send Int Scope (Map Text Author) [Text]
   deriving stock (Eq, Show)
 
 -- | The logins the draft mentions that have not been looked up yet.
@@ -171,9 +170,9 @@ step event m = case event of
       | o.ticket == t
       , not o.sending -> case answer of
           Settled l -> ended o (taken t logins l m)
-          Sendable who known rest
+          Sendable known rest
             -- The scope the check said yes under holds: the logins go.
-            | t == m.ticket, not (null rest) -> (m {out = Just o {sending = True}}, [Send t m.scope who known rest])
+            | t == m.ticket, not (null rest) -> (m {out = Just o {sending = True}}, [Send t m.scope known rest])
             | t == m.ticket -> ended o (taken t logins (Looked {found = known, unanswered = []}) m)
             -- Another scope since: nothing is sent.
             | otherwise -> ended o m
@@ -181,13 +180,6 @@ step event m = case event of
   Sent t l -> case m.out of
     Just o | o.ticket == t, o.sending -> ended o (taken t o.logins l m)
     _ -> (m, [])
-
--- | Whether the send asked under this ticket may still go: it is the ask
--- out, and the scope it was asked under is still the model's. The preview
--- reads this in the step that starts the request, after the send's last
--- wait, so that nothing the preview took meanwhile is sent for.
-mayStillSend :: Int -> Model -> Bool
-mayStillSend t m = t == m.ticket && maybe False (\o -> o.ticket == t && o.sending) m.out
 
 -- | The model with what a lookup asked under this ticket learned, if the
 -- ticket is the scope's.

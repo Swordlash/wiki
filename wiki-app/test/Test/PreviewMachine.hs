@@ -59,7 +59,7 @@ import Test.Hspec.QuickCheck (modifyMaxSuccess)
 import Test.QuickCheck (Gen, counterexample, elements, forAllShrinkShow, frequency, listOf, shrinkList, sublistOf, (.&&.))
 import Wiki.App.Backend.Mem.State (MemState (spaces))
 import Wiki.App.Demo (demoNow, demoState)
-import Wiki.App.View.People (Checked (..), Looked (..), People (..), answeredNone, foundOnly)
+import Wiki.App.View.People (Checked (..), Looked (..), People (..), foundOnly)
 import Wiki.App.View.Preview.Machine
 import Wiki.Core.Id (PageId (..), UserId (..))
 import Wiki.Core.Space (Space (encryption))
@@ -134,11 +134,12 @@ checkAnswer reach s ls
   | isJust s.space.encryption = Settled (foundOnly (Map.restrictKeys readers (Set.fromList ls)))
   | otherwise = case s.page of
       Nothing -> Settled (foundOnly mempty)
+      -- As "Wiki.App.View.Body"'s @byLogin@: the cache first, then the
+      -- check of the page for the rest.
       Just p
-        | p == sealedPage, reach == Lost -> Settled (answeredNone ls)
-        | p == sealedPage -> Settled (foundOnly (Map.restrictKeys readers (Set.fromList ls)))
         | null rest -> Settled (foundOnly cached)
         | reach == Lost -> Settled Looked {found = cached, unanswered = rest}
+        | p == sealedPage -> Settled (foundOnly (Map.restrictKeys readers (Set.fromList ls)))
         | otherwise -> Sendable cached rest
   where
     cached = Map.restrictKeys directory (Set.fromList ls `Set.intersection` Set.fromList ["ann"])
@@ -174,7 +175,12 @@ run = foldl' move (begin (Draft start ["ann"]) (Trace {model = initial start (Se
 
 move :: Trace -> Move -> Trace
 move t m = case m of
-  Answer Lost | isJust t.outNow -> let t' = answering t m in if isNothing t'.outNow then t' {failedSince = True} else t'
+  -- A failure waives the last rule only for a lookup no draft came
+  -- during: one that came during it must be asked when it ends.
+  Answer Lost
+    | isJust t.outNow
+    , not (maybe False (\o -> o.again) t.model.out) ->
+        let t' = answering t m in if isNothing t'.outNow then t' {failedSince = True} else t'
   _ -> answering t m
 
 answering :: Trace -> Move -> Trace
